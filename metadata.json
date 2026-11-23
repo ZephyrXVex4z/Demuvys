@@ -1,0 +1,6 @@
+{
+  "name": "Zephyr",
+  "description": "Reproductor de música audiophile 100% offline con DSP en coma flotante de 32 bits, ecualizador paramétrico, letras LRC, biblioteca por carpetas y terminal integrada.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

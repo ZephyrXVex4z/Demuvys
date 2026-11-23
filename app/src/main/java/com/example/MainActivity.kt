@@ -1,0 +1,261 @@
+package com.example
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.PersistentMiniPlayer
+import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.NowPlayingScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TerminalScreen
+import com.example.ui.theme.ZephyrTheme
+import com.example.ui.viewmodel.EqualizerViewModel
+import com.example.ui.viewmodel.LibraryViewModel
+import com.example.ui.viewmodel.PlayerViewModel
+import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.TerminalViewModel
+import org.koin.androidx.compose.koinViewModel
+
+/**
+ * Actividad principal de Zephyr.
+ * Implementa Edge-to-Edge, gestión de permisos offline, diseño adaptativo (móvil/tablet)
+ * y navegación entre Biblioteca, Ecualizador, Terminal, Ajustes y Reproduciendo ahora.
+ */
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ZephyrRootApp()
+        }
+    }
+}
+
+private enum class RootDestination(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    LIBRARY("library", "Biblioteca", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    EQUALIZER("equalizer", "Ecualizador", Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
+    TERMINAL("terminal", "Terminal", Icons.Filled.Terminal, Icons.Outlined.Terminal),
+    SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+@Composable
+private fun ZephyrRootApp() {
+    val settingsViewModel: SettingsViewModel = koinViewModel()
+    val libraryViewModel: LibraryViewModel = koinViewModel()
+    val playerViewModel: PlayerViewModel = koinViewModel()
+    val equalizerViewModel: EqualizerViewModel = koinViewModel()
+    val terminalViewModel: TerminalViewModel = koinViewModel()
+
+    val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
+    val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+
+    var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+
+    RequestAudioAndNotificationPermissions()
+
+    ZephyrTheme(
+        settings = settings,
+        albumAccentColor = albumAccentColor
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideScreen = maxWidth >= 600.dp
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (!isWideScreen && !showNowPlaying) {
+                        Column(modifier = Modifier.navigationBarsPadding()) {
+                            PersistentMiniPlayer(
+                                playbackState = playbackState,
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                onNext = { playerViewModel.next() },
+                                onPrevious = { playerViewModel.previous() }
+                            )
+                            NavigationBar {
+                                RootDestination.entries.forEach { dest ->
+                                    val selected = dest == currentDest
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { currentDest = dest },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = dest.label
+                                            )
+                                        },
+                                        label = { Text(dest.label) },
+                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (isWideScreen && !showNowPlaying) {
+                        NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                            RootDestination.entries.forEach { dest ->
+                                val selected = dest == currentDest
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentDest = dest },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.label
+                                        )
+                                    },
+                                    label = { Text(dest.label) }
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (currentDest) {
+                            RootDestination.LIBRARY -> LibraryScreen(
+                                libraryViewModel = libraryViewModel,
+                                playerViewModel = playerViewModel,
+                                settingsViewModel = settingsViewModel
+                            )
+                            RootDestination.EQUALIZER -> EqualizerScreen(
+                                equalizerViewModel = equalizerViewModel
+                            )
+                            RootDestination.TERMINAL -> TerminalScreen(
+                                terminalViewModel = terminalViewModel
+                            )
+                            RootDestination.SETTINGS -> SettingsScreen(
+                                settingsViewModel = settingsViewModel
+                            )
+                        }
+
+                        if (isWideScreen && !showNowPlaying) {
+                            PersistentMiniPlayer(
+                                playbackState = playbackState,
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                onNext = { playerViewModel.next() },
+                                onPrevious = { playerViewModel.previous() },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pantalla "Reproduciendo ahora" con BackHandler
+            AnimatedVisibility(
+                visible = showNowPlaying,
+                enter = slideInVertically { it },
+                exit = slideOutVertically { it }
+            ) {
+                BackHandler(enabled = showNowPlaying) {
+                    showNowPlaying = false
+                }
+                Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { npPadding ->
+                    NowPlayingScreen(
+                        playerViewModel = playerViewModel,
+                        onClose = { showNowPlaying = false },
+                        onOpenEqualizer = {
+                            showNowPlaying = false
+                            currentDest = RootDestination.EQUALIZER
+                        },
+                        modifier = Modifier.padding(npPadding)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestAudioAndNotificationPermissions() {
+    val context = LocalContext.current
+    val requiredPermissions = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.READ_MEDIA_AUDIO)
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        val missing = requiredPermissions.filter { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            launcher.launch(missing.toTypedArray())
+        }
+    }
+}

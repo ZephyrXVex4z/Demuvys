@@ -1,0 +1,288 @@
+package com.example.data.db
+
+import androidx.paging.PagingSource
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.Transaction
+import androidx.room.Update
+import androidx.sqlite.db.SimpleSQLiteQuery
+import androidx.sqlite.db.SupportSQLiteQuery
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SongDao {
+
+    @Query("SELECT COUNT(*) FROM songs")
+    fun observeSongCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM songs")
+    suspend fun getSongCount(): Int
+
+    @Query("SELECT * FROM songs WHERE id = :id")
+    suspend fun getSongById(id: Long): SongEntity?
+
+    @Query("SELECT * FROM songs WHERE uri = :uri LIMIT 1")
+    suspend fun getSongByUri(uri: String): SongEntity?
+
+    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
+    fun observeAllSongs(): Flow<List<SongEntity>>
+
+    @RawQuery(observedEntities = [SongEntity::class])
+    fun pagingSongs(query: SupportSQLiteQuery): PagingSource<Int, SongEntity>
+
+    @RawQuery(observedEntities = [SongEntity::class])
+    fun observeSongsSorted(query: SupportSQLiteQuery): Flow<List<SongEntity>>
+
+    /**
+     * Álbumes: excluye automáticamente canciones marcadas como Sencillo (isSingle = 0).
+     */
+    @Query(
+        """
+        SELECT album AS albumName,
+               COALESCE(NULLIF(albumArtist, ''), artist) AS albumArtist,
+               MAX(year) AS year,
+               COUNT(*) AS trackCount,
+               MIN(uri) AS representativeUri,
+               SUM(durationMs) AS totalDurationMs
+        FROM songs
+        WHERE isSingle = 0
+          AND (:searchQuery = '' OR album LIKE '%' || :searchQuery || '%' OR albumArtist LIKE '%' || :searchQuery || '%' OR artist LIKE '%' || :searchQuery || '%')
+        GROUP BY album
+        ORDER BY album COLLATE NOCASE ASC
+        """
+    )
+    fun observeAlbums(searchQuery: String): Flow<List<AlbumProjection>>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE isSingle = 0 AND album = :albumName
+        ORDER BY discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC
+        """
+    )
+    fun observeAlbumSongs(albumName: String): Flow<List<SongEntity>>
+
+    /**
+     * Artistas agrupados.
+     */
+    @Query(
+        """
+        SELECT artist AS artistName,
+               COUNT(*) AS trackCount,
+               COUNT(DISTINCT CASE WHEN isSingle = 0 THEN album END) AS albumCount,
+               MIN(uri) AS representativeUri
+        FROM songs
+        WHERE (:searchQuery = '' OR artist LIKE '%' || :searchQuery || '%')
+        GROUP BY artist
+        ORDER BY artist COLLATE NOCASE ASC
+        """
+    )
+    fun observeArtists(searchQuery: String): Flow<List<ArtistProjection>>
+
+    @Query("SELECT * FROM songs WHERE artist = :artistName ORDER BY album COLLATE NOCASE ASC, trackNumber ASC")
+    fun observeArtistSongs(artistName: String): Flow<List<SongEntity>>
+
+    /**
+     * Sencillos: únicamente las canciones marcadas como isSingle = 1.
+     */
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE isSingle = 1
+          AND (:searchQuery = '' OR title LIKE '%' || :searchQuery || '%' OR artist LIKE '%' || :searchQuery || '%')
+        ORDER BY title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSingles(searchQuery: String): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE isFavorite = 1
+          AND (:searchQuery = '' OR title LIKE '%' || :searchQuery || '%' OR artist LIKE '%' || :searchQuery || '%' OR album LIKE '%' || :searchQuery || '%')
+        ORDER BY title COLLATE NOCASE ASC
+        """
+    )
+    fun observeFavorites(searchQuery: String): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE folderPath = :folderPath
+        ORDER BY discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByFolderPath(folderPath: String): Flow<List<SongEntity>>
+
+    @Query("SELECT DISTINCT folderPath FROM songs ORDER BY folderPath COLLATE NOCASE ASC")
+    fun observeDistinctFolderPaths(): Flow<List<String>>
+
+    @Query("SELECT uri, isSingle, isFavorite, dateAdded FROM songs WHERE folderUri = :folderUri")
+    suspend fun getExistingMetadataFlagsForFolder(folderUri: String): List<SongUserFlags>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSongs(songs: List<SongEntity>)
+
+    @Query("DELETE FROM songs WHERE folderUri = :folderUri AND uri NOT IN (:activeUris)")
+    suspend fun deleteRemovedSongsInFolder(folderUri: String, activeUris: List<String>)
+
+    @Query("DELETE FROM songs WHERE folderUri = :folderUri AND uri IN (:orphanUris)")
+    suspend fun deleteSongsByUris(folderUri: String, orphanUris: List<String>)
+
+    @Query("DELETE FROM songs WHERE folderUri = :folderUri")
+    suspend fun deleteAllSongsInFolder(folderUri: String)
+
+    @Query("UPDATE songs SET isSingle = :isSingle WHERE id = :songId")
+    suspend fun setSingleStatus(songId: Long, isSingle: Boolean)
+
+    @Query("UPDATE songs SET isFavorite = :isFavorite WHERE id = :songId")
+    suspend fun setFavoriteStatus(songId: Long, isFavorite: Boolean)
+
+    @Query("SELECT COUNT(*) FROM songs WHERE folderUri = :folderUri")
+    suspend fun countSongsInFolder(folderUri: String): Int
+
+    @Query("SELECT * FROM songs ORDER BY RANDOM() LIMIT :limit")
+    suspend fun getRandomSongs(limit: Int = 100): List<SongEntity>
+}
+
+data class SongUserFlags(
+    val uri: String,
+    val isSingle: Boolean,
+    val isFavorite: Boolean,
+    val dateAdded: Long
+)
+
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY displayName COLLATE NOCASE ASC")
+    fun observeFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders")
+    suspend fun getAllFolders(): List<FolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFolder(folder: FolderEntity)
+
+    @Query("DELETE FROM folders WHERE treeUri = :treeUri")
+    suspend fun deleteFolder(treeUri: String)
+
+    @Query("UPDATE folders SET songCount = :songCount, lastScannedAt = :scannedAt WHERE treeUri = :treeUri")
+    suspend fun updateFolderStats(treeUri: String, songCount: Int, scannedAt: Long)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query(
+        """
+        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt
+        FROM playlists p
+        LEFT JOIN playlist_songs ps ON p.id = ps.playlistId
+        GROUP BY p.id
+        ORDER BY p.createdAt DESC
+        """
+    )
+    fun observePlaylists(): Flow<List<PlaylistWithCountProjection>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun createPlaylist(playlist: PlaylistEntity): Long
+
+    @Query("UPDATE playlists SET name = :newName WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, newName: String)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Query(
+        """
+        SELECT s.* FROM songs s
+        INNER JOIN playlist_songs ps ON s.id = ps.songId
+        WHERE ps.playlistId = :playlistId
+        ORDER BY ps.position ASC
+        """
+    )
+    fun observePlaylistSongs(playlistId: Long): Flow<List<SongEntity>>
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun getMaxPosition(playlistId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addSongToPlaylist(crossRef: PlaylistSongCrossRef)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long)
+}
+
+@Dao
+interface EqPresetDao {
+    @Query("SELECT * FROM eq_presets ORDER BY isBuiltIn DESC, name COLLATE NOCASE ASC")
+    fun observePresets(): Flow<List<EqPresetEntity>>
+
+    @Query("SELECT * FROM eq_presets WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getPresetByName(name: String): EqPresetEntity?
+
+    @Query("SELECT COUNT(*) FROM eq_presets")
+    suspend fun getPresetCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPreset(preset: EqPresetEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPresetsIgnore(presets: List<EqPresetEntity>)
+
+    @Update
+    suspend fun updatePreset(preset: EqPresetEntity)
+
+    @Query("UPDATE eq_presets SET name = :newName WHERE id = :id AND isBuiltIn = 0")
+    suspend fun renamePreset(id: Long, newName: String)
+
+    @Query("DELETE FROM eq_presets WHERE id = :id AND isBuiltIn = 0")
+    suspend fun deletePreset(id: Long)
+
+    @Query("SELECT presetName FROM eq_assignments WHERE targetKey = :targetKey LIMIT 1")
+    suspend fun getAssignedPresetName(targetKey: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setAssignment(assignment: EqAssignmentEntity)
+
+    @Query("DELETE FROM eq_assignments WHERE targetKey = :targetKey")
+    suspend fun clearAssignment(targetKey: String)
+}
+
+/**
+ * Constructor dinámico de consultas SQLite seguras y parametrizadas para paginación y ordenamiento.
+ */
+object SongQueryBuilder {
+    fun buildQuery(
+        searchQuery: String,
+        sortField: com.example.model.SortField,
+        sortOrder: com.example.model.SortOrder
+    ): SimpleSQLiteQuery {
+        val args = mutableListOf<Any>()
+        val whereClause = if (searchQuery.isNotBlank()) {
+            val pattern = "%${searchQuery.trim()}%"
+            args.add(pattern)
+            args.add(pattern)
+            args.add(pattern)
+            "WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?"
+        } else {
+            ""
+        }
+
+        val dir = if (sortOrder == com.example.model.SortOrder.ASC) "ASC" else "DESC"
+        val orderBy = when (sortField) {
+            com.example.model.SortField.TITLE -> "ORDER BY title COLLATE NOCASE $dir"
+            com.example.model.SortField.ARTIST -> "ORDER BY artist COLLATE NOCASE $dir, album COLLATE NOCASE ASC, trackNumber ASC"
+            com.example.model.SortField.ALBUM -> "ORDER BY album COLLATE NOCASE $dir, discNumber ASC, trackNumber ASC"
+            com.example.model.SortField.YEAR -> "ORDER BY year $dir, title COLLATE NOCASE ASC"
+            com.example.model.SortField.DURATION -> "ORDER BY durationMs $dir"
+            com.example.model.SortField.DATE_ADDED -> "ORDER BY dateAdded $dir"
+            com.example.model.SortField.QUALITY -> "ORDER BY sampleRate $dir, bitDepth $dir, bitrateKbps $dir"
+        }
+
+        val sql = "SELECT * FROM songs $whereClause $orderBy"
+        return SimpleSQLiteQuery(sql, args.toTypedArray())
+    }
+}

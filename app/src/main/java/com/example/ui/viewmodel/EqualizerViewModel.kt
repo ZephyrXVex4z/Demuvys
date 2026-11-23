@@ -1,0 +1,171 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.PlaybackController
+import com.example.audio.ZephyrEqualizerAudioProcessor
+import com.example.data.repository.EqRepository
+import com.example.model.EqMode
+import com.example.model.EqPreset
+import com.example.model.EqState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * ViewModel del Ecualizador paramétrico de 32-bit float (Modo Básico y Avanzado 10-31 bandas).
+ */
+class EqualizerViewModel(
+    private val context: Context,
+    private val eqRepository: EqRepository,
+    private val playbackController: PlaybackController
+) : ViewModel() {
+
+    val eqState: StateFlow<EqState> = eqRepository.eqState
+
+    val presets: StateFlow<List<EqPreset>> = eqRepository.presetsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    // Frecuencias logarítmicas muestreadas para dibujar la curva de respuesta en tiempo real
+    val curveSampleFrequencies = FloatArray(72) { idx ->
+        val ratio = idx / 71.0
+        (20.0 * Math.pow(1000.0, ratio)).toFloat()
+    }
+
+    fun computeResponseDb(state: EqState): FloatArray =
+        ZephyrEqualizerAudioProcessor.computeFrequencyResponseDb(state, curveSampleFrequencies)
+
+    fun setEnabled(enabled: Boolean) {
+        viewModelScope.launch { eqRepository.setEnabled(enabled) }
+    }
+
+    fun setMode(mode: EqMode) {
+        viewModelScope.launch { eqRepository.setMode(mode) }
+    }
+
+    fun setBandCount(count: Int) {
+        viewModelScope.launch { eqRepository.setBandCount(count) }
+    }
+
+    fun updateBand(index: Int, gainDb: Float? = null, freqHz: Float? = null, qFactor: Float? = null) {
+        viewModelScope.launch { eqRepository.updateBand(index, gainDb, freqHz, qFactor) }
+    }
+
+    fun setBasicControls(
+        bassDb: Float? = null,
+        midDb: Float? = null,
+        trebleDb: Float? = null,
+        bassBoostPercent: Int? = null,
+        virtualizerPercent: Int? = null
+    ) {
+        viewModelScope.launch {
+            eqRepository.setBasicControls(bassDb, midDb, trebleDb, bassBoostPercent, virtualizerPercent)
+        }
+    }
+
+    fun setPreampDb(db: Float) {
+        viewModelScope.launch { eqRepository.setPreampDb(db) }
+    }
+
+    fun setLimiterEnabled(enabled: Boolean) {
+        viewModelScope.launch { eqRepository.setLimiterEnabled(enabled) }
+    }
+
+    fun setBalanceLr(balance: Float) {
+        viewModelScope.launch { eqRepository.setBalanceLr(balance) }
+    }
+
+    fun setAutoEqPerTrack(enabled: Boolean) {
+        viewModelScope.launch { eqRepository.setAutoEqPerTrack(enabled) }
+    }
+
+    fun applyPreset(preset: EqPreset) {
+        viewModelScope.launch { eqRepository.applyPreset(preset) }
+    }
+
+    fun savePreset(name: String) {
+        viewModelScope.launch {
+            val saved = eqRepository.saveCurrentAsPreset(name)
+            _statusMessage.value = "Preset '${saved.name}' guardado."
+        }
+    }
+
+    fun renamePreset(id: Long, newName: String) {
+        viewModelScope.launch {
+            eqRepository.renamePreset(id, newName)
+            _statusMessage.value = "Preset renombrado a '$newName'."
+        }
+    }
+
+    fun deletePreset(id: Long) {
+        viewModelScope.launch {
+            eqRepository.deletePreset(id)
+            _statusMessage.value = "Preset eliminado."
+        }
+    }
+
+    fun assignCurrentPresetToCurrentSong() {
+        val song = playbackController.uiState.value.currentSong ?: return
+        val presetName = eqState.value.presetName
+        viewModelScope.launch {
+            eqRepository.assignPresetToSong(song.uri, presetName)
+            eqRepository.setAutoEqPerTrack(true)
+            _statusMessage.value = "Preset '$presetName' asignado a '${song.title}'."
+        }
+    }
+
+    fun assignCurrentPresetToCurrentAlbum() {
+        val song = playbackController.uiState.value.currentSong ?: return
+        val presetName = eqState.value.presetName
+        viewModelScope.launch {
+            eqRepository.assignPresetToAlbum(song.album, presetName)
+            eqRepository.setAutoEqPerTrack(true)
+            _statusMessage.value = "Preset '$presetName' asignado al álbum '${song.album}'."
+        }
+    }
+
+    fun exportPresetToUri(uri: Uri) {
+        viewModelScope.launch {
+            val json = eqRepository.exportCurrentPresetJson()
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            _statusMessage.value = if (ok) "Preset exportado correctamente." else "No se pudo exportar el preset."
+        }
+    }
+
+    fun importPresetFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                }.getOrNull()
+            }
+            val imported = if (raw != null) eqRepository.importPresetJson(raw) else null
+            _statusMessage.value = if (imported != null) {
+                "Preset '${imported.name}' importado y aplicado."
+            } else {
+                "Archivo JSON de preset inválido."
+            }
+        }
+    }
+
+    fun clearMessage() {
+        _statusMessage.value = null
+    }
+}

@@ -1,0 +1,173 @@
+package com.example.model
+
+/**
+ * Información técnica de calidad del archivo de audio actual.
+ */
+data class AudioFormatInfo(
+    val format: String = "FLAC",
+    val bitDepth: Int = 24,
+    val sampleRateHz: Int = 96000,
+    val bitrateKbps: Int = 0,
+    val channels: Int = 2,
+    val isFloatPcm: Boolean = true
+) {
+    /** Etiqueta compacta para mostrar en el reproductor (ej. "FLAC • 24-bit • 96 kHz • 2110 kbps"). */
+    fun toDisplayBadge(): String {
+        val srFormatted = if (sampleRateHz >= 1000) {
+            val khz = sampleRateHz / 1000.0
+            if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+        } else {
+            "$sampleRateHz Hz"
+        }
+        val depthLabel = when {
+            format.equals("DSD", ignoreCase = true) -> "1-bit DSD"
+            isFloatPcm && bitDepth == 32 -> "32-bit float"
+            bitDepth > 0 -> "$bitDepth-bit"
+            else -> "Lossy"
+        }
+        val brLabel = if (bitrateKbps > 0) " • $bitrateKbps kbps" else ""
+        return "${format.uppercase()} • $depthLabel • $srFormatted$brLabel"
+    }
+
+    val isHiRes: Boolean
+        get() = sampleRateHz > 48000 || bitDepth > 16 || format.equals("DSD", ignoreCase = true)
+}
+
+/**
+ * Modelo principal de canción en la biblioteca local.
+ */
+data class Song(
+    val id: Long,
+    val uri: String,
+    val fileName: String,
+    val folderPath: String,
+    val folderUri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumArtist: String,
+    val year: Int,
+    val genre: String,
+    val trackNumber: Int,
+    val discNumber: Int,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val format: String,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val bitrateKbps: Int,
+    val channels: Int,
+    val lrcUri: String?,
+    val isSingle: Boolean,
+    val isFavorite: Boolean,
+    val dateAdded: Long,
+    val dateModified: Long
+) {
+    fun formatInfo(): AudioFormatInfo = AudioFormatInfo(
+        format = format,
+        bitDepth = bitDepth,
+        sampleRateHz = sampleRate,
+        bitrateKbps = bitrateKbps,
+        channels = channels,
+        isFloatPcm = bitDepth == 32
+    )
+}
+
+/**
+ * Agrupación automática de álbum (excluye canciones marcadas como Sencillo).
+ */
+data class AlbumSummary(
+    val albumName: String,
+    val albumArtist: String,
+    val year: Int,
+    val trackCount: Int,
+    val representativeUri: String,
+    val totalDurationMs: Long
+)
+
+/**
+ * Agrupación por artista.
+ */
+data class ArtistSummary(
+    val artistName: String,
+    val trackCount: Int,
+    val albumCount: Int,
+    val representativeUri: String
+)
+
+/**
+ * Carpeta persistida mediante Storage Access Framework.
+ */
+data class MusicFolder(
+    val treeUri: String,
+    val displayName: String,
+    val songCount: Int,
+    val lastScannedAt: Long
+)
+
+/**
+ * Lista de reproducción local del usuario.
+ */
+data class PlaylistSummary(
+    val id: Long,
+    val name: String,
+    val songCount: Int,
+    val createdAt: Long
+)
+
+/**
+ * Pestañas disponibles en la biblioteca.
+ */
+enum class LibraryTab(val key: String, val label: String) {
+    SONGS("songs", "Canciones"),
+    ALBUMS("albums", "Álbumes"),
+    ARTISTS("artists", "Artistas"),
+    SINGLES("singles", "Sencillos"),
+    FOLDERS("folders", "Carpetas"),
+    PLAYLISTS("playlists", "Playlists"),
+    FAVORITES("favorites", "Favoritos");
+
+    companion object {
+        fun fromKey(key: String): LibraryTab? = entries.find { it.key.equals(key.trim(), ignoreCase = true) }
+    }
+}
+
+/**
+ * Campos de ordenamiento soportados.
+ */
+enum class SortField(val label: String) {
+    TITLE("Título"),
+    ARTIST("Artista"),
+    ALBUM("Álbum"),
+    YEAR("Año"),
+    DURATION("Duración"),
+    DATE_ADDED("Fecha agregado"),
+    QUALITY("Calidad (kHz)")
+}
+
+enum class SortOrder {
+    ASC, DESC
+}
+
+enum class RepeatMode {
+    OFF, ALL, ONE
+}
+
+/**
+ * Estado unificado de reproducción en tiempo real.
+ */
+data class PlaybackUiState(
+    val currentSong: Song? = null,
+    val queue: List<Song> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val sleepTimerRemainingMs: Long? = null,
+    val sleepAfterCurrentTrack: Boolean = false,
+    val audioSessionActive: Boolean = false,
+    val outputSampleRateHz: Int = 0,
+    val outputEncodingLabel: String = "32-bit Float PCM"
+)
