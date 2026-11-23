@@ -143,7 +143,7 @@ class TerminalEngine(
     fun getAutocompleteSuggestions(currentInput: String): List<String> {
         val trimmed = currentInput.trimStart()
         if (trimmed.isEmpty()) {
-            return listOf("help", "theme set amoled", "eq preset \"Rock\"", "ui grid 3", "scan")
+            return listOf("help", "theme set amoled", "lyrics preset \"Karaoke\"", "eq preset \"Rock\"", "ui grid 3", "scan")
         }
         val endsWithSpace = currentInput.endsWith(' ')
         val tokens = CommandTokenizer.tokenize(trimmed)

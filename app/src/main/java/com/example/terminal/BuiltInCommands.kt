@@ -5,9 +5,16 @@ import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.DefaultEqPresets
+import com.example.model.DefaultLyricsPresets
 import com.example.model.EqMode
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
+import com.example.model.LyricsAlignment
+import com.example.model.LyricsAnimationType
+import com.example.model.LyricsBackgroundMode
+import com.example.model.LyricsColorSource
+import com.example.model.LyricsFontOption
+import com.example.model.LyricsFontWeight
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.UiDensity
@@ -25,6 +32,7 @@ object BuiltInCommands {
         registry.register(ThemeCommand())
         registry.register(AccentCommand())
         registry.register(EqCommand())
+        registry.register(LyricsCommand())
         registry.register(UiCommand())
         registry.register(TabsCommand())
         registry.register(CrossfadeCommand())
@@ -47,7 +55,7 @@ object BuiltInCommands {
         override val description = "Muestra la lista completa de comandos o la ayuda de uno."
 
         override fun autocomplete(args: List<String>): List<String> =
-            listOf("theme", "accent", "eq", "ui", "tabs", "crossfade", "script", "scan")
+            listOf("theme", "accent", "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan")
 
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
             val target = args.firstOrNull()
@@ -235,6 +243,266 @@ object BuiltInCommands {
                     CommandResult("Ecualizador ${if (on) "activado" else "desactivado"}.")
                 }
                 else -> CommandResult("Subcomando EQ desconocido '${args[0]}'.", isError = true)
+            }
+        }
+    }
+
+    private class LyricsCommand : TerminalCommand {
+        override val name = "lyrics"
+        override val syntax =
+            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | karaoke <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo la apariencia, efectos, fondo, presets y sincronización de las letras .lrc."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf(
+                "size", "align", "color", "blur", "offset", "preset", "autoscroll",
+                "font", "weight", "spacing", "inactive", "past", "opacity", "scale",
+                "anim", "karaoke", "bg", "bgcolor", "tap", "keepon", "reset"
+            ).filter { it.startsWith(args[0].lowercase()) }
+            2 -> when (args[0].lowercase()) {
+                "size" -> listOf("18", "21", "24", "28")
+                "font" -> LyricsFontOption.entries.map { it.key }
+                "weight" -> listOf("normal", "bold")
+                "align" -> listOf("left", "center", "right")
+                "spacing" -> listOf("6", "10", "14", "20")
+                "color" -> listOf("#FF4081", "#00E5FF", "accent", "album")
+                "inactive", "past" -> listOf("auto", "#9BA5C0", "#64748B")
+                "opacity" -> listOf("0.35", "0.55", "0.8")
+                "blur" -> listOf("0", "2", "4", "8")
+                "scale" -> listOf("1.0", "1.1", "1.2", "1.3")
+                "anim" -> listOf("none", "smooth", "spring")
+                "karaoke", "wordhighlight", "autoscroll", "tap", "keepon" -> listOf("on", "off")
+                "bg" -> listOf("blur", "gradient", "solid", "amoled")
+                "bgcolor" -> listOf("#111622", "#0F172A", "#1E1B4B")
+                "offset" -> listOf("+300", "-300", "0", "add", "reset")
+                "preset" -> DefaultLyricsPresets.builtInPresets.map { "\"${it.name}\"" } + listOf("save", "delete", "list")
+                else -> emptyList()
+            }
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            if (args.isEmpty()) return CommandResult("Uso: $syntax", isError = true)
+            val sub = args[0].lowercase()
+            val arg1 = args.getOrNull(1)
+
+            return when (sub) {
+                "size" -> {
+                    val sz = arg1?.toFloatOrNull()
+                        ?: return CommandResult("Indica tamaño de fuente entre 14 y 40. Ej: lyrics size 24", isError = true)
+                    val clamped = sz.coerceIn(14f, 40f)
+                    ctx.settingsRepository.setLyricsFontSize(clamped)
+                    CommandResult("Tamaño de letras fijado en ${clamped.toInt()} sp.")
+                }
+                "font" -> {
+                    val key = arg1?.lowercase() ?: return CommandResult("Opciones: app, default, geometric, editorial, mono.", isError = true)
+                    val option = LyricsFontOption.entries.find { it.key == key }
+                        ?: return CommandResult("Tipografía inválida '$arg1'. Opciones: app, default, geometric, editorial, mono.", isError = true)
+                    ctx.settingsRepository.setLyricsFontOption(option)
+                    CommandResult("Tipografía de letras: ${option.label}.")
+                }
+                "weight" -> {
+                    val w = when (arg1?.lowercase()) {
+                        "normal" -> LyricsFontWeight.NORMAL
+                        "bold", "negrita" -> LyricsFontWeight.BOLD
+                        else -> return CommandResult("Peso inválido. Usa 'normal' o 'bold'.", isError = true)
+                    }
+                    ctx.settingsRepository.setLyricsFontWeight(w)
+                    CommandResult("Peso de fuente en letras: ${w.label}.")
+                }
+                "align" -> {
+                    val align = arg1?.let { LyricsAlignment.fromKey(it) }
+                        ?: return CommandResult("Alineación inválida. Usa: left, center o right.", isError = true)
+                    ctx.settingsRepository.setLyricsAlignment(align)
+                    CommandResult("Alineación de letras: ${align.label}.")
+                }
+                "spacing" -> {
+                    val sp = arg1?.toIntOrNull()
+                        ?: return CommandResult("Indica espaciado en dp (2..28). Ej: lyrics spacing 12", isError = true)
+                    val clamped = sp.coerceIn(2, 28)
+                    ctx.settingsRepository.setLyricsLineSpacing(clamped)
+                    CommandResult("Espaciado entre líneas fijado en $clamped dp.")
+                }
+                "color" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics color <#RRGGBB|accent|album>", isError = true)
+                    when (valStr) {
+                        "accent", "acento" -> {
+                            ctx.settingsRepository.setLyricsColorSource(LyricsColorSource.ACCENT)
+                            CommandResult("Color de línea actual: Color de acento.")
+                        }
+                        "album", "portada" -> {
+                            ctx.settingsRepository.setLyricsColorSource(LyricsColorSource.ALBUM)
+                            CommandResult("Color de línea actual: Extraído de la portada.")
+                        }
+                        else -> {
+                            if (!isValidHexColor(valStr)) {
+                                return CommandResult("Color HEX inválido '$arg1'. Ej: lyrics color #FF4081", isError = true)
+                            }
+                            val formatted = normalizeHex(valStr)
+                            ctx.settingsRepository.setLyricsActiveColorHex(formatted)
+                            CommandResult("Color de línea actual actualizado a $formatted.")
+                        }
+                    }
+                }
+                "inactive" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics inactive <#RRGGBB|auto>", isError = true)
+                    if (valStr == "auto") {
+                        ctx.settingsRepository.setLyricsInactiveColorHex("auto")
+                        CommandResult("Color de líneas inactivas: Automático.")
+                    } else if (isValidHexColor(valStr)) {
+                        val formatted = normalizeHex(valStr)
+                        ctx.settingsRepository.setLyricsInactiveColorHex(formatted)
+                        CommandResult("Color de líneas inactivas actualizado a $formatted.")
+                    } else {
+                        CommandResult("Usa formato #RRGGBB o 'auto'.", isError = true)
+                    }
+                }
+                "past" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics past <#RRGGBB|auto>", isError = true)
+                    if (valStr == "auto") {
+                        ctx.settingsRepository.setLyricsPastColorHex("auto")
+                        CommandResult("Color de líneas pasadas: Automático.")
+                    } else if (isValidHexColor(valStr)) {
+                        val formatted = normalizeHex(valStr)
+                        ctx.settingsRepository.setLyricsPastColorHex(formatted)
+                        CommandResult("Color de líneas pasadas actualizado a $formatted.")
+                    } else {
+                        CommandResult("Usa formato #RRGGBB o 'auto'.", isError = true)
+                    }
+                }
+                "opacity" -> {
+                    val raw = arg1?.toFloatOrNull()
+                        ?: return CommandResult("Indica opacidad entre 0.15 y 1.0 (o 15..100).", isError = true)
+                    val normalized = if (raw > 1f) (raw / 100f) else raw
+                    val clamped = normalized.coerceIn(0.15f, 1.0f)
+                    ctx.settingsRepository.setLyricsInactiveOpacity(clamped)
+                    CommandResult("Opacidad de líneas inactivas: ${(clamped * 100).toInt()}%.")
+                }
+                "blur" -> {
+                    val blur = arg1?.toFloatOrNull()
+                        ?: return CommandResult("Indica desenfoque en dp (0..12). Ej: lyrics blur 4", isError = true)
+                    val clamped = blur.coerceIn(0f, 12f)
+                    ctx.settingsRepository.setLyricsInactiveBlur(clamped)
+                    CommandResult("Desenfoque de líneas no activas fijado en ${clamped.toInt()} dp.")
+                }
+                "scale" -> {
+                    val sc = arg1?.toFloatOrNull()
+                        ?: return CommandResult("Indica escala entre 1.0 y 1.4. Ej: lyrics scale 1.15", isError = true)
+                    val clamped = sc.coerceIn(1.0f, 1.4f)
+                    ctx.settingsRepository.setLyricsActiveScale(clamped)
+                    CommandResult("Escala de línea activa: ${String.format("%.2f", clamped)}x.")
+                }
+                "anim" -> {
+                    val anim = arg1?.let { LyricsAnimationType.fromKey(it) }
+                        ?: return CommandResult("Animaciones válidas: none, smooth, spring.", isError = true)
+                    ctx.settingsRepository.setLyricsAnimationType(anim)
+                    CommandResult("Animación de transición: ${anim.label}.")
+                }
+                "karaoke", "wordhighlight" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics karaoke on|off", isError = true)
+                    ctx.settingsRepository.setLyricsWordByWordHighlight(on)
+                    CommandResult("Resaltado palabra por palabra ${if (on) "activado" else "desactivado"}.")
+                }
+                "bg" -> {
+                    val bg = arg1?.let { LyricsBackgroundMode.fromKey(it) }
+                        ?: return CommandResult("Fondos válidos: blur, gradient, solid, amoled.", isError = true)
+                    ctx.settingsRepository.setLyricsBackgroundMode(bg)
+                    CommandResult("Fondo de letras: ${bg.label}.")
+                }
+                "bgcolor" -> {
+                    val valStr = arg1?.lowercase() ?: return CommandResult("Usa: lyrics bgcolor #RRGGBB", isError = true)
+                    if (!isValidHexColor(valStr)) {
+                        return CommandResult("Color HEX inválido '$arg1'. Ej: lyrics bgcolor #111622", isError = true)
+                    }
+                    val formatted = normalizeHex(valStr)
+                    ctx.settingsRepository.setLyricsSolidBackgroundHex(formatted)
+                    CommandResult("Fondo sólido de letras actualizado a $formatted.")
+                }
+                "offset" -> {
+                    val song = ctx.playbackController.uiState.value.currentSong
+                        ?: return CommandResult("No hay ninguna canción en reproducción para guardar el offset.", isError = true)
+                    if (arg1.isNullOrBlank()) {
+                        val current = ctx.settingsRepository.getCurrentSettings().lyricsSongOffsets[song.uri] ?: 0L
+                        return CommandResult("Offset actual de '${song.title}': ${formatSignedMs(current)}.")
+                    }
+                    when (arg1.lowercase()) {
+                        "reset" -> {
+                            ctx.settingsRepository.setSongLyricsOffset(song.uri, 0L)
+                            CommandResult("Sincronización de '${song.title}' restablecida a 0 ms.")
+                        }
+                        "add" -> {
+                            val delta = args.getOrNull(2)?.toLongOrNull()
+                                ?: return CommandResult("Indica delta en ms. Ej: lyrics offset add +100", isError = true)
+                            val updated = ctx.settingsRepository.adjustSongLyricsOffset(song.uri, delta)
+                            CommandResult("Sincronización de '${song.title}': ${formatSignedMs(updated)}.")
+                        }
+                        else -> {
+                            val ms = arg1.toLongOrNull()
+                                ?: return CommandResult("Offset inválido '$arg1'. Ej: lyrics offset +300 o lyrics offset -250", isError = true)
+                            val clamped = ms.coerceIn(-30_000L, 30_000L)
+                            ctx.settingsRepository.setSongLyricsOffset(song.uri, clamped)
+                            CommandResult("Sincronización de '${song.title}' fijada en ${formatSignedMs(clamped)}.")
+                        }
+                    }
+                }
+                "autoscroll" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics autoscroll on|off", isError = true)
+                    ctx.settingsRepository.setLyricsAutoScroll(on)
+                    CommandResult("Desplazamiento automático de letras ${if (on) "activado" else "desactivado"}.")
+                }
+                "tap" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics tap on|off", isError = true)
+                    ctx.settingsRepository.setLyricsTapToSeek(on)
+                    CommandResult("Tocar línea para saltar ${if (on) "activado" else "desactivado"}.")
+                }
+                "keepon" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics keepon on|off", isError = true)
+                    ctx.settingsRepository.setLyricsKeepScreenOn(on)
+                    CommandResult("Mantener pantalla encendida en letras ${if (on) "activado" else "desactivado"}.")
+                }
+                "preset" -> {
+                    if (arg1.isNullOrBlank()) {
+                        return CommandResult("Uso: lyrics preset <\"Nombre\" | save \"Nombre\" | delete \"Nombre\" | list>", isError = true)
+                    }
+                    when (arg1.lowercase()) {
+                        "list" -> {
+                            val custom = ctx.settingsRepository.getCurrentSettings().customLyricsPresets
+                            val names = buildList {
+                                DefaultLyricsPresets.builtInPresets.forEach { add("• ${it.name} (integrado)") }
+                                custom.forEach { add("• ${it.name} (propio)") }
+                            }
+                            CommandResult("Presets de letras disponibles:\n" + names.joinToString("\n"))
+                        }
+                        "save" -> {
+                            val name = args.drop(2).joinToString(" ").trim()
+                            if (name.isEmpty()) return CommandResult("Indica el nombre del nuevo preset.", isError = true)
+                            val saved = ctx.settingsRepository.saveCustomLyricsPreset(name)
+                                ?: return CommandResult("No se pudo guardar '$name' (no uses nombres integrados).", isError = true)
+                            CommandResult("Preset de letras '${saved.name}' guardado.")
+                        }
+                        "delete" -> {
+                            val name = args.drop(2).joinToString(" ").trim()
+                            if (name.isEmpty()) return CommandResult("Indica el nombre del preset a eliminar.", isError = true)
+                            val ok = ctx.settingsRepository.deleteCustomLyricsPreset(name)
+                            if (ok) CommandResult("Preset '$name' eliminado.")
+                            else CommandResult("No se encontró el preset personalizado '$name'.", isError = true)
+                        }
+                        else -> {
+                            val name = args.drop(1).joinToString(" ").trim()
+                            val applied = ctx.settingsRepository.applyLyricsPresetByName(name)
+                                ?: return CommandResult("Preset de letras '$name' no encontrado.", isError = true)
+                            CommandResult("Preset de letras '${applied.name}' aplicado.")
+                        }
+                    }
+                }
+                "reset" -> {
+                    ctx.settingsRepository.resetLyricsSettings()
+                    CommandResult("Personalización de letras restablecida a los valores predeterminados.")
+                }
+                else -> CommandResult("Subcomando lyrics desconocido '$sub'. Escribe 'help lyrics'.", isError = true)
             }
         }
     }
@@ -466,7 +734,7 @@ object BuiltInCommands {
     private class StatsCommand : TerminalCommand {
         override val name = "stats"
         override val syntax = "stats"
-        override val description = "Muestra estadísticas actuales de biblioteca, audio y tema."
+        override val description = "Muestra estadísticas actuales de biblioteca, audio, letras y tema."
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
             val totalSongs = ctx.libraryRepository.observeSongCount().first()
             val folders = ctx.libraryRepository.observeFolders().first().size
@@ -478,6 +746,7 @@ object BuiltInCommands {
                 appendLine("Pistas en Room: $totalSongs | Carpetas SAF: $folders")
                 appendLine("Tema: ${settings.themeMode.key} | Fuente: ${settings.fontStyle.key} | Grid: ${settings.gridColumns}")
                 appendLine("EQ: ${if (eq.enabled) "ON" else "OFF"} | Preset: ${eq.presetName} | Bandas: ${eq.bandCount}")
+                appendLine("Letras: ${settings.lyrics.presetName} | ${settings.lyrics.fontSizeSp.toInt()}sp | ${settings.lyrics.alignment.key} | Fondo: ${settings.lyrics.backgroundMode.key}")
                 appendLine("Crossfade: ${settings.crossfadeSeconds}s | Script inicio: ${settings.startupScriptName}")
                 playback.currentSong?.let {
                     appendLine("Reproduciendo: ${it.title} — ${it.artist} [${it.formatInfo().toDisplayBadge()}]")
@@ -556,4 +825,15 @@ object BuiltInCommands {
         "off", "false", "0", "no" -> false
         else -> null
     }
+
+    private fun isValidHexColor(raw: String): Boolean =
+        Regex("^#?[0-9a-fA-F]{6}$").matches(raw.trim())
+
+    private fun normalizeHex(raw: String): String {
+        val clean = raw.trim()
+        return if (clean.startsWith("#")) clean.uppercase() else "#${clean.uppercase()}"
+    }
+
+    private fun formatSignedMs(ms: Long): String =
+        if (ms > 0) "+${ms} ms" else "$ms ms"
 }

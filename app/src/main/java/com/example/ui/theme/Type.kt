@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.FontStyle
+import com.example.model.LyricsFontOption
 
 /**
  * Familias tipográficas locales instaladas con font-util en res/font/.
@@ -16,6 +17,25 @@ val SpaceGroteskFamily = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal
 val PlusJakartaFamily = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
 val PlayfairDisplayFamily = FontFamily(Font(R.font.playfair_display, FontWeight.Normal))
 val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
+
+/**
+ * Resuelve la familia tipográfica para la pantalla de letras sincronizadas.
+ */
+fun resolveLyricsFontFamily(option: LyricsFontOption, appFontStyle: FontStyle): FontFamily {
+    val effective = when (option) {
+        LyricsFontOption.APP -> appFontStyle
+        LyricsFontOption.DEFAULT -> FontStyle.DEFAULT
+        LyricsFontOption.GEOMETRIC -> FontStyle.GEOMETRIC
+        LyricsFontOption.EDITORIAL -> FontStyle.EDITORIAL
+        LyricsFontOption.MONO -> FontStyle.MONO
+    }
+    return when (effective) {
+        FontStyle.DEFAULT -> PlusJakartaFamily
+        FontStyle.GEOMETRIC -> SpaceGroteskFamily
+        FontStyle.EDITORIAL -> PlayfairDisplayFamily
+        FontStyle.MONO -> JetBrainsMonoFamily
+    }
+}
 
 /**
  * Construye el sistema tipográfico Material 3 adaptado a la preferencia del usuario.

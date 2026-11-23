@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -36,13 +42,14 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -50,6 +57,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,41 +81,60 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.FontStyle
 import com.example.model.LrcDocument
+import com.example.model.LyricsAlignment
+import com.example.model.LyricsAnimationType
+import com.example.model.LyricsFontWeight
+import com.example.model.LyricsSettings
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.Song
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.LyricsBackgroundBackdrop
+import com.example.ui.components.LyricsCustomizationSheet
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.resolveLyricsColors
 import com.example.ui.theme.LocalUserSettings
+import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.PlayerViewModel
+import com.example.ui.viewmodel.SettingsViewModel
 import kotlin.math.abs
 import kotlin.math.sin
 
 /**
  * Pantalla "Reproduciendo ahora" con soporte de estilos (Moderno, Vinilo, Minimalista),
  * metadatos Hi-Res, visualizador en tiempo real, barra de progreso con forma de onda,
- * letras sincronizadas (.lrc), temporizador de apagado y cola editable.
+ * letras sincronizadas (.lrc) totalmente personalizables, temporizador de apagado y cola editable.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
     playerViewModel: PlayerViewModel,
+    settingsViewModel: SettingsViewModel,
     onClose: () -> Unit,
     onOpenEqualizer: () -> Unit,
     modifier: Modifier = Modifier
@@ -115,12 +143,29 @@ fun NowPlayingScreen(
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
+    val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(false) }
+    var isLyricsExpanded by remember { mutableStateOf(false) }
+    var showLyricsOptionsSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
     val song = playbackState.currentSong
+
+    // Mantener pantalla encendida mientras se ven las letras (si está habilitado)
+    val hostView = LocalView.current
+    DisposableEffect(hostView, showLyricsMode, settings.lyrics.keepScreenOn) {
+        val shouldKeepOn = showLyricsMode && settings.lyrics.keepScreenOn
+        if (shouldKeepOn) {
+            hostView.keepScreenOn = true
+        }
+        onDispose {
+            if (shouldKeepOn) {
+                hostView.keepScreenOn = false
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -168,6 +213,18 @@ fun NowPlayingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                if (showLyricsMode) {
+                    IconButton(
+                        onClick = { showLyricsOptionsSheet = true },
+                        modifier = Modifier.testTag("lyrics_topbar_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = "Opciones de letras",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 IconButton(
                     onClick = { showLyricsMode = !showLyricsMode },
                     modifier = Modifier.testTag("toggle_lyrics_button")
@@ -192,15 +249,25 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Zona central: Letras LRC o Carátula (Moderno / Vinilo / Minimalista)
+            // Zona central: Letras LRC personalizables o Carátula (Moderno / Vinilo / Minimalista)
             if (showLyricsMode) {
+                val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
                 SyncedLyricsPanel(
+                    song = song,
                     lyrics = lyrics,
                     positionMs = playbackState.positionMs,
+                    albumAccentColor = albumAccentColor,
+                    lyricsSettings = settings.lyrics,
+                    appFontStyle = settings.fontStyle,
+                    songOffsetMs = songOffsetMs,
+                    isExpanded = isLyricsExpanded,
+                    onToggleExpand = { isLyricsExpanded = !isLyricsExpanded },
+                    onOpenOptions = { showLyricsOptionsSheet = true },
+                    onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
                     onSeekTo = { playerViewModel.seekTo(it) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp)
+                        .height(if (isLyricsExpanded) 480.dp else 330.dp)
                 )
             } else {
                 PlayerArtworkHero(
@@ -398,6 +465,17 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+
+    // Hoja inferior en vivo para personalizar letras desde la pantalla de letras
+    if (showLyricsOptionsSheet) {
+        LyricsCustomizationSheet(
+            settings = settings,
+            settingsViewModel = settingsViewModel,
+            currentSong = song,
+            albumAccentColor = albumAccentColor,
+            onDismiss = { showLyricsOptionsSheet = false }
+        )
     }
 
     // Hoja inferior de cola editable
@@ -682,62 +760,269 @@ private fun WaveformSeekBar(
 
 @Composable
 private fun SyncedLyricsPanel(
+    song: Song,
     lyrics: LrcDocument,
     positionMs: Long,
+    albumAccentColor: Color?,
+    lyricsSettings: LyricsSettings,
+    appFontStyle: FontStyle,
+    songOffsetMs: Long,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onOpenOptions: () -> Unit,
+    onAdjustOffset: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (lyrics.isEmpty) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = MaterialTheme.shapes.large,
-            modifier = modifier
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Text(
-                    text = "Sin letras",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        return
+    val resolvedColors = resolveLyricsColors(
+        lyricsSettings = lyricsSettings,
+        primaryAccent = MaterialTheme.colorScheme.primary,
+        albumAccentColor = albumAccentColor
+    )
+    val fontFamily = resolveLyricsFontFamily(lyricsSettings.fontOption, appFontStyle)
+    val baseWeight = if (lyricsSettings.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
+    val textAlign = when (lyricsSettings.alignment) {
+        LyricsAlignment.LEFT -> TextAlign.Start
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.RIGHT -> TextAlign.End
     }
-
-    val activeIndex = lyrics.activeLineIndex(positionMs)
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeIndex) {
-        if (activeIndex >= 0) {
-            listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
-        }
+    val scaleOrigin = when (lyricsSettings.alignment) {
+        LyricsAlignment.LEFT -> TransformOrigin(0f, 0.5f)
+        LyricsAlignment.CENTER -> TransformOrigin(0.5f, 0.5f)
+        LyricsAlignment.RIGHT -> TransformOrigin(1f, 0.5f)
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f),
         shape = MaterialTheme.shapes.large,
+        tonalElevation = 4.dp,
         modifier = modifier
     ) {
-        LazyColumn(
-            state = listState,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp)
-        ) {
-            itemsIndexed(lyrics.lines) { idx, line ->
-                val isCurrent = idx == activeIndex
-                Text(
-                    text = line.text,
-                    style = if (isCurrent) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+        Box(modifier = Modifier.fillMaxSize()) {
+            LyricsBackgroundBackdrop(
+                songUri = song.uri,
+                albumAccentColor = albumAccentColor,
+                lyricsSettings = lyricsSettings
+            )
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Barra superior de la vista de letras: Sync rápida + Expandir + Opciones
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSeekTo(line.timestampMs) }
-                        .padding(vertical = 8.dp)
-                )
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.clickable { onAdjustOffset(-100L) }
+                        ) {
+                            Text(
+                                text = "-0.1s",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                        Text(
+                            text = if (songOffsetMs == 0L) lyricsSettings.presetName
+                            else "${if (songOffsetMs > 0) "+" else ""}${songOffsetMs}ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.clickable { onAdjustOffset(100L) }
+                        ) {
+                            Text(
+                                text = "+0.1s",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleExpand,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                contentDescription = if (isExpanded) "Contraer letras" else "Expandir letras",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenOptions,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("lyrics_options_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = "Opciones de letras",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (lyrics.isEmpty) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = "Sin letras",
+                            fontFamily = fontFamily,
+                            fontWeight = baseWeight,
+                            fontSize = lyricsSettings.fontSizeSp.sp,
+                            color = resolvedColors.inactive
+                        )
+                    }
+                } else {
+                    val activeIndex = lyrics.activeLineIndex(positionMs, songOffsetMs)
+                    val effectivePosMs = lyrics.adjustedPositionMs(positionMs, songOffsetMs)
+                    val listState = rememberLazyListState()
+
+                    LaunchedEffect(activeIndex, lyricsSettings.autoScroll, lyricsSettings.animationType) {
+                        if (lyricsSettings.autoScroll && activeIndex >= 0) {
+                            val targetIdx = (activeIndex - 2).coerceAtLeast(0)
+                            if (lyricsSettings.animationType == LyricsAnimationType.NONE) {
+                                listState.scrollToItem(targetIdx)
+                            } else {
+                                listState.animateScrollToItem(targetIdx)
+                            }
+                        }
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            horizontal = 18.dp,
+                            vertical = 20.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(lyricsSettings.lineSpacingDp.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(lyrics.lines) { idx, line ->
+                            val isCurrent = idx == activeIndex
+                            val isPast = activeIndex >= 0 && idx < activeIndex
+
+                            val targetScale = if (isCurrent) lyricsSettings.activeScale else 1f
+                            val targetAlpha = if (isCurrent) 1f else lyricsSettings.inactiveOpacity
+                            val targetBlur = if (isCurrent) 0f else lyricsSettings.inactiveBlurDp
+                            val targetColor = when {
+                                isCurrent -> resolvedColors.active
+                                isPast -> resolvedColors.past
+                                else -> resolvedColors.inactive
+                            }
+
+                            val scale by animateFloatAsState(
+                                targetValue = targetScale,
+                                animationSpec = when (lyricsSettings.animationType) {
+                                    LyricsAnimationType.NONE -> snap()
+                                    LyricsAnimationType.SMOOTH -> tween(durationMillis = 280)
+                                    LyricsAnimationType.SPRING -> spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                },
+                                label = "lyric_scale"
+                            )
+                            val alphaAnim by animateFloatAsState(
+                                targetValue = targetAlpha,
+                                animationSpec = if (lyricsSettings.animationType == LyricsAnimationType.NONE) snap() else tween(260),
+                                label = "lyric_alpha"
+                            )
+                            val blurAnim by animateFloatAsState(
+                                targetValue = targetBlur,
+                                animationSpec = if (lyricsSettings.animationType == LyricsAnimationType.NONE) snap() else tween(260),
+                                label = "lyric_blur"
+                            )
+                            val colorAnim by animateColorAsState(
+                                targetValue = targetColor,
+                                animationSpec = if (lyricsSettings.animationType == LyricsAnimationType.NONE) snap() else tween(260),
+                                label = "lyric_color"
+                            )
+
+                            val blurMod = if (blurAnim > 0.1f) Modifier.blur(blurAnim.dp) else Modifier
+                            val clickMod = if (lyricsSettings.tapToSeek) {
+                                Modifier.clickable {
+                                    val seekTarget = (line.timestampMs + lyrics.offsetMs + songOffsetMs).coerceAtLeast(0L)
+                                    onSeekTo(seekTarget)
+                                }
+                            } else Modifier
+
+                            val lineTextModifier = Modifier
+                                .fillMaxWidth()
+                                .then(clickMod)
+                                .alpha(alphaAnim)
+                                .then(blurMod)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    transformOrigin = scaleOrigin
+                                }
+                                .padding(vertical = 4.dp)
+
+                            if (isCurrent && lyricsSettings.wordByWordHighlight && line.words.isNotEmpty()) {
+                                val annotated = buildAnnotatedString {
+                                    line.words.forEach { word ->
+                                        val isSpokenOrActive = effectivePosMs >= word.startMs
+                                        val wordColor = if (isSpokenOrActive) {
+                                            colorAnim
+                                        } else {
+                                            colorAnim.copy(alpha = 0.40f)
+                                        }
+                                        withStyle(
+                                            SpanStyle(
+                                                color = wordColor,
+                                                fontWeight = if (isSpokenOrActive && baseWeight == FontWeight.Bold) FontWeight.ExtraBold else baseWeight
+                                            )
+                                        ) {
+                                            append(word.text)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = annotated,
+                                    fontFamily = fontFamily,
+                                    fontWeight = baseWeight,
+                                    fontSize = lyricsSettings.fontSizeSp.sp,
+                                    lineHeight = (lyricsSettings.fontSizeSp * 1.32f).sp,
+                                    textAlign = textAlign,
+                                    modifier = lineTextModifier
+                                )
+                            } else {
+                                Text(
+                                    text = line.text,
+                                    fontFamily = fontFamily,
+                                    fontWeight = baseWeight,
+                                    fontSize = lyricsSettings.fontSizeSp.sp,
+                                    lineHeight = (lyricsSettings.fontSizeSp * 1.32f).sp,
+                                    color = colorAnim,
+                                    textAlign = textAlign,
+                                    modifier = lineTextModifier
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

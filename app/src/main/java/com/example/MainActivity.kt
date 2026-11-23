@@ -189,7 +189,8 @@ private fun ZephyrRootApp() {
                                 terminalViewModel = terminalViewModel
                             )
                             RootDestination.SETTINGS -> SettingsScreen(
-                                settingsViewModel = settingsViewModel
+                                settingsViewModel = settingsViewModel,
+                                playerViewModel = playerViewModel
                             )
                         }
 
@@ -221,6 +222,7 @@ private fun ZephyrRootApp() {
                 Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { npPadding ->
                     NowPlayingScreen(
                         playerViewModel = playerViewModel,
+                        settingsViewModel = settingsViewModel,
                         onClose = { showNowPlaying = false },
                         onOpenEqualizer = {
                             showNowPlaying = false

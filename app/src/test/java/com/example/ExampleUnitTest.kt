@@ -26,6 +26,23 @@ class ExampleUnitTest {
         assertEquals(10_000L, doc.lines[0].timestampMs)
         assertEquals(0, doc.activeLineIndex(12_000L))
         assertEquals(1, doc.activeLineIndex(30_000L))
+        assertEquals(0, doc.activeLineIndex(27_000L, extraOffsetMs = 2_000L))
+    }
+
+    @Test
+    fun lrcParser_parsesEnhancedWordTiming() {
+        val raw = """
+            [00:12.00]<00:12.00>Hola <00:12.50>mundo <00:13.20>musical
+            [00:15.00]Siguiente línea
+        """.trimIndent()
+        val doc = LrcParser.parse(raw)
+        assertTrue(doc.hasEnhancedTiming)
+        assertEquals("Hola mundo musical", doc.lines[0].text)
+        assertEquals(3, doc.lines[0].words.size)
+        assertEquals("Hola ", doc.lines[0].words[0].text)
+        assertEquals(12_000L, doc.lines[0].words[0].startMs)
+        assertEquals(12_500L, doc.lines[0].words[0].endMs)
+        assertEquals(15_000L, doc.lines[0].words[2].endMs)
     }
 
     @Test
@@ -41,6 +58,8 @@ class ExampleUnitTest {
     fun commandTokenizer_preservesQuotedArguments() {
         val tokens = CommandTokenizer.tokenize("eq preset \"Bass Boost\"")
         assertEquals(listOf("eq", "preset", "Bass Boost"), tokens)
+        val lyricsTokens = CommandTokenizer.tokenize("lyrics preset \"Karaoke\"")
+        assertEquals(listOf("lyrics", "preset", "Karaoke"), lyricsTokens)
     }
 
     @Test

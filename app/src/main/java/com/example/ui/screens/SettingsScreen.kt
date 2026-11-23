@@ -63,21 +63,26 @@ import com.example.model.LibraryTab
 import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.ViewMode
+import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.theme.parseHexColorOrDefault
+import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
 
 /**
- * Pantalla de Ajustes, Personalización completa y Créditos / Licencia GPL-3.0.
- * Cada ajuste modifica el mismo DataStore que utiliza la Terminal integrada.
+ * Pantalla de Ajustes, Personalización completa (incluyendo Letras .lrc) y Créditos / Licencia GPL-3.0.
+ * Cada ajuste modifica el mismo DataStore que utiliza la Terminal integrada y la hoja de Letras.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settingsViewModel: SettingsViewModel,
+    playerViewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+    val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     var showLicenseDialog by remember { mutableStateOf(false) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
 
@@ -252,7 +257,18 @@ fun SettingsScreen(
             )
         }
 
-        // 3. Pestañas visibles y orden
+        // 3. Letras Sincronizadas (.lrc)
+        SettingsSectionCard(title = "Letras Sincronizadas (.lrc)") {
+            LyricsCustomizationContent(
+                settings = settings,
+                settingsViewModel = settingsViewModel,
+                currentSong = playbackState.currentSong,
+                albumAccentColor = albumAccentColor,
+                showPreview = true
+            )
+        }
+
+        // 4. Pestañas visibles y orden
         SettingsSectionCard(title = "Pestañas y Orden") {
             val currentTabs = settings.visibleTabs
             LibraryTab.entries.forEach { tab ->
@@ -303,7 +319,7 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Motor de Audio y Escaneo
+        // 5. Motor de Audio y Escaneo
         SettingsSectionCard(title = "Motor de Audio Hi-Res y Biblioteca") {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -332,7 +348,7 @@ fun SettingsScreen(
             )
         }
 
-        // 5. Acerca de / Créditos (Texto exacto requerido)
+        // 6. Acerca de / Créditos (Texto exacto requerido)
         SettingsSectionCard(title = "Acerca de / Créditos") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

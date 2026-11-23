@@ -14,11 +14,21 @@ import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.DefaultLyricsPresets
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
+import com.example.model.LyricsAlignment
+import com.example.model.LyricsAnimationType
+import com.example.model.LyricsBackgroundMode
+import com.example.model.LyricsColorSource
+import com.example.model.LyricsFontOption
+import com.example.model.LyricsFontWeight
+import com.example.model.LyricsPreset
+import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsSettings
 import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.UserSettings
@@ -33,7 +43,7 @@ private val Context.zephyrDataStore: DataStore<Preferences> by preferencesDataSt
 
 /**
  * Repositorio único de configuración basado en DataStore Preferences.
- * Es compartido entre la interfaz gráfica de Ajustes, el Reproductor y la Terminal integrada.
+ * Es compartido entre la interfaz gráfica de Ajustes, el Reproductor, Opciones de Letras y la Terminal integrada.
  */
 class SettingsRepository(private val context: Context) {
 
@@ -72,6 +82,30 @@ class SettingsRepository(private val context: Context) {
         val EQ_LIMITER_THRESHOLD = floatPreferencesKey("eq_limiter_threshold")
         val EQ_BALANCE_LR = floatPreferencesKey("eq_balance_lr")
         val EQ_AUTO_PER_TRACK = booleanPreferencesKey("eq_auto_per_track")
+
+        // Personalización de letras (.lrc)
+        val LYRICS_PRESET_NAME = stringPreferencesKey("lyrics_preset_name")
+        val LYRICS_FONT_SIZE = floatPreferencesKey("lyrics_font_size")
+        val LYRICS_FONT_OPTION = stringPreferencesKey("lyrics_font_option")
+        val LYRICS_FONT_WEIGHT = stringPreferencesKey("lyrics_font_weight")
+        val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
+        val LYRICS_LINE_SPACING = intPreferencesKey("lyrics_line_spacing")
+        val LYRICS_COLOR_SOURCE = stringPreferencesKey("lyrics_color_source")
+        val LYRICS_ACTIVE_COLOR = stringPreferencesKey("lyrics_active_color")
+        val LYRICS_INACTIVE_COLOR = stringPreferencesKey("lyrics_inactive_color")
+        val LYRICS_PAST_COLOR = stringPreferencesKey("lyrics_past_color")
+        val LYRICS_INACTIVE_OPACITY = floatPreferencesKey("lyrics_inactive_opacity")
+        val LYRICS_INACTIVE_BLUR = floatPreferencesKey("lyrics_inactive_blur")
+        val LYRICS_ACTIVE_SCALE = floatPreferencesKey("lyrics_active_scale")
+        val LYRICS_ANIMATION_TYPE = stringPreferencesKey("lyrics_animation_type")
+        val LYRICS_WORD_HIGHLIGHT = booleanPreferencesKey("lyrics_word_highlight")
+        val LYRICS_BACKGROUND_MODE = stringPreferencesKey("lyrics_background_mode")
+        val LYRICS_SOLID_BG_HEX = stringPreferencesKey("lyrics_solid_bg_hex")
+        val LYRICS_AUTO_SCROLL = booleanPreferencesKey("lyrics_auto_scroll")
+        val LYRICS_TAP_TO_SEEK = booleanPreferencesKey("lyrics_tap_to_seek")
+        val LYRICS_KEEP_SCREEN_ON = booleanPreferencesKey("lyrics_keep_screen_on")
+        val LYRICS_CUSTOM_PRESETS_JSON = stringPreferencesKey("lyrics_custom_presets_json")
+        val LYRICS_SONG_OFFSETS_JSON = stringPreferencesKey("lyrics_song_offsets_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -84,6 +118,34 @@ class SettingsRepository(private val context: Context) {
                 .distinct()
                 .ifEmpty { LibraryTab.entries }
         }
+
+        val lyrics = LyricsSettings(
+            presetName = prefs[Keys.LYRICS_PRESET_NAME] ?: "Clásico",
+            fontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE] ?: 21f).coerceIn(14f, 40f),
+            fontOption = LyricsFontOption.fromKey(prefs[Keys.LYRICS_FONT_OPTION] ?: LyricsFontOption.APP.key),
+            fontWeight = LyricsFontWeight.fromKey(prefs[Keys.LYRICS_FONT_WEIGHT] ?: LyricsFontWeight.BOLD.key),
+            alignment = LyricsAlignment.fromKey(prefs[Keys.LYRICS_ALIGNMENT] ?: LyricsAlignment.CENTER.key)
+                ?: LyricsAlignment.CENTER,
+            lineSpacingDp = (prefs[Keys.LYRICS_LINE_SPACING] ?: 10).coerceIn(2, 28),
+            colorSource = LyricsColorSource.fromKey(prefs[Keys.LYRICS_COLOR_SOURCE] ?: LyricsColorSource.ACCENT.key),
+            activeColorHex = prefs[Keys.LYRICS_ACTIVE_COLOR] ?: "#00E5FF",
+            inactiveColorHex = prefs[Keys.LYRICS_INACTIVE_COLOR] ?: "",
+            pastColorHex = prefs[Keys.LYRICS_PAST_COLOR] ?: "",
+            inactiveOpacity = (prefs[Keys.LYRICS_INACTIVE_OPACITY] ?: 0.55f).coerceIn(0.15f, 1.0f),
+            inactiveBlurDp = (prefs[Keys.LYRICS_INACTIVE_BLUR] ?: 0f).coerceIn(0f, 12f),
+            activeScale = (prefs[Keys.LYRICS_ACTIVE_SCALE] ?: 1.10f).coerceIn(1.0f, 1.4f),
+            animationType = LyricsAnimationType.fromKey(
+                prefs[Keys.LYRICS_ANIMATION_TYPE] ?: LyricsAnimationType.SMOOTH.key
+            ) ?: LyricsAnimationType.SMOOTH,
+            wordByWordHighlight = prefs[Keys.LYRICS_WORD_HIGHLIGHT] ?: true,
+            backgroundMode = LyricsBackgroundMode.fromKey(
+                prefs[Keys.LYRICS_BACKGROUND_MODE] ?: LyricsBackgroundMode.COVER_GRADIENT.key
+            ) ?: LyricsBackgroundMode.COVER_GRADIENT,
+            solidBackgroundHex = prefs[Keys.LYRICS_SOLID_BG_HEX] ?: "#111622",
+            autoScroll = prefs[Keys.LYRICS_AUTO_SCROLL] ?: true,
+            tapToSeek = prefs[Keys.LYRICS_TAP_TO_SEEK] ?: true,
+            keepScreenOn = prefs[Keys.LYRICS_KEEP_SCREEN_ON] ?: true
+        )
 
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
@@ -102,7 +164,10 @@ class SettingsRepository(private val context: Context) {
             gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
             autoScanOnLaunch = prefs[Keys.AUTO_SCAN_ON_LAUNCH] ?: true,
             showVisualizer = prefs[Keys.SHOW_VISUALIZER] ?: true,
-            startupScriptName = prefs[Keys.STARTUP_SCRIPT_NAME] ?: "startup.zx"
+            startupScriptName = prefs[Keys.STARTUP_SCRIPT_NAME] ?: "startup.zx",
+            lyrics = lyrics,
+            customLyricsPresets = LyricsPresetCodec.decodePresets(prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON]),
+            lyricsSongOffsets = LyricsPresetCodec.decodeOffsets(prefs[Keys.LYRICS_SONG_OFFSETS_JSON])
         )
     }
 
@@ -147,7 +212,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setCustomAccentHex(hex: String) {
-        val normalized = if (hex.startsWith("#")) hex.uppercase() else "#${hex.uppercase()}"
+        val normalized = normalizeHex(hex)
         context.zephyrDataStore.edit {
             it[Keys.CUSTOM_ACCENT_HEX] = normalized
             it[Keys.ACCENT_MODE] = AccentMode.CUSTOM.key
@@ -214,6 +279,207 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setStartupScriptName(name: String) {
         context.zephyrDataStore.edit { it[Keys.STARTUP_SCRIPT_NAME] = name }
+    }
+
+    // ==========================================
+    // Métodos de personalización de Letras (.lrc)
+    // ==========================================
+
+    suspend fun setLyricsFontSize(sizeSp: Float) = updateLyricsVisual {
+        it.copy(fontSizeSp = sizeSp.coerceIn(14f, 40f), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsFontOption(option: LyricsFontOption) = updateLyricsVisual {
+        it.copy(fontOption = option, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsFontWeight(weight: LyricsFontWeight) = updateLyricsVisual {
+        it.copy(fontWeight = weight, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsAlignment(alignment: LyricsAlignment) = updateLyricsVisual {
+        it.copy(alignment = alignment, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsLineSpacing(spacingDp: Int) = updateLyricsVisual {
+        it.copy(lineSpacingDp = spacingDp.coerceIn(2, 28), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsColorSource(source: LyricsColorSource) = updateLyricsVisual {
+        it.copy(colorSource = source, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsActiveColorHex(hex: String) = updateLyricsVisual {
+        it.copy(
+            colorSource = LyricsColorSource.CUSTOM,
+            activeColorHex = normalizeHex(hex),
+            presetName = "Personalizado"
+        )
+    }
+
+    suspend fun setLyricsInactiveColorHex(hexOrAuto: String) = updateLyricsVisual {
+        val cleaned = if (hexOrAuto.isBlank() || hexOrAuto.equals("auto", true)) "" else normalizeHex(hexOrAuto)
+        it.copy(inactiveColorHex = cleaned, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsPastColorHex(hexOrAuto: String) = updateLyricsVisual {
+        val cleaned = if (hexOrAuto.isBlank() || hexOrAuto.equals("auto", true)) "" else normalizeHex(hexOrAuto)
+        it.copy(pastColorHex = cleaned, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsInactiveOpacity(opacity: Float) = updateLyricsVisual {
+        it.copy(inactiveOpacity = opacity.coerceIn(0.15f, 1.0f), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsInactiveBlur(blurDp: Float) = updateLyricsVisual {
+        it.copy(inactiveBlurDp = blurDp.coerceIn(0f, 12f), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsActiveScale(scale: Float) = updateLyricsVisual {
+        it.copy(activeScale = scale.coerceIn(1.0f, 1.4f), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsAnimationType(type: LyricsAnimationType) = updateLyricsVisual {
+        it.copy(animationType = type, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsWordByWordHighlight(enabled: Boolean) = updateLyricsVisual {
+        it.copy(wordByWordHighlight = enabled, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsBackgroundMode(mode: LyricsBackgroundMode) = updateLyricsVisual {
+        it.copy(backgroundMode = mode, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsSolidBackgroundHex(hex: String) = updateLyricsVisual {
+        it.copy(
+            backgroundMode = LyricsBackgroundMode.SOLID_COLOR,
+            solidBackgroundHex = normalizeHex(hex),
+            presetName = "Personalizado"
+        )
+    }
+
+    suspend fun setLyricsAutoScroll(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.LYRICS_AUTO_SCROLL] = enabled }
+    }
+
+    suspend fun setLyricsTapToSeek(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.LYRICS_TAP_TO_SEEK] = enabled }
+    }
+
+    suspend fun setLyricsKeepScreenOn(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.LYRICS_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun applyLyricsPreset(preset: LyricsPreset) {
+        val current = getCurrentSettings().lyrics
+        val merged = preset.settings.copy(
+            presetName = preset.name,
+            autoScroll = current.autoScroll,
+            tapToSeek = current.tapToSeek,
+            keepScreenOn = current.keepScreenOn
+        )
+        writeLyricsSettings(merged)
+    }
+
+    suspend fun applyLyricsPresetByName(name: String): LyricsPreset? {
+        val clean = name.trim()
+        val allPresets = DefaultLyricsPresets.builtInPresets + getCurrentSettings().customLyricsPresets
+        val match = allPresets.find { it.name.equals(clean, ignoreCase = true) } ?: return null
+        applyLyricsPreset(match)
+        return match
+    }
+
+    suspend fun saveCustomLyricsPreset(name: String): LyricsPreset? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        if (DefaultLyricsPresets.builtInPresets.any { it.name.equals(clean, ignoreCase = true) }) {
+            return null
+        }
+        val current = getCurrentSettings()
+        val updatedSettings = current.lyrics.copy(presetName = clean)
+        val newPreset = LyricsPreset(name = clean, isBuiltIn = false, settings = updatedSettings)
+        val nextList = current.customLyricsPresets
+            .filterNot { it.name.equals(clean, ignoreCase = true) } + newPreset
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(nextList)
+            prefs[Keys.LYRICS_PRESET_NAME] = clean
+        }
+        return newPreset
+    }
+
+    suspend fun deleteCustomLyricsPreset(name: String): Boolean {
+        val clean = name.trim()
+        val current = getCurrentSettings()
+        val nextList = current.customLyricsPresets.filterNot { it.name.equals(clean, ignoreCase = true) }
+        if (nextList.size == current.customLyricsPresets.size) return false
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(nextList)
+            if (current.lyrics.presetName.equals(clean, ignoreCase = true)) {
+                prefs[Keys.LYRICS_PRESET_NAME] = "Personalizado"
+            }
+        }
+        return true
+    }
+
+    suspend fun setSongLyricsOffset(songUri: String, offsetMs: Long) {
+        if (songUri.isBlank()) return
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        val currentMap = getCurrentSettings().lyricsSongOffsets.toMutableMap()
+        if (clamped == 0L) {
+            currentMap.remove(songUri)
+        } else {
+            currentMap[songUri] = clamped
+        }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(currentMap)
+        }
+    }
+
+    suspend fun adjustSongLyricsOffset(songUri: String, deltaMs: Long): Long {
+        val currentOffset = getCurrentSettings().lyricsSongOffsets[songUri] ?: 0L
+        val nextOffset = (currentOffset + deltaMs).coerceIn(-30_000L, 30_000L)
+        setSongLyricsOffset(songUri, nextOffset)
+        return nextOffset
+    }
+
+    suspend fun resetLyricsSettings() {
+        writeLyricsSettings(LyricsSettings())
+    }
+
+    private suspend fun updateLyricsVisual(transform: (LyricsSettings) -> LyricsSettings) {
+        val updated = transform(getCurrentSettings().lyrics)
+        writeLyricsSettings(updated)
+    }
+
+    private suspend fun writeLyricsSettings(s: LyricsSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_PRESET_NAME] = s.presetName
+            prefs[Keys.LYRICS_FONT_SIZE] = s.fontSizeSp.coerceIn(14f, 40f)
+            prefs[Keys.LYRICS_FONT_OPTION] = s.fontOption.key
+            prefs[Keys.LYRICS_FONT_WEIGHT] = s.fontWeight.key
+            prefs[Keys.LYRICS_ALIGNMENT] = s.alignment.key
+            prefs[Keys.LYRICS_LINE_SPACING] = s.lineSpacingDp.coerceIn(2, 28)
+            prefs[Keys.LYRICS_COLOR_SOURCE] = s.colorSource.key
+            prefs[Keys.LYRICS_ACTIVE_COLOR] = s.activeColorHex
+            prefs[Keys.LYRICS_INACTIVE_COLOR] = s.inactiveColorHex
+            prefs[Keys.LYRICS_PAST_COLOR] = s.pastColorHex
+            prefs[Keys.LYRICS_INACTIVE_OPACITY] = s.inactiveOpacity.coerceIn(0.15f, 1.0f)
+            prefs[Keys.LYRICS_INACTIVE_BLUR] = s.inactiveBlurDp.coerceIn(0f, 12f)
+            prefs[Keys.LYRICS_ACTIVE_SCALE] = s.activeScale.coerceIn(1.0f, 1.4f)
+            prefs[Keys.LYRICS_ANIMATION_TYPE] = s.animationType.key
+            prefs[Keys.LYRICS_WORD_HIGHLIGHT] = s.wordByWordHighlight
+            prefs[Keys.LYRICS_BACKGROUND_MODE] = s.backgroundMode.key
+            prefs[Keys.LYRICS_SOLID_BG_HEX] = s.solidBackgroundHex
+            prefs[Keys.LYRICS_AUTO_SCROLL] = s.autoScroll
+            prefs[Keys.LYRICS_TAP_TO_SEEK] = s.tapToSeek
+            prefs[Keys.LYRICS_KEEP_SCREEN_ON] = s.keepScreenOn
+        }
+    }
+
+    private fun normalizeHex(hex: String): String {
+        val trimmed = hex.trim()
+        return if (trimmed.startsWith("#")) trimmed.uppercase() else "#${trimmed.uppercase()}"
     }
 
     suspend fun saveEqState(state: EqState) {
