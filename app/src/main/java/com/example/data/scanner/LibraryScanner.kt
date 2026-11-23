@@ -5,15 +5,16 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.db.FolderDao
+import com.example.data.db.FolderEntity
 import com.example.data.db.SongDao
 import com.example.data.db.SongEntity
-import com.example.data.db.SongUserFlags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Estado observable del escáner de biblioteca por carpetas.
@@ -27,8 +28,8 @@ data class ScanProgressState(
 
 /**
  * Escáner recursivo de alto rendimiento usando Storage Access Framework (DocumentsContract).
- * Optimizado para bibliotecas de +10,000 canciones con inserción por lotes en Room
- * y detección automática de archivos de letras .lrc en la misma carpeta/subcarpeta.
+ * Optimizado para bibliotecas de +10,000 canciones con inserción por lotes en Room,
+ * prevención de duplicados por carpeta/subcarpeta/URI y detección automática de letras .lrc.
  */
 class LibraryScanner(
     private val context: Context,
@@ -38,12 +39,42 @@ class LibraryScanner(
     private val _scanState = MutableStateFlow(ScanProgressState())
     val scanState: StateFlow<ScanProgressState> = _scanState.asStateFlow()
 
+    // URIs recién omitidas en registerFolder() por ser duplicadas o subcarpetas de una ya registrada
+    private val skippedDuplicateFolderUris = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Registra una carpeta SAF si no existe ya ni es subcarpeta de otra carpeta ya agregada.
+     * Devuelve false cuando se omite para evitar duplicar o escanear dos veces.
+     */
     suspend fun registerFolder(treeUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val treeUriStr = treeUri.toString()
+        val existingFolders = folderDao.getAllFolders()
+        val newDocId = extractTreeDocId(treeUri)
+
+        for (existing in existingFolders) {
+            if (existing.treeUri == treeUriStr) {
+                skippedDuplicateFolderUris.add(treeUriStr)
+                _scanState.value = _scanState.value.copy(
+                    lastResultSummary = "La carpeta '${existing.displayName}' ya está agregada."
+                )
+                return@withContext false
+            }
+            val existingDocId = extractTreeDocId(Uri.parse(existing.treeUri))
+            if (isSameOrSubtree(candidateDocId = newDocId, ancestorDocId = existingDocId)) {
+                skippedDuplicateFolderUris.add(treeUriStr)
+                _scanState.value = _scanState.value.copy(
+                    lastResultSummary = "Esta subcarpeta ya está incluida dentro de '${existing.displayName}'."
+                )
+                return@withContext false
+            }
+        }
+
+        skippedDuplicateFolderUris.remove(treeUriStr)
         val doc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext false
         val name = doc.name ?: treeUri.lastPathSegment ?: "Carpeta"
         folderDao.upsertFolder(
-            com.example.data.db.FolderEntity(
-                treeUri = treeUri.toString(),
+            FolderEntity(
+                treeUri = treeUriStr,
                 displayName = name,
                 songCount = 0,
                 lastScannedAt = 0L
@@ -69,61 +100,96 @@ class LibraryScanner(
         }
 
         _scanState.value = ScanProgressState(isScanning = true, scannedFiles = 0, currentFolder = "Iniciando...")
-        var totalIndexed = 0
+        var totalNewAdded = 0
 
         try {
-            folders.forEach { folder ->
+            // Filtrar carpetas duplicadas/subcarpetas por seguridad antes de escanear
+            val uniqueFolders = deduplicateFolderHierarchy(folders)
+            val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
+            val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+
+            uniqueFolders.forEach { folder ->
                 val treeUri = Uri.parse(folder.treeUri)
-                val count = scanTreeFolder(treeUri, folder.displayName)
-                totalIndexed += count
-                folderDao.updateFolderStats(folder.treeUri, count, System.currentTimeMillis())
+                val added = scanTreeFolder(
+                    treeUri = treeUri,
+                    rootDisplayName = folder.displayName,
+                    existingUrisGlobal = existingUrisGlobal,
+                    existingDocIdsGlobal = existingDocIdsGlobal
+                )
+                totalNewAdded += added
+                val actualFolderCount = songDao.countSongsInFolder(folder.treeUri)
+                folderDao.updateFolderStats(folder.treeUri, actualFolderCount, System.currentTimeMillis())
             }
+
             _scanState.value = ScanProgressState(
                 isScanning = false,
-                scannedFiles = totalIndexed,
+                scannedFiles = totalNewAdded,
                 currentFolder = "",
-                lastResultSummary = "Escaneo completo: $totalIndexed canciones"
+                lastResultSummary = "Reescaneo completo: $totalNewAdded pistas nuevas"
             )
         } catch (e: Exception) {
             _scanState.value = ScanProgressState(
                 isScanning = false,
-                scannedFiles = totalIndexed,
+                scannedFiles = totalNewAdded,
                 lastResultSummary = "Error al escanear: ${e.message ?: "desconocido"}"
             )
         }
-        totalIndexed
+        totalNewAdded
     }
 
     suspend fun scanSingleFolder(treeUri: Uri): Int = withContext(Dispatchers.IO) {
+        val treeUriStr = treeUri.toString()
+        // Si registerFolder() marcó la carpeta como duplicada o subcarpeta, no volvemos a escanear
+        if (skippedDuplicateFolderUris.remove(treeUriStr)) {
+            return@withContext 0
+        }
+        if (_scanState.value.isScanning) return@withContext 0
+
         val doc = DocumentFile.fromTreeUri(context, treeUri)
         val displayName = doc?.name ?: "Carpeta"
         _scanState.value = ScanProgressState(isScanning = true, scannedFiles = 0, currentFolder = displayName)
-        val count = scanTreeFolder(treeUri, displayName)
-        folderDao.updateFolderStats(treeUri.toString(), count, System.currentTimeMillis())
+
+        val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
+        val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+
+        val addedCount = scanTreeFolder(
+            treeUri = treeUri,
+            rootDisplayName = displayName,
+            existingUrisGlobal = existingUrisGlobal,
+            existingDocIdsGlobal = existingDocIdsGlobal
+        )
+        val actualCount = songDao.countSongsInFolder(treeUriStr)
+        folderDao.updateFolderStats(treeUriStr, actualCount, System.currentTimeMillis())
         _scanState.value = ScanProgressState(
             isScanning = false,
-            scannedFiles = count,
-            lastResultSummary = "Escaneadas $count canciones en $displayName"
+            scannedFiles = addedCount,
+            lastResultSummary = "Escaneadas $addedCount pistas nuevas ($actualCount total en $displayName)"
         )
-        count
+        addedCount
     }
 
-    private suspend fun scanTreeFolder(treeUri: Uri, rootDisplayName: String): Int {
+    private suspend fun scanTreeFolder(
+        treeUri: Uri,
+        rootDisplayName: String,
+        existingUrisGlobal: MutableSet<String>,
+        existingDocIdsGlobal: MutableSet<String>
+    ): Int {
         val resolver = context.contentResolver
         val treeUriString = treeUri.toString()
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
 
-        // Preservar flags del usuario (isSingle, isFavorite, dateAdded)
-        val existingFlagsMap: Map<String, SongUserFlags> =
-            songDao.getExistingMetadataFlagsForFolder(treeUriString).associateBy { it.uri }
+        // URIs previamente guardados para esta carpeta (para limpiar los que ya no existan en disco)
+        val previousFolderUris = songDao.getSongUrisForFolder(treeUriString)
 
-        val discoveredUris = ArrayList<String>(512)
+        val discoveredUris = HashSet<String>(512)
         val batchBuffer = ArrayList<SongEntity>(250)
-        var totalCount = 0
+        var newFilesCount = 0
 
         // Cola BFS para recorrido iterativo de todas las subcarpetas (sin desbordamiento de pila)
         val dirQueue = ArrayDeque<Pair<String, String>>()
+        val visitedDirIds = HashSet<String>()
         dirQueue.add(rootDocId to rootDisplayName)
+        visitedDirIds.add(rootDocId)
 
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -164,7 +230,9 @@ class LibraryScanner(
                     val modified = if (modCol >= 0) cursor.getLong(modCol) else System.currentTimeMillis()
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        dirQueue.add(docId to "$currentPath/$name")
+                        if (visitedDirIds.add(docId)) {
+                            dirQueue.add(docId to "$currentPath/$name")
+                        }
                     } else {
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         if (name.endsWith(".lrc", ignoreCase = true)) {
@@ -178,7 +246,13 @@ class LibraryScanner(
 
             for (entry in audioFiles) {
                 val uriStr = entry.uri.toString()
-                discoveredUris += uriStr
+                discoveredUris.add(uriStr)
+
+                // Comparar contra URIs (y documentIds) ya guardados: solo procesar archivos nuevos
+                if (uriStr in existingUrisGlobal || entry.docId in existingDocIdsGlobal) {
+                    continue
+                }
+
                 val baseName = entry.name.substringBeforeLast('.').lowercase()
                 val matchingLrcUri = lrcFilesByBaseName[baseName]
 
@@ -188,7 +262,9 @@ class LibraryScanner(
                     fileName = entry.name,
                     sizeBytes = entry.size
                 )
-                val oldFlags = existingFlagsMap[uriStr]
+
+                existingUrisGlobal.add(uriStr)
+                existingDocIdsGlobal.add(entry.docId)
 
                 batchBuffer += SongEntity(
                     uri = uriStr,
@@ -211,18 +287,18 @@ class LibraryScanner(
                     bitrateKbps = parsed.bitrateKbps,
                     channels = parsed.channels,
                     lrcUri = matchingLrcUri,
-                    isSingle = oldFlags?.isSingle ?: false,
-                    isFavorite = oldFlags?.isFavorite ?: false,
-                    dateAdded = oldFlags?.dateAdded ?: System.currentTimeMillis(),
+                    isSingle = false,
+                    isFavorite = false,
+                    dateAdded = System.currentTimeMillis(),
                     dateModified = entry.modified
                 )
 
-                totalCount++
+                newFilesCount++
                 if (batchBuffer.size >= 250) {
-                    songDao.upsertSongs(batchBuffer.toList())
+                    songDao.insertSongsIgnore(batchBuffer.toList())
                     batchBuffer.clear()
                     _scanState.value = _scanState.value.copy(
-                        scannedFiles = totalCount,
+                        scannedFiles = newFilesCount,
                         currentFolder = currentPath
                     )
                 }
@@ -230,23 +306,51 @@ class LibraryScanner(
         }
 
         if (batchBuffer.isNotEmpty()) {
-            songDao.upsertSongs(batchBuffer.toList())
+            songDao.insertSongsIgnore(batchBuffer.toList())
             batchBuffer.clear()
         }
 
-        // Eliminar archivos que ya no existen en la carpeta (chunked para evitar límite SQLite de variables)
+        // Eliminar de la base de datos las canciones cuyo archivo ya no existe en la carpeta
         if (discoveredUris.isEmpty()) {
             songDao.deleteAllSongsInFolder(treeUriString)
-        } else if (discoveredUris.size < 900) {
-            songDao.deleteRemovedSongsInFolder(treeUriString, discoveredUris)
         } else {
-            val activeSet = discoveredUris.toHashSet()
-            val toDelete = existingFlagsMap.keys.filter { it !in activeSet }
-            toDelete.chunked(500).forEach { chunk ->
+            val orphans = previousFolderUris.filter { it !in discoveredUris }
+            orphans.chunked(500).forEach { chunk ->
                 songDao.deleteSongsByUris(treeUriString, chunk)
             }
         }
 
-        return totalCount
+        return newFilesCount
+    }
+
+    private fun extractTreeDocId(uri: Uri): String? = runCatching {
+        DocumentsContract.getTreeDocumentId(uri)
+    }.getOrNull()
+
+    private fun extractDocIdFromUri(uriStr: String): String? = runCatching {
+        DocumentsContract.getDocumentId(Uri.parse(uriStr))
+    }.getOrNull()
+
+    private fun isSameOrSubtree(candidateDocId: String?, ancestorDocId: String?): Boolean {
+        if (candidateDocId.isNullOrBlank() || ancestorDocId.isNullOrBlank()) return false
+        if (candidateDocId == ancestorDocId) return true
+        // En proveedores SAF (ej. primary:Music y primary:Music/Rock), la subcarpeta inicia con "ancestor/"
+        return candidateDocId.startsWith("$ancestorDocId/")
+    }
+
+    private fun deduplicateFolderHierarchy(folders: List<FolderEntity>): List<FolderEntity> {
+        val sorted = folders.sortedBy { extractTreeDocId(Uri.parse(it.treeUri))?.length ?: Int.MAX_VALUE }
+        val result = mutableListOf<FolderEntity>()
+        for (folder in sorted) {
+            val docId = extractTreeDocId(Uri.parse(folder.treeUri))
+            val alreadyCovered = result.any { parent ->
+                val parentDocId = extractTreeDocId(Uri.parse(parent.treeUri))
+                folder.treeUri == parent.treeUri || isSameOrSubtree(docId, parentDocId)
+            }
+            if (!alreadyCovered) {
+                result += folder
+            }
+        }
+        return result
     }
 }

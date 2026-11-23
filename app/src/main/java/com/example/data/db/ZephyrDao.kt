@@ -120,11 +120,14 @@ interface SongDao {
     @Query("SELECT DISTINCT folderPath FROM songs ORDER BY folderPath COLLATE NOCASE ASC")
     fun observeDistinctFolderPaths(): Flow<List<String>>
 
-    @Query("SELECT uri, isSingle, isFavorite, dateAdded FROM songs WHERE folderUri = :folderUri")
-    suspend fun getExistingMetadataFlagsForFolder(folderUri: String): List<SongUserFlags>
+    @Query("SELECT uri FROM songs")
+    suspend fun getAllSongUris(): List<String>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSongs(songs: List<SongEntity>)
+    @Query("SELECT uri FROM songs WHERE folderUri = :folderUri")
+    suspend fun getSongUrisForFolder(folderUri: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSongsIgnore(songs: List<SongEntity>)
 
     @Query("DELETE FROM songs WHERE folderUri = :folderUri AND uri NOT IN (:activeUris)")
     suspend fun deleteRemovedSongsInFolder(folderUri: String, activeUris: List<String>)
@@ -147,13 +150,6 @@ interface SongDao {
     @Query("SELECT * FROM songs ORDER BY RANDOM() LIMIT :limit")
     suspend fun getRandomSongs(limit: Int = 100): List<SongEntity>
 }
-
-data class SongUserFlags(
-    val uri: String,
-    val isSingle: Boolean,
-    val isFavorite: Boolean,
-    val dateAdded: Long
-)
 
 @Dao
 interface FolderDao {
