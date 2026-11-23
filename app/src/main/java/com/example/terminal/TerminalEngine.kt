@@ -1,10 +1,12 @@
 package com.example.terminal
 
 import com.example.audio.PlaybackController
+import com.example.data.backup.ZephyrBackupManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.scanner.LibraryToolsAnalyzer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +42,8 @@ data class CommandExecutionContext(
     val playbackController: PlaybackController,
     val scriptRepository: ScriptRepository,
     val registry: CommandRegistry,
+    val libraryToolsAnalyzer: LibraryToolsAnalyzer,
+    val backupManager: ZephyrBackupManager,
     val historyProvider: () -> List<String>,
     val scriptRunner: suspend (String) -> List<CommandResult>
 )
@@ -112,14 +116,16 @@ class TerminalEngine(
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val scriptRepository: ScriptRepository,
-    val registry: CommandRegistry
+    val registry: CommandRegistry,
+    private val libraryToolsAnalyzer: LibraryToolsAnalyzer,
+    private val backupManager: ZephyrBackupManager
 ) {
     private var lineCounter = 0L
 
     private val _lines = MutableStateFlow(
         listOf(
-            TerminalLine(++lineCounter, "Zephyr Shell v1.0 • Modo offline", TerminalOutputType.ACCENT),
-            TerminalLine(++lineCounter, "Escribe 'help' para ver comandos o 'script list' para ver scripts .zx.", TerminalOutputType.INFO)
+            TerminalLine(++lineCounter, "Zephyr Shell v1.1 • Modo offline", TerminalOutputType.ACCENT),
+            TerminalLine(++lineCounter, "Escribe 'help' para ver comandos o 'library stats' para resumen.", TerminalOutputType.INFO)
         )
     )
     val lines: StateFlow<List<TerminalLine>> = _lines.asStateFlow()
@@ -135,6 +141,8 @@ class TerminalEngine(
             playbackController = playbackController,
             scriptRepository = scriptRepository,
             registry = registry,
+            libraryToolsAnalyzer = libraryToolsAnalyzer,
+            backupManager = backupManager,
             historyProvider = { _history.value },
             scriptRunner = { scriptName -> runScriptFile(scriptName) }
         )
@@ -143,7 +151,16 @@ class TerminalEngine(
     fun getAutocompleteSuggestions(currentInput: String): List<String> {
         val trimmed = currentInput.trimStart()
         if (trimmed.isEmpty()) {
-            return listOf("help", "theme set amoled", "lyrics preset \"Karaoke\"", "eq preset \"Rock\"", "ui grid 3", "scan")
+            return listOf(
+                "help",
+                "library stats",
+                "find ",
+                "playlist list",
+                "backup",
+                "theme set amoled",
+                "lyrics preset \"Karaoke\"",
+                "eq preset \"Rock\""
+            )
         }
         val endsWithSpace = currentInput.endsWith(' ')
         val tokens = CommandTokenizer.tokenize(trimmed)

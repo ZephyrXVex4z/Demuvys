@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.DefaultEqPresets
+import com.example.model.DefaultSmartPlaylists
 
 /**
  * Base de datos local Room 100% offline.
@@ -18,9 +19,11 @@ import com.example.model.DefaultEqPresets
         PlaylistEntity::class,
         PlaylistSongCrossRef::class,
         EqPresetEntity::class,
-        EqAssignmentEntity::class
+        EqAssignmentEntity::class,
+        PlaybackHistoryEntity::class,
+        SmartPlaylistEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -28,6 +31,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun folderDao(): FolderDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun eqPresetDao(): EqPresetDao
+    abstract fun playbackHistoryDao(): PlaybackHistoryDao
+    abstract fun smartPlaylistDao(): SmartPlaylistDao
 
     companion object {
         /**
@@ -48,13 +53,61 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v2 a v3:
+         * - Agrega compositor, estadísticas de escucha y hash SHA-256 a songs
+         * - Crea tabla playback_history con FK CASCADE hacia songs
+         * - Crea tabla smart_playlists con índice único en name
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE songs ADD COLUMN composer TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE songs ADD COLUMN playCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE songs ADD COLUMN lastPlayedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE songs ADD COLUMN totalPlayedMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE songs ADD COLUMN fileHash TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `songId` INTEGER NOT NULL,
+                        `playedAt` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `smart_playlists` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `matchAll` INTEGER NOT NULL,
+                        `rulesJson` TEXT NOT NULL,
+                        `sortBy` TEXT NOT NULL,
+                        `limitCount` INTEGER NOT NULL,
+                        `isBuiltIn` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZephyrDatabase::class.java,
                 "zephyr_music.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
 
@@ -62,6 +115,12 @@ abstract class ZephyrDatabase : RoomDatabase() {
         suspend fun ensureDefaultPresetsSeeded(eqPresetDao: EqPresetDao) {
             val entities = DefaultEqPresets.builtInPresets.map { EqPresetEntity.fromDomain(it) }
             eqPresetDao.insertPresetsIgnore(entities)
+        }
+
+        /** Garantiza que las playlists inteligentes predeterminadas existan en Room. */
+        suspend fun ensureDefaultSmartPlaylistsSeeded(smartPlaylistDao: SmartPlaylistDao) {
+            val entities = DefaultSmartPlaylists.builtIn.map { SmartPlaylistEntity.fromDomain(it) }
+            smartPlaylistDao.insertIgnore(entities)
         }
     }
 }

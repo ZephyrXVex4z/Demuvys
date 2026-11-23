@@ -8,34 +8,49 @@ import androidx.paging.cachedIn
 import com.example.audio.PlaybackController
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.scanner.AudioMetadataEdit
+import com.example.data.scanner.BatchAudioMetadataEdit
+import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.data.scanner.ScanProgressState
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
+import com.example.model.LibraryHealthSummary
+import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
+import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
 import com.example.model.SortOrder
+import com.example.model.TopAlbumStat
+import com.example.model.TopArtistStat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * ViewModel principal de la biblioteca local por carpetas.
- * Soporta paginación para +10,000 canciones, búsqueda, ordenamiento, Sencillos y Playlists.
+ * Soporta paginación para +10,000 canciones, estadísticas/historial, playlists inteligentes,
+ * editor de metadatos individual y por lotes, y herramientas offline de diagnóstico.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val toolsAnalyzer: LibraryToolsAnalyzer
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -46,6 +61,18 @@ class LibraryViewModel(
 
     private val _sortOrder = MutableStateFlow(SortOrder.ASC)
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
+
+    private val _statusMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val statusMessages: SharedFlow<String> = _statusMessages.asSharedFlow()
+
+    private val _selectedSongIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedSongIds: StateFlow<Set<Long>> = _selectedSongIds.asStateFlow()
+
+    private val _healthSummary = MutableStateFlow(LibraryHealthSummary())
+    val healthSummary: StateFlow<LibraryHealthSummary> = _healthSummary.asStateFlow()
+
+    private val _isAnalyzingHealth = MutableStateFlow(false)
+    val isAnalyzingHealth: StateFlow<Boolean> = _isAnalyzingHealth.asStateFlow()
 
     val scanState: StateFlow<ScanProgressState> = libraryRepository.scanState
 
@@ -88,6 +115,32 @@ class LibraryViewModel(
 
     val playlists: StateFlow<List<PlaylistSummary>> = libraryRepository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Historial y estadísticas
+    val recentlyPlayed: StateFlow<List<Song>> = libraryRepository.observeRecentlyPlayed(25)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val topSongs: StateFlow<List<Song>> = libraryRepository.observeTopSongs(25)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val topArtists: StateFlow<List<TopArtistStat>> = libraryRepository.observeTopArtists(20)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val topAlbums: StateFlow<List<TopAlbumStat>> = libraryRepository.observeTopAlbums(20)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val listeningStats: StateFlow<ListeningStatsSummary> = libraryRepository.observeListeningStats()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ListeningStatsSummary())
+
+    val recentHistory: StateFlow<List<PlaybackHistoryEntry>> = libraryRepository.observeRecentHistory(100)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Playlists inteligentes
+    val smartPlaylists: StateFlow<List<SmartPlaylist>> = libraryRepository.observeSmartPlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val smartPlaylistCounts: StateFlow<Map<Long, Int>> = libraryRepository.observeSmartPlaylistCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     init {
         viewModelScope.launch {
@@ -183,6 +236,9 @@ class LibraryViewModel(
     fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
         libraryRepository.observePlaylistSongs(playlistId)
 
+    fun observeSmartPlaylistSongs(smartPlaylist: SmartPlaylist): Flow<List<Song>> =
+        libraryRepository.observeSmartPlaylistSongs(smartPlaylist)
+
     fun createPlaylist(name: String) {
         viewModelScope.launch { libraryRepository.createPlaylist(name) }
     }
@@ -201,5 +257,96 @@ class LibraryViewModel(
 
     fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch { libraryRepository.removeSongFromPlaylist(playlistId, songId) }
+    }
+
+    fun saveSmartPlaylist(playlist: SmartPlaylist) {
+        viewModelScope.launch {
+            libraryRepository.saveSmartPlaylist(playlist)
+            _statusMessages.tryEmit("Playlist inteligente '${playlist.name}' guardada.")
+        }
+    }
+
+    fun deleteSmartPlaylist(id: Long) {
+        viewModelScope.launch {
+            libraryRepository.deleteSmartPlaylist(id)
+            _statusMessages.tryEmit("Playlist inteligente eliminada.")
+        }
+    }
+
+    fun playSmartPlaylist(playlist: SmartPlaylist) {
+        viewModelScope.launch {
+            val songs = libraryRepository.evaluateSmartPlaylistNow(playlist)
+            if (songs.isNotEmpty()) {
+                playbackController.playQueue(songs, 0)
+            } else {
+                _statusMessages.tryEmit("La playlist '${playlist.name}' no tiene coincidencias.")
+            }
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            libraryRepository.clearPlaybackHistory()
+            _statusMessages.tryEmit("Historial de reproducción limpiado.")
+        }
+    }
+
+    // Selección múltiple para edición por lotes
+    fun toggleSongSelection(songId: Long) {
+        _selectedSongIds.update { current ->
+            if (songId in current) current - songId else current + songId
+        }
+    }
+
+    fun selectSongs(ids: Collection<Long>) {
+        _selectedSongIds.update { it + ids }
+    }
+
+    fun clearSelection() {
+        _selectedSongIds.value = emptySet()
+    }
+
+    fun editSongMetadata(song: Song, edit: AudioMetadataEdit) {
+        viewModelScope.launch {
+            val (updated, outcome) = libraryRepository.editSongMetadata(song, edit)
+            if (updated != null) {
+                playbackController.updateSongInQueue(updated)
+            }
+            _statusMessages.tryEmit(outcome.message)
+        }
+    }
+
+    fun editBatchMetadata(songs: List<Song>, batch: BatchAudioMetadataEdit) {
+        viewModelScope.launch {
+            val (updatedList, msg) = libraryRepository.editBatchMetadata(songs, batch)
+            updatedList.forEach { playbackController.updateSongInQueue(it) }
+            _selectedSongIds.value = emptySet()
+            _statusMessages.tryEmit(msg)
+        }
+    }
+
+    // Herramientas offline
+    fun runHealthCheck(checkBrokenFiles: Boolean = true, checkEmbeddedCovers: Boolean = false) {
+        if (_isAnalyzingHealth.value) return
+        viewModelScope.launch {
+            _isAnalyzingHealth.value = true
+            try {
+                _healthSummary.value = toolsAnalyzer.runFullHealthCheck(
+                    checkBrokenFiles = checkBrokenFiles,
+                    checkEmbeddedCovers = checkEmbeddedCovers
+                )
+            } finally {
+                _isAnalyzingHealth.value = false
+            }
+        }
+    }
+
+    fun pruneBrokenSongs(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.removeSongsByIds(ids)
+            _statusMessages.tryEmit("${ids.size} pistas inaccesibles eliminadas de la biblioteca.")
+            runHealthCheck()
+        }
     }
 }

@@ -8,11 +8,15 @@ import com.example.audio.PlaybackController
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.scanner.AudioMetadataEdit
+import com.example.data.scanner.CoverArtUpdate
 import com.example.model.LrcDocument
 import com.example.model.PlaybackUiState
-import com.example.model.Song
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -31,6 +35,10 @@ class PlayerViewModel(
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
+    val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
+
+    private val _editorFeedback = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val editorFeedback: SharedFlow<String> = _editorFeedback.asSharedFlow()
 
     private val _lyrics = MutableStateFlow(LrcDocument())
     val lyrics: StateFlow<LrcDocument> = _lyrics.asStateFlow()
@@ -89,6 +97,20 @@ class PlayerViewModel(
         viewModelScope.launch {
             val updated = libraryRepository.setSingleStatus(current.id, !current.isSingle)
             if (updated != null) playbackController.updateSongInQueue(updated)
+        }
+    }
+
+    fun editCurrentSongMetadata(edit: AudioMetadataEdit) {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            val (updated, outcome) = libraryRepository.editSongMetadata(current, edit)
+            if (updated != null) {
+                playbackController.updateSongInQueue(updated)
+                if (edit.coverArt !is CoverArtUpdate.Keep) {
+                    _albumAccentColor.value = AudioArtworkFetcher.extractAccentColor(context, updated.uri)
+                }
+            }
+            _editorFeedback.tryEmit(outcome.message)
         }
     }
 }

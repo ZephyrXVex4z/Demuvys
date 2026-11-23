@@ -5,17 +5,22 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.Coil
+import coil.annotation.ExperimentalCoilApi
 import coil.decode.DataSource
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
+import coil.memory.MemoryCache
 import coil.request.Options
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Buffer
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
 
 /**
  * Solicitud tipada para que Coil extraiga y cachee portadas embebidas en archivos de audio.
@@ -23,8 +28,9 @@ import okio.Buffer
 data class AudioArtRequest(val audioUri: String)
 
 /**
- * Fetcher personalizado de Coil para leer carátulas embebidas sin bloquear la UI
- * aprovechando la caché en memoria y disco de Coil (clave para +10,000 canciones).
+ * Fetcher optimizado de Coil para carátulas embebidas:
+ * - Reduce automáticamente portadas gigantes (>900px) para ahorrar RAM y caché en disco.
+ * - Mantiene caché LRU en memoria para colores extraídos con Palette.
  */
 class AudioArtworkFetcher(
     private val context: Context,
@@ -32,8 +38,9 @@ class AudioArtworkFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
-        val bytes = extractEmbeddedPicture(context, data.audioUri) ?: return@withContext null
-        val buffer = Buffer().write(bytes)
+        val rawBytes = extractEmbeddedPicture(context, data.audioUri) ?: return@withContext null
+        val optimizedBytes = downsampleArtworkIfNeeded(rawBytes, maxDimensionPx = 900)
+        val buffer = Buffer().write(optimizedBytes)
         SourceResult(
             source = coil.decode.ImageSource(source = buffer, context = context),
             mimeType = "image/jpeg",
@@ -45,11 +52,13 @@ class AudioArtworkFetcher(
         override fun create(
             data: AudioArtRequest,
             options: Options,
-            imageLoader: ImageLoader
+            imageLoader: coil.ImageLoader
         ): Fetcher = AudioArtworkFetcher(context, data)
     }
 
     companion object {
+        private val accentCache = LruCache<String, Int>(128)
+
         fun extractEmbeddedPicture(context: Context, audioUri: String): ByteArray? {
             if (audioUri.isBlank()) return null
             val retriever = MediaMetadataRetriever()
@@ -64,13 +73,53 @@ class AudioArtworkFetcher(
         }
 
         /**
-         * Extrae un color de acento vibrante/dominante de la portada del álbum actual con Palette.
+         * Reduce imágenes embebidas de muy alta resolución (ej. 3000x3000 en FLAC)
+         * a un máximo de [maxDimensionPx] para evitar picos de RAM y acelerar el scroll.
+         */
+        fun downsampleArtworkIfNeeded(rawBytes: ByteArray, maxDimensionPx: Int = 900): ByteArray {
+            if (rawBytes.size <= 160 * 1024) return rawBytes
+            return runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                val maxSide = max(bounds.outWidth, bounds.outHeight)
+                if (maxSide <= 0 || maxSide <= maxDimensionPx) {
+                    return rawBytes
+                }
+                var sample = 1
+                while (maxSide / (sample * 2) >= maxDimensionPx) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                    ?: return rawBytes
+                val out = ByteArrayOutputStream(minOf(rawBytes.size, 256 * 1024))
+                decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                decoded.recycle()
+                out.toByteArray()
+            }.getOrDefault(rawBytes)
+        }
+
+        /**
+         * Extrae un color de acento vibrante/dominante con Palette usando caché LRU en RAM.
          */
         suspend fun extractAccentColor(context: Context, audioUri: String?): Color? =
             withContext(Dispatchers.IO) {
                 if (audioUri.isNullOrBlank()) return@withContext null
-                val bytes = extractEmbeddedPicture(context, audioUri) ?: return@withContext null
-                val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+                accentCache.get(audioUri)?.let { cachedArgb ->
+                    return@withContext if (cachedArgb != 0) Color(cachedArgb) else null
+                }
+                val bytes = extractEmbeddedPicture(context, audioUri)
+                if (bytes == null) {
+                    accentCache.put(audioUri, 0)
+                    return@withContext null
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = 4
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
                 val bitmap: Bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                     ?: return@withContext null
                 val palette = Palette.from(bitmap).generate()
@@ -80,7 +129,40 @@ class AudioArtworkFetcher(
                         palette.getDominantColor(0)
                     )
                 )
+                accentCache.put(audioUri, argb)
                 if (argb != 0) Color(argb) else null
             }
+
+        fun clearAccentCache() {
+            accentCache.evictAll()
+        }
+
+        /**
+         * Invalida la caché de portada en RAM y disco para una pista editada.
+         */
+        @OptIn(ExperimentalCoilApi::class)
+        fun invalidateSongCache(context: Context, audioUri: String) {
+            accentCache.remove(audioUri)
+            val loader = Coil.imageLoader(context)
+            val req = AudioArtRequest(audioUri)
+            val keyStr = req.toString()
+            loader.memoryCache?.remove(MemoryCache.Key(keyStr))
+            loader.memoryCache?.clear()
+            loader.diskCache?.remove(keyStr)
+        }
+
+        @OptIn(ExperimentalCoilApi::class)
+        fun clearAllArtworkCache(context: Context) {
+            accentCache.evictAll()
+            val loader = Coil.imageLoader(context)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+
+        fun getDiskCacheSizeBytes(context: Context): Long {
+            val dir = context.cacheDir.resolve("zephyr_art_cache")
+            if (!dir.exists()) return 0L
+            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
     }
 }

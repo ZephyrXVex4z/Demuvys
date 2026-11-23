@@ -47,6 +47,7 @@ object BuiltInCommands {
         registry.register(ScriptCommand())
         registry.register(HistoryCommand())
         registry.register(ClearCommand())
+        LibraryTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -55,7 +56,11 @@ object BuiltInCommands {
         override val description = "Muestra la lista completa de comandos o la ayuda de uno."
 
         override fun autocomplete(args: List<String>): List<String> =
-            listOf("theme", "accent", "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan")
+            listOf(
+                "library", "find", "album", "artist", "playlist",
+                "export", "backup", "restore", "theme", "accent",
+                "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
+            )
 
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
             val target = args.firstOrNull()
@@ -734,16 +739,20 @@ object BuiltInCommands {
     private class StatsCommand : TerminalCommand {
         override val name = "stats"
         override val syntax = "stats"
-        override val description = "Muestra estadísticas actuales de biblioteca, audio, letras y tema."
+        override val description = "Muestra estadísticas actuales de biblioteca, reproducción, audio, letras y tema."
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
             val totalSongs = ctx.libraryRepository.observeSongCount().first()
             val folders = ctx.libraryRepository.observeFolders().first().size
+            val listening = ctx.libraryRepository.observeListeningStats().first()
+            val smartCount = ctx.libraryRepository.observeSmartPlaylists().first().size
             val settings = ctx.settingsRepository.getCurrentSettings()
             val eq = ctx.eqRepository.eqState.value
             val playback = ctx.playbackController.uiState.value
+            val mins = listening.totalListenedMs / 60_000L
             val summary = buildString {
                 appendLine("=== Estado de Zephyr ===")
-                appendLine("Pistas en Room: $totalSongs | Carpetas SAF: $folders")
+                appendLine("Pistas en Room: $totalSongs | Carpetas SAF: $folders | Playlists Inteligentes: $smartCount")
+                appendLine("Reproducciones: ${listening.totalPlays} | Tiempo escuchado: ${mins / 60}h ${mins % 60}m")
                 appendLine("Tema: ${settings.themeMode.key} | Fuente: ${settings.fontStyle.key} | Grid: ${settings.gridColumns}")
                 appendLine("EQ: ${if (eq.enabled) "ON" else "OFF"} | Preset: ${eq.presetName} | Bandas: ${eq.bandCount}")
                 appendLine("Letras: ${settings.lyrics.presetName} | ${settings.lyrics.fontSizeSp.toInt()}sp | ${settings.lyrics.alignment.key} | Fondo: ${settings.lyrics.backgroundMode.key}")

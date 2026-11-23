@@ -3,7 +3,9 @@ package com.example
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentCallbacks2
 import android.os.Build
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -21,7 +23,8 @@ import org.koin.core.context.startKoin
 
 /**
  * Clase Application de Zephyr.
- * Inicializa Koin, caché de portadas Coil, canal de notificaciones y ejecuta el script de inicio (.zx).
+ * Inicializa Koin, caché de portadas Coil optimizada en RAM, canal de notificaciones
+ * y ejecuta el script de inicio (.zx).
  */
 class ZephyrApp : Application(), ImageLoaderFactory {
 
@@ -46,6 +49,25 @@ class ZephyrApp : Application(), ImageLoaderFactory {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching {
+            val loader = Coil.imageLoader(this)
+            loader.memoryCache?.trimMemory(level)
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                AudioArtworkFetcher.clearAccentCache()
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching {
+            Coil.imageLoader(this).memoryCache?.clear()
+            AudioArtworkFetcher.clearAccentCache()
+        }
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -62,22 +84,25 @@ class ZephyrApp : Application(), ImageLoaderFactory {
     }
 
     /**
-     * Configura Coil con caché en memoria (20% RAM) y disco (120 MB) para fluidez en +10,000 carátulas.
+     * Configura Coil con ahorro de RAM (RGB_565 en carátulas opacas, 15% RAM máx)
+     * y caché en disco acotada a 100 MB para fluidez en +10,000 carátulas.
      */
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .components {
                 add(AudioArtworkFetcher.Factory(this@ZephyrApp))
             }
+            .allowRgb565(true)
+            .respectCacheHeaders(false)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.15)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("zephyr_art_cache"))
-                    .maxSizeBytes(120L * 1024L * 1024L)
+                    .maxSizeBytes(100L * 1024L * 1024L)
                     .build()
             }
             .crossfade(true)

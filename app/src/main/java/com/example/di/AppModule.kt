@@ -2,12 +2,15 @@ package com.example.di
 
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrEqualizerAudioProcessor
+import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
+import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
@@ -29,27 +32,32 @@ val appModule = module {
     single { get<ZephyrDatabase>().folderDao() }
     single { get<ZephyrDatabase>().playlistDao() }
     single { get<ZephyrDatabase>().eqPresetDao() }
+    single { get<ZephyrDatabase>().playbackHistoryDao() }
+    single { get<ZephyrDatabase>().smartPlaylistDao() }
 
     single { SettingsRepository(androidContext()) }
     single { ScriptRepository(androidContext()) }
 
     single { ZephyrEqualizerAudioProcessor() }
     single { LibraryScanner(androidContext(), get(), get()) }
+    single { AudioTagEditor(androidContext()) }
+    single { LibraryToolsAnalyzer(androidContext(), get()) }
 
-    single { LibraryRepository(androidContext(), get(), get(), get(), get()) }
+    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { EqRepository(get(), get(), get()) }
-    single { PlaybackController(androidContext(), get(), get()) }
+    single { PlaybackController(androidContext(), get(), get(), get()) }
+    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get()) }
 
     single {
         CommandRegistry().also { registry ->
             BuiltInCommands.registerAll(registry)
         }
     }
-    single { TerminalEngine(get(), get(), get(), get(), get(), get()) }
+    single { TerminalEngine(get(), get(), get(), get(), get(), get(), get(), get()) }
 
-    viewModel { LibraryViewModel(get(), get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), get()) }
     viewModel { PlayerViewModel(androidContext(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get()) }
-    viewModel { SettingsViewModel(get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get()) }
 }

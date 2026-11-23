@@ -147,8 +147,161 @@ interface SongDao {
     @Query("SELECT COUNT(*) FROM songs WHERE folderUri = :folderUri")
     suspend fun countSongsInFolder(folderUri: String): Int
 
+    @Query("SELECT * FROM songs WHERE uri IN (:uris)")
+    suspend fun getSongsByUris(uris: List<String>): List<SongEntity>
+
+    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
+    suspend fun getAllSongsSnapshot(): List<SongEntity>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE title LIKE '%' || :query || '%'
+           OR artist LIKE '%' || :query || '%'
+           OR album LIKE '%' || :query || '%'
+           OR genre LIKE '%' || :query || '%'
+           OR composer LIKE '%' || :query || '%'
+           OR format LIKE '%' || :query || '%'
+        ORDER BY title COLLATE NOCASE ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchSongs(query: String, limit: Int = 100): List<SongEntity>
+
+    @Query("DELETE FROM songs WHERE id IN (:ids)")
+    suspend fun deleteSongsByIds(ids: List<Long>)
+
+    @Query(
+        """
+        UPDATE songs SET
+            title = :title,
+            artist = :artist,
+            album = :album,
+            albumArtist = :albumArtist,
+            genre = :genre,
+            composer = :composer,
+            trackNumber = :trackNumber,
+            discNumber = :discNumber,
+            year = :year,
+            dateModified = :modifiedAt
+        WHERE id = :songId
+        """
+    )
+    suspend fun updateSongMetadata(
+        songId: Long,
+        title: String,
+        artist: String,
+        album: String,
+        albumArtist: String,
+        genre: String,
+        composer: String,
+        trackNumber: Int,
+        discNumber: Int,
+        year: Int,
+        modifiedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE songs SET fileHash = :hash WHERE id = :songId")
+    suspend fun updateSongHash(songId: Long, hash: String)
+
+    @Query(
+        """
+        UPDATE songs
+        SET playCount = playCount + 1,
+            lastPlayedAt = :playedAt
+        WHERE id = :songId
+        """
+    )
+    suspend fun incrementPlayCount(songId: Long, playedAt: Long)
+
+    @Query("UPDATE songs SET totalPlayedMs = totalPlayedMs + :deltaMs WHERE id = :songId")
+    suspend fun addPlayedDuration(songId: Long, deltaMs: Long)
+
+    @Query("SELECT * FROM songs WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT :limit")
+    fun observeRecentlyPlayed(limit: Int = 40): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs WHERE playCount > 0 ORDER BY playCount DESC, lastPlayedAt DESC LIMIT :limit")
+    fun observeTopSongs(limit: Int = 40): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT artist AS artistName,
+               SUM(playCount) AS totalPlays,
+               SUM(totalPlayedMs) AS totalListenedMs,
+               COUNT(*) AS trackCount,
+               MIN(uri) AS representativeUri
+        FROM songs
+        WHERE playCount > 0
+        GROUP BY artist
+        ORDER BY totalPlays DESC, totalListenedMs DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTopArtists(limit: Int = 25): Flow<List<TopArtistProjection>>
+
+    @Query(
+        """
+        SELECT album AS albumName,
+               COALESCE(NULLIF(albumArtist, ''), artist) AS albumArtist,
+               SUM(playCount) AS totalPlays,
+               SUM(totalPlayedMs) AS totalListenedMs,
+               COUNT(*) AS trackCount,
+               MIN(uri) AS representativeUri
+        FROM songs
+        WHERE isSingle = 0 AND playCount > 0
+        GROUP BY album
+        ORDER BY totalPlays DESC, totalListenedMs DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTopAlbums(limit: Int = 25): Flow<List<TopAlbumProjection>>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS totalSongs,
+               COALESCE(SUM(durationMs), 0) AS totalLibraryDurationMs,
+               COALESCE(SUM(sizeBytes), 0) AS totalSizeBytes,
+               COALESCE(SUM(playCount), 0) AS totalPlays,
+               COALESCE(SUM(totalPlayedMs), 0) AS totalListenedMs,
+               SUM(CASE WHEN playCount > 0 THEN 1 ELSE 0 END) AS playedUniqueSongs
+        FROM songs
+        """
+    )
+    fun observeListeningStats(): Flow<ListeningAggregateProjection>
+
     @Query("SELECT * FROM songs ORDER BY RANDOM() LIMIT :limit")
     suspend fun getRandomSongs(limit: Int = 100): List<SongEntity>
+}
+
+@Dao
+interface PlaybackHistoryDao {
+    @Query(
+        """
+        SELECT h.id AS historyId,
+               h.playedAt AS playedAt,
+               h.listenedMs AS listenedMs,
+               s.id AS songId,
+               s.uri, s.fileName, s.folderPath, s.folderUri, s.title, s.artist, s.album,
+               s.albumArtist, s.year, s.genre, s.composer, s.trackNumber, s.discNumber,
+               s.durationMs, s.sizeBytes, s.format, s.bitDepth, s.sampleRate, s.bitrateKbps,
+               s.channels, s.lrcUri, s.isSingle, s.isFavorite, s.dateAdded, s.dateModified,
+               s.playCount, s.lastPlayedAt, s.totalPlayedMs, s.fileHash
+        FROM playback_history h
+        INNER JOIN songs s ON s.id = h.songId
+        ORDER BY h.playedAt DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecentHistory(limit: Int = 150): Flow<List<HistoryRowProjection>>
+
+    @Insert
+    suspend fun insertHistory(entry: PlaybackHistoryEntity): Long
+
+    @Query("UPDATE playback_history SET listenedMs = listenedMs + :deltaMs WHERE id = :historyId")
+    suspend fun addListenedMs(historyId: Long, deltaMs: Long)
+
+    @Query("DELETE FROM playback_history")
+    suspend fun clearHistory()
 }
 
 @Dao
@@ -182,6 +335,12 @@ interface PlaylistDao {
     )
     fun observePlaylists(): Flow<List<PlaylistWithCountProjection>>
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
+    suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlists WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getPlaylistByName(name: String): PlaylistEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun createPlaylist(playlist: PlaylistEntity): Long
 
@@ -201,6 +360,16 @@ interface PlaylistDao {
     )
     fun observePlaylistSongs(playlistId: Long): Flow<List<SongEntity>>
 
+    @Query(
+        """
+        SELECT s.* FROM songs s
+        INNER JOIN playlist_songs ps ON s.id = ps.songId
+        WHERE ps.playlistId = :playlistId
+        ORDER BY ps.position ASC
+        """
+    )
+    suspend fun getPlaylistSongsSnapshot(playlistId: Long): List<SongEntity>
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun getMaxPosition(playlistId: Long): Int
 
@@ -209,12 +378,45 @@ interface PlaylistDao {
 
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistSongs(playlistId: Long)
+}
+
+@Dao
+interface SmartPlaylistDao {
+    @Query("SELECT * FROM smart_playlists ORDER BY isBuiltIn DESC, createdAt DESC")
+    fun observeSmartPlaylists(): Flow<List<SmartPlaylistEntity>>
+
+    @Query("SELECT * FROM smart_playlists ORDER BY isBuiltIn DESC, createdAt DESC")
+    suspend fun getAllSmartPlaylistsSnapshot(): List<SmartPlaylistEntity>
+
+    @Query("SELECT * FROM smart_playlists WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getByName(name: String): SmartPlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(playlists: List<SmartPlaylistEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(playlist: SmartPlaylistEntity): Long
+
+    @Query("DELETE FROM smart_playlists WHERE id = :id AND isBuiltIn = 0")
+    suspend fun deleteCustom(id: Long)
+
+    @Query("DELETE FROM smart_playlists WHERE LOWER(name) = LOWER(:name) AND isBuiltIn = 0")
+    suspend fun deleteCustomByName(name: String): Int
 }
 
 @Dao
 interface EqPresetDao {
     @Query("SELECT * FROM eq_presets ORDER BY isBuiltIn DESC, name COLLATE NOCASE ASC")
     fun observePresets(): Flow<List<EqPresetEntity>>
+
+    @Query("SELECT * FROM eq_presets WHERE isBuiltIn = 0")
+    suspend fun getCustomPresetsSnapshot(): List<EqPresetEntity>
+
+    @Query("SELECT * FROM eq_assignments")
+    suspend fun getAllAssignmentsSnapshot(): List<EqAssignmentEntity>
 
     @Query("SELECT * FROM eq_presets WHERE LOWER(name) = LOWER(:name) LIMIT 1")
     suspend fun getPresetByName(name: String): EqPresetEntity?

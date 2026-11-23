@@ -1,0 +1,482 @@
+package com.example.data.backup
+
+import android.content.Context
+import android.net.Uri
+import com.example.data.db.EqAssignmentEntity
+import com.example.data.db.EqPresetCodec
+import com.example.data.db.EqPresetDao
+import com.example.data.db.EqPresetEntity
+import com.example.data.db.PlaylistDao
+import com.example.data.db.PlaylistEntity
+import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.SmartPlaylistDao
+import com.example.data.db.SmartPlaylistEntity
+import com.example.data.db.SongDao
+import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.EqRepository
+import com.example.model.AccentMode
+import com.example.model.AppThemeMode
+import com.example.model.CornerStyle
+import com.example.model.CoverSize
+import com.example.model.EqMode
+import com.example.model.EqState
+import com.example.model.FontStyle
+import com.example.model.LibraryTab
+import com.example.model.LyricsAlignment
+import com.example.model.LyricsAnimationType
+import com.example.model.LyricsBackgroundMode
+import com.example.model.LyricsColorSource
+import com.example.model.LyricsFontOption
+import com.example.model.LyricsFontWeight
+import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsSettings
+import com.example.model.PlayerStyle
+import com.example.model.SmartPlaylist
+import com.example.model.SmartRuleCodec
+import com.example.model.SmartSortBy
+import com.example.model.UiDensity
+import com.example.model.UserSettings
+import com.example.model.ViewMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class BackupRestoreReport(
+    val success: Boolean,
+    val playlistsRestored: Int = 0,
+    val smartPlaylistsRestored: Int = 0,
+    val eqPresetsRestored: Int = 0,
+    val songsMatched: Int = 0,
+    val message: String
+)
+
+/**
+ * Gestor de copias de seguridad y exportación offline en JSON para Zephyr:
+ * incluye ajustes generales, personalización de letras (presets + offsets), ecualizador,
+ * playlists manuales, playlists inteligentes y marcas de favoritos/sencillos.
+ */
+class ZephyrBackupManager(
+    private val context: Context,
+    private val settingsRepository: SettingsRepository,
+    private val eqRepository: EqRepository,
+    private val eqPresetDao: EqPresetDao,
+    private val playlistDao: PlaylistDao,
+    private val smartPlaylistDao: SmartPlaylistDao,
+    private val songDao: SongDao
+) {
+
+    private val backupsDir: File
+        get() = File(context.filesDir, "backups").apply { if (!exists()) mkdirs() }
+
+    private val exportsDir: File
+        get() = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
+
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.getCurrentSettings()
+        val eqState = eqRepository.eqState.value
+        val customEq = eqPresetDao.getCustomPresetsSnapshot().map { it.toDomain() }
+        val eqAssignments = eqPresetDao.getAllAssignmentsSnapshot()
+        val playlists = playlistDao.getAllPlaylistsSnapshot()
+        val smartPlaylists = smartPlaylistDao.getAllSmartPlaylistsSnapshot()
+            .filter { !it.isBuiltIn }
+            .map { it.toDomain() }
+        val allSongs = songDao.getAllSongsSnapshot()
+
+        val root = JSONObject().apply {
+            put("zephyrBackupVersion", 1)
+            put("exportedAt", System.currentTimeMillis())
+            put("appName", "Zephyr")
+
+            put("settings", encodeSettings(settings))
+            put("eqState", encodeEqState(eqState))
+            put("customEqPresets", JSONArray().apply {
+                customEq.forEach { put(JSONObject(EqPresetCodec.exportPresetJson(it))) }
+            })
+            put("eqAssignments", JSONArray().apply {
+                eqAssignments.forEach { a ->
+                    put(JSONObject().put("targetKey", a.targetKey).put("presetName", a.presetName))
+                }
+            })
+
+            put("playlists", JSONArray().apply {
+                playlists.forEach { pl ->
+                    val plSongs = playlistDao.getPlaylistSongsSnapshot(pl.id)
+                    val plObj = JSONObject().apply {
+                        put("name", pl.name)
+                        put("createdAt", pl.createdAt)
+                        put("tracks", JSONArray().apply {
+                            plSongs.forEach { s ->
+                                put(
+                                    JSONObject()
+                                        .put("uri", s.uri)
+                                        .put("title", s.title)
+                                        .put("artist", s.artist)
+                                )
+                            }
+                        })
+                    }
+                    put(plObj)
+                }
+            })
+
+            put("smartPlaylists", JSONArray().apply {
+                smartPlaylists.forEach { sp ->
+                    put(
+                        JSONObject()
+                            .put("name", sp.name)
+                            .put("matchAll", sp.matchAll)
+                            .put("sortBy", sp.sortBy.key)
+                            .put("limitCount", sp.limitCount)
+                            .put("rules", JSONArray(SmartRuleCodec.encodeRules(sp.rules)))
+                    )
+                }
+            })
+
+            put("favoritesUris", JSONArray().apply {
+                allSongs.filter { it.isFavorite }.forEach { put(it.uri) }
+            })
+            put("singlesUris", JSONArray().apply {
+                allSongs.filter { it.isSingle }.forEach { put(it.uri) }
+            })
+        }
+        root.toString(2)
+    }
+
+    suspend fun importBackupJson(rawJson: String): BackupRestoreReport = withContext(Dispatchers.IO) {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return@withContext BackupRestoreReport(false, message = "JSON de respaldo inválido o corrupto.")
+
+        if (!root.has("zephyrBackupVersion") && !root.has("settings") && !root.has("playlists")) {
+            return@withContext BackupRestoreReport(false, message = "El archivo no corresponde a un respaldo de Zephyr.")
+        }
+
+        // 1. Restaurar ajustes y letras
+        root.optJSONObject("settings")?.let { settingsObj ->
+            val decoded = decodeSettings(settingsObj)
+            settingsRepository.restoreUserSettings(decoded)
+        }
+
+        // 2. Restaurar EQ presets propios, asignaciones y estado EQ
+        var eqRestored = 0
+        root.optJSONArray("customEqPresets")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val preset = EqPresetCodec.importPresetJson(obj.toString()) ?: continue
+                val existing = eqPresetDao.getPresetByName(preset.name)
+                if (existing == null || !existing.isBuiltIn) {
+                    eqPresetDao.upsertPreset(
+                        EqPresetEntity.fromDomain(preset.copy(id = existing?.id ?: 0L, isBuiltIn = false))
+                    )
+                    eqRestored++
+                }
+            }
+        }
+        root.optJSONArray("eqAssignments")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("targetKey")
+                val preset = obj.optString("presetName")
+                if (key.isNotBlank() && preset.isNotBlank()) {
+                    eqPresetDao.setAssignment(EqAssignmentEntity(key, preset))
+                }
+            }
+        }
+        root.optJSONObject("eqState")?.let { eqObj ->
+            val restoredEq = decodeEqState(eqObj)
+            settingsRepository.saveEqState(restoredEq)
+            eqRepository.applyPresetByName(restoredEq.presetName)
+        }
+
+        // Índice rápido de canciones locales para emparejar URIs o (título + artista)
+        val allSongs = songDao.getAllSongsSnapshot()
+        val byUri = allSongs.associateBy { it.uri }
+        val byTitleArtist = allSongs.associateBy { "${it.title.lowercase()}|${it.artist.lowercase()}" }
+
+        // 3. Restaurar Playlists manuales
+        var playlistsRestored = 0
+        var tracksMatched = 0
+        root.optJSONArray("playlists")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val plObj = arr.optJSONObject(i) ?: continue
+                val plName = plObj.optString("name").trim()
+                if (plName.isEmpty()) continue
+                val existingPl = playlistDao.getPlaylistByName(plName)
+                val plId = existingPl?.id ?: playlistDao.createPlaylist(
+                    PlaylistEntity(name = plName, createdAt = plObj.optLong("createdAt", System.currentTimeMillis()))
+                )
+                playlistDao.clearPlaylistSongs(plId)
+
+                val tracks = plObj.optJSONArray("tracks") ?: JSONArray()
+                for (t in 0 until tracks.length()) {
+                    val tr = tracks.optJSONObject(t) ?: continue
+                    val uri = tr.optString("uri")
+                    val title = tr.optString("title")
+                    val artist = tr.optString("artist")
+                    val match = byUri[uri] ?: byTitleArtist["${title.lowercase()}|${artist.lowercase()}"]
+                    if (match != null) {
+                        playlistDao.addSongToPlaylist(PlaylistSongCrossRef(plId, match.id, t))
+                        tracksMatched++
+                    }
+                }
+                playlistsRestored++
+            }
+        }
+
+        // 4. Restaurar Playlists inteligentes personalizadas
+        var smartRestored = 0
+        root.optJSONArray("smartPlaylists")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val spObj = arr.optJSONObject(i) ?: continue
+                val name = spObj.optString("name").trim()
+                if (name.isEmpty()) continue
+                val existing = smartPlaylistDao.getByName(name)
+                if (existing?.isBuiltIn == true) continue
+                val rules = SmartRuleCodec.decodeRules(spObj.optJSONArray("rules")?.toString())
+                val entity = SmartPlaylistEntity.fromDomain(
+                    SmartPlaylist(
+                        id = existing?.id ?: 0L,
+                        name = name,
+                        matchAll = spObj.optBoolean("matchAll", true),
+                        rules = rules,
+                        sortBy = SmartSortBy.fromKey(spObj.optString("sortBy", SmartSortBy.PLAY_COUNT_DESC.key)),
+                        limitCount = spObj.optInt("limitCount", 100).coerceIn(1, 1000),
+                        isBuiltIn = false
+                    )
+                )
+                smartPlaylistDao.upsert(entity)
+                smartRestored++
+            }
+        }
+
+        // 5. Restaurar favoritos y sencillos
+        root.optJSONArray("favoritesUris")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val uri = arr.optString(i)
+                byUri[uri]?.let { songDao.setFavoriteStatus(it.id, true) }
+            }
+        }
+        root.optJSONArray("singlesUris")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val uri = arr.optString(i)
+                byUri[uri]?.let { songDao.setSingleStatus(it.id, true) }
+            }
+        }
+
+        BackupRestoreReport(
+            success = true,
+            playlistsRestored = playlistsRestored,
+            smartPlaylistsRestored = smartRestored,
+            eqPresetsRestored = eqRestored,
+            songsMatched = tracksMatched,
+            message = "Restauración completa: $playlistsRestored playlists ($tracksMatched pistas), $smartRestored inteligentes, $eqRestored presets EQ."
+        )
+    }
+
+    suspend fun saveBackupToLocalFile(fileName: String? = null): File = withContext(Dispatchers.IO) {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val rawName = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "zephyr_backup_$stamp.json"
+        val cleanName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
+            if (it.endsWith(".json", true)) it else "$it.json"
+        }
+        val file = File(backupsDir, cleanName)
+        file.writeText(exportBackupJson(), Charsets.UTF_8)
+        file
+    }
+
+    suspend fun listLocalBackups(): List<File> = withContext(Dispatchers.IO) {
+        backupsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json", true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+    }
+
+    suspend fun restoreBackupFromLocalFile(fileNameOrLatest: String): BackupRestoreReport = withContext(Dispatchers.IO) {
+        val target = if (fileNameOrLatest.equals("latest", ignoreCase = true)) {
+            listLocalBackups().firstOrNull()
+        } else {
+            val clean = fileNameOrLatest.trim().let { if (it.endsWith(".json", true)) it else "$it.json" }
+            File(backupsDir, clean).takeIf { it.exists() }
+        }
+        if (target == null || !target.exists()) {
+            return@withContext BackupRestoreReport(false, message = "No se encontró el respaldo '$fileNameOrLatest'.")
+        }
+        importBackupJson(target.readText(Charsets.UTF_8))
+    }
+
+    suspend fun writeBackupToUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = exportBackupJson()
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } != null
+        }.getOrDefault(false)
+    }
+
+    suspend fun readBackupFromUri(uri: Uri): BackupRestoreReport = withContext(Dispatchers.IO) {
+        val json = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            }
+        }.getOrNull() ?: return@withContext BackupRestoreReport(false, message = "No se pudo leer el archivo seleccionado.")
+        importBackupJson(json)
+    }
+
+    suspend fun exportTextToLocalFile(fileName: String, content: String): File = withContext(Dispatchers.IO) {
+        val cleanName = fileName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "export.txt" }
+        val file = File(exportsDir, cleanName)
+        file.writeText(content, Charsets.UTF_8)
+        file
+    }
+
+    private fun encodeSettings(s: UserSettings): JSONObject = JSONObject().apply {
+        put("themeMode", s.themeMode.key)
+        put("accentMode", s.accentMode.key)
+        put("customAccentHex", s.customAccentHex)
+        put("coverSize", s.coverSize.key)
+        put("viewMode", s.viewMode.key)
+        put("gridColumns", s.gridColumns)
+        put("uiDensity", s.uiDensity.key)
+        put("fontStyle", s.fontStyle.key)
+        put("animationsEnabled", s.animationsEnabled)
+        put("playerStyle", s.playerStyle.key)
+        put("cornerStyle", s.cornerStyle.key)
+        put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
+        put("crossfadeSeconds", s.crossfadeSeconds)
+        put("gaplessEnabled", s.gaplessEnabled)
+        put("autoScanOnLaunch", s.autoScanOnLaunch)
+        put("showVisualizer", s.showVisualizer)
+        put("startupScriptName", s.startupScriptName)
+        put("lyrics", encodeLyrics(s.lyrics))
+        put("customLyricsPresets", JSONArray(LyricsPresetCodec.encodePresets(s.customLyricsPresets)))
+        put("lyricsSongOffsets", JSONObject(LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)))
+    }
+
+    private fun decodeSettings(obj: JSONObject): UserSettings {
+        val tabsArr = obj.optJSONArray("visibleTabs")
+        val tabs = mutableListOf<LibraryTab>()
+        if (tabsArr != null) {
+            for (i in 0 until tabsArr.length()) {
+                LibraryTab.fromKey(tabsArr.optString(i))?.let { tabs += it }
+            }
+        }
+        val lyricsObj = obj.optJSONObject("lyrics")
+        val lyrics = if (lyricsObj != null) decodeLyrics(lyricsObj) else LyricsSettings()
+        val customLyrics = LyricsPresetCodec.decodePresets(obj.optJSONArray("customLyricsPresets")?.toString())
+        val offsets = LyricsPresetCodec.decodeOffsets(obj.optJSONObject("lyricsSongOffsets")?.toString())
+
+        return UserSettings(
+            themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
+            accentMode = AccentMode.fromKey(obj.optString("accentMode", AccentMode.ALBUM.key)),
+            customAccentHex = obj.optString("customAccentHex", "#00E5FF"),
+            coverSize = CoverSize.fromKey(obj.optString("coverSize", CoverSize.MEDIUM.key)),
+            viewMode = ViewMode.fromKey(obj.optString("viewMode", ViewMode.LIST.key)),
+            gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
+            uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),
+            fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.GEOMETRIC.key)),
+            animationsEnabled = obj.optBoolean("animationsEnabled", true),
+            playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
+            cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
+            visibleTabs = tabs.distinct().ifEmpty { LibraryTab.entries },
+            crossfadeSeconds = obj.optInt("crossfadeSeconds", 0).coerceIn(0, 12),
+            gaplessEnabled = obj.optBoolean("gaplessEnabled", true),
+            autoScanOnLaunch = obj.optBoolean("autoScanOnLaunch", true),
+            showVisualizer = obj.optBoolean("showVisualizer", true),
+            startupScriptName = obj.optString("startupScriptName", "startup.zx"),
+            lyrics = lyrics,
+            customLyricsPresets = customLyrics,
+            lyricsSongOffsets = offsets
+        )
+    }
+
+    private fun encodeLyrics(l: LyricsSettings): JSONObject = JSONObject().apply {
+        put("presetName", l.presetName)
+        put("fontSizeSp", l.fontSizeSp.toDouble())
+        put("fontOption", l.fontOption.key)
+        put("fontWeight", l.fontWeight.key)
+        put("alignment", l.alignment.key)
+        put("lineSpacingDp", l.lineSpacingDp)
+        put("colorSource", l.colorSource.key)
+        put("activeColorHex", l.activeColorHex)
+        put("inactiveColorHex", l.inactiveColorHex)
+        put("pastColorHex", l.pastColorHex)
+        put("inactiveOpacity", l.inactiveOpacity.toDouble())
+        put("inactiveBlurDp", l.inactiveBlurDp.toDouble())
+        put("activeScale", l.activeScale.toDouble())
+        put("animationType", l.animationType.key)
+        put("wordByWordHighlight", l.wordByWordHighlight)
+        put("backgroundMode", l.backgroundMode.key)
+        put("solidBackgroundHex", l.solidBackgroundHex)
+        put("autoScroll", l.autoScroll)
+        put("tapToSeek", l.tapToSeek)
+        put("keepScreenOn", l.keepScreenOn)
+    }
+
+    private fun decodeLyrics(obj: JSONObject): LyricsSettings = LyricsSettings(
+        presetName = obj.optString("presetName", "Clásico"),
+        fontSizeSp = obj.optDouble("fontSizeSp", 21.0).toFloat().coerceIn(14f, 40f),
+        fontOption = LyricsFontOption.fromKey(obj.optString("fontOption", "app")),
+        fontWeight = LyricsFontWeight.fromKey(obj.optString("fontWeight", "bold")),
+        alignment = LyricsAlignment.fromKey(obj.optString("alignment", "center")) ?: LyricsAlignment.CENTER,
+        lineSpacingDp = obj.optInt("lineSpacingDp", 10).coerceIn(2, 28),
+        colorSource = LyricsColorSource.fromKey(obj.optString("colorSource", "accent")),
+        activeColorHex = obj.optString("activeColorHex", "#00E5FF"),
+        inactiveColorHex = obj.optString("inactiveColorHex", ""),
+        pastColorHex = obj.optString("pastColorHex", ""),
+        inactiveOpacity = obj.optDouble("inactiveOpacity", 0.55).toFloat().coerceIn(0.15f, 1.0f),
+        inactiveBlurDp = obj.optDouble("inactiveBlurDp", 0.0).toFloat().coerceIn(0f, 12f),
+        activeScale = obj.optDouble("activeScale", 1.10).toFloat().coerceIn(1.0f, 1.4f),
+        animationType = LyricsAnimationType.fromKey(obj.optString("animationType", "smooth")) ?: LyricsAnimationType.SMOOTH,
+        wordByWordHighlight = obj.optBoolean("wordByWordHighlight", true),
+        backgroundMode = LyricsBackgroundMode.fromKey(obj.optString("backgroundMode", "gradient")) ?: LyricsBackgroundMode.COVER_GRADIENT,
+        solidBackgroundHex = obj.optString("solidBackgroundHex", "#111622"),
+        autoScroll = obj.optBoolean("autoScroll", true),
+        tapToSeek = obj.optBoolean("tapToSeek", true),
+        keepScreenOn = obj.optBoolean("keepScreenOn", true)
+    )
+
+    private fun encodeEqState(eq: EqState): JSONObject = JSONObject().apply {
+        put("enabled", eq.enabled)
+        put("mode", eq.mode.key)
+        put("presetName", eq.presetName)
+        put("bandCount", eq.bandCount)
+        put("bands", JSONArray(EqPresetCodec.encodeBands(eq.bands)))
+        put("basicBassDb", eq.basicBassDb.toDouble())
+        put("basicMidDb", eq.basicMidDb.toDouble())
+        put("basicTrebleDb", eq.basicTrebleDb.toDouble())
+        put("bassBoostPercent", eq.bassBoostPercent)
+        put("virtualizerPercent", eq.virtualizerPercent)
+        put("preampDb", eq.preampDb.toDouble())
+        put("limiterEnabled", eq.limiterEnabled)
+        put("limiterThresholdDb", eq.limiterThresholdDb.toDouble())
+        put("balanceLr", eq.balanceLr.toDouble())
+        put("autoEqPerTrack", eq.autoEqPerTrack)
+    }
+
+    private fun decodeEqState(obj: JSONObject): EqState {
+        val bandCount = obj.optInt("bandCount", 10).coerceIn(10, 31)
+        val bands = EqPresetCodec.decodeBands(obj.optJSONArray("bands")?.toString() ?: "[]")
+        return EqState(
+            enabled = obj.optBoolean("enabled", true),
+            mode = if (obj.optString("mode") == EqMode.ADVANCED.key) EqMode.ADVANCED else EqMode.BASIC,
+            presetName = obj.optString("presetName", "Plano"),
+            bandCount = bandCount,
+            bands = bands,
+            basicBassDb = obj.optDouble("basicBassDb", 0.0).toFloat(),
+            basicMidDb = obj.optDouble("basicMidDb", 0.0).toFloat(),
+            basicTrebleDb = obj.optDouble("basicTrebleDb", 0.0).toFloat(),
+            bassBoostPercent = obj.optInt("bassBoostPercent", 0).coerceIn(0, 100),
+            virtualizerPercent = obj.optInt("virtualizerPercent", 0).coerceIn(0, 100),
+            preampDb = obj.optDouble("preampDb", 0.0).toFloat().coerceIn(-15f, 12f),
+            limiterEnabled = obj.optBoolean("limiterEnabled", true),
+            limiterThresholdDb = obj.optDouble("limiterThresholdDb", -0.3).toFloat().coerceIn(-6f, 0f),
+            balanceLr = obj.optDouble("balanceLr", 0.0).toFloat().coerceIn(-1f, 1f),
+            autoEqPerTrack = obj.optBoolean("autoEqPerTrack", false)
+        )
+    }
+}

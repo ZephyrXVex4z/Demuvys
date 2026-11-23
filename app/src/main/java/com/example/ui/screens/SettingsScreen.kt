@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -37,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,8 +91,24 @@ fun SettingsScreen(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
+    val backupStatus by settingsViewModel.backupStatus.collectAsStateWithLifecycle()
+    val localBackups by settingsViewModel.localBackups.collectAsStateWithLifecycle()
+    val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
+
     var showLicenseDialog by remember { mutableStateOf(false) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) settingsViewModel.exportBackupToUri(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) settingsViewModel.importBackupFromUri(uri)
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -346,6 +370,104 @@ fun SettingsScreen(
                 checked = settings.autoScanOnLaunch,
                 onCheckedChange = { settingsViewModel.setAutoScanOnLaunch(it) }
             )
+        }
+
+        // 5B. Respaldo y Restauración JSON
+        SettingsSectionCard(title = "Respaldo y Restauración JSON") {
+            Text(
+                text = "Exporta e importa tus ajustes, presets de letras, ecualizador, playlists manuales, playlists inteligentes, favoritos y sencillos en JSON offline.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!backupStatus.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = backupStatus.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { exportBackupLauncher.launch("zephyr_backup.json") },
+                    modifier = Modifier.weight(1f).testTag("export_backup_button")
+                ) {
+                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Exportar JSON")
+                }
+                OutlinedButton(
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+                    modifier = Modifier.weight(1f).testTag("import_backup_button")
+                ) {
+                    Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Importar JSON")
+                }
+            }
+
+            OutlinedButton(
+                onClick = { settingsViewModel.createLocalBackup() },
+                modifier = Modifier.fillMaxWidth().testTag("quick_local_backup_button")
+            ) {
+                Icon(Icons.Filled.Backup, null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Crear copia rápida interna")
+            }
+
+            if (localBackups.isNotEmpty()) {
+                Text("Copias internas recientes:", style = MaterialTheme.typography.labelMedium)
+                localBackups.take(3).forEach { fileName ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = fileName,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { settingsViewModel.restoreLocalBackup(fileName) }) {
+                            Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Restaurar")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5C. Optimización de Memoria RAM y Caché de Portadas
+        SettingsSectionCard(title = "Memoria y Caché de Portadas") {
+            val cacheMb = String.format("%.1f MB", artworkCacheBytes / (1024.0 * 1024.0))
+            Text(
+                text = "Portadas reducidas automáticamente (RGB_565 ≤900px) con caché LRU en RAM y disco.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Caché en disco: $cacheMb", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                OutlinedButton(
+                    onClick = { settingsViewModel.clearArtworkCache() },
+                    modifier = Modifier.testTag("clear_artwork_cache_button")
+                ) {
+                    Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Limpiar caché")
+                }
+            }
         }
 
         // 6. Acerca de / Créditos (Texto exacto requerido)

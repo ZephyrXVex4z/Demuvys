@@ -20,10 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
@@ -90,14 +93,19 @@ import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
 import com.example.model.LibraryTab
 import com.example.model.PlaylistSummary
+import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.ViewMode
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.BatchMetadataEditorSheet
+import com.example.ui.components.LibraryToolsSheet
+import com.example.ui.components.SingleMetadataEditorSheet
+import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongListRow
-import com.example.ui.components.formatDurationMs
+import com.example.ui.components.StatsAndHistorySheet
 import com.example.ui.theme.LocalUserSettings
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
@@ -105,8 +113,8 @@ import com.example.ui.viewmodel.SettingsViewModel
 
 /**
  * Pantalla principal de la biblioteca musical por carpetas.
- * Incluye pestañas personalizables (Canciones, Álbumes, Artistas, Sencillos, Carpetas, Playlists, Favoritos),
- * búsqueda, ordenamiento, vista Lista/Cuadrícula y paginación Paging 3 para +10,000 canciones.
+ * Incluye pestañas personalizables, "Reproducidas recientemente", estadísticas e historial,
+ * playlists inteligentes + manuales, editor de metadatos individual y por lotes, y herramientas offline.
  */
 @Composable
 fun LibraryScreen(
@@ -126,6 +134,7 @@ fun LibraryScreen(
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
 
     val pagedSongs = libraryViewModel.pagedSongs.collectAsLazyPagingItems()
+    val allSongsSnapshot by libraryViewModel.allSongsForQueue.collectAsStateWithLifecycle()
     val albums by libraryViewModel.albums.collectAsStateWithLifecycle()
     val artists by libraryViewModel.artists.collectAsStateWithLifecycle()
     val singles by libraryViewModel.singles.collectAsStateWithLifecycle()
@@ -133,6 +142,12 @@ fun LibraryScreen(
     val folders by libraryViewModel.folders.collectAsStateWithLifecycle()
     val folderPaths by libraryViewModel.folderPaths.collectAsStateWithLifecycle()
     val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+    val recentlyPlayed by libraryViewModel.recentlyPlayed.collectAsStateWithLifecycle()
+    val smartPlaylists by libraryViewModel.smartPlaylists.collectAsStateWithLifecycle()
+    val smartCounts by libraryViewModel.smartPlaylistCounts.collectAsStateWithLifecycle()
+    val selectedSongIds by libraryViewModel.selectedSongIds.collectAsStateWithLifecycle()
+
+    val selectionMode = selectedSongIds.isNotEmpty()
 
     val tabs = settings.visibleTabs
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -144,21 +159,35 @@ fun LibraryScreen(
     var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPlaylist by remember { mutableStateOf<PlaylistSummary?>(null) }
+    var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
 
-    // Diálogos
+    // Diálogos y hojas
     var songForPlaylistDialog by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
+    var showToolsSheet by remember { mutableStateOf(false) }
+    var songForMetadataEditor by remember { mutableStateOf<Song?>(null) }
+    var showBatchMetadataSheet by remember { mutableStateOf(false) }
+    var smartBuilderTarget by remember { mutableStateOf<SmartPlaylist?>(null) }
+    var showSmartBuilder by remember { mutableStateOf(false) }
 
-    // Selector SAF de carpetas persistentes
+    // Selector SAF de carpetas persistentes (intenta lectura+escritura para poder editar etiquetas)
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         if (treeUri != null) {
             runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+                val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(treeUri, rwFlags)
+            }.onFailure {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
             libraryViewModel.addFolderAndScan(treeUri)
         }
@@ -183,6 +212,20 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            IconButton(
+                onClick = { showStatsSheet = true },
+                modifier = Modifier.testTag("open_stats_button")
+            ) {
+                Icon(Icons.Filled.QueryStats, contentDescription = "Historial y estadísticas")
+            }
+
+            IconButton(
+                onClick = { showToolsSheet = true },
+                modifier = Modifier.testTag("open_tools_button")
+            ) {
+                Icon(Icons.Filled.Build, contentDescription = "Herramientas offline")
             }
 
             IconButton(
@@ -243,6 +286,40 @@ fun LibraryScreen(
                 modifier = Modifier.testTag("add_folder_button")
             ) {
                 Icon(Icons.Filled.CreateNewFolder, contentDescription = "Añadir carpeta de música")
+            }
+        }
+
+        // Barra contextual de selección múltiple (edición de metadatos por lotes)
+        AnimatedVisibility(visible = selectionMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "${selectedSongIds.size} seleccionadas",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = { showBatchMetadataSheet = true },
+                        modifier = Modifier.testTag("batch_edit_button")
+                    ) {
+                        Icon(Icons.Filled.Edit, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Editar lote")
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(onClick = { libraryViewModel.clearSelection() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancelar selección")
+                    }
+                }
             }
         }
 
@@ -314,6 +391,7 @@ fun LibraryScreen(
                         selectedArtist = null
                         selectedFolderPath = null
                         selectedPlaylist = null
+                        selectedSmartPlaylist = null
                     },
                     text = {
                         Text(
@@ -336,19 +414,26 @@ fun LibraryScreen(
             when (activeTab) {
                 LibraryTab.SONGS -> SongsTabContent(
                     pagedSongs = pagedSongs,
+                    recentlyPlayed = if (searchQuery.isBlank()) recentlyPlayed else emptyList(),
                     currentSongId = playbackState.currentSong?.id,
                     viewMode = settings.viewMode,
                     gridColumns = settings.gridColumns,
+                    selectionMode = selectionMode,
+                    selectedIds = selectedSongIds,
                     onShuffleAll = { libraryViewModel.shuffleAll() },
                     onRescan = { libraryViewModel.rescanAll() },
+                    onPlayRecentAt = { idx -> libraryViewModel.playSongFromList(recentlyPlayed, idx) },
                     onPlayPagedSong = { clickedSong ->
-                        libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
+                        if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
+                        else libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
                     },
+                    onLongClickSong = { song -> libraryViewModel.toggleSongSelection(song.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
-                    onAddToPlaylist = { songForPlaylistDialog = it }
+                    onAddToPlaylist = { songForPlaylistDialog = it },
+                    onEditMetadata = { songForMetadataEditor = it }
                 )
 
                 LibraryTab.ALBUMS -> {
@@ -361,14 +446,22 @@ fun LibraryScreen(
                             subtitle = "${albumSongs.size} pistas (sin sencillos)",
                             songs = albumSongs,
                             currentSongId = playbackState.currentSong?.id,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
                             onBack = { selectedAlbum = null },
                             onPlayAll = { libraryViewModel.playSongFromList(albumSongs, 0) },
-                            onPlayIndex = { idx -> libraryViewModel.playSongFromList(albumSongs, idx) },
+                            onPlayIndex = { idx ->
+                                val s = albumSongs[idx]
+                                if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                else libraryViewModel.playSongFromList(albumSongs, idx)
+                            },
+                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
-                            onAddToPlaylist = { songForPlaylistDialog = it }
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = { songForMetadataEditor = it }
                         )
                     } else {
                         AlbumsGridOrList(
@@ -389,14 +482,22 @@ fun LibraryScreen(
                             subtitle = "${artistSongs.size} pistas",
                             songs = artistSongs,
                             currentSongId = playbackState.currentSong?.id,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
                             onBack = { selectedArtist = null },
                             onPlayAll = { libraryViewModel.playSongFromList(artistSongs, 0) },
-                            onPlayIndex = { idx -> libraryViewModel.playSongFromList(artistSongs, idx) },
+                            onPlayIndex = { idx ->
+                                val s = artistSongs[idx]
+                                if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                else libraryViewModel.playSongFromList(artistSongs, idx)
+                            },
+                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
-                            onAddToPlaylist = { songForPlaylistDialog = it }
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = { songForMetadataEditor = it }
                         )
                     } else {
                         ArtistsList(
@@ -410,12 +511,20 @@ fun LibraryScreen(
                     emptyMessage = "No hay canciones marcadas como Sencillo.\nUsa el menú (⋮) de cualquier canción para marcarla como Sencillo y excluirla de Álbumes.",
                     songs = singles,
                     currentSongId = playbackState.currentSong?.id,
-                    onPlayIndex = { idx -> libraryViewModel.playSongFromList(singles, idx) },
+                    selectionMode = selectionMode,
+                    selectedIds = selectedSongIds,
+                    onPlayIndex = { idx ->
+                        val s = singles[idx]
+                        if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                        else libraryViewModel.playSongFromList(singles, idx)
+                    },
+                    onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
-                    onAddToPlaylist = { songForPlaylistDialog = it }
+                    onAddToPlaylist = { songForPlaylistDialog = it },
+                    onEditMetadata = { songForMetadataEditor = it }
                 )
 
                 LibraryTab.FOLDERS -> {
@@ -428,14 +537,22 @@ fun LibraryScreen(
                             subtitle = folderPath,
                             songs = folderSongs,
                             currentSongId = playbackState.currentSong?.id,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
                             onBack = { selectedFolderPath = null },
                             onPlayAll = { libraryViewModel.playSongFromList(folderSongs, 0) },
-                            onPlayIndex = { idx -> libraryViewModel.playSongFromList(folderSongs, idx) },
+                            onPlayIndex = { idx ->
+                                val s = folderSongs[idx]
+                                if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                else libraryViewModel.playSongFromList(folderSongs, idx)
+                            },
+                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
-                            onAddToPlaylist = { songForPlaylistDialog = it }
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = { songForMetadataEditor = it }
                         )
                     } else {
                         FoldersTabContent(
@@ -450,28 +567,77 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.PLAYLISTS -> {
+                    val smartPl = selectedSmartPlaylist
                     val playlist = selectedPlaylist
-                    if (playlist != null) {
-                        val plSongs by libraryViewModel.observePlaylistSongs(playlist.id)
-                            .collectAsStateWithLifecycle(initialValue = emptyList())
-                        DetailSongsView(
-                            title = playlist.name,
-                            subtitle = "${plSongs.size} canciones",
-                            songs = plSongs,
-                            currentSongId = playbackState.currentSong?.id,
-                            onBack = { selectedPlaylist = null },
-                            onPlayAll = { libraryViewModel.playSongFromList(plSongs, 0) },
-                            onPlayIndex = { idx -> libraryViewModel.playSongFromList(plSongs, idx) },
-                            onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                            onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                            onPlayNext = { libraryViewModel.playNext(it) },
-                            onAddToQueue = { libraryViewModel.addToQueue(it) },
-                            onAddToPlaylist = { songForPlaylistDialog = it }
-                        )
-                    } else {
-                        PlaylistsTabContent(
+                    when {
+                        smartPl != null -> {
+                            val spSongs by libraryViewModel.observeSmartPlaylistSongs(smartPl)
+                                .collectAsStateWithLifecycle(initialValue = emptyList())
+                            DetailSongsView(
+                                title = smartPl.name,
+                                subtitle = "${spSongs.size} pistas • ${smartPl.rulesSummary()}",
+                                songs = spSongs,
+                                currentSongId = playbackState.currentSong?.id,
+                                selectionMode = selectionMode,
+                                selectedIds = selectedSongIds,
+                                onBack = { selectedSmartPlaylist = null },
+                                onPlayAll = { libraryViewModel.playSongFromList(spSongs, 0) },
+                                onPlayIndex = { idx ->
+                                    val s = spSongs[idx]
+                                    if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                    else libraryViewModel.playSongFromList(spSongs, idx)
+                                },
+                                onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                                onToggleSingle = { libraryViewModel.toggleSingle(it) },
+                                onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                                onPlayNext = { libraryViewModel.playNext(it) },
+                                onAddToQueue = { libraryViewModel.addToQueue(it) },
+                                onAddToPlaylist = { songForPlaylistDialog = it },
+                                onEditMetadata = { songForMetadataEditor = it }
+                            )
+                        }
+                        playlist != null -> {
+                            val plSongs by libraryViewModel.observePlaylistSongs(playlist.id)
+                                .collectAsStateWithLifecycle(initialValue = emptyList())
+                            DetailSongsView(
+                                title = playlist.name,
+                                subtitle = "${plSongs.size} canciones",
+                                songs = plSongs,
+                                currentSongId = playbackState.currentSong?.id,
+                                selectionMode = selectionMode,
+                                selectedIds = selectedSongIds,
+                                onBack = { selectedPlaylist = null },
+                                onPlayAll = { libraryViewModel.playSongFromList(plSongs, 0) },
+                                onPlayIndex = { idx ->
+                                    val s = plSongs[idx]
+                                    if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                    else libraryViewModel.playSongFromList(plSongs, idx)
+                                },
+                                onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                                onToggleSingle = { libraryViewModel.toggleSingle(it) },
+                                onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                                onPlayNext = { libraryViewModel.playNext(it) },
+                                onAddToQueue = { libraryViewModel.addToQueue(it) },
+                                onAddToPlaylist = { songForPlaylistDialog = it },
+                                onEditMetadata = { songForMetadataEditor = it }
+                            )
+                        }
+                        else -> PlaylistsTabContent(
+                            smartPlaylists = smartPlaylists,
+                            smartCounts = smartCounts,
                             playlists = playlists,
                             onCreatePlaylist = { showCreatePlaylistDialog = true },
+                            onCreateSmartPlaylist = {
+                                smartBuilderTarget = null
+                                showSmartBuilder = true
+                            },
+                            onOpenSmartPlaylist = { selectedSmartPlaylist = it },
+                            onPlaySmartPlaylist = { libraryViewModel.playSmartPlaylist(it) },
+                            onEditSmartPlaylist = {
+                                smartBuilderTarget = it
+                                showSmartBuilder = true
+                            },
+                            onDeleteSmartPlaylist = { libraryViewModel.deleteSmartPlaylist(it.id) },
                             onOpenPlaylist = { selectedPlaylist = it },
                             onRenamePlaylist = { pl, name -> libraryViewModel.renamePlaylist(pl.id, name) },
                             onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) }
@@ -483,18 +649,81 @@ fun LibraryScreen(
                     emptyMessage = "Aún no tienes canciones favoritas.\nToca el corazón en cualquier canción.",
                     songs = favorites,
                     currentSongId = playbackState.currentSong?.id,
-                    onPlayIndex = { idx -> libraryViewModel.playSongFromList(favorites, idx) },
+                    selectionMode = selectionMode,
+                    selectedIds = selectedSongIds,
+                    onPlayIndex = { idx ->
+                        val s = favorites[idx]
+                        if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                        else libraryViewModel.playSongFromList(favorites, idx)
+                    },
+                    onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
-                    onAddToPlaylist = { songForPlaylistDialog = it }
+                    onAddToPlaylist = { songForPlaylistDialog = it },
+                    onEditMetadata = { songForMetadataEditor = it }
                 )
             }
         }
     }
 
-    // Diálogo crear nueva playlist
+    // Hojas y diálogos modales
+    if (showStatsSheet) {
+        StatsAndHistorySheet(
+            libraryViewModel = libraryViewModel,
+            onDismiss = { showStatsSheet = false }
+        )
+    }
+
+    if (showToolsSheet) {
+        LibraryToolsSheet(
+            libraryViewModel = libraryViewModel,
+            onEditSongMetadata = { song ->
+                showToolsSheet = false
+                songForMetadataEditor = song
+            },
+            onDismiss = { showToolsSheet = false }
+        )
+    }
+
+    songForMetadataEditor?.let { target ->
+        SingleMetadataEditorSheet(
+            song = target,
+            onDismiss = { songForMetadataEditor = null },
+            onSave = { edit ->
+                libraryViewModel.editSongMetadata(target, edit)
+                songForMetadataEditor = null
+            }
+        )
+    }
+
+    if (showBatchMetadataSheet) {
+        val selectedSongs = remember(selectedSongIds, allSongsSnapshot) {
+            allSongsSnapshot.filter { it.id in selectedSongIds }
+        }
+        BatchMetadataEditorSheet(
+            songs = selectedSongs,
+            onDismiss = { showBatchMetadataSheet = false },
+            onApplyBatch = { batch ->
+                libraryViewModel.editBatchMetadata(selectedSongs, batch)
+                showBatchMetadataSheet = false
+            }
+        )
+    }
+
+    if (showSmartBuilder) {
+        SmartPlaylistBuilderDialog(
+            initial = smartBuilderTarget,
+            onDismiss = { showSmartBuilder = false },
+            onSave = { sp ->
+                libraryViewModel.saveSmartPlaylist(sp)
+                showSmartBuilder = false
+            }
+        )
+    }
+
+    // Diálogo crear nueva playlist manual
     if (showCreatePlaylistDialog) {
         var newName by remember { mutableStateOf("") }
         AlertDialog(
@@ -606,17 +835,23 @@ private fun EmptyLibraryState(onAddFolder: () -> Unit) {
 @Composable
 private fun SongsTabContent(
     pagedSongs: LazyPagingItems<Song>,
+    recentlyPlayed: List<Song>,
     currentSongId: Long?,
     viewMode: ViewMode,
     gridColumns: Int,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
     onShuffleAll: () -> Unit,
     onRescan: () -> Unit,
+    onPlayRecentAt: (Int) -> Unit,
     onPlayPagedSong: (Song) -> Unit,
+    onLongClickSong: (Song) -> Unit,
     onToggleSingle: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
-    onAddToPlaylist: (Song) -> Unit
+    onAddToPlaylist: (Song) -> Unit,
+    onEditMetadata: (Song) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -648,6 +883,14 @@ private fun SongsTabContent(
                 contentPadding = PaddingValues(bottom = 120.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                if (recentlyPlayed.isNotEmpty() && !selectionMode) {
+                    item(key = "recent_strip") {
+                        RecentlyPlayedStrip(
+                            songs = recentlyPlayed.take(12),
+                            onPlayIndex = onPlayRecentAt
+                        )
+                    }
+                }
                 items(
                     count = pagedSongs.itemCount,
                     key = pagedSongs.itemKey { it.id }
@@ -656,12 +899,16 @@ private fun SongsTabContent(
                     SongListRow(
                         song = song,
                         isPlayingNow = song.id == currentSongId,
+                        selectionMode = selectionMode,
+                        isSelected = song.id in selectedIds,
                         onClick = { onPlayPagedSong(song) },
+                        onLongClick = { onLongClickSong(song) },
                         onToggleSingle = { onToggleSingle(song) },
                         onToggleFavorite = { onToggleFavorite(song) },
                         onPlayNext = { onPlayNext(song) },
                         onAddToQueue = { onAddToQueue(song) },
-                        onAddToPlaylist = { onAddToPlaylist(song) }
+                        onAddToPlaylist = { onAddToPlaylist(song) },
+                        onEditMetadata = { onEditMetadata(song) }
                     )
                 }
             }
@@ -712,6 +959,59 @@ private fun SongsTabContent(
                                 isHiRes = song.formatInfo().isHiRes
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentlyPlayedStrip(
+    songs: List<Song>,
+    onPlayIndex: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Text(
+            text = "Reproducidas recientemente",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(songs, key = { _, s -> "strip_${s.id}" }) { idx, song ->
+                ElevatedCard(
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .width(116.dp)
+                        .clickable { onPlayIndex(idx) }
+                ) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        SongArtwork(
+                            audioUri = song.uri,
+                            contentDescription = song.title,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = song.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = song.artist,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -791,9 +1091,7 @@ private fun ArtistsList(
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 12.dp).let {
-            PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 120.dp)
-        },
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -840,12 +1138,16 @@ private fun SimpleSongsList(
     emptyMessage: String,
     songs: List<Song>,
     currentSongId: Long?,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
     onPlayIndex: (Int) -> Unit,
+    onLongClickSong: (Song) -> Unit,
     onToggleSingle: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
-    onAddToPlaylist: (Song) -> Unit
+    onAddToPlaylist: (Song) -> Unit,
+    onEditMetadata: (Song) -> Unit
 ) {
     if (songs.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -866,12 +1168,16 @@ private fun SimpleSongsList(
             SongListRow(
                 song = song,
                 isPlayingNow = song.id == currentSongId,
+                selectionMode = selectionMode,
+                isSelected = song.id in selectedIds,
                 onClick = { onPlayIndex(index) },
+                onLongClick = { onLongClickSong(song) },
                 onToggleSingle = { onToggleSingle(song) },
                 onToggleFavorite = { onToggleFavorite(song) },
                 onPlayNext = { onPlayNext(song) },
                 onAddToQueue = { onAddToQueue(song) },
-                onAddToPlaylist = { onAddToPlaylist(song) }
+                onAddToPlaylist = { onAddToPlaylist(song) },
+                onEditMetadata = { onEditMetadata(song) }
             )
         }
     }
@@ -985,8 +1291,15 @@ private fun FoldersTabContent(
 
 @Composable
 private fun PlaylistsTabContent(
+    smartPlaylists: List<SmartPlaylist>,
+    smartCounts: Map<Long, Int>,
     playlists: List<PlaylistSummary>,
     onCreatePlaylist: () -> Unit,
+    onCreateSmartPlaylist: () -> Unit,
+    onOpenSmartPlaylist: (SmartPlaylist) -> Unit,
+    onPlaySmartPlaylist: (SmartPlaylist) -> Unit,
+    onEditSmartPlaylist: (SmartPlaylist) -> Unit,
+    onDeleteSmartPlaylist: (SmartPlaylist) -> Unit,
     onOpenPlaylist: (PlaylistSummary) -> Unit,
     onRenamePlaylist: (PlaylistSummary, String) -> Unit,
     onDeletePlaylist: (PlaylistSummary) -> Unit
@@ -999,40 +1312,122 @@ private fun PlaylistsTabContent(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Button(onClick = onCreatePlaylist, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Crear nueva playlist")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onCreateSmartPlaylist,
+                    modifier = Modifier.weight(1f).testTag("create_smart_playlist_button")
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Inteligente")
+                }
+                OutlinedButton(
+                    onClick = onCreatePlaylist,
+                    modifier = Modifier.weight(1f).testTag("create_playlist_button")
+                ) {
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Manual")
+                }
             }
         }
 
-        items(playlists, key = { it.id }) { pl ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenPlaylist(pl) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(12.dp)
+        if (smartPlaylists.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Playlists Inteligentes",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            items(smartPlaylists, key = { "smart_${it.id}_${it.name}" }) { sp ->
+                val count = smartCounts[sp.id] ?: 0
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenSmartPlaylist(sp) }
                 ) {
-                    Icon(Icons.Filled.Album, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(pl.name, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "${pl.songCount} canciones",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(sp.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "$count pistas • ${sp.rulesSummary()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onPlaySmartPlaylist(sp) }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir")
+                        }
+                        if (!sp.isBuiltIn) {
+                            IconButton(onClick = { onEditSmartPlaylist(sp) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Editar")
+                            }
+                            IconButton(onClick = { onDeleteSmartPlaylist(sp) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Eliminar")
+                            }
+                        }
                     }
-                    IconButton(onClick = { renamingTarget = pl }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Renombrar playlist")
-                    }
-                    IconButton(onClick = { onDeletePlaylist(pl) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Eliminar playlist")
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Playlists Manuales",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        if (playlists.isEmpty()) {
+            item {
+                Text(
+                    text = "Aún no tienes playlists manuales. Pulsa 'Manual' para crear una.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+        } else {
+            items(playlists, key = { it.id }) { pl ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenPlaylist(pl) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Album, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(pl.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${pl.songCount} canciones",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { renamingTarget = pl }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Renombrar playlist")
+                        }
+                        IconButton(onClick = { onDeletePlaylist(pl) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Eliminar playlist")
+                        }
                     }
                 }
             }
@@ -1066,14 +1461,18 @@ private fun DetailSongsView(
     subtitle: String,
     songs: List<Song>,
     currentSongId: Long?,
+    selectionMode: Boolean,
+    selectedIds: Set<Long>,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onPlayIndex: (Int) -> Unit,
+    onLongClickSong: (Song) -> Unit,
     onToggleSingle: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
-    onAddToPlaylist: (Song) -> Unit
+    onAddToPlaylist: (Song) -> Unit,
+    onEditMetadata: (Song) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1116,12 +1515,16 @@ private fun DetailSongsView(
                 SongListRow(
                     song = song,
                     isPlayingNow = song.id == currentSongId,
+                    selectionMode = selectionMode,
+                    isSelected = song.id in selectedIds,
                     onClick = { onPlayIndex(idx) },
+                    onLongClick = { onLongClickSong(song) },
                     onToggleSingle = { onToggleSingle(song) },
                     onToggleFavorite = { onToggleFavorite(song) },
                     onPlayNext = { onPlayNext(song) },
                     onAddToQueue = { onAddToQueue(song) },
-                    onAddToPlaylist = { onAddToPlaylist(song) }
+                    onAddToPlaylist = { onAddToPlaylist(song) },
+                    onEditMetadata = { onEditMetadata(song) }
                 )
             }
         }

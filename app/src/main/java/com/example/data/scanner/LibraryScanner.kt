@@ -277,6 +277,7 @@ class LibraryScanner(
                     albumArtist = parsed.albumArtist,
                     year = parsed.year,
                     genre = parsed.genre,
+                    composer = parsed.composer,
                     trackNumber = parsed.trackNumber,
                     discNumber = parsed.discNumber,
                     durationMs = parsed.durationMs,

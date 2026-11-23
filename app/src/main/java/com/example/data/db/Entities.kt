@@ -10,9 +10,15 @@ import com.example.model.BiquadFilterType
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
+import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
 import com.example.model.PlaylistSummary
+import com.example.model.SmartPlaylist
+import com.example.model.SmartRuleCodec
+import com.example.model.SmartSortBy
 import com.example.model.Song
+import com.example.model.TopAlbumStat
+import com.example.model.TopArtistStat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +35,9 @@ import org.json.JSONObject
         Index(value = ["isSingle"]),
         Index(value = ["isFavorite"]),
         Index(value = ["folderUri"]),
-        Index(value = ["title"])
+        Index(value = ["title"]),
+        Index(value = ["playCount"]),
+        Index(value = ["lastPlayedAt"])
     ]
 )
 data class SongEntity(
@@ -44,6 +52,7 @@ data class SongEntity(
     val albumArtist: String,
     val year: Int,
     val genre: String,
+    val composer: String = "",
     val trackNumber: Int,
     val discNumber: Int,
     val durationMs: Long,
@@ -57,7 +66,11 @@ data class SongEntity(
     val isSingle: Boolean = false,
     val isFavorite: Boolean = false,
     val dateAdded: Long = System.currentTimeMillis(),
-    val dateModified: Long = System.currentTimeMillis()
+    val dateModified: Long = System.currentTimeMillis(),
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val totalPlayedMs: Long = 0L,
+    val fileHash: String = ""
 ) {
     fun toDomain(): Song = Song(
         id = id,
@@ -71,6 +84,7 @@ data class SongEntity(
         albumArtist = albumArtist,
         year = year,
         genre = genre,
+        composer = composer,
         trackNumber = trackNumber,
         discNumber = discNumber,
         durationMs = durationMs,
@@ -84,7 +98,11 @@ data class SongEntity(
         isSingle = isSingle,
         isFavorite = isFavorite,
         dateAdded = dateAdded,
-        dateModified = dateModified
+        dateModified = dateModified,
+        playCount = playCount,
+        lastPlayedAt = lastPlayedAt,
+        totalPlayedMs = totalPlayedMs,
+        fileHash = fileHash
     )
 }
 
@@ -256,6 +274,191 @@ data class PlaylistWithCountProjection(
         name = name,
         songCount = songCount,
         createdAt = createdAt
+    )
+}
+
+/**
+ * Historial cronológico de reproducciones vinculadas a una canción.
+ */
+@Entity(
+    tableName = "playback_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = SongEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["songId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("songId"), Index("playedAt")]
+)
+data class PlaybackHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val songId: Long,
+    val playedAt: Long = System.currentTimeMillis(),
+    val listenedMs: Long = 0L
+)
+
+/**
+ * Playlist inteligente persistida (predeterminada o creada por el usuario).
+ */
+@Entity(
+    tableName = "smart_playlists",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class SmartPlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val matchAll: Boolean = true,
+    val rulesJson: String,
+    val sortBy: String = SmartSortBy.PLAY_COUNT_DESC.key,
+    val limitCount: Int = 100,
+    val isBuiltIn: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toDomain(): SmartPlaylist = SmartPlaylist(
+        id = id,
+        name = name,
+        matchAll = matchAll,
+        rules = SmartRuleCodec.decodeRules(rulesJson),
+        sortBy = SmartSortBy.fromKey(sortBy),
+        limitCount = limitCount,
+        isBuiltIn = isBuiltIn,
+        createdAt = createdAt
+    )
+
+    companion object {
+        fun fromDomain(sp: SmartPlaylist): SmartPlaylistEntity = SmartPlaylistEntity(
+            id = sp.id,
+            name = sp.name,
+            matchAll = sp.matchAll,
+            rulesJson = SmartRuleCodec.encodeRules(sp.rules),
+            sortBy = sp.sortBy.key,
+            limitCount = sp.limitCount,
+            isBuiltIn = sp.isBuiltIn,
+            createdAt = sp.createdAt
+        )
+    }
+}
+
+data class TopArtistProjection(
+    val artistName: String,
+    val totalPlays: Int,
+    val totalListenedMs: Long,
+    val trackCount: Int,
+    val representativeUri: String
+) {
+    fun toDomain(): TopArtistStat = TopArtistStat(
+        artistName = artistName,
+        totalPlays = totalPlays,
+        totalListenedMs = totalListenedMs,
+        trackCount = trackCount,
+        representativeUri = representativeUri
+    )
+}
+
+data class TopAlbumProjection(
+    val albumName: String,
+    val albumArtist: String,
+    val totalPlays: Int,
+    val totalListenedMs: Long,
+    val trackCount: Int,
+    val representativeUri: String
+) {
+    fun toDomain(): TopAlbumStat = TopAlbumStat(
+        albumName = albumName,
+        albumArtist = albumArtist,
+        totalPlays = totalPlays,
+        totalListenedMs = totalListenedMs,
+        trackCount = trackCount,
+        representativeUri = representativeUri
+    )
+}
+
+data class ListeningAggregateProjection(
+    val totalSongs: Int,
+    val totalLibraryDurationMs: Long,
+    val totalSizeBytes: Long,
+    val totalPlays: Int,
+    val totalListenedMs: Long,
+    val playedUniqueSongs: Int
+) {
+    fun toDomain(): ListeningStatsSummary = ListeningStatsSummary(
+        totalSongs = totalSongs,
+        totalLibraryDurationMs = totalLibraryDurationMs,
+        totalSizeBytes = totalSizeBytes,
+        totalPlays = totalPlays,
+        totalListenedMs = totalListenedMs,
+        playedUniqueSongs = playedUniqueSongs
+    )
+}
+
+data class HistoryRowProjection(
+    val historyId: Long,
+    val playedAt: Long,
+    val listenedMs: Long,
+    val songId: Long,
+    val uri: String,
+    val fileName: String,
+    val folderPath: String,
+    val folderUri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumArtist: String,
+    val year: Int,
+    val genre: String,
+    val composer: String,
+    val trackNumber: Int,
+    val discNumber: Int,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val format: String,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val bitrateKbps: Int,
+    val channels: Int,
+    val lrcUri: String?,
+    val isSingle: Boolean,
+    val isFavorite: Boolean,
+    val dateAdded: Long,
+    val dateModified: Long,
+    val playCount: Int,
+    val lastPlayedAt: Long,
+    val totalPlayedMs: Long,
+    val fileHash: String
+) {
+    fun toSong(): Song = Song(
+        id = songId,
+        uri = uri,
+        fileName = fileName,
+        folderPath = folderPath,
+        folderUri = folderUri,
+        title = title,
+        artist = artist,
+        album = album,
+        albumArtist = albumArtist,
+        year = year,
+        genre = genre,
+        composer = composer,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        durationMs = durationMs,
+        sizeBytes = sizeBytes,
+        format = format,
+        bitDepth = bitDepth,
+        sampleRate = sampleRate,
+        bitrateKbps = bitrateKbps,
+        channels = channels,
+        lrcUri = lrcUri,
+        isSingle = isSingle,
+        isFavorite = isFavorite,
+        dateAdded = dateAdded,
+        dateModified = dateModified,
+        playCount = playCount,
+        lastPlayedAt = lastPlayedAt,
+        totalPlayedMs = totalPlayedMs,
+        fileHash = fileHash
     )
 }
 

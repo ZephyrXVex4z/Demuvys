@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.db.EqPresetCodec
@@ -29,10 +30,13 @@ import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlayerStyle
+import com.example.model.RepeatMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import org.json.JSONArray
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -106,6 +110,14 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_KEEP_SCREEN_ON = booleanPreferencesKey("lyrics_keep_screen_on")
         val LYRICS_CUSTOM_PRESETS_JSON = stringPreferencesKey("lyrics_custom_presets_json")
         val LYRICS_SONG_OFFSETS_JSON = stringPreferencesKey("lyrics_song_offsets_json")
+
+        // Última sesión de reproducción (cola y posición)
+        val SESSION_QUEUE_URIS_JSON = stringPreferencesKey("session_queue_uris_json")
+        val SESSION_CURRENT_INDEX = intPreferencesKey("session_current_index")
+        val SESSION_POSITION_MS = longPreferencesKey("session_position_ms")
+        val SESSION_SHUFFLE = booleanPreferencesKey("session_shuffle")
+        val SESSION_REPEAT = stringPreferencesKey("session_repeat")
+        val SESSION_SAVED_AT = longPreferencesKey("session_saved_at")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -500,5 +512,77 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EQ_BALANCE_LR] = state.balanceLr
             prefs[Keys.EQ_AUTO_PER_TRACK] = state.autoEqPerTrack
         }
+    }
+
+    suspend fun savePlaybackSession(snapshot: PlaybackSessionSnapshot) {
+        val arr = JSONArray()
+        snapshot.queueUris.take(2000).forEach { arr.put(it) }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.SESSION_QUEUE_URIS_JSON] = arr.toString()
+            prefs[Keys.SESSION_CURRENT_INDEX] = snapshot.currentIndex
+            prefs[Keys.SESSION_POSITION_MS] = snapshot.positionMs.coerceAtLeast(0L)
+            prefs[Keys.SESSION_SHUFFLE] = snapshot.shuffleEnabled
+            prefs[Keys.SESSION_REPEAT] = snapshot.repeatMode.name
+            prefs[Keys.SESSION_SAVED_AT] = snapshot.savedAt
+        }
+    }
+
+    suspend fun getPlaybackSession(): PlaybackSessionSnapshot {
+        val prefs = context.zephyrDataStore.data.first()
+        val raw = prefs[Keys.SESSION_QUEUE_URIS_JSON]
+        val uris = mutableListOf<String>()
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val u = arr.optString(i)
+                    if (u.isNotBlank()) uris += u
+                }
+            }
+        }
+        val repeat = runCatching {
+            RepeatMode.valueOf(prefs[Keys.SESSION_REPEAT] ?: RepeatMode.OFF.name)
+        }.getOrDefault(RepeatMode.OFF)
+        return PlaybackSessionSnapshot(
+            queueUris = uris,
+            currentIndex = (prefs[Keys.SESSION_CURRENT_INDEX] ?: 0).coerceAtLeast(0),
+            positionMs = (prefs[Keys.SESSION_POSITION_MS] ?: 0L).coerceAtLeast(0L),
+            shuffleEnabled = prefs[Keys.SESSION_SHUFFLE] ?: false,
+            repeatMode = repeat,
+            savedAt = prefs[Keys.SESSION_SAVED_AT] ?: 0L
+        )
+    }
+
+    suspend fun clearPlaybackSession() {
+        context.zephyrDataStore.edit { prefs ->
+            prefs.remove(Keys.SESSION_QUEUE_URIS_JSON)
+            prefs.remove(Keys.SESSION_CURRENT_INDEX)
+            prefs.remove(Keys.SESSION_POSITION_MS)
+        }
+    }
+
+    suspend fun restoreUserSettings(s: UserSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = s.themeMode.key
+            prefs[Keys.ACCENT_MODE] = s.accentMode.key
+            prefs[Keys.CUSTOM_ACCENT_HEX] = normalizeHex(s.customAccentHex)
+            prefs[Keys.COVER_SIZE] = s.coverSize.key
+            prefs[Keys.VIEW_MODE] = s.viewMode.key
+            prefs[Keys.GRID_COLUMNS] = s.gridColumns.coerceIn(2, 4)
+            prefs[Keys.UI_DENSITY] = s.uiDensity.key
+            prefs[Keys.FONT_STYLE] = s.fontStyle.key
+            prefs[Keys.ANIMATIONS_ENABLED] = s.animationsEnabled
+            prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
+            prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
+            prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.entries }.joinToString(",") { it.key }
+            prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
+            prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled
+            prefs[Keys.AUTO_SCAN_ON_LAUNCH] = s.autoScanOnLaunch
+            prefs[Keys.SHOW_VISUALIZER] = s.showVisualizer
+            prefs[Keys.STARTUP_SCRIPT_NAME] = s.startupScriptName
+            prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(s.customLyricsPresets)
+            prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)
+        }
+        writeLyricsSettings(s.lyrics)
     }
 }

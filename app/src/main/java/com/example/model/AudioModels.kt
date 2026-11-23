@@ -48,6 +48,7 @@ data class Song(
     val albumArtist: String,
     val year: Int,
     val genre: String,
+    val composer: String = "",
     val trackNumber: Int,
     val discNumber: Int,
     val durationMs: Long,
@@ -61,7 +62,11 @@ data class Song(
     val isSingle: Boolean,
     val isFavorite: Boolean,
     val dateAdded: Long,
-    val dateModified: Long
+    val dateModified: Long,
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val totalPlayedMs: Long = 0L,
+    val fileHash: String = ""
 ) {
     fun formatInfo(): AudioFormatInfo = AudioFormatInfo(
         format = format,
@@ -72,6 +77,63 @@ data class Song(
         isFloatPcm = bitDepth == 32
     )
 }
+
+/**
+ * Entrada individual en el historial cronológico de reproducción.
+ */
+data class PlaybackHistoryEntry(
+    val historyId: Long,
+    val song: Song,
+    val playedAt: Long,
+    val listenedMs: Long
+)
+
+/**
+ * Estadística agregada de artista más escuchado.
+ */
+data class TopArtistStat(
+    val artistName: String,
+    val totalPlays: Int,
+    val totalListenedMs: Long,
+    val trackCount: Int,
+    val representativeUri: String
+)
+
+/**
+ * Estadística agregada de álbum más escuchado.
+ */
+data class TopAlbumStat(
+    val albumName: String,
+    val albumArtist: String,
+    val totalPlays: Int,
+    val totalListenedMs: Long,
+    val trackCount: Int,
+    val representativeUri: String
+)
+
+/**
+ * Resumen global de uso y escucha.
+ */
+data class ListeningStatsSummary(
+    val totalSongs: Int = 0,
+    val totalLibraryDurationMs: Long = 0L,
+    val totalSizeBytes: Long = 0L,
+    val totalPlays: Int = 0,
+    val totalListenedMs: Long = 0L,
+    val playedUniqueSongs: Int = 0
+)
+
+/**
+ * Instantánea de la última sesión de reproducción para restaurar cola y posición al abrir la app.
+ */
+data class PlaybackSessionSnapshot(
+    val queueUris: List<String> = emptyList(),
+    val currentIndex: Int = 0,
+    val positionMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val savedAt: Long = 0L
+)
 
 /**
  * Agrupación automática de álbum (excluye canciones marcadas como Sencillo).

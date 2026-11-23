@@ -1,7 +1,11 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.backup.ZephyrBackupManager
+import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
@@ -20,20 +24,44 @@ import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel de Ajustes y Personalización visual/audio/letras (sincronizado vía DataStore con la Terminal).
+ * ViewModel de Ajustes, Personalización visual/audio/letras, Respaldo JSON y gestión de caché.
  */
 class SettingsViewModel(
-    private val settingsRepository: SettingsRepository
+    private val context: Context,
+    private val settingsRepository: SettingsRepository,
+    private val backupManager: ZephyrBackupManager
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    private val _backupStatus = MutableStateFlow<String?>(null)
+    val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
+
+    private val _localBackups = MutableStateFlow<List<String>>(emptyList())
+    val localBackups: StateFlow<List<String>> = _localBackups.asStateFlow()
+
+    private val _artworkCacheSizeBytes = MutableStateFlow(0L)
+    val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
+
+    init {
+        refreshBackupAndCacheInfo()
+    }
+
+    fun refreshBackupAndCacheInfo() {
+        viewModelScope.launch {
+            _localBackups.value = backupManager.listLocalBackups().map { it.name }
+            _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
+        }
+    }
 
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     fun setAccentMode(mode: AccentMode) = viewModelScope.launch { settingsRepository.setAccentMode(mode) }
@@ -78,4 +106,51 @@ class SettingsViewModel(
     fun setSongLyricsOffset(songUri: String, offsetMs: Long) = viewModelScope.launch { settingsRepository.setSongLyricsOffset(songUri, offsetMs) }
     fun adjustSongLyricsOffset(songUri: String, deltaMs: Long) = viewModelScope.launch { settingsRepository.adjustSongLyricsOffset(songUri, deltaMs) }
     fun resetLyricsSettings() = viewModelScope.launch { settingsRepository.resetLyricsSettings() }
+
+    // Respaldo y restauración JSON
+    fun createLocalBackup() {
+        viewModelScope.launch {
+            val file = backupManager.saveBackupToLocalFile()
+            _backupStatus.value = "Respaldo guardado: ${file.name}"
+            _localBackups.value = backupManager.listLocalBackups().map { it.name }
+        }
+    }
+
+    fun restoreLocalBackup(fileName: String) {
+        viewModelScope.launch {
+            val report = backupManager.restoreBackupFromLocalFile(fileName)
+            _backupStatus.value = report.message
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            val ok = backupManager.writeBackupToUri(uri)
+            _backupStatus.value = if (ok) {
+                "Respaldo JSON exportado correctamente."
+            } else {
+                "No se pudo escribir el archivo de respaldo."
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val report = backupManager.readBackupFromUri(uri)
+            _backupStatus.value = report.message
+        }
+    }
+
+    fun clearBackupStatus() {
+        _backupStatus.value = null
+    }
+
+    // Caché de portadas y RAM
+    fun clearArtworkCache() {
+        viewModelScope.launch {
+            AudioArtworkFetcher.clearAllArtworkCache(context)
+            _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
+            _backupStatus.value = "Caché de portadas y paleta limpiada."
+        }
+    }
 }

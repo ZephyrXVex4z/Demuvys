@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -115,6 +116,7 @@ import com.example.model.Song
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.LyricsBackgroundBackdrop
 import com.example.ui.components.LyricsCustomizationSheet
+import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.resolveLyricsColors
@@ -150,6 +152,7 @@ fun NowPlayingScreen(
     var showLyricsOptionsSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showMetadataEditor by remember { mutableStateOf(false) }
 
     val song = playbackState.currentSong
 
@@ -314,6 +317,16 @@ fun NowPlayingScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                IconButton(
+                    onClick = { showMetadataEditor = true },
+                    modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Editar metadatos",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = { playerViewModel.toggleFavoriteCurrent() }) {
                     Icon(
                         imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -465,6 +478,18 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+
+    // Editor de metadatos de la pista actual
+    if (showMetadataEditor && song != null) {
+        SingleMetadataEditorSheet(
+            song = song,
+            onDismiss = { showMetadataEditor = false },
+            onSave = { edit ->
+                playerViewModel.editCurrentSongMetadata(edit)
+                showMetadataEditor = false
+            }
+        )
     }
 
     // Hoja inferior en vivo para personalizar letras desde la pantalla de letras

@@ -38,11 +38,14 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,6 +111,23 @@ private fun ZephyrRootApp() {
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        playerViewModel.playbackEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.editorFeedback.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        libraryViewModel.statusMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     RequestAudioAndNotificationPermissions()
 
@@ -120,6 +140,7 @@ private fun ZephyrRootApp() {
 
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     if (!isWideScreen && !showNowPlaying) {
                         Column(modifier = Modifier.navigationBarsPadding()) {
@@ -219,7 +240,10 @@ private fun ZephyrRootApp() {
                 BackHandler(enabled = showNowPlaying) {
                     showNowPlaying = false
                 }
-                Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { npPadding ->
+                Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                ) { npPadding ->
                     NowPlayingScreen(
                         playerViewModel = playerViewModel,
                         settingsViewModel = settingsViewModel,

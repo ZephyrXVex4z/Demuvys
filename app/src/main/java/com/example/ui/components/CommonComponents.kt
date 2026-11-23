@@ -3,8 +3,10 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +23,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Album
@@ -156,8 +161,10 @@ fun AudioQualityBadge(
 }
 
 /**
- * Fila reutilizable de canción con soporte de densidad configurable, Sencillos, Favoritos y menú contextual.
+ * Fila reutilizable de canción con soporte de densidad configurable, Sencillos, Favoritos,
+ * edición de metadatos, selección múltiple y menú contextual.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongListRow(
     song: Song,
@@ -168,7 +175,11 @@ fun SongListRow(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onEditMetadata: (() -> Unit)? = null
 ) {
     val settings = LocalUserSettings.current
     var menuExpanded by remember { mutableStateOf(false) }
@@ -176,22 +187,38 @@ fun SongListRow(
     val rowPaddingV = settings.uiDensity.verticalPaddingDp.dp
     val coverDp = settings.coverSize.listDp.dp
 
+    val containerColor = when {
+        isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        isPlayingNow -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+    }
+
     Surface(
-        color = if (isPlayingNow) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-        },
+        color = containerColor,
         shape = MaterialTheme.shapes.medium,
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 12.dp, vertical = rowPaddingV)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Seleccionada" else "Sin seleccionar",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(end = 10.dp)
+                        .size(22.dp)
+                )
+            }
+
             SongArtwork(
                 audioUri = song.uri,
                 contentDescription = "Portada de ${song.title}",
@@ -243,76 +270,95 @@ fun SongListRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (song.playCount > 0) {
+                        Text(
+                            text = "• ${song.playCount} rep.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = "Favorito",
-                    tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Box {
+            if (!selectionMode) {
                 IconButton(
-                    onClick = { menuExpanded = true },
+                    onClick = onToggleFavorite,
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "Opciones de ${song.title}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = "Favorito",
+                        tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Reproducir siguiente") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onPlayNext()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Añadir a la cola") },
-                        leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToQueue()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Añadir a playlist") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
-                        },
-                        leadingIcon = {
-                            Icon(
-                                if (song.isSingle) Icons.Outlined.Album else Icons.Filled.Album,
-                                null
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "Opciones de ${song.title}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Reproducir siguiente") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNext()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Añadir a la cola") },
+                            leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToQueue()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Añadir a playlist") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (song.isSingle) Icons.Outlined.Album else Icons.Filled.Album,
+                                    null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleSingle()
+                            }
+                        )
+                        if (onEditMetadata != null) {
+                            DropdownMenuItem(
+                                text = { Text("Editar metadatos") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditMetadata()
+                                }
                             )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleSingle()
                         }
-                    )
+                    }
                 }
             }
         }

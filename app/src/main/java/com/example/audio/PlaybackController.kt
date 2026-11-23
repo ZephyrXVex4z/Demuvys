@@ -6,10 +6,13 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.LibraryRepository
+import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlaybackUiState
 import com.example.model.RepeatMode
 import com.example.model.Song
@@ -19,21 +22,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Controlador central de reproducción conectado vía MediaController a PlaybackService.
- * Gestiona cola editable, crossfade configurable, shuffle, repeat, temporizador de apagado
- * y sincronización del estado para UI y Terminal.
+ * Gestiona cola editable, restauración automática de sesión, manejo de archivos faltantes/dañados,
+ * registro de historial/estadísticas de escucha, crossfade, shuffle, repeat y temporizador.
  */
 class PlaybackController(
     private val context: Context,
     private val equalizerProcessor: ZephyrEqualizerAudioProcessor,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val libraryRepository: LibraryRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -43,6 +51,9 @@ class PlaybackController(
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
+    private val _playbackEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val playbackEvents: SharedFlow<String> = _playbackEvents.asSharedFlow()
+
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
 
     private var currentQueue: MutableList<Song> = mutableListOf()
@@ -50,6 +61,18 @@ class PlaybackController(
     private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
     private var onTrackChangedCallback: (suspend (Song) -> Unit)? = null
+
+    // Estado para restauración de última sesión sin sobrescribir al iniciar
+    private var sessionRestoreAttempted = false
+    private var lastSessionSavedAtMs = 0L
+
+    // Seguimiento preciso de reproducción para historial y estadísticas
+    private var activeTrackingSongId: Long? = null
+    private var activeHistoryId: Long? = null
+    private var accumulatedTrackPlayMs: Long = 0L
+    private var pendingFlushPlayMs: Long = 0L
+    private var countedCurrentTrackPlay: Boolean = false
+    private var consecutiveErrors = 0
 
     init {
         connectToService()
@@ -90,22 +113,79 @@ class PlaybackController(
                 attachPlayerListener(controller)
                 syncFromPlayer(controller)
                 startPositionTicker()
+                if (!sessionRestoreAttempted && currentQueue.isEmpty()) {
+                    restoreLastSession()
+                }
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun restoreLastSession() {
+        sessionRestoreAttempted = true
+        val controller = mediaController ?: return
+        scope.launch {
+            val snapshot = settingsRepository.getPlaybackSession()
+            if (snapshot.queueUris.isEmpty()) return@launch
+            if (currentQueue.isNotEmpty() || controller.mediaItemCount > 0) return@launch
+
+            val validSongs = libraryRepository.resolveSongsByUris(snapshot.queueUris)
+            if (validSongs.isEmpty()) {
+                settingsRepository.clearPlaybackSession()
+                return@launch
+            }
+
+            val removedCount = snapshot.queueUris.size - validSongs.size
+            val targetUri = snapshot.queueUris.getOrNull(snapshot.currentIndex)
+            val resolvedIndex = targetUri?.let { u -> validSongs.indexOfFirst { it.uri == u } }
+                ?.takeIf { it >= 0 }
+                ?: snapshot.currentIndex.coerceIn(0, validSongs.lastIndex)
+
+            val safePos = snapshot.positionMs.coerceIn(
+                0L,
+                (validSongs[resolvedIndex].durationMs - 500L).coerceAtLeast(0L)
+            )
+
+            currentQueue = validSongs.toMutableList()
+            controller.shuffleModeEnabled = snapshot.shuffleEnabled
+            controller.repeatMode = when (snapshot.repeatMode) {
+                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            }
+            controller.setMediaItems(validSongs.map { it.toMediaItem() }, resolvedIndex, safePos)
+            controller.prepare()
+            controller.playWhenReady = false
+
+            resetPlayTracking(validSongs[resolvedIndex].id)
+            syncFromPlayer(controller)
+            onTrackChangedCallback?.invoke(validSongs[resolvedIndex])
+
+            if (removedCount > 0) {
+                _playbackEvents.tryEmit("Sesión restaurada ($removedCount pistas eliminadas omitidas).")
+            }
+        }
     }
 
     private fun attachPlayerListener(player: Player) {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    consecutiveErrors = 0
+                } else {
+                    flushPendingListeningTime()
+                    persistSessionSnapshot()
+                }
                 _uiState.update { it.copy(isPlaying = isPlaying) }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                flushPendingListeningTime()
                 val idx = player.currentMediaItemIndex
                 val song = currentQueue.getOrNull(idx)
+                resetPlayTracking(song?.id)
                 syncFromPlayer(player)
+                persistSessionSnapshot()
 
-                // Si estaba activo "Detener tras canción actual"
                 if (_uiState.value.sleepAfterCurrentTrack &&
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
                 ) {
@@ -113,7 +193,6 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
 
-                // Aplicar crossfade de entrada suave si está configurado
                 if (crossfadeSeconds > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     triggerFadeIn(crossfadeSeconds)
                 } else {
@@ -127,14 +206,55 @@ class PlaybackController(
 
             override fun onRepeatModeChanged(repeatMode: Int) {
                 _uiState.update { it.copy(repeatMode = mapRepeatMode(repeatMode)) }
+                persistSessionSnapshot()
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 _uiState.update { it.copy(shuffleEnabled = shuffleModeEnabled) }
+                persistSessionSnapshot()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 syncFromPlayer(player)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val failingIdx = player.currentMediaItemIndex
+                val failingSong = currentQueue.getOrNull(failingIdx)
+                consecutiveErrors++
+
+                scope.launch {
+                    if (failingSong != null) {
+                        val accessible = withContext(Dispatchers.IO) {
+                            libraryRepository.isUriAccessible(failingSong.uri)
+                        }
+                        if (!accessible) {
+                            _playbackEvents.tryEmit(
+                                "Archivo eliminado o inaccesible: '${failingSong.title}'. Se omitió de la cola."
+                            )
+                            libraryRepository.removeSongsByIds(listOf(failingSong.id))
+                        } else {
+                            _playbackEvents.tryEmit(
+                                "Error al decodificar '${failingSong.title}': ${error.errorCodeName}."
+                            )
+                        }
+                        if (failingIdx in currentQueue.indices) {
+                            currentQueue.removeAt(failingIdx)
+                            player.removeMediaItem(failingIdx)
+                            syncFromPlayer(player)
+                            persistSessionSnapshot()
+                        }
+                    } else {
+                        _playbackEvents.tryEmit("Error de reproducción: ${error.errorCodeName}")
+                    }
+
+                    if (currentQueue.isNotEmpty() && consecutiveErrors < 4) {
+                        val nextIdx = player.currentMediaItemIndex.coerceIn(0, currentQueue.lastIndex)
+                        player.seekToDefaultPosition(nextIdx)
+                        player.prepare()
+                        player.play()
+                    }
+                }
             }
         })
     }
@@ -146,10 +266,40 @@ class PlaybackController(
                 val player = mediaController
                 if (player != null) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.takeIf { it > 0 } ?: _uiState.value.currentSong?.durationMs ?: 0L
+                    val curSong = _uiState.value.currentSong
+                    val dur = player.duration.takeIf { it > 0 } ?: curSong?.durationMs ?: 0L
                     _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                    // Aplicar fade-out progresivo al acercarse al final si crossfadeSeconds > 0
+                    if (player.isPlaying && curSong != null) {
+                        if (activeTrackingSongId != curSong.id) {
+                            flushPendingListeningTime()
+                            resetPlayTracking(curSong.id)
+                        }
+                        accumulatedTrackPlayMs += 200L
+                        pendingFlushPlayMs += 200L
+
+                        val playThreshold = if (dur in 1L..4000L) 800L else 3000L
+                        if (!countedCurrentTrackPlay && accumulatedTrackPlayMs >= playThreshold) {
+                            countedCurrentTrackPlay = true
+                            val targetId = curSong.id
+                            scope.launch {
+                                val hid = libraryRepository.recordSongPlay(targetId)
+                                if (activeTrackingSongId == targetId) {
+                                    activeHistoryId = hid
+                                }
+                            }
+                        }
+
+                        if (pendingFlushPlayMs >= 3000L) {
+                            flushPendingListeningTime()
+                        }
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastSessionSavedAtMs >= 4000L) {
+                            persistSessionSnapshot()
+                        }
+                    }
+
                     if (crossfadeSeconds > 0 && player.isPlaying && dur > crossfadeSeconds * 1000L * 2) {
                         val remainingMs = dur - pos
                         val fadeWindowMs = crossfadeSeconds * 1000L
@@ -161,6 +311,42 @@ class PlaybackController(
                 }
                 delay(200L)
             }
+        }
+    }
+
+    private fun resetPlayTracking(songId: Long?) {
+        activeTrackingSongId = songId
+        activeHistoryId = null
+        accumulatedTrackPlayMs = 0L
+        pendingFlushPlayMs = 0L
+        countedCurrentTrackPlay = false
+    }
+
+    private fun flushPendingListeningTime() {
+        val songId = activeTrackingSongId ?: return
+        val delta = pendingFlushPlayMs
+        if (delta <= 0L) return
+        pendingFlushPlayMs = 0L
+        val hid = activeHistoryId
+        scope.launch {
+            libraryRepository.addListeningDuration(songId, hid, delta)
+        }
+    }
+
+    private fun persistSessionSnapshot() {
+        if (!sessionRestoreAttempted && currentQueue.isEmpty()) return
+        val player = mediaController ?: return
+        lastSessionSavedAtMs = System.currentTimeMillis()
+        val snapshot = PlaybackSessionSnapshot(
+            queueUris = currentQueue.map { it.uri },
+            currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = mapRepeatMode(player.repeatMode),
+            savedAt = lastSessionSavedAtMs
+        )
+        scope.launch {
+            settingsRepository.savePlaybackSession(snapshot)
         }
     }
 
@@ -196,16 +382,38 @@ class PlaybackController(
 
     fun playQueue(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) return
-        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
-        currentQueue = songs.toMutableList()
-        val mediaItems = songs.map { it.toMediaItem() }
         val controller = mediaController ?: return
-        equalizerProcessor.setFadeGain(1.0f)
-        controller.setMediaItems(mediaItems, safeIndex, 0L)
-        controller.prepare()
-        controller.play()
-        syncFromPlayer(controller)
-        scope.launch { onTrackChangedCallback?.invoke(songs[safeIndex]) }
+        sessionRestoreAttempted = true
+        consecutiveErrors = 0
+        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+        val target = songs[safeIndex]
+
+        scope.launch {
+            val accessible = withContext(Dispatchers.IO) {
+                libraryRepository.isUriAccessible(target.uri)
+            }
+            if (!accessible) {
+                _playbackEvents.tryEmit("Archivo no disponible: '${target.title}'. Escanea o limpia tu biblioteca.")
+                libraryRepository.removeSongsByIds(listOf(target.id))
+                val remaining = songs.filterNot { it.id == target.id }
+                if (remaining.isNotEmpty()) {
+                    playQueue(remaining, safeIndex.coerceAtMost(remaining.lastIndex))
+                }
+                return@launch
+            }
+
+            flushPendingListeningTime()
+            currentQueue = songs.toMutableList()
+            val mediaItems = songs.map { it.toMediaItem() }
+            equalizerProcessor.setFadeGain(1.0f)
+            controller.setMediaItems(mediaItems, safeIndex, 0L)
+            controller.prepare()
+            controller.play()
+            resetPlayTracking(target.id)
+            syncFromPlayer(controller)
+            persistSessionSnapshot()
+            onTrackChangedCallback?.invoke(target)
+        }
     }
 
     fun playNextInQueue(song: Song) {
@@ -218,6 +426,7 @@ class PlaybackController(
         currentQueue.add(insertIndex, song)
         controller.addMediaItem(insertIndex, song.toMediaItem())
         syncFromPlayer(controller)
+        persistSessionSnapshot()
     }
 
     fun addToQueue(song: Song) {
@@ -229,6 +438,7 @@ class PlaybackController(
         currentQueue.add(song)
         controller.addMediaItem(song.toMediaItem())
         syncFromPlayer(controller)
+        persistSessionSnapshot()
     }
 
     fun removeFromQueue(index: Int) {
@@ -237,6 +447,7 @@ class PlaybackController(
         currentQueue.removeAt(index)
         controller.removeMediaItem(index)
         syncFromPlayer(controller)
+        persistSessionSnapshot()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -247,6 +458,7 @@ class PlaybackController(
         currentQueue.add(toIndex, item)
         controller.moveMediaItem(fromIndex, toIndex)
         syncFromPlayer(controller)
+        persistSessionSnapshot()
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -258,9 +470,12 @@ class PlaybackController(
 
     fun clearQueue() {
         val controller = mediaController ?: return
+        flushPendingListeningTime()
+        resetPlayTracking(null)
         currentQueue.clear()
         controller.clearMediaItems()
         syncFromPlayer(controller)
+        scope.launch { settingsRepository.clearPlaybackSession() }
     }
 
     fun togglePlayPause() {
@@ -278,6 +493,7 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         mediaController?.seekTo(positionMs.coerceAtLeast(0L))
+        persistSessionSnapshot()
     }
 
     fun next() {
@@ -383,6 +599,7 @@ class PlaybackController(
             .setArtist(artist)
             .setAlbumTitle(album)
             .setAlbumArtist(albumArtist)
+            .setComposer(composer)
             .setTrackNumber(trackNumber)
             .setDiscNumber(discNumber)
             .setGenre(genre)

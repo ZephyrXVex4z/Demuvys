@@ -20,6 +20,7 @@ data class ParsedAudioMetadata(
     val albumArtist: String,
     val year: Int,
     val genre: String,
+    val composer: String,
     val trackNumber: Int,
     val discNumber: Int,
     val durationMs: Long,
@@ -72,6 +73,7 @@ object AudioHeaderParser {
         var albumArtist = ""
         var year = 0
         var genre = ""
+        var composer = ""
         var trackNumber = 0
         var discNumber = 1
         var durationMs = headerInfo?.durationMs ?: 0L
@@ -95,6 +97,8 @@ object AudioHeaderParser {
                 year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
                     ?.take(4)?.toIntOrNull() ?: 0
                 genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                    ?.trim().orEmpty()
+                composer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
                     ?.trim().orEmpty()
                 trackNumber = parseLeadingInt(
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
@@ -174,6 +178,7 @@ object AudioHeaderParser {
             albumArtist = albumArtist.ifBlank { artist },
             year = year,
             genre = genre,
+            composer = composer,
             trackNumber = trackNumber,
             discNumber = discNumber,
             durationMs = durationMs,
@@ -183,6 +188,62 @@ object AudioHeaderParser {
             bitrateKbps = bitrateKbps,
             channels = channels.coerceAtLeast(1)
         )
+    }
+
+    /**
+     * Verifica si un archivo de audio es accesible y contiene cabecera/flujo de audio válido.
+     * Devuelve null si está íntegro, o una descripción del problema si está dañado/inaccesible.
+     */
+    fun validateAudioFile(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        sizeBytes: Long
+    ): Pair<Boolean, String>? {
+        val opened = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val probe = ByteArray(16)
+                stream.read(probe)
+            } ?: -1
+        }.getOrElse { -1 }
+
+        if (opened <= 0) {
+            return true to "Archivo eliminado, movido o sin permiso de acceso"
+        }
+        if (sizeBytes in 0L..128L) {
+            return false to "Archivo demasiado pequeño ($sizeBytes bytes)"
+        }
+
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext == "dsf" || ext == "dff") {
+            val header = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { inspectBinaryHeader(it, ext) }
+            }.getOrNull()
+            return if (header == null || header.sampleRate <= 0) {
+                false to "Cabecera DSD corrupta"
+            } else null
+        }
+
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            var hasAudioTrack = false
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    hasAudioTrack = true
+                    break
+                }
+            }
+            if (!hasAudioTrack) {
+                false to "Sin pista de audio decodificable"
+            } else null
+        } catch (_: Exception) {
+            false to "Flujo de audio dañado o formato no legible"
+        } finally {
+            runCatching { extractor.release() }
+        }
     }
 
     private fun parseLeadingInt(raw: String?): Int {

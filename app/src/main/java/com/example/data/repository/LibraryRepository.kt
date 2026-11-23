@@ -6,40 +6,74 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
+import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.db.FolderDao
+import com.example.data.db.PlaybackHistoryDao
+import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistDao
 import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.SmartPlaylistDao
+import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
 import com.example.data.db.SongQueryBuilder
+import com.example.data.db.ZephyrDatabase
+import com.example.data.scanner.AudioMetadataEdit
+import com.example.data.scanner.AudioTagEditor
+import com.example.data.scanner.BatchAudioMetadataEdit
+import com.example.data.scanner.CoverArtUpdate
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.ScanProgressState
+import com.example.data.scanner.TagEditOutcome
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
+import com.example.model.ListeningStatsSummary
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
 import com.example.model.MusicFolder
+import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.SmartPlaylist
+import com.example.model.SmartPlaylistEvaluator
 import com.example.model.Song
 import com.example.model.SortField
 import com.example.model.SortOrder
+import com.example.model.TopAlbumStat
+import com.example.model.TopArtistStat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Repositorio central de la biblioteca musical local (Room + SAF Scanner + Letras LRC).
+ * Repositorio central de la biblioteca musical local (Room + SAF Scanner + Historial + Playlists Inteligentes + Editor de Metadatos + LRC).
  */
 class LibraryRepository(
     private val context: Context,
     private val songDao: SongDao,
     private val folderDao: FolderDao,
     private val playlistDao: PlaylistDao,
-    private val scanner: LibraryScanner
+    private val playbackHistoryDao: PlaybackHistoryDao,
+    private val smartPlaylistDao: SmartPlaylistDao,
+    private val scanner: LibraryScanner,
+    private val tagEditor: AudioTagEditor
 ) {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val scanState: StateFlow<ScanProgressState> = scanner.scanState
+
+    init {
+        repoScope.launch {
+            runCatching {
+                ZephyrDatabase.ensureDefaultSmartPlaylistsSeeded(smartPlaylistDao)
+            }
+        }
+    }
 
     fun observeSongCount(): Flow<Int> = songDao.observeSongCount()
 
@@ -102,7 +136,246 @@ class LibraryRepository(
     fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
         playlistDao.observePlaylistSongs(playlistId).map { list -> list.map { it.toDomain() } }
 
+    // ==========================================
+    // Historial y Estadísticas
+    // ==========================================
+
+    fun observeRecentlyPlayed(limit: Int = 30): Flow<List<Song>> =
+        songDao.observeRecentlyPlayed(limit).map { list -> list.map { it.toDomain() } }
+
+    fun observeTopSongs(limit: Int = 30): Flow<List<Song>> =
+        songDao.observeTopSongs(limit).map { list -> list.map { it.toDomain() } }
+
+    fun observeTopArtists(limit: Int = 20): Flow<List<TopArtistStat>> =
+        songDao.observeTopArtists(limit).map { list -> list.map { it.toDomain() } }
+
+    fun observeTopAlbums(limit: Int = 20): Flow<List<TopAlbumStat>> =
+        songDao.observeTopAlbums(limit).map { list -> list.map { it.toDomain() } }
+
+    fun observeListeningStats(): Flow<ListeningStatsSummary> =
+        songDao.observeListeningStats().map { it.toDomain() }
+
+    fun observeRecentHistory(limit: Int = 120): Flow<List<PlaybackHistoryEntry>> =
+        playbackHistoryDao.observeRecentHistory(limit).map { rows ->
+            rows.map { row ->
+                PlaybackHistoryEntry(
+                    historyId = row.historyId,
+                    song = row.toSong(),
+                    playedAt = row.playedAt,
+                    listenedMs = row.listenedMs
+                )
+            }
+        }
+
+    suspend fun recordSongPlay(songId: Long, playedAt: Long = System.currentTimeMillis()): Long =
+        withContext(Dispatchers.IO) {
+            songDao.incrementPlayCount(songId, playedAt)
+            playbackHistoryDao.insertHistory(
+                PlaybackHistoryEntity(songId = songId, playedAt = playedAt, listenedMs = 0L)
+            )
+        }
+
+    suspend fun addListeningDuration(songId: Long, historyId: Long?, deltaMs: Long) =
+        withContext(Dispatchers.IO) {
+            if (deltaMs <= 0L) return@withContext
+            songDao.addPlayedDuration(songId, deltaMs)
+            if (historyId != null && historyId > 0L) {
+                playbackHistoryDao.addListenedMs(historyId, deltaMs)
+            }
+        }
+
+    suspend fun clearPlaybackHistory() = withContext(Dispatchers.IO) {
+        playbackHistoryDao.clearHistory()
+    }
+
+    // ==========================================
+    // Playlists Inteligentes
+    // ==========================================
+
+    fun observeSmartPlaylists(): Flow<List<SmartPlaylist>> =
+        smartPlaylistDao.observeSmartPlaylists().map { list -> list.map { it.toDomain() } }
+
+    fun observeSmartPlaylistSongs(smartPlaylist: SmartPlaylist): Flow<List<Song>> =
+        songDao.observeAllSongs().map { entities ->
+            val domain = entities.map { it.toDomain() }
+            SmartPlaylistEvaluator.evaluate(smartPlaylist, domain)
+        }
+
+    fun observeSmartPlaylistCounts(): Flow<Map<Long, Int>> =
+        combine(
+            smartPlaylistDao.observeSmartPlaylists(),
+            songDao.observeAllSongs()
+        ) { smartEntities, songEntities ->
+            val songs = songEntities.map { it.toDomain() }
+            smartEntities.associate { spEntity ->
+                val sp = spEntity.toDomain()
+                sp.id to SmartPlaylistEvaluator.evaluate(sp, songs).size
+            }
+        }
+
+    suspend fun evaluateSmartPlaylistNow(smartPlaylist: SmartPlaylist): List<Song> =
+        withContext(Dispatchers.IO) {
+            val all = songDao.getAllSongsSnapshot().map { it.toDomain() }
+            SmartPlaylistEvaluator.evaluate(smartPlaylist, all)
+        }
+
+    suspend fun saveSmartPlaylist(playlist: SmartPlaylist): Long = withContext(Dispatchers.IO) {
+        ZephyrDatabase.ensureDefaultSmartPlaylistsSeeded(smartPlaylistDao)
+        val existing = smartPlaylistDao.getByName(playlist.name.trim())
+        val entity = SmartPlaylistEntity.fromDomain(
+            playlist.copy(
+                id = if (existing != null && !existing.isBuiltIn) existing.id else playlist.id,
+                name = playlist.name.trim().ifBlank { "Playlist inteligente" },
+                isBuiltIn = false
+            )
+        )
+        smartPlaylistDao.upsert(entity)
+    }
+
+    suspend fun deleteSmartPlaylist(id: Long) = withContext(Dispatchers.IO) {
+        smartPlaylistDao.deleteCustom(id)
+    }
+
+    suspend fun deleteSmartPlaylistByName(name: String): Boolean = withContext(Dispatchers.IO) {
+        smartPlaylistDao.deleteCustomByName(name.trim()) > 0
+    }
+
+    suspend fun getSmartPlaylistByName(name: String): SmartPlaylist? = withContext(Dispatchers.IO) {
+        ZephyrDatabase.ensureDefaultSmartPlaylistsSeeded(smartPlaylistDao)
+        smartPlaylistDao.getByName(name.trim())?.toDomain()
+    }
+
+    // ==========================================
+    // Metadatos individual y por lotes
+    // ==========================================
+
+    suspend fun editSongMetadata(
+        song: Song,
+        edit: AudioMetadataEdit
+    ): Pair<Song?, TagEditOutcome> = withContext(Dispatchers.IO) {
+        val cleanTitle = edit.title.trim().ifBlank { song.title }
+        val cleanArtist = edit.artist.trim().ifBlank { "Artista desconocido" }
+        val cleanAlbum = edit.album.trim().ifBlank { "Álbum desconocido" }
+        val cleanAlbumArtist = edit.albumArtist.trim().ifBlank { cleanArtist }
+        val cleanGenre = edit.genre.trim()
+        val cleanComposer = edit.composer.trim()
+        val safeTrack = edit.trackNumber.coerceAtLeast(0)
+        val safeDisc = edit.discNumber.coerceAtLeast(1)
+        val safeYear = edit.year.coerceAtLeast(0)
+
+        val normalizedEdit = edit.copy(
+            title = cleanTitle,
+            artist = cleanArtist,
+            album = cleanAlbum,
+            albumArtist = cleanAlbumArtist,
+            genre = cleanGenre,
+            composer = cleanComposer,
+            trackNumber = safeTrack,
+            discNumber = safeDisc,
+            year = safeYear
+        )
+
+        val outcome = tagEditor.writeTagsToUri(
+            uri = Uri.parse(song.uri),
+            fileName = song.fileName,
+            format = song.format,
+            edit = normalizedEdit
+        )
+
+        songDao.updateSongMetadata(
+            songId = song.id,
+            title = cleanTitle,
+            artist = cleanArtist,
+            album = cleanAlbum,
+            albumArtist = cleanAlbumArtist,
+            genre = cleanGenre,
+            composer = cleanComposer,
+            trackNumber = safeTrack,
+            discNumber = safeDisc,
+            year = safeYear
+        )
+
+        if (edit.coverArt !is CoverArtUpdate.Keep) {
+            AudioArtworkFetcher.invalidateSongCache(context, song.uri)
+        }
+
+        val updated = songDao.getSongById(song.id)?.toDomain()
+        updated to outcome
+    }
+
+    suspend fun editBatchMetadata(
+        songs: List<Song>,
+        batch: BatchAudioMetadataEdit
+    ): Pair<List<Song>, String> = withContext(Dispatchers.IO) {
+        if (songs.isEmpty()) return@withContext emptyList<Song>() to "Sin canciones seleccionadas."
+        val updatedSongs = mutableListOf<Song>()
+        var fileWrites = 0
+
+        songs.forEachIndexed { idx, song ->
+            val edit = AudioMetadataEdit(
+                title = song.title,
+                artist = batch.artist?.trim()?.takeIf { it.isNotEmpty() } ?: song.artist,
+                album = batch.album?.trim()?.takeIf { it.isNotEmpty() } ?: song.album,
+                albumArtist = batch.albumArtist?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: (batch.artist?.trim()?.takeIf { it.isNotEmpty() } ?: song.albumArtist),
+                genre = batch.genre?.trim() ?: song.genre,
+                composer = batch.composer?.trim() ?: song.composer,
+                trackNumber = if (batch.autoNumberTracks) idx + 1 else song.trackNumber,
+                discNumber = batch.discNumber ?: song.discNumber,
+                year = batch.year ?: song.year,
+                coverArt = batch.coverArt
+            )
+            val (updated, outcome) = editSongMetadata(song, edit)
+            if (updated != null) updatedSongs += updated
+            if (outcome.fileUpdated) fileWrites++
+        }
+
+        val msg = "Lote aplicado a ${updatedSongs.size} pistas ($fileWrites archivos actualizados)."
+        updatedSongs to msg
+    }
+
+    // ==========================================
+    // Operaciones existentes + estabilidad SAF
+    // ==========================================
+
     suspend fun getSongById(id: Long): Song? = songDao.getSongById(id)?.toDomain()
+
+    suspend fun getAllSongsSnapshot(): List<Song> = withContext(Dispatchers.IO) {
+        songDao.getAllSongsSnapshot().map { it.toDomain() }
+    }
+
+    suspend fun searchSongs(query: String, limit: Int = 100): List<Song> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) songDao.getAllSongsSnapshot().take(limit).map { it.toDomain() }
+        else songDao.searchSongs(query.trim(), limit).map { it.toDomain() }
+    }
+
+    suspend fun resolveSongsByUris(uris: List<String>): List<Song> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext emptyList()
+        val foundMap = HashMap<String, Song>()
+        uris.chunked(400).forEach { chunk ->
+            songDao.getSongsByUris(chunk).forEach { entity ->
+                foundMap[entity.uri] = entity.toDomain()
+            }
+        }
+        uris.mapNotNull { uri ->
+            val song = foundMap[uri] ?: return@mapNotNull null
+            if (isUriAccessible(uri)) song else null
+        }
+    }
+
+    fun isUriAccessible(uriStr: String): Boolean {
+        return runCatching {
+            val uri = Uri.parse(uriStr)
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true }
+                ?: context.contentResolver.openInputStream(uri)?.use { true }
+                ?: false
+        }.getOrDefault(false)
+    }
+
+    suspend fun removeSongsByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        ids.chunked(400).forEach { songDao.deleteSongsByIds(it) }
+    }
 
     suspend fun addAndScanFolder(treeUri: Uri): Int {
         scanner.registerFolder(treeUri)
@@ -138,6 +411,16 @@ class LibraryRepository(
 
     suspend fun deletePlaylist(playlistId: Long) {
         playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun getPlaylistByName(name: String): PlaylistSummary? = withContext(Dispatchers.IO) {
+        val pl = playlistDao.getPlaylistByName(name.trim()) ?: return@withContext null
+        val count = playlistDao.getPlaylistSongsSnapshot(pl.id).size
+        PlaylistSummary(id = pl.id, name = pl.name, songCount = count, createdAt = pl.createdAt)
+    }
+
+    suspend fun getPlaylistSongsSnapshot(playlistId: Long): List<Song> = withContext(Dispatchers.IO) {
+        playlistDao.getPlaylistSongsSnapshot(playlistId).map { it.toDomain() }
     }
 
     suspend fun addSongToPlaylist(playlistId: Long, songId: Long) {
