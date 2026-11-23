@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -12,10 +13,16 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.scanner.AudioHeaderParser
+import com.example.model.AudioDiagnosticsReport
+import com.example.model.AudioDspSettings
+import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlaybackUiState
+import com.example.model.ReplayGainMetadata
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.widget.ZephyrWidgetUpdater
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +48,9 @@ class PlaybackController(
     private val context: Context,
     private val equalizerProcessor: ZephyrEqualizerAudioProcessor,
     private val settingsRepository: SettingsRepository,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    private val dspCoordinator: ZephyrDspCoordinator,
+    private val audioDeviceMonitor: AudioDeviceMonitor
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -55,6 +64,11 @@ class PlaybackController(
     val playbackEvents: SharedFlow<String> = _playbackEvents.asSharedFlow()
 
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
+    val dspSettings: StateFlow<AudioDspSettings> = dspCoordinator.dspSettings
+    val dspTelemetry: StateFlow<DspLiveTelemetry> = dspCoordinator.telemetry
+    val activeOutputDevice: StateFlow<DetectedAudioDeviceInfo?> = audioDeviceMonitor.activeDevice
+    val connectedOutputDevices: StateFlow<List<DetectedAudioDeviceInfo>> = audioDeviceMonitor.connectedDevices
+    val deviceEvents: SharedFlow<String> = audioDeviceMonitor.deviceEvents
 
     private var currentQueue: MutableList<Song> = mutableListOf()
     private var crossfadeSeconds: Int = 0
@@ -65,6 +79,8 @@ class PlaybackController(
     // Estado para restauración de última sesión sin sobrescribir al iniciar
     private var sessionRestoreAttempted = false
     private var lastSessionSavedAtMs = 0L
+    private var lastWidgetUpdatedAtMs = 0L
+    private var lastTelemetryRefreshedAtMs = 0L
 
     // Seguimiento preciso de reproducción para historial y estadísticas
     private var activeTrackingSongId: Long? = null
@@ -78,6 +94,7 @@ class PlaybackController(
         connectToService()
         observeSettings()
         observeSampleRate()
+        observeActiveDeviceForWidgets()
     }
 
     fun setOnTrackChangedListener(listener: suspend (Song) -> Unit) {
@@ -88,6 +105,9 @@ class PlaybackController(
         scope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 crossfadeSeconds = settings.crossfadeSeconds
+                _uiState.update {
+                    it.copy(outputEncodingLabel = settings.audioDsp.outputEncodingPreference.label)
+                }
             }
         }
     }
@@ -98,6 +118,14 @@ class PlaybackController(
                 if (sr > 0) {
                     _uiState.update { it.copy(outputSampleRateHz = sr) }
                 }
+            }
+        }
+    }
+
+    private fun observeActiveDeviceForWidgets() {
+        scope.launch {
+            audioDeviceMonitor.activeDevice.collect {
+                refreshWidgets(force = true)
             }
         }
     }
@@ -157,8 +185,10 @@ class PlaybackController(
             controller.playWhenReady = false
 
             resetPlayTracking(validSongs[resolvedIndex].id)
+            syncReplayGainForSong(validSongs[resolvedIndex])
             syncFromPlayer(controller)
             onTrackChangedCallback?.invoke(validSongs[resolvedIndex])
+            refreshWidgets(force = true)
 
             if (removedCount > 0) {
                 _playbackEvents.tryEmit("Sesión restaurada ($removedCount pistas eliminadas omitidas).")
@@ -176,6 +206,7 @@ class PlaybackController(
                     persistSessionSnapshot()
                 }
                 _uiState.update { it.copy(isPlaying = isPlaying) }
+                refreshWidgets(force = true)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -183,8 +214,10 @@ class PlaybackController(
                 val idx = player.currentMediaItemIndex
                 val song = currentQueue.getOrNull(idx)
                 resetPlayTracking(song?.id)
+                syncReplayGainForSong(song)
                 syncFromPlayer(player)
                 persistSessionSnapshot()
+                refreshWidgets(force = true)
 
                 if (_uiState.value.sleepAfterCurrentTrack &&
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
@@ -212,10 +245,12 @@ class PlaybackController(
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 _uiState.update { it.copy(shuffleEnabled = shuffleModeEnabled) }
                 persistSessionSnapshot()
+                refreshWidgets(force = true)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 syncFromPlayer(player)
+                refreshWidgets(force = true)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -297,6 +332,13 @@ class PlaybackController(
                         val now = System.currentTimeMillis()
                         if (now - lastSessionSavedAtMs >= 4000L) {
                             persistSessionSnapshot()
+                        }
+                        if (now - lastTelemetryRefreshedAtMs >= 1000L) {
+                            lastTelemetryRefreshedAtMs = now
+                            dspCoordinator.refreshLiveTelemetry()
+                        }
+                        if (now - lastWidgetUpdatedAtMs >= 2000L) {
+                            refreshWidgets(force = false)
                         }
                     }
 
@@ -410,8 +452,10 @@ class PlaybackController(
             controller.prepare()
             controller.play()
             resetPlayTracking(target.id)
+            syncReplayGainForSong(target)
             syncFromPlayer(controller)
             persistSessionSnapshot()
+            refreshWidgets(force = true)
             onTrackChangedCallback?.invoke(target)
         }
     }
@@ -584,7 +628,53 @@ class PlaybackController(
                     currentSong = if (state.currentSong?.id == updated.id) updated else state.currentSong
                 )
             }
+            refreshWidgets(force = true)
         }
+    }
+
+    fun getDiagnosticsReport(): AudioDiagnosticsReport {
+        val state = _uiState.value
+        audioDeviceMonitor.refreshDevices(applyProfileOnChange = false)
+        return audioDeviceMonitor.buildDiagnosticsReport(
+            song = state.currentSong,
+            sinkSampleRateHz = state.outputSampleRateHz
+        )
+    }
+
+    private fun syncReplayGainForSong(song: Song?) {
+        if (song == null) {
+            dspCoordinator.updateTrackReplayGain(ReplayGainMetadata())
+            return
+        }
+        scope.launch {
+            val rg = withContext(Dispatchers.IO) {
+                AudioHeaderParser.extractReplayGainMetadata(
+                    context = context,
+                    uri = Uri.parse(song.uri),
+                    fileName = song.fileName
+                )
+            }
+            if (_uiState.value.currentSong?.id == song.id || currentQueue.getOrNull(_uiState.value.currentIndex)?.id == song.id) {
+                dspCoordinator.updateTrackReplayGain(rg)
+            }
+        }
+    }
+
+    private fun refreshWidgets(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastWidgetUpdatedAtMs < 1500L) return
+        lastWidgetUpdatedAtMs = now
+        val state = _uiState.value
+        val deviceLabel = audioDeviceMonitor.activeDevice.value?.deviceType?.label
+        val snapshot = ZephyrWidgetUpdater.fromState(
+            song = state.currentSong,
+            isPlaying = state.isPlaying,
+            shuffleEnabled = state.shuffleEnabled,
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            activeDeviceLabel = deviceLabel
+        )
+        ZephyrWidgetUpdater.updateAllWidgets(context, snapshot)
     }
 
     private fun mapRepeatMode(mode: Int): RepeatMode = when (mode) {
@@ -594,6 +684,12 @@ class PlaybackController(
     }
 
     private fun Song.toMediaItem(): MediaItem {
+        val extras = Bundle().apply {
+            putString(
+                ZephyrMediaNotificationProvider.EXTRA_AUDIO_FORMAT_BADGE,
+                formatInfo().toDisplayBadge()
+            )
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
@@ -603,6 +699,7 @@ class PlaybackController(
             .setTrackNumber(trackNumber)
             .setDiscNumber(discNumber)
             .setGenre(genre)
+            .setExtras(extras)
             .build()
         return MediaItem.Builder()
             .setMediaId(id.toString())

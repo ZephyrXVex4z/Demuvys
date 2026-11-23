@@ -4,13 +4,20 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AudioDeviceMonitor
+import com.example.audio.DspLiveTelemetry
+import com.example.audio.PlaybackController
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
+import com.example.model.AudioDiagnosticsReport
+import com.example.model.AudioDspSettings
+import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
 import com.example.model.LyricsAlignment
@@ -20,10 +27,12 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPreset
+import com.example.model.NotificationCustomizationSettings
 import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import com.example.widget.ZephyrWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,16 +41,23 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel de Ajustes, Personalización visual/audio/letras, Respaldo JSON y gestión de caché.
+ * ViewModel de Ajustes, Personalización visual/audio/letras, DSP 32-bit, Dispositivos,
+ * Notificación multimedia, Widgets de inicio, Respaldo JSON y caché.
  */
 class SettingsViewModel(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
-    private val backupManager: ZephyrBackupManager
+    private val backupManager: ZephyrBackupManager,
+    private val playbackController: PlaybackController,
+    private val audioDeviceMonitor: AudioDeviceMonitor
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
+    val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
+    val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
 
     private val _backupStatus = MutableStateFlow<String?>(null)
     val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
@@ -143,6 +159,55 @@ class SettingsViewModel(
 
     fun clearBackupStatus() {
         _backupStatus.value = null
+    }
+
+    // Cadena DSP 32-bit, Dispositivos, Notificación multimedia y Widgets
+    fun updateAudioDsp(transform: (AudioDspSettings) -> AudioDspSettings) {
+        viewModelScope.launch { settingsRepository.updateAudioDsp(transform) }
+    }
+
+    fun updateNotificationSettings(transform: (NotificationCustomizationSettings) -> NotificationCustomizationSettings) {
+        viewModelScope.launch { settingsRepository.updateNotificationSettings(transform) }
+    }
+
+    fun setDeviceProfilesAutoSwitch(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDeviceProfilesAutoSwitch(enabled) }
+    }
+
+    fun saveProfileForDevice(type: AudioOutputDeviceType) {
+        viewModelScope.launch {
+            audioDeviceMonitor.saveCurrentAsProfile(type)
+            _backupStatus.value = "Perfil EQ+DSP guardado para ${type.label}."
+        }
+    }
+
+    fun applyProfileForDevice(type: AudioOutputDeviceType) {
+        viewModelScope.launch {
+            val ok = audioDeviceMonitor.applyProfileForDevice(type)
+            _backupStatus.value = if (ok) "Perfil de ${type.label} aplicado." else "Sin perfil para ${type.label}."
+        }
+    }
+
+    fun resetProfileForDevice(type: AudioOutputDeviceType) {
+        viewModelScope.launch {
+            settingsRepository.resetDeviceProfile(type)
+            _backupStatus.value = "Perfil de ${type.label} restablecido."
+        }
+    }
+
+    fun refreshDevices() {
+        audioDeviceMonitor.refreshDevices(applyProfileOnChange = false)
+    }
+
+    fun buildDiagnosticsReport(): AudioDiagnosticsReport = playbackController.getDiagnosticsReport()
+
+    fun requestPinWidget(isExpanded: Boolean) {
+        val requested = ZephyrWidgetUpdater.requestPinWidget(context, isExpanded)
+        _backupStatus.value = if (requested) {
+            "Solicitud enviada al launcher para fijar el widget ${if (isExpanded) "4×2" else "4×1"}."
+        } else {
+            "Tu launcher no permite fijar widgets automáticamente; añádelo manualmente desde Widgets."
+        }
     }
 
     // Caché de portadas y RAM

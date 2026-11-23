@@ -1,6 +1,8 @@
 package com.example.di
 
+import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
+import com.example.audio.ZephyrDspCoordinator
 import com.example.audio.ZephyrEqualizerAudioProcessor
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
@@ -39,13 +41,15 @@ val appModule = module {
     single { ScriptRepository(androidContext()) }
 
     single { ZephyrEqualizerAudioProcessor() }
+    single { ZephyrDspCoordinator(get()) }
     single { LibraryScanner(androidContext(), get(), get()) }
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
     single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { EqRepository(get(), get(), get()) }
-    single { PlaybackController(androidContext(), get(), get(), get()) }
+    single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
+    single { PlaybackController(androidContext(), get(), get(), get(), get(), get()) }
     single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get()) }
 
     single {
@@ -53,11 +57,11 @@ val appModule = module {
             BuiltInCommands.registerAll(registry)
         }
     }
-    single { TerminalEngine(get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { TerminalEngine(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     viewModel { LibraryViewModel(get(), get(), get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get()) }
-    viewModel { EqualizerViewModel(androidContext(), get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get()) }
 }

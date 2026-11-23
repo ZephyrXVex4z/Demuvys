@@ -16,14 +16,24 @@ import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.CoverArtUpdate
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.di.appModule
 import com.example.model.AppThemeMode
+import com.example.model.AudioDspSettings
+import com.example.model.AudioOutputDeviceType
+import com.example.model.CrossfeedPreset
 import com.example.model.DefaultLyricsPresets
+import com.example.model.DeviceAudioProfile
+import com.example.model.DeviceAudioProfileCodec
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.NotificationCustomizationSettings
+import com.example.model.OutputEncodingPreference
+import com.example.model.ReplayGainMode
 import com.example.model.Song
+import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +41,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -279,7 +292,37 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `backupManager exports and restores settings and playlists in JSON`(): Unit = runBlocking {
+    fun `deviceAudioProfileCodec round-trips all device profiles`() {
+        val custom = DeviceAudioProfileCodec.defaultProfiles().toMutableMap().apply {
+            this[AudioOutputDeviceType.USB_DAC] = DeviceAudioProfile(
+                deviceType = AudioOutputDeviceType.USB_DAC,
+                eqEnabled = true,
+                eqPresetName = "Acústico",
+                replayGainEnabled = true,
+                normalizationEnabled = false,
+                monoEnabled = false,
+                swapChannels = false,
+                invertPhase = true,
+                crossfeedEnabled = true,
+                crossfeedLevelPercent = 45,
+                compressorEnabled = true,
+                ditherEnabled = true,
+                ditherTargetBits = 24,
+                updatedAt = 123456L
+            )
+        }
+        val decoded = DeviceAudioProfileCodec.decodeMap(DeviceAudioProfileCodec.encodeMap(custom))
+        val usb = decoded[AudioOutputDeviceType.USB_DAC]!!
+        assertEquals("Acústico", usb.eqPresetName)
+        assertEquals(true, usb.replayGainEnabled)
+        assertEquals(true, usb.invertPhase)
+        assertEquals(45, usb.crossfeedLevelPercent)
+        assertEquals(24, usb.ditherTargetBits)
+        assertEquals(123456L, usb.updatedAt)
+    }
+
+    @Test
+    fun `backupManager exports and restores settings playlists audioDsp and deviceProfiles in JSON`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
         val settingsRepo = SettingsRepository(context)
@@ -298,6 +341,36 @@ class ExampleRobolectricTest {
         val plId = db.playlistDao().createPlaylist(PlaylistEntity(name = "Viaje"))
         db.playlistDao().addSongToPlaylist(PlaylistSongCrossRef(plId, actualId, 0))
         settingsRepo.setThemeMode(AppThemeMode.AMOLED)
+        settingsRepo.updateAudioDsp {
+            AudioDspSettings(
+                outputEncodingPreference = OutputEncodingPreference.PCM_24,
+                replayGainEnabled = true,
+                replayGainMode = ReplayGainMode.ALBUM,
+                crossfeedEnabled = true,
+                crossfeedPreset = CrossfeedPreset.MEIER,
+                ditherEnabled = true,
+                ditherTargetBits = 24
+            )
+        }
+        settingsRepo.setDeviceProfilesAutoSwitch(false)
+        settingsRepo.saveDeviceProfile(
+            DeviceAudioProfile(
+                deviceType = AudioOutputDeviceType.BLUETOOTH,
+                eqPresetName = "Jazz",
+                crossfeedEnabled = true,
+                ditherEnabled = true,
+                ditherTargetBits = 20
+            )
+        )
+        settingsRepo.updateNotificationSettings {
+            NotificationCustomizationSettings(
+                showSeekButtons = false,
+                showFavoriteButton = true,
+                showShuffleButton = false,
+                showFormatInSubtitle = true,
+                colorized = false
+            )
+        }
 
         val manager = ZephyrBackupManager(
             context = context,
@@ -311,18 +384,75 @@ class ExampleRobolectricTest {
         val json = manager.exportBackupJson()
         assertTrue(json.contains("Starlight"))
         assertTrue(json.contains("Viaje"))
+        assertTrue(json.contains("audioDsp"))
+        assertTrue(json.contains("deviceProfiles"))
 
         // Modificar estado actual y restaurar desde el JSON exportado
         settingsRepo.setThemeMode(AppThemeMode.LIGHT)
+        settingsRepo.updateAudioDsp { AudioDspSettings() }
+        settingsRepo.setDeviceProfilesAutoSwitch(true)
+        settingsRepo.updateNotificationSettings { NotificationCustomizationSettings() }
         db.playlistDao().deletePlaylist(plId)
 
         val report = manager.importBackupJson(json)
         assertTrue(report.success)
         assertEquals(1, report.playlistsRestored)
         assertEquals(1, report.songsMatched)
-        assertEquals(AppThemeMode.AMOLED, settingsRepo.getCurrentSettings().themeMode)
+
+        val restored = settingsRepo.getCurrentSettings()
+        assertEquals(AppThemeMode.AMOLED, restored.themeMode)
+        assertEquals(OutputEncodingPreference.PCM_24, restored.audioDsp.outputEncodingPreference)
+        assertTrue(restored.audioDsp.replayGainEnabled)
+        assertEquals(ReplayGainMode.ALBUM, restored.audioDsp.replayGainMode)
+        assertTrue(restored.audioDsp.crossfeedEnabled)
+        assertEquals(CrossfeedPreset.MEIER, restored.audioDsp.crossfeedPreset)
+        assertEquals(24, restored.audioDsp.ditherTargetBits)
+        assertFalse(restored.deviceProfilesAutoSwitch)
+        assertEquals("Jazz", restored.deviceProfiles[AudioOutputDeviceType.BLUETOOTH]?.eqPresetName)
+        assertFalse(restored.notificationSettings.showSeekButtons)
+        assertFalse(restored.notificationSettings.colorized)
 
         db.close()
+    }
+
+    @Test
+    fun `terminal audio and device commands configure DSP notifications and device profiles`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val terminalEngine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+
+        val rgRes = terminalEngine.executeCommand("audio replaygain on")
+        assertFalse(rgRes.isError)
+        val ditherRes = terminalEngine.executeCommand("audio dither bits 24")
+        assertFalse(ditherRes.isError)
+        val cfRes = terminalEngine.executeCommand("audio crossfeed preset meier")
+        assertFalse(cfRes.isError)
+        val notifRes = terminalEngine.executeCommand("audio notif seek off")
+        assertFalse(notifRes.isError)
+        val diagRes = terminalEngine.executeCommand("audio diag")
+        assertFalse(diagRes.isError)
+        assertTrue(diagRes.message.contains("Diagnóstico de Audio Zephyr"))
+
+        val autoRes = terminalEngine.executeCommand("device autoswitch off")
+        assertFalse(autoRes.isError)
+        val showRes = terminalEngine.executeCommand("device profile show")
+        assertFalse(showRes.isError)
+        assertTrue(showRes.message.contains("Perfiles por Dispositivo"))
+        val listRes = terminalEngine.executeCommand("device list")
+        assertFalse(listRes.isError)
+        assertTrue(listRes.message.contains("Dispositivos de Salida"))
+
+        val settings = settingsRepo.getCurrentSettings()
+        assertTrue(settings.audioDsp.replayGainEnabled)
+        assertTrue(settings.audioDsp.ditherEnabled)
+        assertEquals(24, settings.audioDsp.ditherTargetBits)
+        assertEquals(CrossfeedPreset.MEIER, settings.audioDsp.crossfeedPreset)
+        assertFalse(settings.notificationSettings.showSeekButtons)
+        assertFalse(settings.deviceProfilesAutoSwitch)
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

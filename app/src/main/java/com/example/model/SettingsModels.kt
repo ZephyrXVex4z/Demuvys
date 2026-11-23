@@ -420,5 +420,9 @@ data class UserSettings(
     val startupScriptName: String = "startup.zx",
     val lyrics: LyricsSettings = LyricsSettings(),
     val customLyricsPresets: List<LyricsPreset> = emptyList(),
-    val lyricsSongOffsets: Map<String, Long> = emptyMap()
+    val lyricsSongOffsets: Map<String, Long> = emptyMap(),
+    val audioDsp: AudioDspSettings = AudioDspSettings(),
+    val deviceProfilesAutoSwitch: Boolean = true,
+    val deviceProfiles: Map<AudioOutputDeviceType, DeviceAudioProfile> = DeviceAudioProfileCodec.defaultProfiles(),
+    val notificationSettings: NotificationCustomizationSettings = NotificationCustomizationSettings()
 )

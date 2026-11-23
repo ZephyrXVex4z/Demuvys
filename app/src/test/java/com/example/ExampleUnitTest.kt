@@ -1,11 +1,27 @@
 package com.example
 
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import com.example.audio.AudioDeviceMonitor
+import com.example.audio.ChannelProcessingAudioProcessor
+import com.example.audio.CrossfeedAudioProcessor
+import com.example.audio.DitherAudioProcessor
+import com.example.audio.DynamicRangeCompressorAudioProcessor
+import com.example.audio.NormalizationAudioProcessor
+import com.example.audio.ReplayGainAudioProcessor
 import com.example.audio.ZephyrEqualizerAudioProcessor
+import com.example.data.scanner.AudioHeaderParser
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.model.AudioDspSettings
+import com.example.model.AudioOutputDeviceType
+import com.example.model.CrossfeedPreset
+import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.LrcParser
+import com.example.model.ReplayGainMetadata
+import com.example.model.ReplayGainMode
 import com.example.model.SmartField
 import com.example.model.SmartOperator
 import com.example.model.SmartPlaylist
@@ -15,10 +31,14 @@ import com.example.model.SmartSortBy
 import com.example.model.Song
 import com.example.terminal.CommandTokenizer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
 
 class ExampleUnitTest {
 
@@ -86,7 +106,7 @@ class ExampleUnitTest {
         )
         assertTrue("Expected >4 dB at 15Hz, got ${curve[0]}", curve[0] > 4.0f)
         assertTrue("Expected ~3 dB at corner 31.25Hz, got ${curve[1]}", curve[1] > 2.5f)
-        assertTrue("Expected ~0 dB at 1kHz, got ${curve[2]}", kotlin.math.abs(curve[2]) < 0.5f)
+        assertTrue("Expected ~0 dB at 1kHz, got ${curve[2]}", abs(curve[2]) < 0.5f)
     }
 
     @Test
@@ -145,5 +165,198 @@ class ExampleUnitTest {
         val h2 = LibraryToolsAnalyzer.computeSha256(ByteArrayInputStream(data))
         assertEquals(64, h1.length)
         assertEquals(h1, h2)
+    }
+
+    @Test
+    fun replayGainAudioProcessor_appliesModePreampAndClipProtection() {
+        val proc = ReplayGainAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        proc.flush()
+
+        proc.updateTrackMetadata(
+            ReplayGainMetadata(
+                trackGainDb = -6.0f,
+                trackPeak = 0.9f,
+                albumGainDb = 6.0f,
+                albumPeak = 0.9f
+            )
+        )
+        proc.updateSettings(
+            AudioDspSettings(
+                replayGainEnabled = true,
+                replayGainMode = ReplayGainMode.TRACK,
+                replayGainPreampDb = 0f,
+                replayGainPreventClipping = true
+            )
+        )
+        val outTrack = processStereoFloats(proc, floatArrayOf(0.8f, -0.4f))
+        // -6 dB ≈ 0.501187 lineal
+        assertEquals(0.4009f, outTrack[0], 0.01f)
+        assertEquals(-0.2005f, outTrack[1], 0.01f)
+
+        // Modo ALBUM (+6 dB => ~1.995x), con peak 0.9 y anti-clipping <= 0.99 / 0.9 = 1.1x
+        proc.updateSettings(
+            AudioDspSettings(
+                replayGainEnabled = true,
+                replayGainMode = ReplayGainMode.ALBUM,
+                replayGainPreampDb = 0f,
+                replayGainPreventClipping = true
+            )
+        )
+        val gainClamped = proc.computeEffectiveLinearGain()
+        assertTrue("Expected clip-protected gain ~1.1, got $gainClamped", gainClamped <= 1.11f)
+    }
+
+    @Test
+    fun normalizationAudioProcessor_attenuatesHotSignalTowardTarget() {
+        val proc = NormalizationAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        proc.flush()
+        proc.updateSettings(AudioDspSettings(normalizationEnabled = true, normalizationTargetDb = -18f))
+
+        // Señal fuerte cerca de 0.9f durante 24000 muestras (~0.5 s)
+        val hotSamples = FloatArray(48_000) { 0.85f }
+        val out = processStereoFloats(proc, hotSamples)
+        assertTrue("Expected gain attenuation < 0 dB, got ${proc.currentAppliedGainDb}", proc.currentAppliedGainDb < -1.0f)
+        assertTrue(out.last() < 0.85f)
+    }
+
+    @Test
+    fun channelProcessingAudioProcessor_handlesMonoSwapAndPhaseInvert() {
+        val proc = ChannelProcessingAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        proc.flush()
+
+        // Mono + invertir fase izquierda y derecha
+        proc.updateSettings(AudioDspSettings(monoEnabled = true, invertPhaseLeft = true, invertPhaseRight = false))
+        val monoOut = processStereoFloats(proc, floatArrayOf(0.8f, 0.2f))
+        assertEquals(-0.5f, monoOut[0], 0.001f)
+        assertEquals(0.5f, monoOut[1], 0.001f)
+
+        // Intercambio L/R con fase derecha invertida
+        proc.updateSettings(AudioDspSettings(monoEnabled = false, swapChannels = true, invertPhaseRight = true))
+        val swapOut = processStereoFloats(proc, floatArrayOf(0.7f, -0.3f))
+        assertEquals(-0.3f, swapOut[0], 0.001f)
+        assertEquals(-0.7f, swapOut[1], 0.001f)
+    }
+
+    @Test
+    fun crossfeedCompressorAndDither_processWithoutNaNOrOverflow() {
+        // 1. Crossfeed con señal solo en canal izquierdo debe filtrarse parcialmente al derecho
+        val crossfeed = CrossfeedAudioProcessor()
+        crossfeed.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        crossfeed.flush()
+        crossfeed.updateSettings(
+            AudioDspSettings(crossfeedEnabled = true, crossfeedPreset = CrossfeedPreset.MEIER, crossfeedLevelPercent = 70)
+        )
+        val inputOnlyLeft = FloatArray(2048) { idx -> if (idx % 2 == 0) 0.8f else 0.0f }
+        val cfOut = processStereoFloats(crossfeed, inputOnlyLeft)
+        assertTrue("Expected cross-bleed in right channel", cfOut.drop(100).filterIndexed { i, _ -> i % 2 == 1 }.any { abs(it) > 0.01f })
+        assertTrue(cfOut.all { !it.isNaN() && abs(it) <= 1.0f })
+
+        // 2. Compresor reduce picos por encima del umbral
+        val comp = DynamicRangeCompressorAudioProcessor()
+        comp.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        comp.flush()
+        comp.updateSettings(
+            AudioDspSettings(
+                compressorEnabled = true,
+                compressorThresholdDb = -20f,
+                compressorRatio = 6.0f,
+                compressorAttackMs = 2f,
+                compressorReleaseMs = 100f,
+                compressorMakeupGainDb = 0f
+            )
+        )
+        val loud = FloatArray(4096) { 0.9f }
+        val compOut = processStereoFloats(comp, loud)
+        assertTrue("Expected positive gain reduction dB, got ${comp.currentGainReductionDb}", comp.currentGainReductionDb > 2.0f)
+        assertTrue(compOut.last() < 0.9f)
+
+        // 3. Dither 16-bit produce valores acotados y sin NaN
+        val dither = DitherAudioProcessor()
+        dither.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        dither.flush()
+        dither.updateSettings(AudioDspSettings(ditherEnabled = true, ditherTargetBits = 16, ditherNoiseShaping = true))
+        val dithOut = processStereoFloats(dither, floatArrayOf(0.0f, 0.25f, -0.25f, 0.5f))
+        assertEquals(4, dithOut.size)
+        assertTrue(dithOut.all { !it.isNaN() && abs(it) <= 1.0f })
+    }
+
+    @Test
+    fun audioHeaderParser_parsesReplayGainFromVorbisAndId3Bytes() {
+        val vorbisBytes = (
+            "fLaC....REPLAYGAIN_TRACK_GAIN=-5.42 dB\n" +
+                "REPLAYGAIN_TRACK_PEAK=0.981200\n" +
+                "REPLAYGAIN_ALBUM_GAIN=-6.10 dB\n" +
+                "REPLAYGAIN_ALBUM_PEAK=0.995000"
+            ).toByteArray(Charsets.ISO_8859_1)
+        val rgFlac = AudioHeaderParser.parseReplayGainFromBytes(vorbisBytes, "flac")
+        assertEquals(-5.42f, rgFlac.trackGainDb ?: 0f, 0.01f)
+        assertEquals(0.9812f, rgFlac.trackPeak ?: 0f, 0.001f)
+        assertEquals(-6.10f, rgFlac.albumGainDb ?: 0f, 0.01f)
+        assertEquals(0.995f, rgFlac.albumPeak ?: 0f, 0.001f)
+
+        val mp3Bytes = ("ID3...TXXX...REPLAYGAIN_TRACK_GAIN\u0000-3.25 dB").toByteArray(Charsets.ISO_8859_1)
+        val rgMp3 = AudioHeaderParser.parseReplayGainFromBytes(mp3Bytes, "mp3")
+        assertEquals(-3.25f, rgMp3.trackGainDb ?: 0f, 0.01f)
+    }
+
+    @Test
+    fun evaluateResampling_detectsMismatchAndCleanUsbDacPass() {
+        val usbDac = DetectedAudioDeviceInfo(
+            id = 7,
+            productName = "FiiO KA13",
+            deviceType = AudioOutputDeviceType.USB_DAC,
+            androidTypeCode = 22,
+            androidTypeLabel = "USB DAC",
+            sampleRatesHz = listOf(44100, 48000, 96000, 192000),
+            encodingsLabels = listOf("PCM 24-bit", "PCM Float 32-bit"),
+            channelCounts = listOf(2),
+            isActive = true
+        )
+        val hiResSong = Song(
+            id = 10L, uri = "u10", fileName = "hires.flac", folderPath = "/f", folderUri = "t",
+            title = "Aria", artist = "Bach", album = "Goldberg", albumArtist = "Bach",
+            year = 2020, genre = "Classical", composer = "Bach", trackNumber = 1, discNumber = 1,
+            durationMs = 300_000, sizeBytes = 90_000_000, format = "FLAC", bitDepth = 24,
+            sampleRate = 96_000, bitrateKbps = 3200, channels = 2, lrcUri = null,
+            isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L
+        )
+
+        val (cleanResample, cleanMsg) = AudioDeviceMonitor.evaluateResampling(
+            song = hiResSong,
+            sourceSr = 96_000,
+            decoderSr = 96_000,
+            pipelineSr = 96_000,
+            device = usbDac,
+            dsp = AudioDspSettings()
+        )
+        assertFalse(cleanResample)
+        assertTrue(cleanMsg.contains("Sin remuestreo"))
+
+        val (sinkResample, sinkMsg) = AudioDeviceMonitor.evaluateResampling(
+            song = hiResSong,
+            sourceSr = 96_000,
+            decoderSr = 96_000,
+            pipelineSr = 48_000,
+            device = usbDac,
+            dsp = AudioDspSettings()
+        )
+        assertTrue(sinkResample)
+        assertTrue(sinkMsg.contains("AudioSink remuestrea"))
+    }
+
+    private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
+        val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        samples.forEach { input.putFloat(it) }
+        input.flip()
+        processor.queueInput(input)
+        val outBuf = processor.output.order(ByteOrder.LITTLE_ENDIAN)
+        val result = FloatArray(outBuf.remaining() / 4)
+        for (i in result.indices) {
+            result[i] = outBuf.float
+        }
+        return result
     }
 }

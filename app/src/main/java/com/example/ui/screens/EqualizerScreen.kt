@@ -72,8 +72,16 @@ import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.DeviceProfilesPanel
+import com.example.ui.components.DspEffectsPanel
 import com.example.ui.viewmodel.EqualizerViewModel
 import kotlin.math.roundToInt
+
+private enum class EqTabSection(val key: String, val label: String) {
+    EQ("eq", "Ecualizador"),
+    DSP("dsp", "DSP 32-bit"),
+    DEVICES("devices", "Dispositivos")
+}
 
 /**
  * Pantalla del Ecualizador propio implementado con AudioProcessor Biquad en 32-bit float.
@@ -88,6 +96,12 @@ fun EqualizerScreen(
     val eqState by equalizerViewModel.eqState.collectAsStateWithLifecycle()
     val presets by equalizerViewModel.presets.collectAsStateWithLifecycle()
     val statusMessage by equalizerViewModel.statusMessage.collectAsStateWithLifecycle()
+    val dspSettings by equalizerViewModel.dspSettings.collectAsStateWithLifecycle()
+    val dspTelemetry by equalizerViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val activeDevice by equalizerViewModel.activeDevice.collectAsStateWithLifecycle()
+    val connectedDevices by equalizerViewModel.connectedDevices.collectAsStateWithLifecycle()
+    val deviceAutoSwitch by equalizerViewModel.deviceProfilesAutoSwitch.collectAsStateWithLifecycle()
+    val deviceProfiles by equalizerViewModel.deviceProfiles.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
@@ -97,6 +111,7 @@ fun EqualizerScreen(
         }
     }
 
+    var activeSection by remember { mutableStateOf(EqTabSection.EQ) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<EqPreset?>(null) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
@@ -134,7 +149,10 @@ fun EqualizerScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     AudioQualityBadge(
-                        text = "Biquad 32-bit Float • ${eqState.presetName}",
+                        text = buildString {
+                            append("32-bit Float • ${eqState.presetName}")
+                            activeDevice?.let { append(" • ${it.deviceType.label}") }
+                        },
                         isHiRes = eqState.enabled
                     )
                 }
@@ -145,8 +163,43 @@ fun EqualizerScreen(
                 )
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Navegación interna: EQ Paramétrico | DSP 32-bit | Dispositivos
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                EqTabSection.entries.forEachIndexed { index, sec ->
+                    SegmentedButton(
+                        selected = activeSection == sec,
+                        onClick = { activeSection = sec },
+                        shape = SegmentedButtonDefaults.itemShape(index, EqTabSection.entries.size),
+                        modifier = Modifier.testTag("eq_section_${sec.key}")
+                    ) {
+                        Text(sec.label)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
+            if (activeSection == EqTabSection.DSP) {
+                DspEffectsPanel(
+                    dsp = dspSettings,
+                    telemetry = dspTelemetry,
+                    onUpdateDsp = { equalizerViewModel.updateAudioDsp(it) }
+                )
+            } else if (activeSection == EqTabSection.DEVICES) {
+                DeviceProfilesPanel(
+                    activeDevice = activeDevice,
+                    connectedDevices = connectedDevices,
+                    autoSwitchEnabled = deviceAutoSwitch,
+                    profiles = deviceProfiles,
+                    onToggleAutoSwitch = { equalizerViewModel.setDeviceProfilesAutoSwitch(it) },
+                    onRefreshDevices = { equalizerViewModel.refreshDevices() },
+                    onSaveProfile = { equalizerViewModel.saveProfileForDevice(it) },
+                    onApplyProfile = { equalizerViewModel.applyProfileForDevice(it) },
+                    onResetProfile = { equalizerViewModel.resetProfileForDevice(it) }
+                )
+            } else {
             // Gráfica de curva de respuesta en tiempo real
             val curveDb = remember(eqState) { equalizerViewModel.computeResponseDb(eqState) }
             EqResponseCurveCanvas(
@@ -498,6 +551,7 @@ fun EqualizerScreen(
                     }
                 }
             }
+            } // fin rama EQ
         }
 
         SnackbarHost(

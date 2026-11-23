@@ -16,8 +16,11 @@ import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
+import com.example.model.AudioDspSettings
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.CrossfeedPreset
+import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.FontStyle
@@ -30,7 +33,10 @@ import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.NotificationCustomizationSettings
+import com.example.model.OutputEncodingPreference
 import com.example.model.PlayerStyle
+import com.example.model.ReplayGainMode
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
 import com.example.model.SmartSortBy
@@ -355,6 +361,10 @@ class ZephyrBackupManager(
         put("lyrics", encodeLyrics(s.lyrics))
         put("customLyricsPresets", JSONArray(LyricsPresetCodec.encodePresets(s.customLyricsPresets)))
         put("lyricsSongOffsets", JSONObject(LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)))
+        put("audioDsp", encodeAudioDsp(s.audioDsp))
+        put("deviceProfilesAutoSwitch", s.deviceProfilesAutoSwitch)
+        put("deviceProfiles", JSONObject(DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)))
+        put("notificationSettings", encodeNotif(s.notificationSettings))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -369,6 +379,11 @@ class ZephyrBackupManager(
         val lyrics = if (lyricsObj != null) decodeLyrics(lyricsObj) else LyricsSettings()
         val customLyrics = LyricsPresetCodec.decodePresets(obj.optJSONArray("customLyricsPresets")?.toString())
         val offsets = LyricsPresetCodec.decodeOffsets(obj.optJSONObject("lyricsSongOffsets")?.toString())
+        val dspObj = obj.optJSONObject("audioDsp")
+        val audioDsp = if (dspObj != null) decodeAudioDsp(dspObj) else AudioDspSettings()
+        val profiles = DeviceAudioProfileCodec.decodeMap(obj.optJSONObject("deviceProfiles")?.toString())
+        val notifObj = obj.optJSONObject("notificationSettings")
+        val notif = if (notifObj != null) decodeNotif(notifObj) else NotificationCustomizationSettings()
 
         return UserSettings(
             themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
@@ -390,9 +405,83 @@ class ZephyrBackupManager(
             startupScriptName = obj.optString("startupScriptName", "startup.zx"),
             lyrics = lyrics,
             customLyricsPresets = customLyrics,
-            lyricsSongOffsets = offsets
+            lyricsSongOffsets = offsets,
+            audioDsp = audioDsp,
+            deviceProfilesAutoSwitch = obj.optBoolean("deviceProfilesAutoSwitch", true),
+            deviceProfiles = profiles,
+            notificationSettings = notif
         )
     }
+
+    private fun encodeAudioDsp(d: AudioDspSettings): JSONObject = JSONObject().apply {
+        put("outputEncodingPreference", d.outputEncodingPreference.key)
+        put("replayGainEnabled", d.replayGainEnabled)
+        put("replayGainMode", d.replayGainMode.key)
+        put("replayGainPreampDb", d.replayGainPreampDb.toDouble())
+        put("replayGainFallbackDb", d.replayGainFallbackDb.toDouble())
+        put("replayGainPreventClipping", d.replayGainPreventClipping)
+        put("normalizationEnabled", d.normalizationEnabled)
+        put("normalizationTargetDb", d.normalizationTargetDb.toDouble())
+        put("monoEnabled", d.monoEnabled)
+        put("swapChannels", d.swapChannels)
+        put("invertPhaseLeft", d.invertPhaseLeft)
+        put("invertPhaseRight", d.invertPhaseRight)
+        put("crossfeedEnabled", d.crossfeedEnabled)
+        put("crossfeedPreset", d.crossfeedPreset.key)
+        put("crossfeedLevelPercent", d.crossfeedLevelPercent)
+        put("compressorEnabled", d.compressorEnabled)
+        put("compressorThresholdDb", d.compressorThresholdDb.toDouble())
+        put("compressorRatio", d.compressorRatio.toDouble())
+        put("compressorAttackMs", d.compressorAttackMs.toDouble())
+        put("compressorReleaseMs", d.compressorReleaseMs.toDouble())
+        put("compressorMakeupGainDb", d.compressorMakeupGainDb.toDouble())
+        put("ditherEnabled", d.ditherEnabled)
+        put("ditherTargetBits", d.ditherTargetBits)
+        put("ditherNoiseShaping", d.ditherNoiseShaping)
+    }
+
+    private fun decodeAudioDsp(obj: JSONObject): AudioDspSettings = AudioDspSettings(
+        outputEncodingPreference = OutputEncodingPreference.fromKey(obj.optString("outputEncodingPreference", "float32")),
+        replayGainEnabled = obj.optBoolean("replayGainEnabled", false),
+        replayGainMode = ReplayGainMode.fromKey(obj.optString("replayGainMode", "track")),
+        replayGainPreampDb = obj.optDouble("replayGainPreampDb", 0.0).toFloat().coerceIn(-12f, 12f),
+        replayGainFallbackDb = obj.optDouble("replayGainFallbackDb", 0.0).toFloat().coerceIn(-12f, 12f),
+        replayGainPreventClipping = obj.optBoolean("replayGainPreventClipping", true),
+        normalizationEnabled = obj.optBoolean("normalizationEnabled", false),
+        normalizationTargetDb = obj.optDouble("normalizationTargetDb", -14.0).toFloat().coerceIn(-24f, -6f),
+        monoEnabled = obj.optBoolean("monoEnabled", false),
+        swapChannels = obj.optBoolean("swapChannels", false),
+        invertPhaseLeft = obj.optBoolean("invertPhaseLeft", false),
+        invertPhaseRight = obj.optBoolean("invertPhaseRight", false),
+        crossfeedEnabled = obj.optBoolean("crossfeedEnabled", false),
+        crossfeedPreset = CrossfeedPreset.fromKey(obj.optString("crossfeedPreset", "bauer")),
+        crossfeedLevelPercent = obj.optInt("crossfeedLevelPercent", 35).coerceIn(0, 100),
+        compressorEnabled = obj.optBoolean("compressorEnabled", false),
+        compressorThresholdDb = obj.optDouble("compressorThresholdDb", -18.0).toFloat().coerceIn(-36f, 0f),
+        compressorRatio = obj.optDouble("compressorRatio", 3.0).toFloat().coerceIn(1.2f, 12f),
+        compressorAttackMs = obj.optDouble("compressorAttackMs", 12.0).toFloat().coerceIn(1f, 100f),
+        compressorReleaseMs = obj.optDouble("compressorReleaseMs", 180.0).toFloat().coerceIn(30f, 1000f),
+        compressorMakeupGainDb = obj.optDouble("compressorMakeupGainDb", 3.0).toFloat().coerceIn(0f, 18f),
+        ditherEnabled = obj.optBoolean("ditherEnabled", false),
+        ditherTargetBits = obj.optInt("ditherTargetBits", 16).coerceIn(16, 24),
+        ditherNoiseShaping = obj.optBoolean("ditherNoiseShaping", true)
+    )
+
+    private fun encodeNotif(n: NotificationCustomizationSettings): JSONObject = JSONObject().apply {
+        put("showSeekButtons", n.showSeekButtons)
+        put("showFavoriteButton", n.showFavoriteButton)
+        put("showShuffleButton", n.showShuffleButton)
+        put("showFormatInSubtitle", n.showFormatInSubtitle)
+        put("colorized", n.colorized)
+    }
+
+    private fun decodeNotif(obj: JSONObject): NotificationCustomizationSettings = NotificationCustomizationSettings(
+        showSeekButtons = obj.optBoolean("showSeekButtons", true),
+        showFavoriteButton = obj.optBoolean("showFavoriteButton", true),
+        showShuffleButton = obj.optBoolean("showShuffleButton", true),
+        showFormatInSubtitle = obj.optBoolean("showFormatInSubtitle", true),
+        colorized = obj.optBoolean("colorized", true)
+    )
 
     private fun encodeLyrics(l: LyricsSettings): JSONObject = JSONObject().apply {
         put("presetName", l.presetName)

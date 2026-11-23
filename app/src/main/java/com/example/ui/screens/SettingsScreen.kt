@@ -26,21 +26,28 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -71,6 +78,9 @@ import com.example.model.LibraryTab
 import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.ViewMode
+import com.example.ui.components.AudioDiagnosticsSheet
+import com.example.ui.components.DeviceProfilesPanel
+import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.viewmodel.PlayerViewModel
@@ -81,7 +91,7 @@ import kotlin.math.roundToInt
  * Pantalla de Ajustes, Personalización completa (incluyendo Letras .lrc) y Créditos / Licencia GPL-3.0.
  * Cada ajuste modifica el mismo DataStore que utiliza la Terminal integrada y la hoja de Letras.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settingsViewModel: SettingsViewModel,
@@ -94,8 +104,14 @@ fun SettingsScreen(
     val backupStatus by settingsViewModel.backupStatus.collectAsStateWithLifecycle()
     val localBackups by settingsViewModel.localBackups.collectAsStateWithLifecycle()
     val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
+    val dspTelemetry by settingsViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val activeDevice by settingsViewModel.activeDevice.collectAsStateWithLifecycle()
+    val connectedDevices by settingsViewModel.connectedDevices.collectAsStateWithLifecycle()
 
     var showLicenseDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
+    var showDspSheet by remember { mutableStateOf(false) }
+    var showDevicesSheet by remember { mutableStateOf(false) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -370,6 +386,110 @@ fun SettingsScreen(
                 checked = settings.autoScanOnLaunch,
                 onCheckedChange = { settingsViewModel.setAutoScanOnLaunch(it) }
             )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Salida activa: ${activeDevice?.productName ?: "Altavoz"} (${activeDevice?.deviceType?.label ?: "Altavoz"})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { showDiagnosticsSheet = true },
+                    modifier = Modifier.weight(1f).testTag("settings_open_diagnostics")
+                ) {
+                    Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Diagnóstico")
+                }
+                OutlinedButton(
+                    onClick = { showDspSheet = true },
+                    modifier = Modifier.weight(1f).testTag("settings_open_dsp")
+                ) {
+                    Icon(Icons.Filled.Tune, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("DSP 32-bit")
+                }
+            }
+            OutlinedButton(
+                onClick = { showDevicesSheet = true },
+                modifier = Modifier.fillMaxWidth().testTag("settings_open_devices")
+            ) {
+                Icon(Icons.Filled.Headphones, null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Dispositivos y Perfiles EQ/DSP (${connectedDevices.size})")
+            }
+        }
+
+        // 5A. Notificación Multimedia Personalizable
+        SettingsSectionCard(title = "Notificación Multimedia") {
+            val notif = settings.notificationSettings
+            SettingSwitchRow(
+                title = "Botones Anterior / Siguiente",
+                subtitle = "Muestra los controles de cambio de pista en la notificación",
+                checked = notif.showSeekButtons,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showSeekButtons = on) } }
+            )
+            SettingSwitchRow(
+                title = "Botón de Favorito",
+                subtitle = "Marca o desmarca favoritos directamente desde la notificación",
+                checked = notif.showFavoriteButton,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showFavoriteButton = on) } }
+            )
+            SettingSwitchRow(
+                title = "Botón de Aleatorio",
+                subtitle = "Alterna el modo aleatorio desde la barra de estado",
+                checked = notif.showShuffleButton,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showShuffleButton = on) } }
+            )
+            SettingSwitchRow(
+                title = "Mostrar formato Hi-Res en subtítulo",
+                subtitle = "Incluye códec, bits y frecuencia junto al artista",
+                checked = notif.showFormatInSubtitle,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showFormatInSubtitle = on) } }
+            )
+            SettingSwitchRow(
+                title = "Colorización desde portada",
+                subtitle = "Aplica el tono dominante de la carátula en la notificación",
+                checked = notif.colorized,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(colorized = on) } }
+            )
+        }
+
+        // 5A2. Widgets de Inicio, Atajos y Android Auto
+        SettingsSectionCard(title = "Widgets, Atajos y Android Auto") {
+            Text(
+                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de Zephyr o navega tu biblioteca desde Android Auto.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { settingsViewModel.requestPinWidget(isExpanded = false) },
+                    modifier = Modifier.weight(1f).testTag("pin_compact_widget_button")
+                ) {
+                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Widget 4×1")
+                }
+                OutlinedButton(
+                    onClick = { settingsViewModel.requestPinWidget(isExpanded = true) },
+                    modifier = Modifier.weight(1f).testTag("pin_expanded_widget_button")
+                ) {
+                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Widget 4×2")
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DirectionsCar, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Android Auto activo vía MediaLibraryService (Recientes, Favoritos, Álbumes, Artistas, Playlists y Búsqueda offline).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // 5B. Respaldo y Restauración JSON
@@ -523,6 +643,66 @@ fun SettingsScreen(
                 TextButton(onClick = { showLicenseDialog = false }) { Text("Cerrar") }
             }
         )
+    }
+
+    if (showDiagnosticsSheet) {
+        val report = remember(
+            playbackState.currentSong?.id,
+            playbackState.outputSampleRateHz,
+            dspTelemetry,
+            activeDevice
+        ) {
+            settingsViewModel.buildDiagnosticsReport()
+        }
+        AudioDiagnosticsSheet(
+            report = report,
+            telemetry = dspTelemetry,
+            onRefresh = { settingsViewModel.refreshDevices() },
+            onOpenDspSettings = { showDspSheet = true },
+            onDismiss = { showDiagnosticsSheet = false }
+        )
+    }
+
+    if (showDspSheet) {
+        ModalBottomSheet(onDismissRequest = { showDspSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                DspEffectsPanel(
+                    dsp = settings.audioDsp,
+                    telemetry = dspTelemetry,
+                    onUpdateDsp = { settingsViewModel.updateAudioDsp(it) }
+                )
+            }
+        }
+    }
+
+    if (showDevicesSheet) {
+        ModalBottomSheet(onDismissRequest = { showDevicesSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                DeviceProfilesPanel(
+                    activeDevice = activeDevice,
+                    connectedDevices = connectedDevices,
+                    autoSwitchEnabled = settings.deviceProfilesAutoSwitch,
+                    profiles = settings.deviceProfiles,
+                    onToggleAutoSwitch = { settingsViewModel.setDeviceProfilesAutoSwitch(it) },
+                    onRefreshDevices = { settingsViewModel.refreshDevices() },
+                    onSaveProfile = { settingsViewModel.saveProfileForDevice(it) },
+                    onApplyProfile = { settingsViewModel.applyProfileForDevice(it) },
+                    onResetProfile = { settingsViewModel.resetProfileForDevice(it) }
+                )
+            }
+        }
     }
 }
 

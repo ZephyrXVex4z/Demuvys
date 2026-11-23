@@ -4,14 +4,22 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AudioDeviceMonitor
+import com.example.audio.DspLiveTelemetry
 import com.example.audio.PlaybackController
 import com.example.data.coil.AudioArtworkFetcher
+import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
+import com.example.model.AudioDiagnosticsReport
+import com.example.model.AudioDspSettings
+import com.example.model.AudioOutputDeviceType
+import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LrcDocument
 import com.example.model.PlaybackUiState
+import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,18 +32,25 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel para el Mini Reproductor, pantalla "Reproduciendo ahora", letras LRC,
- * cola editable, visualizador y extracción de color de portada.
+ * diagnóstico de audio Hi-Res, cola editable, visualizador y extracción de color de portada.
  */
 class PlayerViewModel(
     private val context: Context,
     private val playbackController: PlaybackController,
     private val libraryRepository: LibraryRepository,
-    private val eqRepository: EqRepository
+    private val eqRepository: EqRepository,
+    private val settingsRepository: SettingsRepository,
+    private val audioDeviceMonitor: AudioDeviceMonitor
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
+    val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
+    val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
+    val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
+    val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
+    val deviceEvents: SharedFlow<String> = playbackController.deviceEvents
 
     private val _editorFeedback = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val editorFeedback: SharedFlow<String> = _editorFeedback.asSharedFlow()
@@ -67,6 +82,13 @@ class PlayerViewModel(
                     }
                 }
         }
+
+        // Mantener actualizados los App Shortcuts dinámicos con las playlists locales
+        viewModelScope.launch {
+            libraryRepository.observePlaylists().collect { playlists ->
+                ZephyrShortcutManager.updateDynamicShortcuts(context, playlists)
+            }
+        }
     }
 
     fun togglePlayPause() = playbackController.togglePlayPause()
@@ -83,6 +105,42 @@ class PlayerViewModel(
 
     fun startSleepTimer(minutes: Int) = playbackController.startSleepTimer(minutes)
     fun setSleepAfterCurrentTrack(enabled: Boolean) = playbackController.setSleepAfterCurrentTrack(enabled)
+
+    fun buildDiagnosticsReport(): AudioDiagnosticsReport = playbackController.getDiagnosticsReport()
+
+    fun refreshAudioDevices() {
+        audioDeviceMonitor.refreshDevices(applyProfileOnChange = false)
+    }
+
+    fun updateAudioDsp(transform: (AudioDspSettings) -> AudioDspSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateAudioDsp(transform)
+        }
+    }
+
+    fun saveCurrentAsDeviceProfile(type: AudioOutputDeviceType) {
+        viewModelScope.launch {
+            audioDeviceMonitor.saveCurrentAsProfile(type)
+        }
+    }
+
+    fun applyProfileForDevice(type: AudioOutputDeviceType) {
+        viewModelScope.launch {
+            audioDeviceMonitor.applyProfileForDevice(type)
+        }
+    }
+
+    fun playPlaylistById(playlistId: Long) {
+        if (playlistId <= 0L) return
+        viewModelScope.launch {
+            val songs = libraryRepository.getPlaylistSongsSnapshot(playlistId)
+            if (songs.isNotEmpty()) {
+                playbackController.playQueue(songs, 0)
+            } else {
+                _editorFeedback.tryEmit("La playlist seleccionada está vacía.")
+            }
+        }
+    }
 
     fun toggleFavoriteCurrent() {
         val current = playbackState.value.currentSong ?: return

@@ -13,9 +13,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.db.EqPresetCodec
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
+import com.example.model.AudioDspSettings
+import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.CrossfeedPreset
 import com.example.model.DefaultLyricsPresets
+import com.example.model.DeviceAudioProfile
+import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
@@ -30,9 +35,12 @@ import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.NotificationCustomizationSettings
+import com.example.model.OutputEncodingPreference
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
+import com.example.model.ReplayGainMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
@@ -118,6 +126,43 @@ class SettingsRepository(private val context: Context) {
         val SESSION_SHUFFLE = booleanPreferencesKey("session_shuffle")
         val SESSION_REPEAT = stringPreferencesKey("session_repeat")
         val SESSION_SAVED_AT = longPreferencesKey("session_saved_at")
+
+        // Cadena de procesamiento DSP float 32-bit
+        val DSP_OUTPUT_ENCODING = stringPreferencesKey("dsp_output_encoding")
+        val DSP_RG_ENABLED = booleanPreferencesKey("dsp_rg_enabled")
+        val DSP_RG_MODE = stringPreferencesKey("dsp_rg_mode")
+        val DSP_RG_PREAMP = floatPreferencesKey("dsp_rg_preamp")
+        val DSP_RG_FALLBACK = floatPreferencesKey("dsp_rg_fallback")
+        val DSP_RG_PREVENT_CLIP = booleanPreferencesKey("dsp_rg_prevent_clip")
+        val DSP_NORM_ENABLED = booleanPreferencesKey("dsp_norm_enabled")
+        val DSP_NORM_TARGET = floatPreferencesKey("dsp_norm_target")
+        val DSP_MONO_ENABLED = booleanPreferencesKey("dsp_mono_enabled")
+        val DSP_SWAP_CHANNELS = booleanPreferencesKey("dsp_swap_channels")
+        val DSP_INVERT_LEFT = booleanPreferencesKey("dsp_invert_left")
+        val DSP_INVERT_RIGHT = booleanPreferencesKey("dsp_invert_right")
+        val DSP_CROSSFEED_ENABLED = booleanPreferencesKey("dsp_crossfeed_enabled")
+        val DSP_CROSSFEED_PRESET = stringPreferencesKey("dsp_crossfeed_preset")
+        val DSP_CROSSFEED_LEVEL = intPreferencesKey("dsp_crossfeed_level")
+        val DSP_COMP_ENABLED = booleanPreferencesKey("dsp_comp_enabled")
+        val DSP_COMP_THRESHOLD = floatPreferencesKey("dsp_comp_threshold")
+        val DSP_COMP_RATIO = floatPreferencesKey("dsp_comp_ratio")
+        val DSP_COMP_ATTACK = floatPreferencesKey("dsp_comp_attack")
+        val DSP_COMP_RELEASE = floatPreferencesKey("dsp_comp_release")
+        val DSP_COMP_MAKEUP = floatPreferencesKey("dsp_comp_makeup")
+        val DSP_DITHER_ENABLED = booleanPreferencesKey("dsp_dither_enabled")
+        val DSP_DITHER_BITS = intPreferencesKey("dsp_dither_bits")
+        val DSP_DITHER_SHAPING = booleanPreferencesKey("dsp_dither_shaping")
+
+        // Perfiles por tipo de dispositivo
+        val DEVICE_PROFILES_AUTO_SWITCH = booleanPreferencesKey("device_profiles_auto_switch")
+        val DEVICE_PROFILES_JSON = stringPreferencesKey("device_profiles_json")
+
+        // Notificación multimedia personalizable
+        val NOTIF_SHOW_SEEK = booleanPreferencesKey("notif_show_seek")
+        val NOTIF_SHOW_FAV = booleanPreferencesKey("notif_show_fav")
+        val NOTIF_SHOW_SHUFFLE = booleanPreferencesKey("notif_show_shuffle")
+        val NOTIF_SHOW_FORMAT = booleanPreferencesKey("notif_show_format")
+        val NOTIF_COLORIZED = booleanPreferencesKey("notif_colorized")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -159,6 +204,43 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = prefs[Keys.LYRICS_KEEP_SCREEN_ON] ?: true
         )
 
+        val audioDsp = AudioDspSettings(
+            outputEncodingPreference = OutputEncodingPreference.fromKey(
+                prefs[Keys.DSP_OUTPUT_ENCODING] ?: OutputEncodingPreference.FLOAT_32.key
+            ),
+            replayGainEnabled = prefs[Keys.DSP_RG_ENABLED] ?: false,
+            replayGainMode = ReplayGainMode.fromKey(prefs[Keys.DSP_RG_MODE] ?: ReplayGainMode.TRACK.key),
+            replayGainPreampDb = (prefs[Keys.DSP_RG_PREAMP] ?: 0f).coerceIn(-12f, 12f),
+            replayGainFallbackDb = (prefs[Keys.DSP_RG_FALLBACK] ?: 0f).coerceIn(-12f, 12f),
+            replayGainPreventClipping = prefs[Keys.DSP_RG_PREVENT_CLIP] ?: true,
+            normalizationEnabled = prefs[Keys.DSP_NORM_ENABLED] ?: false,
+            normalizationTargetDb = (prefs[Keys.DSP_NORM_TARGET] ?: -14f).coerceIn(-24f, -6f),
+            monoEnabled = prefs[Keys.DSP_MONO_ENABLED] ?: false,
+            swapChannels = prefs[Keys.DSP_SWAP_CHANNELS] ?: false,
+            invertPhaseLeft = prefs[Keys.DSP_INVERT_LEFT] ?: false,
+            invertPhaseRight = prefs[Keys.DSP_INVERT_RIGHT] ?: false,
+            crossfeedEnabled = prefs[Keys.DSP_CROSSFEED_ENABLED] ?: false,
+            crossfeedPreset = CrossfeedPreset.fromKey(prefs[Keys.DSP_CROSSFEED_PRESET] ?: CrossfeedPreset.BAUER.key),
+            crossfeedLevelPercent = (prefs[Keys.DSP_CROSSFEED_LEVEL] ?: 35).coerceIn(0, 100),
+            compressorEnabled = prefs[Keys.DSP_COMP_ENABLED] ?: false,
+            compressorThresholdDb = (prefs[Keys.DSP_COMP_THRESHOLD] ?: -18f).coerceIn(-36f, 0f),
+            compressorRatio = (prefs[Keys.DSP_COMP_RATIO] ?: 3.0f).coerceIn(1.2f, 12f),
+            compressorAttackMs = (prefs[Keys.DSP_COMP_ATTACK] ?: 12f).coerceIn(1f, 100f),
+            compressorReleaseMs = (prefs[Keys.DSP_COMP_RELEASE] ?: 180f).coerceIn(30f, 1000f),
+            compressorMakeupGainDb = (prefs[Keys.DSP_COMP_MAKEUP] ?: 3.0f).coerceIn(0f, 18f),
+            ditherEnabled = prefs[Keys.DSP_DITHER_ENABLED] ?: false,
+            ditherTargetBits = (prefs[Keys.DSP_DITHER_BITS] ?: 16).coerceIn(16, 24),
+            ditherNoiseShaping = prefs[Keys.DSP_DITHER_SHAPING] ?: true
+        )
+
+        val notifSettings = NotificationCustomizationSettings(
+            showSeekButtons = prefs[Keys.NOTIF_SHOW_SEEK] ?: true,
+            showFavoriteButton = prefs[Keys.NOTIF_SHOW_FAV] ?: true,
+            showShuffleButton = prefs[Keys.NOTIF_SHOW_SHUFFLE] ?: true,
+            showFormatInSubtitle = prefs[Keys.NOTIF_SHOW_FORMAT] ?: true,
+            colorized = prefs[Keys.NOTIF_COLORIZED] ?: true
+        )
+
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
             accentMode = AccentMode.fromKey(prefs[Keys.ACCENT_MODE] ?: AccentMode.ALBUM.key),
@@ -179,7 +261,11 @@ class SettingsRepository(private val context: Context) {
             startupScriptName = prefs[Keys.STARTUP_SCRIPT_NAME] ?: "startup.zx",
             lyrics = lyrics,
             customLyricsPresets = LyricsPresetCodec.decodePresets(prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON]),
-            lyricsSongOffsets = LyricsPresetCodec.decodeOffsets(prefs[Keys.LYRICS_SONG_OFFSETS_JSON])
+            lyricsSongOffsets = LyricsPresetCodec.decodeOffsets(prefs[Keys.LYRICS_SONG_OFFSETS_JSON]),
+            audioDsp = audioDsp,
+            deviceProfilesAutoSwitch = prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] ?: true,
+            deviceProfiles = DeviceAudioProfileCodec.decodeMap(prefs[Keys.DEVICE_PROFILES_JSON]),
+            notificationSettings = notifSettings
         )
     }
 
@@ -582,7 +668,83 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.STARTUP_SCRIPT_NAME] = s.startupScriptName
             prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(s.customLyricsPresets)
             prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)
+            prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] = s.deviceProfilesAutoSwitch
+            prefs[Keys.DEVICE_PROFILES_JSON] = DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)
         }
         writeLyricsSettings(s.lyrics)
+        writeAudioDspSettings(s.audioDsp)
+        writeNotificationSettings(s.notificationSettings)
+    }
+
+    // ==========================================
+    // Cadena DSP Float 32-bit, Dispositivos y Notificación
+    // ==========================================
+
+    suspend fun updateAudioDsp(transform: (AudioDspSettings) -> AudioDspSettings) {
+        val next = transform(getCurrentSettings().audioDsp)
+        writeAudioDspSettings(next)
+    }
+
+    private suspend fun writeAudioDspSettings(d: AudioDspSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.DSP_OUTPUT_ENCODING] = d.outputEncodingPreference.key
+            prefs[Keys.DSP_RG_ENABLED] = d.replayGainEnabled
+            prefs[Keys.DSP_RG_MODE] = d.replayGainMode.key
+            prefs[Keys.DSP_RG_PREAMP] = d.replayGainPreampDb.coerceIn(-12f, 12f)
+            prefs[Keys.DSP_RG_FALLBACK] = d.replayGainFallbackDb.coerceIn(-12f, 12f)
+            prefs[Keys.DSP_RG_PREVENT_CLIP] = d.replayGainPreventClipping
+            prefs[Keys.DSP_NORM_ENABLED] = d.normalizationEnabled
+            prefs[Keys.DSP_NORM_TARGET] = d.normalizationTargetDb.coerceIn(-24f, -6f)
+            prefs[Keys.DSP_MONO_ENABLED] = d.monoEnabled
+            prefs[Keys.DSP_SWAP_CHANNELS] = d.swapChannels
+            prefs[Keys.DSP_INVERT_LEFT] = d.invertPhaseLeft
+            prefs[Keys.DSP_INVERT_RIGHT] = d.invertPhaseRight
+            prefs[Keys.DSP_CROSSFEED_ENABLED] = d.crossfeedEnabled
+            prefs[Keys.DSP_CROSSFEED_PRESET] = d.crossfeedPreset.key
+            prefs[Keys.DSP_CROSSFEED_LEVEL] = d.crossfeedLevelPercent.coerceIn(0, 100)
+            prefs[Keys.DSP_COMP_ENABLED] = d.compressorEnabled
+            prefs[Keys.DSP_COMP_THRESHOLD] = d.compressorThresholdDb.coerceIn(-36f, 0f)
+            prefs[Keys.DSP_COMP_RATIO] = d.compressorRatio.coerceIn(1.2f, 12f)
+            prefs[Keys.DSP_COMP_ATTACK] = d.compressorAttackMs.coerceIn(1f, 100f)
+            prefs[Keys.DSP_COMP_RELEASE] = d.compressorReleaseMs.coerceIn(30f, 1000f)
+            prefs[Keys.DSP_COMP_MAKEUP] = d.compressorMakeupGainDb.coerceIn(0f, 18f)
+            prefs[Keys.DSP_DITHER_ENABLED] = d.ditherEnabled
+            prefs[Keys.DSP_DITHER_BITS] = d.ditherTargetBits.coerceIn(16, 24)
+            prefs[Keys.DSP_DITHER_SHAPING] = d.ditherNoiseShaping
+        }
+    }
+
+    suspend fun setDeviceProfilesAutoSwitch(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.DEVICE_PROFILES_AUTO_SWITCH] = enabled }
+    }
+
+    suspend fun saveDeviceProfile(profile: DeviceAudioProfile) {
+        val currentMap = getCurrentSettings().deviceProfiles.toMutableMap()
+        currentMap[profile.deviceType] = profile.copy(updatedAt = System.currentTimeMillis())
+        context.zephyrDataStore.edit {
+            it[Keys.DEVICE_PROFILES_JSON] = DeviceAudioProfileCodec.encodeMap(currentMap)
+        }
+    }
+
+    suspend fun resetDeviceProfile(type: AudioOutputDeviceType) {
+        val defaults = DeviceAudioProfileCodec.defaultProfiles()[type] ?: DeviceAudioProfile(type)
+        saveDeviceProfile(defaults)
+    }
+
+    suspend fun updateNotificationSettings(
+        transform: (NotificationCustomizationSettings) -> NotificationCustomizationSettings
+    ) {
+        val next = transform(getCurrentSettings().notificationSettings)
+        writeNotificationSettings(next)
+    }
+
+    private suspend fun writeNotificationSettings(n: NotificationCustomizationSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_SHOW_SEEK] = n.showSeekButtons
+            prefs[Keys.NOTIF_SHOW_FAV] = n.showFavoriteButton
+            prefs[Keys.NOTIF_SHOW_SHUFFLE] = n.showShuffleButton
+            prefs[Keys.NOTIF_SHOW_FORMAT] = n.showFormatInSubtitle
+            prefs[Keys.NOTIF_COLORIZED] = n.colorized
+        }
     }
 }

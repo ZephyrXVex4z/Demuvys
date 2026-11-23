@@ -23,6 +23,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Zephyr">
 
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -32,18 +36,61 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Servicio en segundo plano con Media3 MediaSessionService -->
+        <!-- Servicio en segundo plano con Media3 MediaLibraryService + Android Auto -->
         <service
             android:name=".audio.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Widget compacto 4x1 -->
+        <receiver
+            android:name=".widget.ZephyrCompactWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_compact_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_info" />
+        </receiver>
+
+        <!-- Widget audiófilo expandido 4x2 -->
+        <receiver
+            android:name=".widget.ZephyrExpandedWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_expanded_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_expanded_info" />
+        </receiver>
+
+        <!-- Receptor de acciones internas de los widgets -->
+        <receiver
+            android:name=".widget.ZephyrWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.widget.ACTION_PLAY_PAUSE" />
+                <action android:name="com.example.widget.ACTION_NEXT" />
+                <action android:name="com.example.widget.ACTION_PREV" />
+                <action android:name="com.example.widget.ACTION_SHUFFLE" />
+                <action android:name="com.example.widget.ACTION_FAV" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

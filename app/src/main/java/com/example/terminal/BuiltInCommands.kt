@@ -48,6 +48,7 @@ object BuiltInCommands {
         registry.register(HistoryCommand())
         registry.register(ClearCommand())
         LibraryTerminalCommands.registerAll(registry)
+        AudioDeviceTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -57,7 +58,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "library", "find", "album", "artist", "playlist",
+                "audio", "device", "library", "find", "album", "artist", "playlist",
                 "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
             )

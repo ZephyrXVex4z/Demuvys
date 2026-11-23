@@ -1,6 +1,8 @@
 package com.example.terminal
 
+import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
+import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
@@ -44,6 +46,8 @@ data class CommandExecutionContext(
     val registry: CommandRegistry,
     val libraryToolsAnalyzer: LibraryToolsAnalyzer,
     val backupManager: ZephyrBackupManager,
+    val dspCoordinator: ZephyrDspCoordinator,
+    val audioDeviceMonitor: AudioDeviceMonitor,
     val historyProvider: () -> List<String>,
     val scriptRunner: suspend (String) -> List<CommandResult>
 )
@@ -118,14 +122,16 @@ class TerminalEngine(
     private val scriptRepository: ScriptRepository,
     val registry: CommandRegistry,
     private val libraryToolsAnalyzer: LibraryToolsAnalyzer,
-    private val backupManager: ZephyrBackupManager
+    private val backupManager: ZephyrBackupManager,
+    private val dspCoordinator: ZephyrDspCoordinator,
+    private val audioDeviceMonitor: AudioDeviceMonitor
 ) {
     private var lineCounter = 0L
 
     private val _lines = MutableStateFlow(
         listOf(
-            TerminalLine(++lineCounter, "Zephyr Shell v1.1 • Modo offline", TerminalOutputType.ACCENT),
-            TerminalLine(++lineCounter, "Escribe 'help' para ver comandos o 'library stats' para resumen.", TerminalOutputType.INFO)
+            TerminalLine(++lineCounter, "Zephyr Shell v1.2 • Modo offline", TerminalOutputType.ACCENT),
+            TerminalLine(++lineCounter, "Escribe 'help' para ver comandos o 'audio diag' / 'device list'.", TerminalOutputType.INFO)
         )
     )
     val lines: StateFlow<List<TerminalLine>> = _lines.asStateFlow()
@@ -143,6 +149,8 @@ class TerminalEngine(
             registry = registry,
             libraryToolsAnalyzer = libraryToolsAnalyzer,
             backupManager = backupManager,
+            dspCoordinator = dspCoordinator,
+            audioDeviceMonitor = audioDeviceMonitor,
             historyProvider = { _history.value },
             scriptRunner = { scriptName -> runScriptFile(scriptName) }
         )
@@ -153,6 +161,8 @@ class TerminalEngine(
         if (trimmed.isEmpty()) {
             return listOf(
                 "help",
+                "audio diag",
+                "device list",
                 "library stats",
                 "find ",
                 "playlist list",

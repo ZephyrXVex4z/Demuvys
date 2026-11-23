@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.OpenInFull
@@ -113,6 +114,7 @@ import com.example.model.LyricsSettings
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.LyricsBackgroundBackdrop
 import com.example.ui.components.LyricsCustomizationSheet
@@ -146,6 +148,8 @@ fun NowPlayingScreen(
     val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
+    val dspTelemetry by playerViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val activeDevice by playerViewModel.activeDevice.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(false) }
     var isLyricsExpanded by remember { mutableStateOf(false) }
@@ -153,6 +157,7 @@ fun NowPlayingScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showMetadataEditor by remember { mutableStateOf(false) }
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
 
     val song = playbackState.currentSong
 
@@ -210,10 +215,27 @@ fun NowPlayingScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = playbackState.outputEncodingLabel +
-                            if (playbackState.outputSampleRateHz > 0) " • ${playbackState.outputSampleRateHz / 1000} kHz" else "",
+                        text = buildString {
+                            append(playbackState.outputEncodingLabel)
+                            if (playbackState.outputSampleRateHz > 0) {
+                                append(" • ${playbackState.outputSampleRateHz / 1000} kHz")
+                            }
+                            activeDevice?.let { append(" • ${it.deviceType.label}") }
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { showDiagnosticsSheet = true },
+                    modifier = Modifier.testTag("now_playing_diagnostics_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = "Diagnóstico de audio",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 if (showLyricsMode) {
@@ -338,11 +360,13 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Insignia técnica Hi-Res solicitada
+            // Insignia técnica Hi-Res solicitada (tocable para abrir Diagnóstico completo)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDiagnosticsSheet = true }
             ) {
                 val info = song.formatInfo()
                 AudioQualityBadge(
@@ -351,6 +375,9 @@ fun NowPlayingScreen(
                 )
                 if (song.lrcUri != null) {
                     AudioQualityBadge(text = "LRC", isHiRes = true)
+                }
+                activeDevice?.let { dev ->
+                    AudioQualityBadge(text = dev.deviceType.label, isHiRes = dev.isUsbDac)
                 }
             }
 
@@ -500,6 +527,25 @@ fun NowPlayingScreen(
             currentSong = song,
             albumAccentColor = albumAccentColor,
             onDismiss = { showLyricsOptionsSheet = false }
+        )
+    }
+
+    // Hoja inferior de Diagnóstico de Audio en tiempo real
+    if (showDiagnosticsSheet) {
+        val report = remember(
+            song?.id,
+            playbackState.outputSampleRateHz,
+            dspTelemetry,
+            activeDevice
+        ) {
+            playerViewModel.buildDiagnosticsReport()
+        }
+        AudioDiagnosticsSheet(
+            report = report,
+            telemetry = dspTelemetry,
+            onRefresh = { playerViewModel.refreshAudioDevices() },
+            onOpenDspSettings = onOpenEqualizer,
+            onDismiss = { showDiagnosticsSheet = false }
         )
     }
 

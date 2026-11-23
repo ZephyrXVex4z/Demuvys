@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.LibraryScreen
@@ -68,20 +70,33 @@ import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.TerminalViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.koin.androidx.compose.koinViewModel
 
 /**
  * Actividad principal de Zephyr.
- * Implementa Edge-to-Edge, gestión de permisos offline, diseño adaptativo (móvil/tablet)
+ * Implementa Edge-to-Edge, gestión de permisos offline, atajos de app, widgets, diseño adaptativo
  * y navegación entre Biblioteca, Ecualizador, Terminal, Ajustes y Reproduciendo ahora.
  */
 class MainActivity : ComponentActivity() {
+    private val latestIntent = MutableStateFlow<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        latestIntent.value = intent
         setContent {
-            ZephyrRootApp()
+            ZephyrRootApp(latestIntent = latestIntent) {
+                latestIntent.value = null
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        latestIntent.value = intent
     }
 }
 
@@ -98,7 +113,10 @@ private enum class RootDestination(
 }
 
 @Composable
-private fun ZephyrRootApp() {
+private fun ZephyrRootApp(
+    latestIntent: StateFlow<Intent?>,
+    onIntentConsumed: () -> Unit
+) {
     val settingsViewModel: SettingsViewModel = koinViewModel()
     val libraryViewModel: LibraryViewModel = koinViewModel()
     val playerViewModel: PlayerViewModel = koinViewModel()
@@ -108,13 +126,54 @@ private fun ZephyrRootApp() {
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+    val pendingIntent by latestIntent.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    LaunchedEffect(pendingIntent) {
+        val action = pendingIntent?.action ?: return@LaunchedEffect
+        when (action) {
+            ZephyrShortcutManager.ACTION_SHORTCUT_EQUALIZER -> {
+                showNowPlaying = false
+                currentDest = RootDestination.EQUALIZER
+            }
+            ZephyrShortcutManager.ACTION_SHORTCUT_TERMINAL -> {
+                showNowPlaying = false
+                currentDest = RootDestination.TERMINAL
+            }
+            ZephyrShortcutManager.ACTION_SHORTCUT_SEARCH -> {
+                showNowPlaying = false
+                currentDest = RootDestination.LIBRARY
+                libraryViewModel.setSearchQuery("")
+                snackbarHostState.showSnackbar("Escribe tu búsqueda en la biblioteca.")
+            }
+            ZephyrShortcutManager.ACTION_SHORTCUT_SHUFFLE_ALL -> {
+                libraryViewModel.shuffleAll()
+                showNowPlaying = true
+            }
+            ZephyrShortcutManager.ACTION_SHORTCUT_PLAY_PLAYLIST -> {
+                val plId = pendingIntent?.getLongExtra(ZephyrShortcutManager.EXTRA_PLAYLIST_ID, -1L) ?: -1L
+                if (plId > 0L) {
+                    playerViewModel.playPlaylistById(plId)
+                    showNowPlaying = true
+                }
+            }
+            ZephyrShortcutManager.ACTION_OPEN_NOW_PLAYING -> {
+                showNowPlaying = true
+            }
+        }
+        onIntentConsumed()
+    }
+
     LaunchedEffect(Unit) {
         playerViewModel.playbackEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.deviceEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }

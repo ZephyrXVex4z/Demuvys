@@ -6,6 +6,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import com.example.model.ReplayGainMetadata
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -333,5 +334,92 @@ object AudioHeaderParser {
             "aac" -> BinaryHeaderInfo("AAC", 44100, 0, 2)
             else -> null
         }
+    }
+
+    /**
+     * Extrae etiquetas ReplayGain (track/album gain dB y peak lineal) directamente de
+     * cabeceras Vorbis Comments (FLAC/OGG), ID3v2 TXXX (MP3) o átomos MP4 (M4A/ALAC).
+     */
+    fun extractReplayGainMetadata(context: Context, uri: Uri, fileName: String): ReplayGainMetadata {
+        return runCatching {
+            val headBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val maxProbe = 256 * 1024
+                val buffer = ByteArray(maxProbe)
+                var totalRead = 0
+                while (totalRead < maxProbe) {
+                    val r = stream.read(buffer, totalRead, maxProbe - totalRead)
+                    if (r <= 0) break
+                    totalRead += r
+                }
+                buffer.copyOf(totalRead)
+            } ?: return ReplayGainMetadata()
+
+            parseReplayGainFromBytes(headBytes, fileName.substringAfterLast('.', "").lowercase())
+        }.getOrDefault(ReplayGainMetadata())
+    }
+
+    fun parseReplayGainFromBytes(bytes: ByteArray, ext: String): ReplayGainMetadata {
+        if (bytes.size < 16) return ReplayGainMetadata()
+        var trackGain: Float? = null
+        var trackPeak: Float? = null
+        var albumGain: Float? = null
+        var albumPeak: Float? = null
+
+        fun ingestTag(rawKey: String, rawValue: String) {
+            val key = rawKey.trim().uppercase()
+            val valTrim = rawValue.trim()
+            when (key) {
+                "REPLAYGAIN_TRACK_GAIN" -> trackGain = parseGainDb(valTrim) ?: trackGain
+                "REPLAYGAIN_TRACK_PEAK" -> trackPeak = valTrim.toFloatOrNull()?.takeIf { it > 0f } ?: trackPeak
+                "REPLAYGAIN_ALBUM_GAIN" -> albumGain = parseGainDb(valTrim) ?: albumGain
+                "REPLAYGAIN_ALBUM_PEAK" -> albumPeak = valTrim.toFloatOrNull()?.takeIf { it > 0f } ?: albumPeak
+                "R128_TRACK_GAIN" -> {
+                    // RFC 7845 Q7.8 fixed point relative to -23 LUFS -> +5 dB offset toward -18 LUFS
+                    val q78 = valTrim.toIntOrNull()
+                    if (q78 != null && trackGain == null) {
+                        trackGain = (q78 / 256.0f) + 5.0f
+                    }
+                }
+                "R128_ALBUM_GAIN" -> {
+                    val q78 = valTrim.toIntOrNull()
+                    if (q78 != null && albumGain == null) {
+                        albumGain = (q78 / 256.0f) + 5.0f
+                    }
+                }
+            }
+        }
+
+        // Búsqueda rápida en texto UTF-8/ISO-8859-1 para Vorbis Comments / MP4 freeform / ID3 TXXX
+        val ascii = String(bytes, Charsets.ISO_8859_1)
+        val vorbisPattern = Regex(
+            "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)=([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
+            RegexOption.IGNORE_CASE
+        )
+        vorbisPattern.findAll(ascii).forEach { m ->
+            ingestTag(m.groupValues[1], m.groupValues[2])
+        }
+
+        if (trackGain == null && albumGain == null && (ext == "mp3" || ascii.startsWith("ID3"))) {
+            // En ID3v2 TXXX el nombre va separado del valor por un byte nulo \u0000 (o BOM UTF-16)
+            val id3Pattern = Regex(
+                "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK)[\\u0000\\s\\uFFFE\\uFEFF]{1,6}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
+                RegexOption.IGNORE_CASE
+            )
+            id3Pattern.findAll(ascii).forEach { m ->
+                ingestTag(m.groupValues[1], m.groupValues[2])
+            }
+        }
+
+        return ReplayGainMetadata(
+            trackGainDb = trackGain,
+            trackPeak = trackPeak,
+            albumGainDb = albumGain,
+            albumPeak = albumPeak
+        )
+    }
+
+    private fun parseGainDb(raw: String): Float? {
+        val cleaned = raw.lowercase().replace("db", "").trim()
+        return cleaned.toFloatOrNull()?.coerceIn(-24f, 24f)
     }
 }
