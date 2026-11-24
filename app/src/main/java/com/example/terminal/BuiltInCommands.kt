@@ -49,17 +49,18 @@ object BuiltInCommands {
         registry.register(ClearCommand())
         LibraryTerminalCommands.registerAll(registry)
         AudioDeviceTerminalCommands.registerAll(registry)
+        LabAndPersonalizationTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
         override val name = "help"
         override val syntax = "help [comando]"
-        override val description = "Muestra la lista completa de comandos o la ayuda de uno."
+        override val description = "Muestra la lista completa de comandos, lenguaje .zx o ayuda individual."
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "audio", "device", "library", "find", "album", "artist", "playlist",
-                "export", "backup", "restore", "theme", "accent",
+                "lab", "personalize", "audio", "device", "library", "find", "album",
+                "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
             )
 
@@ -76,6 +77,14 @@ object BuiltInCommands {
                     appendLine("• ${cmd.syntax}")
                     appendLine("  ${cmd.description}")
                 }
+                appendLine()
+                appendLine("=== Terminal avanzada & Scripts .zx (Sandbox estricto) ===")
+                appendLine("• Variables: set NOMBRE valor | NOMBRE=valor | vars | unset NOMBRE")
+                appendLine("  Entorno: \$SONG_TITLE, \$SONG_ARTIST, \$SONG_FORMAT, \$ACTIVE_DEVICE, \$THEME, \$LUFS_INTEGRATED")
+                appendLine("• Alias persistentes: alias corto=\"eq preset \\\"Rock\\\"\" | unalias corto | alias")
+                appendLine("• Condicionales: if \$ACTIVE_DEVICE contains USB ... else ... endif")
+                appendLine("• Funciones: fn modo_noche(brillo) ... endfn")
+                append("• Utilidades .zx: echo <texto> | sleep <ms 0..3000> | return [valor]")
             }.trimEnd()
             return CommandResult(text)
         }
@@ -792,9 +801,12 @@ object BuiltInCommands {
                 }
                 "run" -> {
                     val file = args.getOrNull(1) ?: return CommandResult("Indica el archivo .zx", isError = true)
-                    val results = ctx.scriptRunner(file)
+                    val fullCall = args.drop(1).joinToString(" ") {
+                        if (it.contains(' ')) "\"$it\"" else it
+                    }
+                    val results = ctx.scriptRunner(fullCall)
                     val errs = results.count { it.isError }
-                    CommandResult("Script '$file' finalizado (${results.size} líneas, $errs errores).", isError = errs > 0)
+                    CommandResult("Script '$file' finalizado (${results.size} salidas, $errs errores).", isError = errs > 0)
                 }
                 "startup" -> {
                     val file = args.getOrNull(1) ?: return CommandResult("Indica archivo.zx o 'none'", isError = true)

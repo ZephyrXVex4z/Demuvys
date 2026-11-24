@@ -1,12 +1,16 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
+import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
+import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
@@ -20,6 +24,7 @@ import com.example.model.CoverSize
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
+import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
@@ -28,10 +33,13 @@ import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPreset
 import com.example.model.NotificationCustomizationSettings
+import com.example.model.PersonalizationSettings
+import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import com.example.model.ZephyrLabSettings
 import com.example.widget.ZephyrWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,22 +50,25 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel de Ajustes, Personalización visual/audio/letras, DSP 32-bit, Dispositivos,
- * Notificación multimedia, Widgets de inicio, Respaldo JSON y caché.
+ * Zephyr Lab (LUFS, Convolver IR, Visualizadores), Widgets, Respaldo JSON y caché.
  */
 class SettingsViewModel(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
     private val backupManager: ZephyrBackupManager,
     private val playbackController: PlaybackController,
-    private val audioDeviceMonitor: AudioDeviceMonitor
+    private val audioDeviceMonitor: AudioDeviceMonitor,
+    private val dspCoordinator: ZephyrDspCoordinator
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
+    val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
+    val playbackUiState = playbackController.uiState
 
     private val _backupStatus = MutableStateFlow<String?>(null)
     val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
@@ -67,6 +78,12 @@ class SettingsViewModel(
 
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
+
+    private val _offlineLufsReport = MutableStateFlow<OfflineLufsReport?>(null)
+    val offlineLufsReport: StateFlow<OfflineLufsReport?> = _offlineLufsReport.asStateFlow()
+
+    private val _isAnalyzingLufs = MutableStateFlow(false)
+    val isAnalyzingLufs: StateFlow<Boolean> = _isAnalyzingLufs.asStateFlow()
 
     init {
         refreshBackupAndCacheInfo()
@@ -95,6 +112,123 @@ class SettingsViewModel(
     fun setGaplessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setGaplessEnabled(enabled) }
     fun setAutoScanOnLaunch(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAutoScanOnLaunch(enabled) }
     fun setShowVisualizer(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowVisualizer(enabled) }
+
+    // Personalización avanzada (forma de onda, gestos, swipe en filas, fondo, tema por portada)
+    fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {
+        viewModelScope.launch { settingsRepository.updatePersonalization(transform) }
+    }
+
+    fun setCustomBackgroundImage(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = settingsRepository.copyCustomBackgroundImage(uri)
+            if (savedPath != null) {
+                _backupStatus.value = "Imagen de fondo personalizada guardada offline."
+            } else {
+                _backupStatus.value = "No se pudo leer la imagen seleccionada."
+            }
+        }
+    }
+
+    fun clearCustomBackgroundImage() {
+        viewModelScope.launch {
+            settingsRepository.clearCustomBackgroundImage()
+            settingsRepository.updatePersonalization {
+                if (it.playerBackgroundMode == PlayerBackgroundMode.CUSTOM_IMAGE) {
+                    it.copy(playerBackgroundMode = PlayerBackgroundMode.COVER_GRADIENT)
+                } else it
+            }
+            _backupStatus.value = "Fondo personalizado eliminado."
+        }
+    }
+
+    // Zephyr Lab (Experimental: LUFS, Convolver IR, Visualizadores)
+    fun updateZephyrLab(transform: (ZephyrLabSettings) -> ZephyrLabSettings) {
+        viewModelScope.launch { settingsRepository.updateZephyrLab(transform) }
+    }
+
+    fun loadConvolverIrFromUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val displayName = resolveDocumentName(uri) ?: "Impulso.wav"
+            val result = dspCoordinator.zephyrLabProcessor.loadImpulseResponseFromUri(context, uri, displayName)
+            result.fold(
+                onSuccess = { msg ->
+                    settingsRepository.updateZephyrLab {
+                        it.copy(
+                            convolverEnabled = true,
+                            convolverIrUri = uri.toString(),
+                            convolverIrName = displayName
+                        )
+                    }
+                    _backupStatus.value = msg
+                },
+                onFailure = { err ->
+                    _backupStatus.value = err.message ?: "Archivo IR inválido."
+                }
+            )
+        }
+    }
+
+    fun loadSyntheticConvolverIr(presetKey: String) {
+        viewModelScope.launch {
+            val label = dspCoordinator.zephyrLabProcessor.loadSyntheticPresetIr(presetKey)
+            settingsRepository.updateZephyrLab {
+                it.copy(
+                    convolverEnabled = true,
+                    convolverIrUri = "builtin://$presetKey",
+                    convolverIrName = label
+                )
+            }
+            _backupStatus.value = "Convolver activado con $label."
+        }
+    }
+
+    fun clearConvolverIr() {
+        viewModelScope.launch {
+            dspCoordinator.zephyrLabProcessor.clearImpulseResponse()
+            settingsRepository.updateZephyrLab {
+                it.copy(
+                    convolverEnabled = false,
+                    convolverIrUri = "",
+                    convolverIrName = "Sin archivo IR"
+                )
+            }
+            _backupStatus.value = "Impulso IR eliminado del convolver."
+        }
+    }
+
+    fun analyzeCurrentTrackLufs() {
+        val current = playbackUiState.value.currentSong ?: run {
+            _backupStatus.value = "Reproduce una pista para analizar su sonoridad LUFS."
+            return
+        }
+        if (_isAnalyzingLufs.value) return
+        viewModelScope.launch {
+            _isAnalyzingLufs.value = true
+            val report = dspCoordinator.zephyrLabProcessor.analyzeTrackLufsOffline(
+                context = context,
+                uri = Uri.parse(current.uri)
+            )
+            _offlineLufsReport.value = report
+            _isAnalyzingLufs.value = false
+            if (report == null) {
+                _backupStatus.value = "No se pudo analizar LUFS de '${current.title}'."
+            }
+        }
+    }
+
+    private fun resolveDocumentName(uri: Uri): String? {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) return c.getString(0) }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
 
     // Personalización de letras (.lrc)
     fun setLyricsFontSize(sizeSp: Float) = viewModelScope.launch { settingsRepository.setLyricsFontSize(sizeSp) }

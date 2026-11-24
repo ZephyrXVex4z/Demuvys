@@ -10,6 +10,7 @@ import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
 import com.example.data.db.SongEntity
 import com.example.data.db.ZephyrDatabase
+import com.example.data.explorer.FileExplorerRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.scanner.AudioMetadataEdit
@@ -24,6 +25,7 @@ import com.example.model.CrossfeedPreset
 import com.example.model.DefaultLyricsPresets
 import com.example.model.DeviceAudioProfile
 import com.example.model.DeviceAudioProfileCodec
+import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsPreset
@@ -31,8 +33,11 @@ import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
+import com.example.model.PlayerBackgroundMode
 import com.example.model.ReplayGainMode
 import com.example.model.Song
+import com.example.model.SongSwipeAction
+import com.example.model.WaveformStyle
 import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -453,6 +458,203 @@ class ExampleRobolectricTest {
         assertEquals(CrossfeedPreset.MEIER, settings.audioDsp.crossfeedPreset)
         assertFalse(settings.notificationSettings.showSeekButtons)
         assertFalse(settings.deviceProfilesAutoSwitch)
+    }
+
+    @Test
+    fun `terminal zx script supports variables aliases conditionals functions and sandbox`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val terminalEngine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+
+        // Comandos lab y personalize
+        assertFalse(terminalEngine.executeCommand("lab lufs on").isError)
+        assertFalse(terminalEngine.executeCommand("lab convolver preset hall").isError)
+        assertFalse(terminalEngine.executeCommand("lab visualizer radial").isError)
+        assertFalse(terminalEngine.executeCommand("personalize waveform mirrored 64 50").isError)
+        assertFalse(terminalEngine.executeCommand("personalize swipe left play_next").isError)
+        assertFalse(terminalEngine.executeCommand("personalize covertheme on").isError)
+
+        // Alias persistente
+        val aliasRes = terminalEngine.executeCommand("alias noche=\"theme set amoled\"")
+        assertFalse(aliasRes.isError)
+        assertFalse(terminalEngine.executeCommand("noche").isError)
+
+        // Script .zx con variables, if/else/endif y fn/endfn vía ScriptRepository + 'script run'
+        val scriptRepo: com.example.data.preferences.ScriptRepository = koin.get()
+        val script = """
+            set modo = "oscuro"
+            fn configurar_lab(vis_mode)
+              if ${'$'}modo == "oscuro"
+                lab visualizer ${'$'}vis_mode
+              else
+                lab visualizer spectrum
+              endif
+            endfn
+            configurar_lab vu_lufs
+        """.trimIndent()
+        scriptRepo.saveScript("test_lab.zx", script)
+        val scriptRes = terminalEngine.executeCommand("script run test_lab.zx")
+        assertFalse(scriptRes.isError)
+
+        // Sandbox bloquea inyección
+        val blocked = terminalEngine.executeCommand("echo ok && rm -rf /")
+        assertTrue(blocked.isError)
+
+        val settings = settingsRepo.getCurrentSettings()
+        assertEquals(AppThemeMode.AMOLED, settings.themeMode)
+        assertEquals("theme set amoled", settings.terminalAliases["noche"])
+        assertTrue(settings.zephyrLab.lufsAnalysisEnabled)
+        assertTrue(settings.zephyrLab.convolverEnabled)
+        assertEquals(ExperimentalVisualizerStyle.VU_LUFS, settings.zephyrLab.experimentalVisualizerStyle)
+        assertEquals(WaveformStyle.MIRRORED, settings.personalization.waveform.style)
+        assertEquals(64, settings.personalization.waveform.barCount)
+        assertEquals(SongSwipeAction.PLAY_NEXT, settings.personalization.songSwipeLeftAction)
+        assertTrue(settings.personalization.coverBasedThemeEnabled)
+    }
+
+    @Test
+    fun `fileExplorerRepository manages directories copy move rename delete and recents`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val repo: FileExplorerRepository = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+
+        val sandboxDir = File(context.filesDir, "explorer_test_root").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val rootUri = android.net.Uri.fromFile(sandboxDir).toString()
+
+        // Crear carpeta y archivo dummy de audio
+        val subFolder = repo.createFolder(rootUri, "AlbumTest").getOrThrow()
+        File(sandboxDir, "pista.flac").apply { writeBytes(byteArrayOf(0x66, 0x4C, 0x61, 0x43)) }
+
+        val items = repo.listDirectory(rootUri, audioOnly = false).getOrThrow()
+        assertTrue(items.any { it.isDirectory && it.name == "AlbumTest" })
+        val foundAudio = items.first { it.name == "pista.flac" }
+        assertTrue(foundAudio.isAudio)
+
+        // Renombrar y copiar a subcarpeta
+        val renamedItem = repo.renameItem(foundAudio, "pista_renombrada.flac").getOrThrow()
+        val copyRes = repo.copyOrMoveItems(listOf(renamedItem), subFolder.uri, move = false)
+        assertEquals(1, copyRes.successCount)
+        val subItems = repo.listDirectory(subFolder.uri, audioOnly = true).getOrThrow()
+        assertEquals(1, subItems.size)
+        assertEquals("pista_renombrada.flac", subItems[0].name)
+
+        // Recientes (buildExternalSongFromUri registra en explorerRecents)
+        val recentSong = repo.buildExternalSongFromUri(
+            uriStr = subItems[0].uri,
+            displayNameHint = subItems[0].name,
+            sizeHint = subItems[0].sizeBytes,
+            folderLabel = "AlbumTest"
+        )
+        assertTrue(recentSong != null && recentSong.id < 0L)
+        assertTrue(settingsRepo.getCurrentSettings().explorerRecents.any { it.uri == subItems[0].uri })
+
+        // Eliminar copia
+        val delRes = repo.deleteItems(listOf(subItems[0]))
+        assertEquals(1, delRes.successCount)
+        assertTrue(repo.listDirectory(subFolder.uri, audioOnly = false).getOrThrow().isEmpty())
+
+        sandboxDir.deleteRecursively()
+    }
+
+    @Test
+    fun `backupManager round-trips personalization zephyrLab and terminalAliases`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val eqProcessor = ZephyrEqualizerAudioProcessor()
+        val eqRepo = EqRepository(db.eqPresetDao(), settingsRepo, eqProcessor)
+        val manager = ZephyrBackupManager(
+            context = context,
+            settingsRepository = settingsRepo,
+            eqRepository = eqRepo,
+            eqPresetDao = db.eqPresetDao(),
+            playlistDao = db.playlistDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            songDao = db.songDao()
+        )
+
+        settingsRepo.updatePersonalization {
+            it.copy(
+                playerBackgroundMode = PlayerBackgroundMode.AURORA_MESH,
+                coverBasedThemeEnabled = true,
+                songSwipeRightAction = SongSwipeAction.PLAY_NEXT
+            )
+        }
+        settingsRepo.updateZephyrLab {
+            it.copy(
+                lufsAnalysisEnabled = true,
+                convolverMixPercent = 55,
+                experimentalVisualizerStyle = ExperimentalVisualizerStyle.OSCILLOSCOPE
+            )
+        }
+        settingsRepo.setTerminalAlias("dspdiag", "audio diag")
+
+        val json = manager.exportBackupJson()
+
+        // Resetear y restaurar
+        settingsRepo.updatePersonalization { com.example.model.PersonalizationSettings() }
+        settingsRepo.updateZephyrLab { com.example.model.ZephyrLabSettings() }
+        settingsRepo.removeTerminalAlias("dspdiag")
+
+        val report = manager.importBackupJson(json)
+        assertTrue(report.success)
+        val restored = settingsRepo.getCurrentSettings()
+        assertEquals(PlayerBackgroundMode.AURORA_MESH, restored.personalization.playerBackgroundMode)
+        assertTrue(restored.personalization.coverBasedThemeEnabled)
+        assertEquals(SongSwipeAction.PLAY_NEXT, restored.personalization.songSwipeRightAction)
+        assertTrue(restored.zephyrLab.lufsAnalysisEnabled)
+        assertEquals(55, restored.zephyrLab.convolverMixPercent)
+        assertEquals(ExperimentalVisualizerStyle.OSCILLOSCOPE, restored.zephyrLab.experimentalVisualizerStyle)
+        assertEquals("audio diag", restored.terminalAliases["dspdiag"])
+        db.close()
+    }
+
+    @Test
+    fun `customizationAndLabCodec round-trips all fields`() {
+        val personalization = com.example.model.PersonalizationSettings(
+            waveform = com.example.model.WaveformConfig(WaveformStyle.MIRRORED, barCount = 72, roundnessPercent = 40, glowEnabled = false),
+            songSwipeLeftAction = SongSwipeAction.PLAY_NEXT,
+            songSwipeRightAction = SongSwipeAction.TOGGLE_SINGLE,
+            playerBackgroundMode = PlayerBackgroundMode.AURORA_MESH,
+            playerBackgroundOpacity = 0.82f,
+            coverBasedThemeEnabled = true
+        )
+        val decodedP = com.example.model.CustomizationAndLabCodec.decodePersonalization(
+            com.example.model.CustomizationAndLabCodec.encodePersonalization(personalization)
+        )
+        assertEquals(WaveformStyle.MIRRORED, decodedP.waveform.style)
+        assertEquals(72, decodedP.waveform.barCount)
+        assertEquals(40, decodedP.waveform.roundnessPercent)
+        assertFalse(decodedP.waveform.glowEnabled)
+        assertEquals(SongSwipeAction.PLAY_NEXT, decodedP.songSwipeLeftAction)
+        assertEquals(SongSwipeAction.TOGGLE_SINGLE, decodedP.songSwipeRightAction)
+        assertEquals(PlayerBackgroundMode.AURORA_MESH, decodedP.playerBackgroundMode)
+        assertTrue(decodedP.coverBasedThemeEnabled)
+
+        val lab = com.example.model.ZephyrLabSettings(
+            lufsAnalysisEnabled = true,
+            convolverEnabled = true,
+            convolverIrUri = "builtin://hall",
+            convolverIrName = "Sala Sinfónica",
+            convolverMixPercent = 45,
+            convolverPreampDb = -2.5f,
+            experimentalVisualizerStyle = ExperimentalVisualizerStyle.RADIAL
+        )
+        val decodedL = com.example.model.CustomizationAndLabCodec.decodeLab(
+            com.example.model.CustomizationAndLabCodec.encodeLab(lab)
+        )
+        assertEquals(lab, decodedL)
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

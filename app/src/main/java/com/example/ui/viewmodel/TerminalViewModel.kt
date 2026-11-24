@@ -56,7 +56,9 @@ class TerminalViewModel(
     }
 
     private fun refreshSuggestions(text: String) {
-        _suggestions.value = terminalEngine.getAutocompleteSuggestions(text)
+        viewModelScope.launch {
+            _suggestions.value = terminalEngine.getAutocompleteSuggestions(text)
+        }
     }
 
     fun applySuggestion(suggestion: String) {

@@ -10,16 +10,21 @@ import com.example.audio.DynamicRangeCompressorAudioProcessor
 import com.example.audio.NormalizationAudioProcessor
 import com.example.audio.ReplayGainAudioProcessor
 import com.example.audio.ZephyrEqualizerAudioProcessor
+import com.example.audio.ZephyrLabAudioProcessor
 import com.example.data.scanner.AudioHeaderParser
 import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CrossfeedPreset
+import com.example.model.CustomizationAndLabCodec
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
+import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LrcParser
+import com.example.model.PersonalizationSettings
+import com.example.model.PlayerBackgroundMode
 import com.example.model.ReplayGainMetadata
 import com.example.model.ReplayGainMode
 import com.example.model.SmartField
@@ -29,7 +34,13 @@ import com.example.model.SmartPlaylistEvaluator
 import com.example.model.SmartRule
 import com.example.model.SmartSortBy
 import com.example.model.Song
+import com.example.model.SongSwipeAction
+import com.example.model.WaveformConfig
+import com.example.model.WaveformStyle
+import com.example.model.ZephyrLabSettings
+import com.example.terminal.CommandResult
 import com.example.terminal.CommandTokenizer
+import com.example.terminal.ZxScriptInterpreter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -345,6 +356,85 @@ class ExampleUnitTest {
         )
         assertTrue(sinkResample)
         assertTrue(sinkMsg.contains("AudioSink remuestrea"))
+    }
+
+    @Test
+    fun zephyrLabAudioProcessor_loadsWavIrAppliesFftConvolutionAndMeasuresLufs() {
+        val labProc = ZephyrLabAudioProcessor()
+        labProc.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        labProc.flush()
+
+        // Construir WAV 16-bit estéreo válido con impulso en muestra 0 (1.0f) y silencio después
+        val wavFrames = 256
+        val dataSize = wavFrames * 4
+        val wavBytes = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(36 + dataSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1) // PCM
+            putShort(2) // Stereo
+            putInt(48_000)
+            putInt(48_000 * 4)
+            putShort(4)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataSize)
+            // Impulso con pico en frame 0 y eco en frame 10
+            for (i in 0 until wavFrames) {
+                val v: Short = when (i) {
+                    0 -> 20_000
+                    10 -> 10_000
+                    else -> 0
+                }
+                putShort(v)
+                putShort(v)
+            }
+        }.array()
+
+        val loadRes = labProc.loadImpulseResponseBytes(wavBytes, "TestRoom.wav")
+        assertTrue(loadRes.isSuccess)
+
+        labProc.updateSettings(
+            ZephyrLabSettings(
+                lufsAnalysisEnabled = true,
+                convolverEnabled = true,
+                convolverIrName = "TestRoom.wav",
+                convolverMixPercent = 100,
+                convolverPreampDb = 0f,
+                experimentalVisualizerStyle = ExperimentalVisualizerStyle.VU_LUFS
+            )
+        )
+
+        // Procesar >1 segundo a 48 kHz para que el medidor LUFS Momentáneo + Integrado calcule valores reales
+        val chunkFrames = 2048
+        val chunk = FloatArray(chunkFrames * 2) { idx ->
+            if (idx % 2 == 0) 0.35f * kotlin.math.sin(2.0 * Math.PI * 1000.0 * (idx / 2) / 48_000.0).toFloat()
+            else 0.35f * kotlin.math.sin(2.0 * Math.PI * 1000.0 * (idx / 2) / 48_000.0).toFloat()
+        }
+        repeat(24) {
+            val out = processStereoFloats(labProc, chunk)
+            assertEquals(chunk.size, out.size)
+            assertTrue(out.all { !it.isNaN() && abs(it) <= 1.0f })
+        }
+
+        val telemetry = labProc.lufsTelemetry.value
+        assertTrue("Expected active convolver", telemetry.convolverActive)
+        assertTrue("Expected non-silent momentary LUFS, got ${telemetry.momentaryLufs}", telemetry.momentaryLufs > -40f)
+        assertTrue("Expected non-silent true peak dBTP, got ${telemetry.truePeakDbTp}", telemetry.truePeakDbTp > -30f)
+    }
+
+    @Test
+    fun zxInterpreter_sandboxBlocksShellInjectionAndSystemPaths() {
+        val interpreter = ZxScriptInterpreter { _, _ -> CommandResult("ok") }
+        assertNotNull(interpreter.validateSandboxLine("echo hi && rm -rf /"))
+        assertNotNull(interpreter.validateSandboxLine("help; ls"))
+        assertNotNull(interpreter.validateSandboxLine("echo `whoami`"))
+        assertNotNull(interpreter.validateSandboxLine("/system/bin/sh"))
+        assertNotNull(interpreter.validateSandboxLine("su -c id"))
+        assertEquals(null, interpreter.validateSandboxLine("lab lufs on"))
+        assertEquals(null, interpreter.validateSandboxLine("echo \"Hola \$SONG_TITLE\""))
     }
 
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {

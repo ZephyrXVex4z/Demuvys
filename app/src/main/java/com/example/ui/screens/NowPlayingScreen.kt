@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.graphics.Color as AndroidColor
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -11,9 +13,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,9 +97,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -105,15 +117,26 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.coil.AlbumThemePalette
+import com.example.data.coil.AudioArtRequest
+import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.LrcDocument
+import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsSettings
+import com.example.model.PersonalizationSettings
+import com.example.model.PlayerBackgroundMode
+import com.example.model.PlayerGesturesConfig
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.model.WaveformConfig
+import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.LyricsBackgroundBackdrop
@@ -126,13 +149,17 @@ import com.example.ui.theme.LocalUserSettings
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.delay
+import java.io.File
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * Pantalla "Reproduciendo ahora" con soporte de estilos (Moderno, Vinilo, Minimalista),
- * metadatos Hi-Res, visualizador en tiempo real, barra de progreso con forma de onda,
- * letras sincronizadas (.lrc) totalmente personalizables, temporizador de apagado y cola editable.
+ * fondos personalizados y paleta de portada, barra de forma de onda configurable,
+ * gestos personalizables en la portada, visualizadores experimentales y análisis LUFS.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,8 +173,11 @@ fun NowPlayingScreen(
     val settings = LocalUserSettings.current
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
+    val waveformSamples by playerViewModel.waveformSamples.collectAsStateWithLifecycle()
+    val lufsTelemetry by playerViewModel.lufsTelemetry.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
+    val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val dspTelemetry by playerViewModel.dspTelemetry.collectAsStateWithLifecycle()
     val activeDevice by playerViewModel.activeDevice.collectAsStateWithLifecycle()
 
@@ -178,16 +208,15 @@ fun NowPlayingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
     ) {
+        NowPlayingBackdrop(
+            personalization = settings.personalization,
+            songUri = song?.uri,
+            albumPalette = albumPalette,
+            albumAccentColor = albumAccentColor,
+            animationsEnabled = settings.animationsEnabled
+        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -299,20 +328,32 @@ fun NowPlayingScreen(
                     song = song,
                     isPlaying = playbackState.isPlaying,
                     playerStyle = settings.playerStyle,
-                    animationsEnabled = settings.animationsEnabled
+                    animationsEnabled = settings.animationsEnabled,
+                    gestures = settings.personalization.gestures,
+                    onSeekDeltaMs = { deltaMs ->
+                        val nextPos = (playbackState.positionMs + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
+                        playerViewModel.seekTo(nextPos)
+                    },
+                    onNextTrack = { playerViewModel.next() },
+                    onPrevTrack = { playerViewModel.previous() },
+                    onMinimize = onClose,
+                    onOpenLyrics = { showLyricsMode = true }
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Visualizador opcional en tiempo real
+            // Visualizador opcional en tiempo real (clásico o Zephyr Lab experimental)
             if (settings.showVisualizer && settings.playerStyle != PlayerStyle.MINIMAL) {
                 LiveAudioVisualizer(
                     bars = visualizerBars,
+                    waveformSamples = waveformSamples,
+                    lufsTelemetry = lufsTelemetry,
+                    style = settings.zephyrLab.experimentalVisualizerStyle,
                     isPlaying = playbackState.isPlaying,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
+                        .height(50.dp)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -360,7 +401,7 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Insignia técnica Hi-Res solicitada (tocable para abrir Diagnóstico completo)
+            // Insignia técnica Hi-Res + LRC + Dispositivo + Telemetría LUFS si está activa
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -379,11 +420,17 @@ fun NowPlayingScreen(
                 activeDevice?.let { dev ->
                     AudioQualityBadge(text = dev.deviceType.label, isHiRes = dev.isUsbDac)
                 }
+                if (settings.zephyrLab.lufsAnalysisEnabled && lufsTelemetry.integratedLufs > -69f) {
+                    AudioQualityBadge(
+                        text = "${String.format("%.1f", lufsTelemetry.integratedLufs)} LUFS",
+                        isHiRes = true
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Barra de progreso con forma de onda interactiva
+            // Barra de progreso con forma de onda personalizable
             val progress = if (playbackState.durationMs > 0L) {
                 (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
             } else 0f
@@ -391,13 +438,14 @@ fun NowPlayingScreen(
             WaveformSeekBar(
                 songSeed = song.id,
                 progress = progress,
+                config = settings.personalization.waveform,
                 onSeekFraction = { frac ->
                     val target = (playbackState.durationMs * frac).toLong()
                     playerViewModel.seekTo(target)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
             )
 
             Row(
@@ -675,11 +723,178 @@ fun NowPlayingScreen(
 }
 
 @Composable
+private fun NowPlayingBackdrop(
+    personalization: PersonalizationSettings,
+    songUri: String?,
+    albumPalette: AlbumThemePalette?,
+    albumAccentColor: Color?,
+    animationsEnabled: Boolean
+) {
+    val context = LocalContext.current
+    val baseBg = MaterialTheme.colorScheme.background
+    val primary = albumPalette?.primary ?: albumAccentColor ?: MaterialTheme.colorScheme.primary
+    val secondary = albumPalette?.secondary ?: MaterialTheme.colorScheme.secondary
+    val tertiary = albumPalette?.tertiary ?: MaterialTheme.colorScheme.tertiary
+    val opacity = personalization.playerBackgroundOpacity.coerceIn(0.15f, 1.0f)
+
+    when (personalization.playerBackgroundMode) {
+        PlayerBackgroundMode.THEME_DEFAULT -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f * opacity),
+                                baseBg,
+                                baseBg
+                            )
+                        )
+                    )
+            )
+        }
+
+        PlayerBackgroundMode.COVER_GRADIENT -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.42f * opacity),
+                                secondary.copy(alpha = 0.22f * opacity),
+                                baseBg
+                            )
+                        )
+                    )
+            )
+        }
+
+        PlayerBackgroundMode.COVER_BLUR -> {
+            if (!songUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(AudioArtRequest(songUri))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(opacity * 0.72f)
+                        .blur(32.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                baseBg.copy(alpha = 0.35f),
+                                baseBg.copy(alpha = 0.75f),
+                                baseBg.copy(alpha = 0.94f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        PlayerBackgroundMode.CUSTOM_SOLID -> {
+            val solidColor = remember(personalization.playerBackgroundHex) {
+                runCatching { Color(AndroidColor.parseColor(personalization.playerBackgroundHex)) }
+                    .getOrElse { Color(0xFF0E1322) }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(solidColor.copy(alpha = opacity))
+            )
+        }
+
+        PlayerBackgroundMode.CUSTOM_IMAGE -> {
+            val imgFile = remember(personalization.playerBackgroundImagePath) {
+                personalization.playerBackgroundImagePath.takeIf { it.isNotBlank() }?.let { File(it) }
+            }
+            if (imgFile != null && imgFile.exists()) {
+                AsyncImage(
+                    model = imgFile,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(opacity)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                baseBg.copy(alpha = 0.30f),
+                                baseBg.copy(alpha = 0.65f),
+                                baseBg.copy(alpha = 0.90f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        PlayerBackgroundMode.AURORA_MESH -> {
+            val phase by if (animationsEnabled) {
+                rememberInfiniteTransition(label = "aurora").animateFloat(
+                    initialValue = 0f,
+                    targetValue = (2f * PI).toFloat(),
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 14000, easing = LinearEasing),
+                        repeatMode = AnimRepeatMode.Restart
+                    ),
+                    label = "aurora_phase"
+                )
+            } else {
+                remember { mutableFloatStateOf(0.8f) }
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx1 = size.width * (0.28f + 0.14f * cos(phase))
+                val cy1 = size.height * (0.22f + 0.08f * sin(phase))
+                val cx2 = size.width * (0.76f + 0.12f * sin(phase * 0.7f))
+                val cy2 = size.height * (0.46f + 0.10f * cos(phase * 0.7f))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primary.copy(alpha = 0.48f * opacity), Color.Transparent),
+                        center = Offset(cx1, cy1),
+                        radius = size.maxDimension * 0.52f
+                    ),
+                    center = Offset(cx1, cy1),
+                    radius = size.maxDimension * 0.52f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tertiary.copy(alpha = 0.36f * opacity), Color.Transparent),
+                        center = Offset(cx2, cy2),
+                        radius = size.maxDimension * 0.48f
+                    ),
+                    center = Offset(cx2, cy2),
+                    radius = size.maxDimension * 0.48f
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerArtworkHero(
     song: Song,
     isPlaying: Boolean,
     playerStyle: PlayerStyle,
-    animationsEnabled: Boolean
+    animationsEnabled: Boolean,
+    gestures: PlayerGesturesConfig,
+    onSeekDeltaMs: (Long) -> Unit,
+    onNextTrack: () -> Unit,
+    onPrevTrack: () -> Unit,
+    onMinimize: () -> Unit,
+    onOpenLyrics: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
     val angle by infiniteTransition.animateFloat(
@@ -692,57 +907,144 @@ private fun PlayerArtworkHero(
         label = "vinyl_angle"
     )
 
-    when (playerStyle) {
-        PlayerStyle.VINYL -> {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .aspectRatio(1f)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    tonalElevation = 8.dp,
-                    color = Color(0xFF0E111A),
+    var feedbackOverlayText by remember { mutableStateOf<String?>(null) }
+    var dragAccumX by remember { mutableFloatStateOf(0f) }
+    var dragAccumY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(feedbackOverlayText) {
+        if (feedbackOverlayText != null) {
+            delay(850L)
+            feedbackOverlayText = null
+        }
+    }
+
+    val gestureMod = Modifier
+        .pointerInput(gestures, song.id) {
+            detectTapGestures(
+                onDoubleTap = { offset ->
+                    if (!gestures.doubleTapSeekEnabled) return@detectTapGestures
+                    val isRight = offset.x >= size.width / 2f
+                    val deltaSec = gestures.doubleTapSeekSeconds
+                    if (isRight) {
+                        onSeekDeltaMs(deltaSec * 1000L)
+                        feedbackOverlayText = "+${deltaSec}s >>"
+                    } else {
+                        onSeekDeltaMs(-deltaSec * 1000L)
+                        feedbackOverlayText = "<< -${deltaSec}s"
+                    }
+                }
+            )
+        }
+        .pointerInput(gestures) {
+            if (!gestures.horizontalSwipeChangeTrack && !gestures.verticalSwipeCloseOrLyrics) return@pointerInput
+            detectDragGestures(
+                onDragStart = {
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                },
+                onDragEnd = {
+                    val absX = abs(dragAccumX)
+                    val absY = abs(dragAccumY)
+                    val thresholdPx = 110f
+                    if (absX > absY && gestures.horizontalSwipeChangeTrack && absX >= thresholdPx) {
+                        if (dragAccumX < 0f) onNextTrack() else onPrevTrack()
+                    } else if (absY > absX && gestures.verticalSwipeCloseOrLyrics && absY >= thresholdPx) {
+                        if (dragAccumY > 0f) onMinimize() else onOpenLyrics()
+                    }
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                },
+                onDragCancel = {
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                },
+                onDrag = { change, dragAmount ->
+                    dragAccumX += dragAmount.x
+                    dragAccumY += dragAmount.y
+                    if (abs(dragAccumX) > 24f || abs(dragAccumY) > 24f) {
+                        change.consume()
+                    }
+                }
+            )
+        }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = gestureMod
+    ) {
+        when (playerStyle) {
+            PlayerStyle.VINYL -> {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            rotationZ = if (isPlaying && animationsEnabled) angle else 0f
-                        }
+                        .fillMaxWidth(0.76f)
+                        .aspectRatio(1f)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        SongArtwork(
-                            audioUri = song.uri,
-                            contentDescription = song.title,
-                            modifier = Modifier
-                                .fillMaxSize(0.68f)
-                                .clip(CircleShape)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        tonalElevation = 8.dp,
+                        color = Color(0xFF0E111A),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = if (isPlaying && animationsEnabled) angle else 0f
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            SongArtwork(
+                                audioUri = song.uri,
+                                contentDescription = song.title,
+                                modifier = Modifier
+                                    .fillMaxSize(0.68f)
+                                    .clip(CircleShape)
+                            )
+                        }
                     }
                 }
             }
-        }
-        PlayerStyle.MINIMAL -> {
-            SongArtwork(
-                audioUri = song.uri,
-                contentDescription = song.title,
-                modifier = Modifier
-                    .fillMaxWidth(0.58f)
-                    .aspectRatio(1f)
-            )
-        }
-        PlayerStyle.MODERN -> {
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                shadowElevation = 14.dp,
-                modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .aspectRatio(1f)
-            ) {
+
+            PlayerStyle.MINIMAL -> {
                 SongArtwork(
                     audioUri = song.uri,
                     contentDescription = song.title,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxWidth(0.58f)
+                        .aspectRatio(1f)
+                )
+            }
+
+            PlayerStyle.MODERN -> {
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.84f)
+                        .aspectRatio(1f)
+                ) {
+                    SongArtwork(
+                        audioUri = song.uri,
+                        contentDescription = song.title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = feedbackOverlayText != null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.84f),
+                shape = CircleShape
+            ) {
+                Text(
+                    text = feedbackOverlayText.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
         }
@@ -752,27 +1054,164 @@ private fun PlayerArtworkHero(
 @Composable
 private fun LiveAudioVisualizer(
     bars: FloatArray,
+    waveformSamples: FloatArray,
+    lufsTelemetry: LufsTelemetry,
+    style: ExperimentalVisualizerStyle,
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val trackBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
 
-    Canvas(modifier = modifier) {
-        val count = bars.size.coerceAtLeast(1)
-        val gap = 4.dp.toPx()
-        val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
-        for (i in 0 until count) {
-            val level = if (isPlaying) bars[i].coerceIn(0.06f, 1f) else 0.06f
-            val h = size.height * level
-            val x = i * (barWidth + gap)
-            val y = size.height - h
-            drawRoundRect(
-                brush = Brush.verticalGradient(listOf(primary, secondary)),
-                topLeft = Offset(x, y),
-                size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
+    when (style) {
+        ExperimentalVisualizerStyle.SPECTRUM -> {
+            Canvas(modifier = modifier) {
+                val count = bars.size.coerceAtLeast(1)
+                val gap = 4.dp.toPx()
+                val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+                for (i in 0 until count) {
+                    val level = if (isPlaying) bars[i].coerceIn(0.06f, 1f) else 0.06f
+                    val h = size.height * level
+                    val x = i * (barWidth + gap)
+                    val y = size.height - h
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(primary, secondary)),
+                        topLeft = Offset(x, y),
+                        size = Size(barWidth, h),
+                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                    )
+                }
+            }
+        }
+
+        ExperimentalVisualizerStyle.OSCILLOSCOPE -> {
+            Canvas(modifier = modifier) {
+                val count = waveformSamples.size.coerceAtLeast(2)
+                val midY = size.height / 2f
+                drawLine(
+                    color = trackBg,
+                    start = Offset(0f, midY),
+                    end = Offset(size.width, midY),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val path = Path()
+                for (i in 0 until count) {
+                    val x = (i.toFloat() / (count - 1)) * size.width
+                    val s = if (isPlaying) waveformSamples[i].coerceIn(-1f, 1f) else 0f
+                    val y = midY - s * (size.height * 0.46f)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    brush = Brush.horizontalGradient(listOf(secondary, primary, tertiary)),
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+
+        ExperimentalVisualizerStyle.RADIAL -> {
+            Canvas(modifier = modifier) {
+                val count = bars.size.coerceAtLeast(1)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val baseR = size.minDimension * 0.24f
+                val maxExtend = size.minDimension * 0.25f
+                drawCircle(
+                    color = trackBg,
+                    radius = baseR,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+                for (i in 0 until count) {
+                    val ang = (2.0 * PI * i / count) - PI / 2.0
+                    val level = if (isPlaying) bars[i].coerceIn(0.08f, 1f) else 0.08f
+                    val rOuter = baseR + maxExtend * level * 1.4f
+                    val start = Offset(
+                        (center.x + baseR * cos(ang)).toFloat(),
+                        (center.y + baseR * sin(ang)).toFloat()
+                    )
+                    val end = Offset(
+                        (center.x + rOuter * cos(ang)).toFloat(),
+                        (center.y + rOuter * sin(ang)).toFloat()
+                    )
+                    drawLine(
+                        color = if (i % 2 == 0) primary else secondary,
+                        start = start,
+                        end = end,
+                        strokeWidth = 2.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+
+        ExperimentalVisualizerStyle.DUAL_MIRROR -> {
+            Canvas(modifier = modifier) {
+                val count = bars.size.coerceAtLeast(1)
+                val gap = 3.dp.toPx()
+                val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+                val midY = size.height / 2f
+                for (i in 0 until count) {
+                    val level = if (isPlaying) bars[i].coerceIn(0.06f, 1f) else 0.06f
+                    val halfH = (size.height * 0.48f) * level
+                    val x = i * (barWidth + gap)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(tertiary, primary, secondary)),
+                        topLeft = Offset(x, midY - halfH),
+                        size = Size(barWidth, halfH * 2f),
+                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                    )
+                }
+            }
+        }
+
+        ExperimentalVisualizerStyle.VU_LUFS -> {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = modifier
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "M ${String.format("%.1f", lufsTelemetry.momentaryLufs)} • I ${String.format("%.1f", lufsTelemetry.integratedLufs)} LUFS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "TP ${String.format("%.1f", lufsTelemetry.truePeakDbTp)} dBTP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (lufsTelemetry.truePeakDbTp > -0.5f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    val barH = (size.height - 6.dp.toPx()) / 2f
+                    val lFrac = (if (isPlaying) lufsTelemetry.leftRms * 2.1f else 0.02f).coerceIn(0f, 1f)
+                    val rFrac = (if (isPlaying) lufsTelemetry.rightRms * 2.1f else 0.02f).coerceIn(0f, 1f)
+                    drawRoundRect(trackBg, Offset.Zero, Size(size.width, barH), CornerRadius(barH / 2f))
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(listOf(secondary, primary, tertiary)),
+                        topLeft = Offset.Zero,
+                        size = Size(size.width * lFrac, barH),
+                        cornerRadius = CornerRadius(barH / 2f)
+                    )
+                    val y2 = barH + 6.dp.toPx()
+                    drawRoundRect(trackBg, Offset(0f, y2), Size(size.width, barH), CornerRadius(barH / 2f))
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(listOf(secondary, primary, tertiary)),
+                        topLeft = Offset(0f, y2),
+                        size = Size(size.width * rFrac, barH),
+                        cornerRadius = CornerRadius(barH / 2f)
+                    )
+                }
+            }
         }
     }
 }
@@ -781,17 +1220,20 @@ private fun LiveAudioVisualizer(
 private fun WaveformSeekBar(
     songSeed: Long,
     progress: Float,
+    config: WaveformConfig,
     onSeekFraction: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
+    val glowColor = activeColor.copy(alpha = 0.28f)
     val inactiveColor = MaterialTheme.colorScheme.surfaceVariant
-    val barCount = 52
+    val barCount = config.barCount.coerceIn(24, 88)
 
-    val amplitudes = remember(songSeed) {
+    val amplitudes = remember(songSeed, barCount) {
         FloatArray(barCount) { idx ->
             val raw = abs(sin((idx + 1) * 0.43 + (songSeed % 97) * 0.17)).toFloat()
-            (0.22f + raw * 0.78f).coerceIn(0.2f, 1f)
+            val mod = abs(cos((idx + 3) * 0.19 + (songSeed % 31) * 0.11)).toFloat()
+            (0.20f + raw * 0.55f + mod * 0.25f).coerceIn(0.18f, 1f)
         }
     }
 
@@ -814,17 +1256,112 @@ private fun WaveformSeekBar(
         val gap = 2.dp.toPx()
         val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
         val centerY = size.height / 2f
+        val cornerScale = (config.roundnessPercent / 100f).coerceIn(0f, 1f)
+        val cornerR = (barWidth / 2f) * cornerScale
 
-        for (i in 0 until barCount) {
-            val barFrac = i.toFloat() / (barCount - 1).toFloat()
-            val h = size.height * amplitudes[i]
-            val x = i * (barWidth + gap)
-            drawRoundRect(
-                color = if (barFrac <= progress) activeColor else inactiveColor,
-                topLeft = Offset(x, centerY - h / 2f),
-                size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
+        when (config.style) {
+            WaveformStyle.BARS -> {
+                for (i in 0 until barCount) {
+                    val barFrac = i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()
+                    val h = size.height * amplitudes[i]
+                    val x = i * (barWidth + gap)
+                    val active = barFrac <= progress
+                    if (active && config.glowEnabled) {
+                        drawRoundRect(
+                            color = glowColor,
+                            topLeft = Offset(x - 1f, centerY - h / 2f - 2f),
+                            size = Size(barWidth + 2f, h + 4f),
+                            cornerRadius = CornerRadius(cornerR + 1f, cornerR + 1f)
+                        )
+                    }
+                    drawRoundRect(
+                        color = if (active) activeColor else inactiveColor,
+                        topLeft = Offset(x, centerY - h / 2f),
+                        size = Size(barWidth, h),
+                        cornerRadius = CornerRadius(cornerR, cornerR)
+                    )
+                }
+            }
+
+            WaveformStyle.MIRRORED -> {
+                drawLine(
+                    color = inactiveColor.copy(alpha = 0.5f),
+                    start = Offset(0f, centerY),
+                    end = Offset(size.width, centerY),
+                    strokeWidth = 1.dp.toPx()
+                )
+                for (i in 0 until barCount) {
+                    val barFrac = i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()
+                    val halfH = (size.height * 0.46f) * amplitudes[i]
+                    val x = i * (barWidth + gap)
+                    val active = barFrac <= progress
+                    drawRoundRect(
+                        color = if (active) activeColor else inactiveColor,
+                        topLeft = Offset(x, centerY - halfH),
+                        size = Size(barWidth, halfH),
+                        cornerRadius = CornerRadius(cornerR, cornerR)
+                    )
+                    drawRoundRect(
+                        color = if (active) activeColor.copy(alpha = 0.65f) else inactiveColor.copy(alpha = 0.55f),
+                        topLeft = Offset(x, centerY + 1.5f),
+                        size = Size(barWidth, halfH * 0.72f),
+                        cornerRadius = CornerRadius(cornerR, cornerR)
+                    )
+                }
+            }
+
+            WaveformStyle.LINE -> {
+                val activePath = Path()
+                val fullPath = Path()
+                val splitX = size.width * progress
+                for (i in 0 until barCount) {
+                    val x = (i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()) * size.width
+                    val sign = if (i % 2 == 0) 1f else -1f
+                    val y = centerY + sign * amplitudes[i] * (size.height * 0.42f)
+                    if (i == 0) {
+                        fullPath.moveTo(x, y)
+                        activePath.moveTo(x, y)
+                    } else {
+                        fullPath.lineTo(x, y)
+                        if (x <= splitX) activePath.lineTo(x, y)
+                    }
+                }
+                drawPath(
+                    path = fullPath,
+                    color = inactiveColor,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                if (config.glowEnabled) {
+                    drawPath(
+                        path = activePath,
+                        color = glowColor,
+                        style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+                drawPath(
+                    path = activePath,
+                    color = activeColor,
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            WaveformStyle.DOTS -> {
+                for (i in 0 until barCount) {
+                    val barFrac = i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()
+                    val x = i * (barWidth + gap) + barWidth / 2f
+                    val active = barFrac <= progress
+                    val r = (barWidth * 0.48f * (0.65f + amplitudes[i] * 0.7f)).coerceAtLeast(2.5f)
+                    val offset = (if (i % 2 == 0) -1f else 1f) * amplitudes[i] * (size.height * 0.28f)
+                    if (active && config.glowEnabled) {
+                        drawCircle(color = glowColor, radius = r + 3f, center = Offset(x, centerY + offset))
+                    }
+                    drawCircle(
+                        color = if (active) activeColor else inactiveColor,
+                        radius = r,
+                        center = Offset(x, centerY + offset)
+                    )
+                }
+            }
         }
     }
 }

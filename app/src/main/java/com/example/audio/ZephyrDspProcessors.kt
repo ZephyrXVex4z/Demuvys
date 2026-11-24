@@ -1,5 +1,7 @@
 package com.example.audio
 
+import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
@@ -7,8 +9,10 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.example.data.preferences.SettingsRepository
 import com.example.model.AudioDspSettings
+import com.example.model.LufsTelemetry
 import com.example.model.ReplayGainMetadata
 import com.example.model.ReplayGainMode
+import com.example.model.ZephyrLabSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -621,7 +625,8 @@ class DitherAudioProcessor : BaseAudioProcessor() {
  */
 @OptIn(UnstableApi::class)
 class ZephyrDspCoordinator(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val appContext: Context? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -630,16 +635,25 @@ class ZephyrDspCoordinator(
     val channelProcessor = ChannelProcessingAudioProcessor()
     val crossfeedProcessor = CrossfeedAudioProcessor()
     val compressorProcessor = DynamicRangeCompressorAudioProcessor()
+    val zephyrLabProcessor = ZephyrLabAudioProcessor()
     val ditherProcessor = DitherAudioProcessor()
 
     private val _dspSettings = MutableStateFlow(AudioDspSettings())
     val dspSettings: StateFlow<AudioDspSettings> = _dspSettings.asStateFlow()
+
+    private val _labSettings = MutableStateFlow(ZephyrLabSettings())
+    val labSettings: StateFlow<ZephyrLabSettings> = _labSettings.asStateFlow()
 
     private val _replayGainMetadata = MutableStateFlow(ReplayGainMetadata())
     val replayGainMetadata: StateFlow<ReplayGainMetadata> = _replayGainMetadata.asStateFlow()
 
     private val _telemetry = MutableStateFlow(DspLiveTelemetry())
     val telemetry: StateFlow<DspLiveTelemetry> = _telemetry.asStateFlow()
+
+    val lufsTelemetry: StateFlow<LufsTelemetry> = zephyrLabProcessor.lufsTelemetry
+    val waveformSamples: StateFlow<FloatArray> = zephyrLabProcessor.waveformSamples
+
+    private var lastLoadedIrUri: String = ""
 
     init {
         replayGainProcessor.onDecoderFormatConfigured = { fmt ->
@@ -657,6 +671,7 @@ class ZephyrDspCoordinator(
         scope.launch {
             settingsRepository.settingsFlow.collect { userSettings ->
                 applySettings(userSettings.audioDsp)
+                applyLabSettings(userSettings.zephyrLab)
             }
         }
     }
@@ -669,6 +684,31 @@ class ZephyrDspCoordinator(
         crossfeedProcessor.updateSettings(settings)
         compressorProcessor.updateSettings(settings)
         ditherProcessor.updateSettings(settings)
+    }
+
+    fun applyLabSettings(lab: ZephyrLabSettings) {
+        _labSettings.value = lab
+        zephyrLabProcessor.updateSettings(lab)
+        val uriStr = lab.convolverIrUri
+        if (uriStr.isNotBlank() && uriStr != lastLoadedIrUri) {
+            lastLoadedIrUri = uriStr
+            when {
+                uriStr.startsWith("builtin://") -> {
+                    val presetKey = uriStr.removePrefix("builtin://")
+                    zephyrLabProcessor.loadSyntheticPresetIr(presetKey)
+                }
+                appContext != null -> {
+                    zephyrLabProcessor.loadImpulseResponseFromUri(
+                        context = appContext,
+                        uri = Uri.parse(uriStr),
+                        displayName = lab.convolverIrName
+                    )
+                }
+            }
+        } else if (uriStr.isBlank() && lastLoadedIrUri.isNotBlank()) {
+            lastLoadedIrUri = ""
+            zephyrLabProcessor.clearImpulseResponse()
+        }
     }
 
     fun updateTrackReplayGain(metadata: ReplayGainMetadata) {
@@ -694,11 +734,13 @@ class ZephyrDspCoordinator(
             channelProcessor,
             crossfeedProcessor,
             compressorProcessor,
+            zephyrLabProcessor,
             ditherProcessor
         )
 
     fun activeModulesList(eqEnabled: Boolean): List<String> {
         val s = _dspSettings.value
+        val l = _labSettings.value
         val active = mutableListOf<String>()
         if (s.replayGainEnabled) active += "ReplayGain (${s.replayGainMode.key})"
         if (s.normalizationEnabled) active += "Normalización (${s.normalizationTargetDb.toInt()} dBFS)"
@@ -715,6 +757,10 @@ class ZephyrDspCoordinator(
         }
         if (s.crossfeedEnabled) active += "Crossfeed (${s.crossfeedPreset.label} ${s.crossfeedLevelPercent}%)"
         if (s.compressorEnabled) active += "Compresor (${String.format("%.1f", s.compressorRatio)}:1)"
+        if (l.lufsAnalysisEnabled) active += "Lab: Análisis LUFS BS.1770"
+        if (l.convolverEnabled && l.convolverIrUri.isNotBlank()) {
+            active += "Lab: Convolver IR (${l.convolverMixPercent}%)"
+        }
         if (s.ditherEnabled) active += "Dither TPDF ${s.ditherTargetBits}-bit"
         return active
     }

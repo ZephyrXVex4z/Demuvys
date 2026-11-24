@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
@@ -54,18 +56,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.FileExplorerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TerminalScreen
 import com.example.ui.theme.ZephyrTheme
 import com.example.ui.viewmodel.EqualizerViewModel
+import com.example.ui.viewmodel.FileExplorerViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -107,7 +112,8 @@ private enum class RootDestination(
     val unselectedIcon: ImageVector
 ) {
     LIBRARY("library", "Biblioteca", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-    EQUALIZER("equalizer", "Ecualizador", Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
+    EXPLORER("explorer", "Archivos", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen),
+    EQUALIZER("equalizer", "EQ", Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
     TERMINAL("terminal", "Terminal", Icons.Filled.Terminal, Icons.Outlined.Terminal),
     SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
@@ -119,12 +125,14 @@ private fun ZephyrRootApp(
 ) {
     val settingsViewModel: SettingsViewModel = koinViewModel()
     val libraryViewModel: LibraryViewModel = koinViewModel()
+    val fileExplorerViewModel: FileExplorerViewModel = koinViewModel()
     val playerViewModel: PlayerViewModel = koinViewModel()
     val equalizerViewModel: EqualizerViewModel = koinViewModel()
     val terminalViewModel: TerminalViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
+    val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val pendingIntent by latestIntent.collectAsStateWithLifecycle()
 
@@ -192,7 +200,8 @@ private fun ZephyrRootApp(
 
     ZephyrTheme(
         settings = settings,
-        albumAccentColor = albumAccentColor
+        albumAccentColor = albumAccentColor,
+        albumPalette = albumPalette
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideScreen = maxWidth >= 600.dp
@@ -222,7 +231,14 @@ private fun ZephyrRootApp(
                                                 contentDescription = dest.label
                                             )
                                         },
-                                        label = { Text(dest.label) },
+                                        label = {
+                                            Text(
+                                                text = dest.label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         modifier = Modifier.testTag("nav_${dest.route}")
                                     )
                                 }
@@ -261,6 +277,9 @@ private fun ZephyrRootApp(
                                 libraryViewModel = libraryViewModel,
                                 playerViewModel = playerViewModel,
                                 settingsViewModel = settingsViewModel
+                            )
+                            RootDestination.EXPLORER -> FileExplorerScreen(
+                                viewModel = fileExplorerViewModel
                             )
                             RootDestination.EQUALIZER -> EqualizerScreen(
                                 equalizerViewModel = equalizerViewModel

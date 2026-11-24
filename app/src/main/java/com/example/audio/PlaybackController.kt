@@ -17,6 +17,7 @@ import com.example.data.scanner.AudioHeaderParser
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.DetectedAudioDeviceInfo
+import com.example.model.LufsTelemetry
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlaybackUiState
 import com.example.model.ReplayGainMetadata
@@ -64,6 +65,8 @@ class PlaybackController(
     val playbackEvents: SharedFlow<String> = _playbackEvents.asSharedFlow()
 
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
+    val waveformSamples: StateFlow<FloatArray> = dspCoordinator.waveformSamples
+    val lufsTelemetry: StateFlow<LufsTelemetry> = dspCoordinator.lufsTelemetry
     val dspSettings: StateFlow<AudioDspSettings> = dspCoordinator.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = dspCoordinator.telemetry
     val activeOutputDevice: StateFlow<DetectedAudioDeviceInfo?> = audioDeviceMonitor.activeDevice
@@ -267,7 +270,9 @@ class PlaybackController(
                             _playbackEvents.tryEmit(
                                 "Archivo eliminado o inaccesible: '${failingSong.title}'. Se omitió de la cola."
                             )
-                            libraryRepository.removeSongsByIds(listOf(failingSong.id))
+                            if (failingSong.id > 0L) {
+                                libraryRepository.removeSongsByIds(listOf(failingSong.id))
+                            }
                         } else {
                             _playbackEvents.tryEmit(
                                 "Error al decodificar '${failingSong.title}': ${error.errorCodeName}."
@@ -317,10 +322,12 @@ class PlaybackController(
                         if (!countedCurrentTrackPlay && accumulatedTrackPlayMs >= playThreshold) {
                             countedCurrentTrackPlay = true
                             val targetId = curSong.id
-                            scope.launch {
-                                val hid = libraryRepository.recordSongPlay(targetId)
-                                if (activeTrackingSongId == targetId) {
-                                    activeHistoryId = hid
+                            if (targetId > 0L) {
+                                scope.launch {
+                                    val hid = libraryRepository.recordSongPlay(targetId)
+                                    if (activeTrackingSongId == targetId) {
+                                        activeHistoryId = hid
+                                    }
                                 }
                             }
                         }
@@ -366,6 +373,10 @@ class PlaybackController(
 
     private fun flushPendingListeningTime() {
         val songId = activeTrackingSongId ?: return
+        if (songId <= 0L) {
+            pendingFlushPlayMs = 0L
+            return
+        }
         val delta = pendingFlushPlayMs
         if (delta <= 0L) return
         pendingFlushPlayMs = 0L
@@ -436,7 +447,9 @@ class PlaybackController(
             }
             if (!accessible) {
                 _playbackEvents.tryEmit("Archivo no disponible: '${target.title}'. Escanea o limpia tu biblioteca.")
-                libraryRepository.removeSongsByIds(listOf(target.id))
+                if (target.id > 0L) {
+                    libraryRepository.removeSongsByIds(listOf(target.id))
+                }
                 val remaining = songs.filterNot { it.id == target.id }
                 if (remaining.isNotEmpty()) {
                     playQueue(remaining, safeIndex.coerceAtMost(remaining.lastIndex))

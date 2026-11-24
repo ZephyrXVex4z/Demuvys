@@ -20,6 +20,7 @@ import com.example.model.AudioDspSettings
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
+import com.example.model.CustomizationAndLabCodec
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EqMode
 import com.example.model.EqState
@@ -365,6 +366,9 @@ class ZephyrBackupManager(
         put("deviceProfilesAutoSwitch", s.deviceProfilesAutoSwitch)
         put("deviceProfiles", JSONObject(DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)))
         put("notificationSettings", encodeNotif(s.notificationSettings))
+        put("personalization", CustomizationAndLabCodec.encodePersonalization(s.personalization))
+        put("zephyrLab", CustomizationAndLabCodec.encodeLab(s.zephyrLab))
+        put("terminalAliases", JSONObject(CustomizationAndLabCodec.encodeAliases(s.terminalAliases)))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -384,6 +388,9 @@ class ZephyrBackupManager(
         val profiles = DeviceAudioProfileCodec.decodeMap(obj.optJSONObject("deviceProfiles")?.toString())
         val notifObj = obj.optJSONObject("notificationSettings")
         val notif = if (notifObj != null) decodeNotif(notifObj) else NotificationCustomizationSettings()
+        val personalization = CustomizationAndLabCodec.decodePersonalization(obj.optJSONObject("personalization"))
+        val zephyrLab = CustomizationAndLabCodec.decodeLab(obj.optJSONObject("zephyrLab"))
+        val terminalAliases = CustomizationAndLabCodec.decodeAliases(obj.optJSONObject("terminalAliases")?.toString())
 
         return UserSettings(
             themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
@@ -409,7 +416,10 @@ class ZephyrBackupManager(
             audioDsp = audioDsp,
             deviceProfilesAutoSwitch = obj.optBoolean("deviceProfilesAutoSwitch", true),
             deviceProfiles = profiles,
-            notificationSettings = notif
+            notificationSettings = notif,
+            personalization = personalization,
+            zephyrLab = zephyrLab,
+            terminalAliases = terminalAliases
         )
     }
 

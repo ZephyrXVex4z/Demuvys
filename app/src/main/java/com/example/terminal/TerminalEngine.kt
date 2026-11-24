@@ -156,19 +156,24 @@ class TerminalEngine(
         )
     }
 
-    fun getAutocompleteSuggestions(currentInput: String): List<String> {
+    val zxInterpreter = ZxScriptInterpreter { expandedLine, execCtx ->
+        dispatchRegisteredCommand(expandedLine, execCtx)
+    }
+
+    suspend fun getAutocompleteSuggestions(currentInput: String): List<String> {
         val trimmed = currentInput.trimStart()
         if (trimmed.isEmpty()) {
             return listOf(
                 "help",
+                "lab status",
+                "personalize status",
                 "audio diag",
                 "device list",
+                "alias",
+                "vars",
+                "set ",
                 "library stats",
-                "find ",
-                "playlist list",
-                "backup",
                 "theme set amoled",
-                "lyrics preset \"Karaoke\"",
                 "eq preset \"Rock\""
             )
         }
@@ -178,9 +183,13 @@ class TerminalEngine(
 
         if (tokens.size == 1 && !endsWithSpace) {
             val prefix = tokens[0].lowercase()
-            return registry.all()
-                .map { it.name }
-                .filter { it.startsWith(prefix) }
+            val registryMatches = registry.all().map { it.name }
+            val scriptKeywords = listOf("set", "let", "unset", "vars", "alias", "unalias", "echo", "if", "fn")
+            val aliasKeys = settingsRepository.getCurrentSettings().terminalAliases.keys
+            val fnKeys = zxInterpreter.getFunctionsSnapshot().keys
+            return (registryMatches + scriptKeywords + aliasKeys + fnKeys)
+                .distinct()
+                .filter { it.lowercase().startsWith(prefix) }
                 .take(8)
         }
 
@@ -198,7 +207,7 @@ class TerminalEngine(
         appendLine("> $clean", TerminalOutputType.COMMAND)
         _history.update { (it + clean).takeLast(50) }
 
-        val result = executeInternal(clean)
+        val result = zxInterpreter.executeInteractiveLine(clean, context)
         if (result.clearConsole) {
             _lines.value = emptyList()
         } else if (result.message.isNotBlank()) {
@@ -221,36 +230,42 @@ class TerminalEngine(
         if (executableLines.isEmpty()) return
 
         appendLine("Ejecutando script de inicio '$scriptName'...", TerminalOutputType.ACCENT)
-        executableLines.forEach { line ->
-            val res = executeInternal(line)
+        val results = zxInterpreter.executeScriptContent(content, context)
+        var errCount = 0
+        results.forEach { res ->
             if (res.isError) {
-                appendLine("[$scriptName] Error en '$line': ${res.message}", TerminalOutputType.ERROR)
+                errCount++
+                appendLine("[$scriptName] Error: ${res.message}", TerminalOutputType.ERROR)
+            } else if (res.message.isNotBlank()) {
+                appendLine("[$scriptName] ${res.message}", TerminalOutputType.INFO)
             }
         }
-        appendLine("Script '$scriptName' aplicado (${executableLines.size} comandos).", TerminalOutputType.SUCCESS)
+        appendLine(
+            "Script '$scriptName' aplicado (${results.size} salidas, $errCount errores).",
+            if (errCount > 0) TerminalOutputType.ERROR else TerminalOutputType.SUCCESS
+        )
     }
 
     private suspend fun runScriptFile(scriptName: String): List<CommandResult> {
-        val content = scriptRepository.readScript(scriptName)
-            ?: return listOf(CommandResult("Script '$scriptName' no encontrado.", isError = true))
-        val results = mutableListOf<CommandResult>()
-        content.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .forEach { cmdLine ->
-                val r = executeInternal(cmdLine)
-                results += r
-                if (r.message.isNotBlank()) {
-                    appendLine(
-                        "[$scriptName] ${r.message}",
-                        if (r.isError) TerminalOutputType.ERROR else TerminalOutputType.INFO
-                    )
-                }
+        val rawTokens = CommandTokenizer.tokenize(scriptName)
+        val fileName = rawTokens.firstOrNull() ?: scriptName
+        val scriptArgs = rawTokens.drop(1)
+        val content = scriptRepository.readScript(fileName)
+            ?: return listOf(CommandResult("Script '$fileName' no encontrado.", isError = true))
+
+        val results = zxInterpreter.executeScriptContent(content, context, scriptArgs)
+        results.forEach { r ->
+            if (r.message.isNotBlank()) {
+                appendLine(
+                    "[$fileName] ${r.message}",
+                    if (r.isError) TerminalOutputType.ERROR else TerminalOutputType.INFO
+                )
             }
+        }
         return results
     }
 
-    private suspend fun executeInternal(rawLine: String): CommandResult {
+    private suspend fun dispatchRegisteredCommand(rawLine: String, execCtx: CommandExecutionContext): CommandResult {
         val tokens = CommandTokenizer.tokenize(rawLine)
         if (tokens.isEmpty()) return CommandResult("")
         val cmdName = tokens[0]
@@ -260,7 +275,7 @@ class TerminalEngine(
                 isError = true
             )
         return try {
-            cmd.execute(tokens.drop(1), context)
+            cmd.execute(tokens.drop(1), execCtx)
         } catch (e: Exception) {
             CommandResult("Error ejecutando '$cmdName': ${e.message ?: "fallo inesperado"}", isError = true)
         }

@@ -6,6 +6,7 @@ import com.example.audio.ZephyrDspCoordinator
 import com.example.audio.ZephyrEqualizerAudioProcessor
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
+import com.example.data.explorer.FileExplorerRepository
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
@@ -17,6 +18,7 @@ import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
 import com.example.ui.viewmodel.EqualizerViewModel
+import com.example.ui.viewmodel.FileExplorerViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -41,12 +43,13 @@ val appModule = module {
     single { ScriptRepository(androidContext()) }
 
     single { ZephyrEqualizerAudioProcessor() }
-    single { ZephyrDspCoordinator(get()) }
+    single { ZephyrDspCoordinator(get(), androidContext()) }
     single { LibraryScanner(androidContext(), get(), get()) }
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
     single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get()) }
@@ -60,8 +63,9 @@ val appModule = module {
     single { TerminalEngine(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     viewModel { LibraryViewModel(get(), get(), get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { FileExplorerViewModel(get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

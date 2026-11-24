@@ -1,12 +1,16 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
+import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
+import com.example.audio.ZephyrDspCoordinator
+import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
@@ -18,6 +22,7 @@ import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LrcDocument
+import com.example.model.LufsTelemetry
 import com.example.model.PlaybackUiState
 import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,7 +37,7 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel para el Mini Reproductor, pantalla "Reproduciendo ahora", letras LRC,
- * diagnóstico de audio Hi-Res, cola editable, visualizador y extracción de color de portada.
+ * diagnóstico de audio Hi-Res, telemetría LUFS/PCM de Zephyr Lab y paleta de portada.
  */
 class PlayerViewModel(
     private val context: Context,
@@ -40,11 +45,14 @@ class PlayerViewModel(
     private val libraryRepository: LibraryRepository,
     private val eqRepository: EqRepository,
     private val settingsRepository: SettingsRepository,
-    private val audioDeviceMonitor: AudioDeviceMonitor
+    private val audioDeviceMonitor: AudioDeviceMonitor,
+    private val dspCoordinator: ZephyrDspCoordinator
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
+    val waveformSamples: StateFlow<FloatArray> = playbackController.waveformSamples
+    val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
@@ -61,24 +69,38 @@ class PlayerViewModel(
     private val _albumAccentColor = MutableStateFlow<Color?>(null)
     val albumAccentColor: StateFlow<Color?> = _albumAccentColor.asStateFlow()
 
+    private val _albumPalette = MutableStateFlow<AlbumThemePalette?>(null)
+    val albumPalette: StateFlow<AlbumThemePalette?> = _albumPalette.asStateFlow()
+
+    private val _offlineLufsReport = MutableStateFlow<OfflineLufsReport?>(null)
+    val offlineLufsReport: StateFlow<OfflineLufsReport?> = _offlineLufsReport.asStateFlow()
+
+    private val _isAnalyzingLufs = MutableStateFlow(false)
+    val isAnalyzingLufs: StateFlow<Boolean> = _isAnalyzingLufs.asStateFlow()
+
     init {
         // Aplicar Auto-EQ por pista o álbum al cambiar de canción
         playbackController.setOnTrackChangedListener { song ->
             eqRepository.applyAutoEqForSong(song)
         }
 
-        // Observar cambios de canción para cargar .lrc y extraer color de carátula
+        // Observar cambios de canción para cargar .lrc y extraer paleta de carátula
         viewModelScope.launch {
             playbackState
                 .map { it.currentSong }
-                .distinctUntilChanged { a, b -> a?.id == b?.id }
+                .distinctUntilChanged { a, b -> a?.id == b?.id && a?.uri == b?.uri }
                 .collect { song ->
+                    _offlineLufsReport.value = null
                     if (song == null) {
                         _lyrics.value = LrcDocument()
                         _albumAccentColor.value = null
+                        _albumPalette.value = null
                     } else {
                         _lyrics.value = libraryRepository.loadLyricsForSong(song)
-                        _albumAccentColor.value = AudioArtworkFetcher.extractAccentColor(context, song.uri)
+                        val palette = AudioArtworkFetcher.extractAlbumPalette(context, song.uri)
+                        _albumPalette.value = palette
+                        _albumAccentColor.value = palette?.primary
+                            ?: AudioArtworkFetcher.extractAccentColor(context, song.uri)
                     }
                 }
         }
@@ -130,6 +152,23 @@ class PlayerViewModel(
         }
     }
 
+    fun analyzeCurrentTrackLufs() {
+        val current = playbackState.value.currentSong ?: return
+        if (_isAnalyzingLufs.value) return
+        viewModelScope.launch {
+            _isAnalyzingLufs.value = true
+            val report = dspCoordinator.zephyrLabProcessor.analyzeTrackLufsOffline(
+                context = context,
+                uri = Uri.parse(current.uri)
+            )
+            _offlineLufsReport.value = report
+            _isAnalyzingLufs.value = false
+            if (report == null) {
+                _editorFeedback.tryEmit("No se pudo analizar LUFS de '${current.title}'.")
+            }
+        }
+    }
+
     fun playPlaylistById(playlistId: Long) {
         if (playlistId <= 0L) return
         viewModelScope.launch {
@@ -144,6 +183,10 @@ class PlayerViewModel(
 
     fun toggleFavoriteCurrent() {
         val current = playbackState.value.currentSong ?: return
+        if (current.id <= 0L) {
+            _editorFeedback.tryEmit("Archivo externo no indexado: añade su carpeta para marcar favoritos.")
+            return
+        }
         viewModelScope.launch {
             val updated = libraryRepository.setFavoriteStatus(current.id, !current.isFavorite)
             if (updated != null) playbackController.updateSongInQueue(updated)
@@ -152,6 +195,10 @@ class PlayerViewModel(
 
     fun toggleSingleCurrent() {
         val current = playbackState.value.currentSong ?: return
+        if (current.id <= 0L) {
+            _editorFeedback.tryEmit("Archivo externo no indexado: añade su carpeta para marcar como Sencillo.")
+            return
+        }
         viewModelScope.launch {
             val updated = libraryRepository.setSingleStatus(current.id, !current.isSingle)
             if (updated != null) playbackController.updateSongInQueue(updated)
@@ -160,12 +207,19 @@ class PlayerViewModel(
 
     fun editCurrentSongMetadata(edit: AudioMetadataEdit) {
         val current = playbackState.value.currentSong ?: return
+        if (current.id <= 0L) {
+            _editorFeedback.tryEmit("La edición de tags está disponible para canciones indexadas en tu biblioteca.")
+            return
+        }
         viewModelScope.launch {
             val (updated, outcome) = libraryRepository.editSongMetadata(current, edit)
             if (updated != null) {
                 playbackController.updateSongInQueue(updated)
                 if (edit.coverArt !is CoverArtUpdate.Keep) {
-                    _albumAccentColor.value = AudioArtworkFetcher.extractAccentColor(context, updated.uri)
+                    val palette = AudioArtworkFetcher.extractAlbumPalette(context, updated.uri)
+                    _albumPalette.value = palette
+                    _albumAccentColor.value = palette?.primary
+                        ?: AudioArtworkFetcher.extractAccentColor(context, updated.uri)
                 }
             }
             _editorFeedback.tryEmit(outcome.message)

@@ -28,6 +28,17 @@ import kotlin.math.max
 data class AudioArtRequest(val audioUri: String)
 
 /**
+ * Paleta completa extraída de la portada para generar temas dinámicos basados en carátula.
+ */
+data class AlbumThemePalette(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val darkMuted: Color,
+    val lightMuted: Color
+)
+
+/**
  * Fetcher optimizado de Coil para carátulas embebidas:
  * - Reduce automáticamente portadas gigantes (>900px) para ahorrar RAM y caché en disco.
  * - Mantiene caché LRU en memoria para colores extraídos con Palette.
@@ -58,6 +69,7 @@ class AudioArtworkFetcher(
 
     companion object {
         private val accentCache = LruCache<String, Int>(128)
+        private val paletteCache = LruCache<String, AlbumThemePalette>(64)
 
         fun extractEmbeddedPicture(context: Context, audioUri: String): ByteArray? {
             if (audioUri.isBlank()) return null
@@ -133,8 +145,51 @@ class AudioArtworkFetcher(
                 if (argb != 0) Color(argb) else null
             }
 
+        suspend fun extractAlbumPalette(context: Context, audioUri: String?): AlbumThemePalette? =
+            withContext(Dispatchers.IO) {
+                if (audioUri.isNullOrBlank()) return@withContext null
+                paletteCache.get(audioUri)?.let { return@withContext it }
+                val bytes = extractEmbeddedPicture(context, audioUri) ?: return@withContext null
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = 4
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val bitmap: Bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    ?: return@withContext null
+                val palette = Palette.from(bitmap).generate()
+                bitmap.recycle()
+
+                val primaryArgb = palette.getVibrantColor(
+                    palette.getLightVibrantColor(palette.getDominantColor(0))
+                )
+                if (primaryArgb == 0) return@withContext null
+
+                val secondaryArgb = palette.getLightVibrantColor(
+                    palette.getMutedColor(primaryArgb)
+                )
+                val tertiaryArgb = palette.getDarkVibrantColor(
+                    palette.getLightMutedColor(secondaryArgb)
+                )
+                val darkMutedArgb = palette.getDarkMutedColor(
+                    palette.getDominantColor(0xFF101524.toInt())
+                )
+                val lightMutedArgb = palette.getLightMutedColor(0xFFF0F4FA.toInt())
+
+                val result = AlbumThemePalette(
+                    primary = Color(primaryArgb),
+                    secondary = Color(secondaryArgb),
+                    tertiary = Color(tertiaryArgb),
+                    darkMuted = Color(darkMutedArgb),
+                    lightMuted = Color(lightMutedArgb)
+                )
+                paletteCache.put(audioUri, result)
+                accentCache.put(audioUri, primaryArgb)
+                result
+            }
+
         fun clearAccentCache() {
             accentCache.evictAll()
+            paletteCache.evictAll()
         }
 
         /**
@@ -143,6 +198,7 @@ class AudioArtworkFetcher(
         @OptIn(ExperimentalCoilApi::class)
         fun invalidateSongCache(context: Context, audioUri: String) {
             accentCache.remove(audioUri)
+            paletteCache.remove(audioUri)
             val loader = Coil.imageLoader(context)
             val req = AudioArtRequest(audioUri)
             val keyStr = req.toString()
@@ -154,6 +210,7 @@ class AudioArtworkFetcher(
         @OptIn(ExperimentalCoilApi::class)
         fun clearAllArtworkCache(context: Context) {
             accentCache.evictAll()
+            paletteCache.evictAll()
             val loader = Coil.imageLoader(context)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()

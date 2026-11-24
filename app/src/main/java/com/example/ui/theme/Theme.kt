@@ -16,12 +16,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.example.data.coil.AlbumThemePalette
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
@@ -31,12 +32,13 @@ val LocalUserSettings = staticCompositionLocalOf { UserSettings() }
 
 /**
  * Tema principal de Zephyr con soporte para Claro, Oscuro, Negro AMOLED (#000000 real),
- * Automático, Color Dinámico (Material You) y acento extraído de la portada del álbum.
+ * Automático, Color Dinámico (Material You), acento de portada y tema completo basado en portada.
  */
 @Composable
 fun ZephyrTheme(
     settings: UserSettings,
     albumAccentColor: Color? = null,
+    albumPalette: AlbumThemePalette? = null,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -46,18 +48,21 @@ fun ZephyrTheme(
         AppThemeMode.AUTO -> systemDark
     }
     val isAmoled = settings.themeMode == AppThemeMode.AMOLED
+    val coverFullTheme = settings.personalization.coverBasedThemeEnabled && albumPalette != null
 
-    val customOrAlbumAccent = when (settings.accentMode) {
-        AccentMode.ALBUM -> albumAccentColor ?: parseHexColorOrDefault(settings.customAccentHex)
-        AccentMode.CUSTOM -> parseHexColorOrDefault(settings.customAccentHex)
-        AccentMode.DYNAMIC -> parseHexColorOrDefault(settings.customAccentHex)
+    val customOrAlbumAccent = when {
+        coverFullTheme -> albumPalette!!.primary
+        settings.accentMode == AccentMode.ALBUM -> albumAccentColor ?: parseHexColorOrDefault(settings.customAccentHex)
+        settings.accentMode == AccentMode.CUSTOM -> parseHexColorOrDefault(settings.customAccentHex)
+        else -> parseHexColorOrDefault(settings.customAccentHex)
     }
 
     val colorScheme: ColorScheme = buildColorScheme(
         useDark = useDark,
         isAmoled = isAmoled,
-        accentMode = settings.accentMode,
-        accentColor = customOrAlbumAccent
+        accentMode = if (coverFullTheme) AccentMode.ALBUM else settings.accentMode,
+        accentColor = customOrAlbumAccent,
+        albumPalette = if (coverFullTheme) albumPalette else null
     )
 
     val shapes = when (settings.cornerStyle) {
@@ -110,11 +115,12 @@ private fun buildColorScheme(
     useDark: Boolean,
     isAmoled: Boolean,
     accentMode: AccentMode,
-    accentColor: Color
+    accentColor: Color,
+    albumPalette: AlbumThemePalette?
 ): ColorScheme {
     val context = LocalContext.current
 
-    if (accentMode == AccentMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (albumPalette == null && accentMode == AccentMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val dynamic = if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         return if (isAmoled) {
             dynamic.copy(
@@ -132,71 +138,81 @@ private fun buildColorScheme(
     }
 
     val onPrimary = if (accentColor.luminance() > 0.45f) Color(0xFF061018) else Color.White
-    val primaryContainer = accentColor.copy(alpha = if (useDark) 0.22f else 0.16f)
+    val primaryContainer = accentColor.copy(alpha = if (useDark) 0.24f else 0.16f)
     val onPrimaryContainer = if (useDark) accentColor else accentColor.copy(alpha = 0.9f)
+    val secondaryColor = albumPalette?.secondary ?: ZephyrViolet
+    val tertiaryColor = albumPalette?.tertiary ?: ZephyrCoral
 
     return if (!useDark) {
+        val bg = if (albumPalette != null) lerp(LightBackground, albumPalette.lightMuted, 0.28f) else LightBackground
+        val surf = if (albumPalette != null) lerp(LightSurface, albumPalette.lightMuted, 0.18f) else LightSurface
+        val surfVar = if (albumPalette != null) lerp(LightSurfaceVariant, albumPalette.lightMuted, 0.35f) else LightSurfaceVariant
         lightColorScheme(
             primary = accentColor,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
             onPrimaryContainer = onPrimaryContainer,
-            secondary = ZephyrViolet,
-            onSecondary = Color.White,
-            tertiary = ZephyrCoral,
-            background = LightBackground,
+            secondary = secondaryColor,
+            onSecondary = if (secondaryColor.luminance() > 0.45f) Color(0xFF061018) else Color.White,
+            tertiary = tertiaryColor,
+            background = bg,
             onBackground = Color(0xFF101422),
-            surface = LightSurface,
+            surface = surf,
             onSurface = Color(0xFF101422),
-            surfaceVariant = LightSurfaceVariant,
+            surfaceVariant = surfVar,
             onSurfaceVariant = Color(0xFF4C5670),
-            surfaceContainerLowest = LightSurface,
-            surfaceContainerLow = LightBackground,
-            surfaceContainer = LightSurfaceVariant,
-            surfaceContainerHigh = Color(0xFFE1E7F4),
+            surfaceContainerLowest = surf,
+            surfaceContainerLow = bg,
+            surfaceContainer = surfVar,
+            surfaceContainerHigh = lerp(surfVar, accentColor, 0.08f),
             outline = LightOutline
         )
     } else if (isAmoled) {
+        val containerTint = if (albumPalette != null) lerp(AmoledSurfaceContainer, albumPalette.darkMuted, 0.26f) else AmoledSurfaceContainer
+        val variantTint = if (albumPalette != null) lerp(AmoledSurfaceVariant, albumPalette.darkMuted, 0.34f) else AmoledSurfaceVariant
         darkColorScheme(
             primary = accentColor,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
             onPrimaryContainer = accentColor,
-            secondary = ZephyrViolet,
-            onSecondary = Color.White,
-            tertiary = ZephyrCoral,
+            secondary = secondaryColor,
+            onSecondary = if (secondaryColor.luminance() > 0.45f) Color(0xFF061018) else Color.White,
+            tertiary = tertiaryColor,
             background = AmoledBackground,
             onBackground = Color(0xFFF3F6FC),
             surface = AmoledSurface,
             onSurface = Color(0xFFF3F6FC),
-            surfaceVariant = AmoledSurfaceVariant,
+            surfaceVariant = variantTint,
             onSurfaceVariant = Color(0xFF9BA4BD),
             surfaceContainerLowest = AmoledBackground,
-            surfaceContainerLow = AmoledSurfaceContainer,
-            surfaceContainer = AmoledSurfaceContainer,
-            surfaceContainerHigh = AmoledSurfaceVariant,
-            surfaceContainerHighest = Color(0xFF181C28),
+            surfaceContainerLow = containerTint,
+            surfaceContainer = containerTint,
+            surfaceContainerHigh = variantTint,
+            surfaceContainerHighest = lerp(Color(0xFF181C28), accentColor, 0.08f),
             outline = AmoledOutline
         )
     } else {
+        val bg = if (albumPalette != null) lerp(DarkBackground, albumPalette.darkMuted, 0.46f) else DarkBackground
+        val surf = if (albumPalette != null) lerp(DarkSurface, albumPalette.darkMuted, 0.40f) else DarkSurface
+        val surfVar = if (albumPalette != null) lerp(DarkSurfaceVariant, albumPalette.darkMuted, 0.45f) else DarkSurfaceVariant
         darkColorScheme(
             primary = accentColor,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
             onPrimaryContainer = accentColor,
-            secondary = ZephyrViolet,
-            onSecondary = Color.White,
-            tertiary = ZephyrCoral,
-            background = DarkBackground,
+            secondary = secondaryColor,
+            onSecondary = if (secondaryColor.luminance() > 0.45f) Color(0xFF061018) else Color.White,
+            tertiary = tertiaryColor,
+            background = bg,
             onBackground = Color(0xFFEFF3FB),
-            surface = DarkSurface,
+            surface = surf,
             onSurface = Color(0xFFEFF3FB),
-            surfaceVariant = DarkSurfaceVariant,
+            surfaceVariant = surfVar,
             onSurfaceVariant = Color(0xFF9BA5C0),
-            surfaceContainerLowest = DarkBackground,
-            surfaceContainerLow = DarkSurface,
-            surfaceContainer = DarkSurfaceVariant,
-            surfaceContainerHigh = Color(0xFF222940),
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surf,
+            surfaceContainer = surfVar,
+            surfaceContainerHigh = lerp(Color(0xFF222940), albumPalette?.darkMuted ?: accentColor, 0.30f),
             outline = DarkOutline
         )
     }

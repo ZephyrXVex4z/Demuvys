@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,13 +27,16 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
@@ -44,8 +48,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -73,11 +79,15 @@ import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
+import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
+import com.example.model.SongSwipeAction
 import com.example.model.UiDensity
 import com.example.model.ViewMode
+import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
@@ -85,6 +95,7 @@ import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -105,6 +116,9 @@ fun SettingsScreen(
     val localBackups by settingsViewModel.localBackups.collectAsStateWithLifecycle()
     val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
     val dspTelemetry by settingsViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val lufsTelemetry by settingsViewModel.lufsTelemetry.collectAsStateWithLifecycle()
+    val offlineLufsReport by settingsViewModel.offlineLufsReport.collectAsStateWithLifecycle()
+    val isAnalyzingLufs by settingsViewModel.isAnalyzingLufs.collectAsStateWithLifecycle()
     val activeDevice by settingsViewModel.activeDevice.collectAsStateWithLifecycle()
     val connectedDevices by settingsViewModel.connectedDevices.collectAsStateWithLifecycle()
 
@@ -113,6 +127,9 @@ fun SettingsScreen(
     var showDspSheet by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
+    var bgHexInput by remember(settings.personalization.playerBackgroundHex) {
+        mutableStateOf(settings.personalization.playerBackgroundHex)
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -124,6 +141,18 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) settingsViewModel.importBackupFromUri(uri)
+    }
+
+    val pickCustomBgPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) settingsViewModel.setCustomBackgroundImage(uri)
+    }
+
+    val pickConvolverIrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) settingsViewModel.loadConvolverIrFromUri(uri)
     }
 
     Column(
@@ -202,6 +231,15 @@ fun SettingsScreen(
                     }
                 }) { Text("Aplicar") }
             }
+
+            SettingSwitchRow(
+                title = "Tema dinámico completo desde portada",
+                subtitle = "Adapta fondo, contenedores y acento Material 3 a la carátula actual",
+                checked = settings.personalization.coverBasedThemeEnabled,
+                onCheckedChange = { enabled ->
+                    settingsViewModel.updatePersonalization { it.copy(coverBasedThemeEnabled = enabled) }
+                }
+            )
         }
 
         // 2. Interfaz y Tipografía
@@ -291,10 +329,215 @@ fun SettingsScreen(
             )
             SettingSwitchRow(
                 title = "Visualizador de espectro",
-                subtitle = "Barras de audio en Reproduciendo ahora",
+                subtitle = "Barras y ondas en tiempo real en Reproduciendo ahora",
                 checked = settings.showVisualizer,
                 onCheckedChange = { settingsViewModel.setShowVisualizer(it) }
             )
+        }
+
+        // 2B. Personalización Avanzada del Reproductor y Gestos
+        SettingsSectionCard(title = "Reproductor: Forma de onda, Gestos y Fondos") {
+            val p = settings.personalization
+
+            Text("Fondo del reproductor", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayerBackgroundMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = p.playerBackgroundMode == mode,
+                        onClick = {
+                            settingsViewModel.updatePersonalization { it.copy(playerBackgroundMode = mode) }
+                        },
+                        label = { Text(mode.label) }
+                    )
+                }
+            }
+
+            if (p.playerBackgroundMode == PlayerBackgroundMode.CUSTOM_SOLID) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = bgHexInput,
+                        onValueChange = { bgHexInput = it },
+                        label = { Text("Color sólido (#RRGGBB)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        if (Regex("^#?[0-9a-fA-F]{6}$").matches(bgHexInput.trim())) {
+                            val normalized = if (bgHexInput.trim().startsWith("#")) bgHexInput.trim() else "#${bgHexInput.trim()}"
+                            settingsViewModel.updatePersonalization { it.copy(playerBackgroundHex = normalized) }
+                        }
+                    }) { Text("Aplicar") }
+                }
+            }
+
+            if (p.playerBackgroundMode == PlayerBackgroundMode.CUSTOM_IMAGE) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            pickCustomBgPhotoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (p.playerBackgroundImagePath.isBlank()) "Elegir foto" else "Cambiar foto")
+                    }
+                    if (p.playerBackgroundImagePath.isNotBlank()) {
+                        OutlinedButton(onClick = { settingsViewModel.clearCustomBackgroundImage() }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Quitar foto", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Opacidad / intensidad del fondo", style = MaterialTheme.typography.bodyMedium)
+                Text("${(p.playerBackgroundOpacity * 100).roundToInt()}%", color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = p.playerBackgroundOpacity,
+                onValueChange = { op -> settingsViewModel.updatePersonalization { it.copy(playerBackgroundOpacity = op) } },
+                valueRange = 0.15f..1.0f
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Text("Barra de progreso con forma de onda", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WaveformStyle.entries.forEach { wfStyle ->
+                    FilterChip(
+                        selected = p.waveform.style == wfStyle,
+                        onClick = {
+                            settingsViewModel.updatePersonalization {
+                                it.copy(waveform = it.waveform.copy(style = wfStyle))
+                            }
+                        },
+                        label = { Text(wfStyle.label) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Densidad de barras", style = MaterialTheme.typography.bodyMedium)
+                Text("${p.waveform.barCount}", color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = p.waveform.barCount.toFloat(),
+                onValueChange = { c ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(waveform = it.waveform.copy(barCount = c.roundToInt().coerceIn(24, 88)))
+                    }
+                },
+                valueRange = 24f..88f
+            )
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Redondeo de barras", style = MaterialTheme.typography.bodyMedium)
+                Text("${p.waveform.roundnessPercent}%", color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = p.waveform.roundnessPercent.toFloat(),
+                onValueChange = { r ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(waveform = it.waveform.copy(roundnessPercent = r.roundToInt().coerceIn(0, 100)))
+                    }
+                },
+                valueRange = 0f..100f
+            )
+            SettingSwitchRow(
+                title = "Brillo de progreso activo",
+                subtitle = "Destaca el tramo reproducido de la onda",
+                checked = p.waveform.glowEnabled,
+                onCheckedChange = { glow ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(waveform = it.waveform.copy(glowEnabled = glow))
+                    }
+                }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Text("Gestos en la carátula del reproductor", style = MaterialTheme.typography.labelLarge)
+            SettingSwitchRow(
+                title = "Deslizar horizontal para cambiar pista",
+                subtitle = "Izquierda = siguiente, Derecha = anterior",
+                checked = p.gestures.horizontalSwipeChangeTrack,
+                onCheckedChange = { on ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(gestures = it.gestures.copy(horizontalSwipeChangeTrack = on))
+                    }
+                }
+            )
+            SettingSwitchRow(
+                title = "Doble toque para adelantar / retroceder",
+                subtitle = "Toca izquierda/derecha de la carátula para saltar ±${p.gestures.doubleTapSeekSeconds}s",
+                checked = p.gestures.doubleTapSeekEnabled,
+                onCheckedChange = { on ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(gestures = it.gestures.copy(doubleTapSeekEnabled = on))
+                    }
+                }
+            )
+            if (p.gestures.doubleTapSeekEnabled) {
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Salto por doble toque", style = MaterialTheme.typography.bodySmall)
+                    Text("${p.gestures.doubleTapSeekSeconds} s", color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = p.gestures.doubleTapSeekSeconds.toFloat(),
+                    onValueChange = { s ->
+                        settingsViewModel.updatePersonalization {
+                            it.copy(gestures = it.gestures.copy(doubleTapSeekSeconds = s.roundToInt().coerceIn(5, 30)))
+                        }
+                    },
+                    valueRange = 5f..30f,
+                    steps = 4
+                )
+            }
+            SettingSwitchRow(
+                title = "Deslizar vertical (abajo: minimizar / arriba: letras)",
+                subtitle = "Navegación rápida por gestos en Reproduciendo ahora",
+                checked = p.gestures.verticalSwipeCloseOrLyrics,
+                onCheckedChange = { on ->
+                    settingsViewModel.updatePersonalization {
+                        it.copy(gestures = it.gestures.copy(verticalSwipeCloseOrLyrics = on))
+                    }
+                }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Text("Acción al deslizar canciones hacia la IZQUIERDA", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SongSwipeAction.entries.forEach { action ->
+                    FilterChip(
+                        selected = p.songSwipeLeftAction == action,
+                        onClick = {
+                            settingsViewModel.updatePersonalization { it.copy(songSwipeLeftAction = action) }
+                        },
+                        label = { Text(action.label) }
+                    )
+                }
+            }
+            Text("Acción al deslizar canciones hacia la DERECHA", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SongSwipeAction.entries.forEach { action ->
+                    FilterChip(
+                        selected = p.songSwipeRightAction == action,
+                        onClick = {
+                            settingsViewModel.updatePersonalization { it.copy(songSwipeRightAction = action) }
+                        },
+                        label = { Text(action.label) }
+                    )
+                }
+            }
         }
 
         // 3. Letras Sincronizadas (.lrc)
@@ -489,6 +732,208 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // 5A3. Zephyr Lab (Experimental: LUFS BS.1770, Convolver IR y Visualizadores)
+        val lab = settings.zephyrLab
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_zephyr_lab_section")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            text = "Zephyr Lab (Experimental)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Procesamiento experimental en coma flotante 32-bit offline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // A. Análisis LUFS (ITU-R BS.1770-4)
+                SettingSwitchRow(
+                    title = "Análisis LUFS en tiempo real (BS.1770)",
+                    subtitle = "Calcula Momentáneo, Corto Plazo, Integrado y True Peak dBTP",
+                    checked = lab.lufsAnalysisEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = enabled) }
+                    }
+                )
+
+                if (lab.lufsAnalysisEnabled) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "M: %.1f LUFS  •  S: %.1f LUFS  •  I: %.1f LUFS  •  TP: %.1f dBTP",
+                                    lufsTelemetry.momentaryLufs,
+                                    lufsTelemetry.shortTermLufs,
+                                    lufsTelemetry.integratedLufs,
+                                    lufsTelemetry.truePeakDbTp
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "También visible en vivo en Reproduciendo ahora y con el comando 'lab lufs'.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { settingsViewModel.analyzeCurrentTrackLufs() },
+                    enabled = !isAnalyzingLufs && playbackState.currentSong != null,
+                    modifier = Modifier.fillMaxWidth().testTag("lab_analyze_track_lufs_button")
+                ) {
+                    Text(
+                        if (isAnalyzingLufs) "Analizando pista completa..."
+                        else "Analizar pista actual (LUFS completo offline)"
+                    )
+                }
+                if (isAnalyzingLufs) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                offlineLufsReport?.let { rep ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "Reporte completo • Integrado: %.1f LUFS | Corto máx: %.1f LUFS | True Peak: %.2f dBTP | Rango dinámico: %.1f LU (%d Hz, %d ch)",
+                                rep.integratedLufs,
+                                rep.shortTermMaxLufs,
+                                rep.truePeakDbTp,
+                                rep.dynamicRangeLu,
+                                rep.sampleRateHz,
+                                rep.channelCount
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                // B. Convolver IR
+                SettingSwitchRow(
+                    title = "Convolver acústico con respuestas IR",
+                    subtitle = "Carga archivos .wav reales o presets acústicos por FFT particionada",
+                    checked = lab.convolverEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = enabled) }
+                    }
+                )
+                Text(
+                    text = "Impulso activo: ${lab.convolverIrName}" +
+                        if (lufsTelemetry.irSampleCount > 0) " (${lufsTelemetry.irSampleCount} muestras @ ${lufsTelemetry.irSampleRateHz} Hz)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            pickConvolverIrLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*", "*/*"))
+                        },
+                        modifier = Modifier.weight(1f).testTag("lab_load_ir_wav_button")
+                    ) {
+                        Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cargar .wav IR")
+                    }
+                    if (lab.convolverIrUri.isNotBlank()) {
+                        OutlinedButton(onClick = { settingsViewModel.clearConvolverIr() }) {
+                            Text("Quitar IR")
+                        }
+                    }
+                }
+                Text("Presets IR integrados:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = lab.convolverIrUri == "builtin://room",
+                        onClick = { settingsViewModel.loadSyntheticConvolverIr("room") },
+                        label = { Text("Estudio cercano") }
+                    )
+                    FilterChip(
+                        selected = lab.convolverIrUri == "builtin://hall",
+                        onClick = { settingsViewModel.loadSyntheticConvolverIr("hall") },
+                        label = { Text("Sala sinfónica") }
+                    )
+                    FilterChip(
+                        selected = lab.convolverIrUri == "builtin://warm",
+                        onClick = { settingsViewModel.loadSyntheticConvolverIr("warm") },
+                        label = { Text("Calidez analógica") }
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Mezcla Dry / Wet", style = MaterialTheme.typography.bodyMedium)
+                    Text("${lab.convolverMixPercent}%", color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = lab.convolverMixPercent.toFloat(),
+                    onValueChange = { m ->
+                        settingsViewModel.updateZephyrLab { it.copy(convolverMixPercent = m.roundToInt().coerceIn(0, 100)) }
+                    },
+                    valueRange = 0f..100f
+                )
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Preamp del Convolver", style = MaterialTheme.typography.bodyMedium)
+                    Text(String.format(Locale.US, "%+.1f dB", lab.convolverPreampDb), color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = lab.convolverPreampDb,
+                    onValueChange = { pDb ->
+                        settingsViewModel.updateZephyrLab { it.copy(convolverPreampDb = pDb.coerceIn(-12f, 12f)) }
+                    },
+                    valueRange = -12f..12f
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                // C. Visualizadores experimentales
+                Text("Visualizador en Reproduciendo ahora", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExperimentalVisualizerStyle.entries.forEach { vis ->
+                        FilterChip(
+                            selected = lab.experimentalVisualizerStyle == vis,
+                            onClick = {
+                                settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                            },
+                            label = { Text(vis.label) }
+                        )
+                    }
+                }
             }
         }
 

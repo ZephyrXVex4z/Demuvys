@@ -1,12 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,19 +49,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -65,7 +73,10 @@ import com.example.R
 import com.example.data.coil.AudioArtRequest
 import com.example.model.PlaybackUiState
 import com.example.model.Song
+import com.example.model.SongSwipeAction
 import com.example.ui.theme.LocalUserSettings
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Formatea milisegundos a mm:ss o h:mm:ss.
@@ -187,27 +198,118 @@ fun SongListRow(
     val rowPaddingV = settings.uiDensity.verticalPaddingDp.dp
     val coverDp = settings.coverSize.listDp.dp
 
+    val swipeLeftAction = if (selectionMode) SongSwipeAction.NONE else settings.personalization.songSwipeLeftAction
+    val swipeRightAction = if (selectionMode) SongSwipeAction.NONE else settings.personalization.songSwipeRightAction
+    val density = LocalDensity.current
+    val maxSwipePx = with(density) { 128.dp.toPx() }
+    val triggerThresholdPx = with(density) { 78.dp.toPx() }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = spring(stiffness = 550f, dampingRatio = 0.85f),
+        label = "song_row_swipe"
+    )
+
     val containerColor = when {
         isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
         isPlayingNow -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+        else -> MaterialTheme.colorScheme.surface
     }
 
-    Surface(
-        color = containerColor,
-        shape = MaterialTheme.shapes.medium,
+    val swipeGestureMod = if (swipeLeftAction == SongSwipeAction.NONE && swipeRightAction == SongSwipeAction.NONE) {
+        Modifier
+    } else {
+        Modifier.pointerInput(swipeLeftAction, swipeRightAction, song.id) {
+            detectHorizontalDragGestures(
+                onDragEnd = {
+                    val triggered = when {
+                        dragOffsetX >= triggerThresholdPx && swipeRightAction != SongSwipeAction.NONE -> swipeRightAction
+                        dragOffsetX <= -triggerThresholdPx && swipeLeftAction != SongSwipeAction.NONE -> swipeLeftAction
+                        else -> null
+                    }
+                    dragOffsetX = 0f
+                    when (triggered) {
+                        SongSwipeAction.FAVORITE -> onToggleFavorite()
+                        SongSwipeAction.PLAY_NEXT -> onPlayNext()
+                        SongSwipeAction.ADD_TO_QUEUE -> onAddToQueue()
+                        SongSwipeAction.ADD_TO_PLAYLIST -> onAddToPlaylist()
+                        SongSwipeAction.TOGGLE_SINGLE -> onToggleSingle()
+                        SongSwipeAction.NONE, null -> Unit
+                    }
+                },
+                onDragCancel = { dragOffsetX = 0f },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    val minBound = if (swipeLeftAction != SongSwipeAction.NONE) -maxSwipePx else 0f
+                    val maxBound = if (swipeRightAction != SongSwipeAction.NONE) maxSwipePx else 0f
+                    dragOffsetX = (dragOffsetX + dragAmount).coerceIn(minBound, maxBound)
+                }
+            )
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 12.dp, vertical = rowPaddingV)
+            .clip(MaterialTheme.shapes.medium)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+        if (abs(animatedOffsetX) > 6f) {
+            val activeAction = if (animatedOffsetX > 0f) swipeRightAction else swipeLeftAction
+            val alignRight = animatedOffsetX < 0f
+            val bgTint = if (animatedOffsetX > 0f) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            }
+            val fgTint = if (animatedOffsetX > 0f) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bgTint)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = if (alignRight) Alignment.CenterEnd else Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = swipeActionIcon(activeAction, song),
+                        contentDescription = activeAction.label,
+                        tint = fgTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = activeAction.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = fgTint
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = containerColor,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+                .then(swipeGestureMod)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 12.dp, vertical = rowPaddingV)
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
             if (selectionMode) {
                 Icon(
                     imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
@@ -363,6 +465,16 @@ fun SongListRow(
             }
         }
     }
+}
+}
+
+private fun swipeActionIcon(action: SongSwipeAction, song: Song) = when (action) {
+    SongSwipeAction.FAVORITE -> if (song.isFavorite) Icons.Filled.FavoriteBorder else Icons.Filled.Favorite
+    SongSwipeAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.QueueMusic
+    SongSwipeAction.ADD_TO_QUEUE -> Icons.Filled.MusicNote
+    SongSwipeAction.ADD_TO_PLAYLIST -> Icons.AutoMirrored.Filled.PlaylistAdd
+    SongSwipeAction.TOGGLE_SINGLE -> Icons.Filled.Album
+    SongSwipeAction.NONE -> Icons.Filled.MusicNote
 }
 
 /**

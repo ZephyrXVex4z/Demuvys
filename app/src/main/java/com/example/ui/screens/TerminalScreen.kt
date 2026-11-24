@@ -258,7 +258,7 @@ fun TerminalScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Los scripts ejecutan un comando por línea. El script marcado como inicio se ejecuta al abrir Zephyr.",
+                        "Scripts .zx en sandbox estricto: admiten variables (set X 1), alias, condicionales (if/else/endif) y funciones (fn/endfn).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -321,7 +321,20 @@ fun TerminalScreen(
                     val target = newScriptName.trim().ifBlank { "custom.zx" }
                     terminalViewModel.saveAndOptionallyRunScript(
                         target,
-                        "# Script $target\ntheme set amoled\naccent set #00E5FF\n",
+                        """
+                        # Script $target (.zx sandbox)
+                        set MODO amoled
+                        fn aplicar_estilo(tema)
+                          theme set ${'$'}tema
+                          echo Tema aplicado: ${'$'}tema (dispositivo: ${'$'}ACTIVE_DEVICE)
+                        endfn
+                        if ${'$'}ACTIVE_DEVICE contains USB
+                          lab lufs on
+                        else
+                          personalize waveform mirrored 56
+                        endif
+                        aplicar_estilo ${'$'}MODO
+                        """.trimIndent() + "\n",
                         runNow = false
                     )
                     newScriptName = ""

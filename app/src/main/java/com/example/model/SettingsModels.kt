@@ -424,5 +424,9 @@ data class UserSettings(
     val audioDsp: AudioDspSettings = AudioDspSettings(),
     val deviceProfilesAutoSwitch: Boolean = true,
     val deviceProfiles: Map<AudioOutputDeviceType, DeviceAudioProfile> = DeviceAudioProfileCodec.defaultProfiles(),
-    val notificationSettings: NotificationCustomizationSettings = NotificationCustomizationSettings()
+    val notificationSettings: NotificationCustomizationSettings = NotificationCustomizationSettings(),
+    val personalization: PersonalizationSettings = PersonalizationSettings(),
+    val zephyrLab: ZephyrLabSettings = ZephyrLabSettings(),
+    val explorerRecents: List<ExplorerRecentEntry> = emptyList(),
+    val terminalAliases: Map<String, String> = emptyMap()
 )

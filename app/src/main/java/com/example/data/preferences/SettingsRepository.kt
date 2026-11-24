@@ -1,6 +1,7 @@
 package com.example.data.preferences
 
 import android.content.Context
+import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -18,12 +19,14 @@ import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
+import com.example.model.CustomizationAndLabCodec
 import com.example.model.DefaultLyricsPresets
 import com.example.model.DeviceAudioProfile
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
+import com.example.model.ExplorerRecentEntry
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
 import com.example.model.LyricsAlignment
@@ -37,17 +40,24 @@ import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
+import com.example.model.PersonalizationSettings
 import com.example.model.PlaybackSessionSnapshot
+import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.ReplayGainMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
-import org.json.JSONArray
+import com.example.model.ZephyrLabSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 private val Context.zephyrDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "zephyr_settings"
@@ -163,6 +173,12 @@ class SettingsRepository(private val context: Context) {
         val NOTIF_SHOW_SHUFFLE = booleanPreferencesKey("notif_show_shuffle")
         val NOTIF_SHOW_FORMAT = booleanPreferencesKey("notif_show_format")
         val NOTIF_COLORIZED = booleanPreferencesKey("notif_colorized")
+
+        // Personalización avanzada, Zephyr Lab, Explorador recientes y Alias de Terminal
+        val PERSONALIZATION_JSON = stringPreferencesKey("personalization_json")
+        val ZEPHYR_LAB_JSON = stringPreferencesKey("zephyr_lab_json")
+        val EXPLORER_RECENTS_JSON = stringPreferencesKey("explorer_recents_json")
+        val TERMINAL_ALIASES_JSON = stringPreferencesKey("terminal_aliases_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -241,6 +257,17 @@ class SettingsRepository(private val context: Context) {
             colorized = prefs[Keys.NOTIF_COLORIZED] ?: true
         )
 
+        val personalization = runCatching {
+            prefs[Keys.PERSONALIZATION_JSON]?.let { CustomizationAndLabCodec.decodePersonalization(JSONObject(it)) }
+        }.getOrNull() ?: PersonalizationSettings()
+
+        val zephyrLab = runCatching {
+            prefs[Keys.ZEPHYR_LAB_JSON]?.let { CustomizationAndLabCodec.decodeLab(JSONObject(it)) }
+        }.getOrNull() ?: ZephyrLabSettings()
+
+        val explorerRecents = CustomizationAndLabCodec.decodeRecents(prefs[Keys.EXPLORER_RECENTS_JSON])
+        val terminalAliases = CustomizationAndLabCodec.decodeAliases(prefs[Keys.TERMINAL_ALIASES_JSON])
+
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
             accentMode = AccentMode.fromKey(prefs[Keys.ACCENT_MODE] ?: AccentMode.ALBUM.key),
@@ -265,7 +292,11 @@ class SettingsRepository(private val context: Context) {
             audioDsp = audioDsp,
             deviceProfilesAutoSwitch = prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] ?: true,
             deviceProfiles = DeviceAudioProfileCodec.decodeMap(prefs[Keys.DEVICE_PROFILES_JSON]),
-            notificationSettings = notifSettings
+            notificationSettings = notifSettings,
+            personalization = personalization,
+            zephyrLab = zephyrLab,
+            explorerRecents = explorerRecents,
+            terminalAliases = terminalAliases
         )
     }
 
@@ -670,6 +701,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)
             prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] = s.deviceProfilesAutoSwitch
             prefs[Keys.DEVICE_PROFILES_JSON] = DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)
+            prefs[Keys.PERSONALIZATION_JSON] = CustomizationAndLabCodec.encodePersonalization(s.personalization).toString()
+            prefs[Keys.ZEPHYR_LAB_JSON] = CustomizationAndLabCodec.encodeLab(s.zephyrLab).toString()
+            prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(s.terminalAliases)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
@@ -746,5 +780,103 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.NOTIF_SHOW_FORMAT] = n.showFormatInSubtitle
             prefs[Keys.NOTIF_COLORIZED] = n.colorized
         }
+    }
+
+    // ==========================================
+    // Personalización avanzada, Zephyr Lab, Recientes del Explorador y Alias
+    // ==========================================
+
+    suspend fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {
+        val next = transform(getCurrentSettings().personalization)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.PERSONALIZATION_JSON] = CustomizationAndLabCodec.encodePersonalization(next).toString()
+        }
+    }
+
+    suspend fun copyCustomBackgroundImage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val bgDir = File(context.filesDir, "backgrounds").apply { if (!exists()) mkdirs() }
+        val target = File(bgDir, "custom_player_bg_${System.currentTimeMillis()}.jpg")
+        // Limpiar fondos previos para no acumular ficheros
+        bgDir.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
+        val copied = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } != null
+        }.getOrDefault(false)
+        if (!copied || !target.exists() || target.length() == 0L) {
+            return@withContext null
+        }
+        updatePersonalization {
+            it.copy(
+                playerBackgroundMode = PlayerBackgroundMode.CUSTOM_IMAGE,
+                playerBackgroundImagePath = target.absolutePath
+            )
+        }
+        target.absolutePath
+    }
+
+    suspend fun clearCustomBackgroundImage() {
+        withContext(Dispatchers.IO) {
+            File(context.filesDir, "backgrounds").listFiles()?.forEach { it.delete() }
+        }
+        updatePersonalization {
+            it.copy(
+                playerBackgroundImagePath = "",
+                playerBackgroundMode = if (it.playerBackgroundMode == PlayerBackgroundMode.CUSTOM_IMAGE) {
+                    PlayerBackgroundMode.COVER_GRADIENT
+                } else it.playerBackgroundMode
+            )
+        }
+    }
+
+    suspend fun updateZephyrLab(transform: (ZephyrLabSettings) -> ZephyrLabSettings) {
+        val next = transform(getCurrentSettings().zephyrLab)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.ZEPHYR_LAB_JSON] = CustomizationAndLabCodec.encodeLab(next).toString()
+        }
+    }
+
+    suspend fun addExplorerRecent(entry: ExplorerRecentEntry) {
+        val current = getCurrentSettings().explorerRecents
+        val next = (listOf(entry) + current.filterNot { it.uri == entry.uri }).take(40)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.EXPLORER_RECENTS_JSON] = CustomizationAndLabCodec.encodeRecents(next)
+        }
+    }
+
+    suspend fun removeExplorerRecent(uri: String) {
+        val current = getCurrentSettings().explorerRecents
+        val next = current.filterNot { it.uri == uri }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.EXPLORER_RECENTS_JSON] = CustomizationAndLabCodec.encodeRecents(next)
+        }
+    }
+
+    suspend fun clearExplorerRecents() {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.EXPLORER_RECENTS_JSON] = "[]"
+        }
+    }
+
+    suspend fun setTerminalAlias(name: String, commandTemplate: String) {
+        val cleanName = name.trim().lowercase()
+        val cleanCmd = commandTemplate.trim()
+        if (cleanName.isEmpty() || cleanCmd.isEmpty()) return
+        val current = getCurrentSettings().terminalAliases.toMutableMap()
+        current[cleanName] = cleanCmd
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(current)
+        }
+    }
+
+    suspend fun removeTerminalAlias(name: String): Boolean {
+        val cleanName = name.trim().lowercase()
+        val current = getCurrentSettings().terminalAliases.toMutableMap()
+        if (!current.containsKey(cleanName)) return false
+        current.remove(cleanName)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(current)
+        }
+        return true
     }
 }
