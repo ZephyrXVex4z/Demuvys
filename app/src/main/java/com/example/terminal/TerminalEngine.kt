@@ -9,10 +9,23 @@ import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.experience.CapabilityManager
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
+import com.example.model.CustomTerminalCommandDef
+import com.example.model.ZephyrMacro
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class TerminalOutputType {
     COMMAND,
@@ -49,7 +62,11 @@ data class CommandExecutionContext(
     val dspCoordinator: ZephyrDspCoordinator,
     val audioDeviceMonitor: AudioDeviceMonitor,
     val historyProvider: () -> List<String>,
-    val scriptRunner: suspend (String) -> List<CommandResult>
+    val scriptRunner: suspend (String) -> List<CommandResult>,
+    val capabilityManager: CapabilityManager? = null,
+    val logManager: ZephyrLogManager? = null,
+    val macroRunner: (suspend (String) -> List<CommandResult>)? = null,
+    val customCommandSync: (suspend () -> Unit)? = null
 )
 
 /**
@@ -64,18 +81,51 @@ interface TerminalCommand {
 }
 
 /**
- * Registro centralizado de comandos. Añadir un comando nuevo solo requiere llamar a register().
+ * Registro centralizado de comandos con protección de nombres integrados frente a comandos personalizados.
  */
 class CommandRegistry {
-    private val commands = LinkedHashMap<String, TerminalCommand>()
+    private val builtInCommands = LinkedHashMap<String, TerminalCommand>()
+    private val customCommands = LinkedHashMap<String, TerminalCommand>()
 
+    @Synchronized
     fun register(command: TerminalCommand) {
-        commands[command.name.lowercase()] = command
+        val key = command.name.lowercase()
+        builtInCommands[key] = command
+        customCommands.remove(key)
     }
 
-    fun get(name: String): TerminalCommand? = commands[name.lowercase()]
+    @Synchronized
+    fun isBuiltIn(name: String): Boolean = builtInCommands.containsKey(name.lowercase())
 
-    fun all(): List<TerminalCommand> = commands.values.toList()
+    @Synchronized
+    fun syncCustomCommands(
+        definitions: List<CustomTerminalCommandDef>,
+        runner: suspend (CustomTerminalCommandDef, List<String>, CommandExecutionContext) -> CommandResult
+    ) {
+        customCommands.clear()
+        definitions.filter { it.enabled }.forEach { def ->
+            val key = def.name.trim().lowercase()
+            if (key.isNotEmpty() && !builtInCommands.containsKey(key) && key !in ExperimentalTerminalCommands.ZX_RESERVED_NAMES) {
+                customCommands[key] = object : TerminalCommand {
+                    override val name: String = key
+                    override val syntax: String = def.syntax.ifBlank { "$key [args...]" }
+                    override val description: String = "[Propio] ${def.description}"
+                    override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+                        return runner(def, args, ctx)
+                    }
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun get(name: String): TerminalCommand? {
+        val key = name.lowercase()
+        return builtInCommands[key] ?: customCommands[key]
+    }
+
+    @Synchronized
+    fun all(): List<TerminalCommand> = builtInCommands.values.toList() + customCommands.values.toList()
 }
 
 /**
@@ -112,7 +162,8 @@ object CommandTokenizer {
 }
 
 /**
- * Motor principal de la terminal integrada con historial, autocompletado y ejecución de scripts .zx.
+ * Motor principal de la terminal integrada con historial, autocompletado, ejecución restringida .zx,
+ * macros, comandos propios, snapshots de configuración y logging en vivo.
  */
 class TerminalEngine(
     private val settingsRepository: SettingsRepository,
@@ -124,14 +175,18 @@ class TerminalEngine(
     private val libraryToolsAnalyzer: LibraryToolsAnalyzer,
     private val backupManager: ZephyrBackupManager,
     private val dspCoordinator: ZephyrDspCoordinator,
-    private val audioDeviceMonitor: AudioDeviceMonitor
+    private val audioDeviceMonitor: AudioDeviceMonitor,
+    private val capabilityManager: CapabilityManager? = null,
+    private val logManager: ZephyrLogManager? = null
 ) {
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val customSyncMutex = Mutex()
     private var lineCounter = 0L
 
     private val _lines = MutableStateFlow(
         listOf(
-            TerminalLine(++lineCounter, "Zephyr Shell v1.2 • Modo offline", TerminalOutputType.ACCENT),
-            TerminalLine(++lineCounter, "Escribe 'help' para ver comandos o 'audio diag' / 'device list'.", TerminalOutputType.INFO)
+            TerminalLine(++lineCounter, "Zephyr Shell v1.3 • Sandbox offline + Macros + Logs", TerminalOutputType.ACCENT),
+            TerminalLine(++lineCounter, "Escribe 'help', 'macro list', 'cmd list', 'logs tail' o 'snapshot list'.", TerminalOutputType.INFO)
         )
     )
     val lines: StateFlow<List<TerminalLine>> = _lines.asStateFlow()
@@ -152,7 +207,11 @@ class TerminalEngine(
             dspCoordinator = dspCoordinator,
             audioDeviceMonitor = audioDeviceMonitor,
             historyProvider = { _history.value },
-            scriptRunner = { scriptName -> runScriptFile(scriptName) }
+            scriptRunner = { scriptName -> runScriptFile(scriptName) },
+            capabilityManager = capabilityManager,
+            logManager = logManager,
+            macroRunner = { target -> runMacro(target, saveSnapshotFirst = false) },
+            customCommandSync = { syncCustomCommandsNow() }
         )
     }
 
@@ -160,21 +219,50 @@ class TerminalEngine(
         dispatchRegisteredCommand(expandedLine, execCtx)
     }
 
+    init {
+        engineScope.launch {
+            settingsRepository.settingsFlow
+                .map { it.customCommands }
+                .distinctUntilChanged()
+                .collect { defs ->
+                    applyCustomCommands(defs)
+                }
+        }
+    }
+
+    suspend fun syncCustomCommandsNow() {
+        val defs = settingsRepository.getCurrentSettings().customCommands
+        applyCustomCommands(defs)
+    }
+
+    private suspend fun applyCustomCommands(defs: List<CustomTerminalCommandDef>) {
+        customSyncMutex.withLock {
+            registry.syncCustomCommands(defs) { def, args, execCtx ->
+                val scriptContent = def.bodyLines.joinToString("\n")
+                val results = zxInterpreter.executeScriptContent(scriptContent, execCtx, args)
+                val hasErr = results.any { it.isError }
+                val msg = results.mapNotNull { it.message.takeIf { m -> m.isNotBlank() } }.joinToString("\n")
+                CommandResult(
+                    message = msg.ifBlank { "Comando '${def.name}' ejecutado." },
+                    isError = hasErr
+                )
+            }
+        }
+    }
+
     suspend fun getAutocompleteSuggestions(currentInput: String): List<String> {
         val trimmed = currentInput.trimStart()
         if (trimmed.isEmpty()) {
             return listOf(
                 "help",
-                "lab status",
-                "personalize status",
+                "macro list",
+                "cmd list",
+                "logs tail",
+                "plugin list",
+                "snapshot list",
                 "audio diag",
                 "device list",
-                "alias",
-                "vars",
-                "set ",
-                "library stats",
-                "theme set amoled",
-                "eq preset \"Rock\""
+                "theme set amoled"
             )
         }
         val endsWithSpace = currentInput.endsWith(' ')
@@ -198,14 +286,75 @@ class TerminalEngine(
         return cmd.autocomplete(args).take(8)
     }
 
-    suspend fun executeCommand(rawInput: String): CommandResult {
+    suspend fun inspectSensitiveForCommand(rawInput: String): List<SensitiveOpNotice> {
+        val clean = rawInput.trim()
+        if (clean.isEmpty() || clean.startsWith("#")) return emptyList()
+        val settings = settingsRepository.getCurrentSettings()
+        val aliases = settings.terminalAliases
+
+        val direct = zxInterpreter.inspectSensitiveOperations(listOf(clean), aliases)
+        val tokens = CommandTokenizer.tokenize(clean)
+        if (tokens.isEmpty()) return direct
+
+        val head = tokens[0].lowercase()
+        val nested = when {
+            head == "script" && tokens.getOrNull(1).equals("run", ignoreCase = true) -> {
+                val file = tokens.getOrNull(2).orEmpty()
+                val content = scriptRepository.readScript(file).orEmpty()
+                if (content.isNotBlank()) zxInterpreter.inspectSensitiveOperations(content, aliases) else emptyList()
+            }
+            head == "macro" && tokens.getOrNull(1).equals("run", ignoreCase = true) -> {
+                val name = tokens.drop(2).joinToString(" ").trim()
+                val macro = settings.macros.find { it.name.equals(name, ignoreCase = true) || it.id == name }
+                if (macro != null) zxInterpreter.inspectSensitiveOperations(macro.steps, aliases) else emptyList()
+            }
+            else -> {
+                val custom = settings.customCommands.find { it.name.equals(head, ignoreCase = true) && it.enabled }
+                if (custom != null) zxInterpreter.inspectSensitiveOperations(custom.bodyLines, aliases) else emptyList()
+            }
+        }
+        return (direct + nested).distinctBy { "${it.lineNumber}:${it.commandLine}" }
+    }
+
+    suspend fun inspectSensitiveForScript(content: String): List<SensitiveOpNotice> {
+        val aliases = settingsRepository.getCurrentSettings().terminalAliases
+        return zxInterpreter.inspectSensitiveOperations(content, aliases)
+    }
+
+    suspend fun inspectSensitiveForMacro(macro: ZephyrMacro): List<SensitiveOpNotice> {
+        val aliases = settingsRepository.getCurrentSettings().terminalAliases
+        return zxInterpreter.inspectSensitiveOperations(macro.steps, aliases)
+    }
+
+    suspend fun analyzeScriptContent(content: String): ZxSandboxReport {
+        syncCustomCommandsNow()
+        val aliases = settingsRepository.getCurrentSettings().terminalAliases
+        return zxInterpreter.analyzeScript(content, registry, aliases)
+    }
+
+    suspend fun executeCommand(
+        rawInput: String,
+        saveSnapshotIfSensitive: Boolean = false
+    ): CommandResult {
         val clean = rawInput.trim()
         if (clean.isEmpty() || clean.startsWith("#")) {
             return CommandResult("")
         }
 
+        syncCustomCommandsNow()
         appendLine("> $clean", TerminalOutputType.COMMAND)
         _history.update { (it + clean).takeLast(50) }
+        logManager?.d(LogCategory.TERMINAL, "Shell", "Comando: $clean")
+
+        if (saveSnapshotIfSensitive) {
+            val sensitive = inspectSensitiveForCommand(clean)
+            if (sensitive.isNotEmpty()) {
+                backupManager.saveConfigSnapshot(
+                    reason = "Antes de comando sensible: ${clean.take(40)}",
+                    capabilityManager = capabilityManager
+                )
+            }
+        }
 
         val result = zxInterpreter.executeInteractiveLine(clean, context)
         if (result.clearConsole) {
@@ -216,10 +365,81 @@ class TerminalEngine(
                 if (result.isError) TerminalOutputType.ERROR else TerminalOutputType.SUCCESS
             )
         }
+        if (result.isError && result.message.isNotBlank()) {
+            logManager?.e(LogCategory.TERMINAL, "ShellError", result.message)
+        }
         return result
     }
 
+    suspend fun runScriptContentDirect(
+        scriptName: String,
+        content: String,
+        saveSnapshotFirst: Boolean = true
+    ): List<CommandResult> {
+        syncCustomCommandsNow()
+        if (saveSnapshotFirst) {
+            backupManager.saveConfigSnapshot(
+                reason = "Antes de ejecutar script '$scriptName'",
+                capabilityManager = capabilityManager
+            )
+        }
+        appendLine("Ejecutando script '$scriptName'...", TerminalOutputType.ACCENT)
+        logManager?.i(LogCategory.SCRIPT, "ZxRunner", "Ejecución iniciada: $scriptName")
+        val results = zxInterpreter.executeScriptContent(content, context)
+        results.forEach { res ->
+            if (res.message.isNotBlank()) {
+                appendLine(
+                    "[$scriptName] ${res.message}",
+                    if (res.isError) TerminalOutputType.ERROR else TerminalOutputType.INFO
+                )
+            }
+            if (res.isError) {
+                logManager?.e(LogCategory.SCRIPT, scriptName, res.message)
+            }
+        }
+        val errCount = results.count { it.isError }
+        appendLine(
+            "Script '$scriptName' completado (${results.size} salidas, $errCount errores).",
+            if (errCount > 0) TerminalOutputType.ERROR else TerminalOutputType.SUCCESS
+        )
+        return results
+    }
+
+    suspend fun runMacro(
+        nameOrId: String,
+        saveSnapshotFirst: Boolean = true
+    ): List<CommandResult> {
+        syncCustomCommandsNow()
+        val macro = settingsRepository.getCurrentSettings().macros
+            .find { it.name.equals(nameOrId, ignoreCase = true) || it.id == nameOrId }
+            ?: return listOf(CommandResult("Macro '$nameOrId' no encontrada.", isError = true))
+
+        if (saveSnapshotFirst) {
+            backupManager.saveConfigSnapshot(
+                reason = "Antes de ejecutar macro '${macro.name}'",
+                capabilityManager = capabilityManager
+            )
+        }
+
+        appendLine("Ejecutando macro '${macro.name}' (${macro.steps.size} pasos)...", TerminalOutputType.ACCENT)
+        logManager?.i(LogCategory.SCRIPT, "Macro", "Ejecutando macro '${macro.name}'")
+        val results = zxInterpreter.executeScriptContent(macro.steps.joinToString("\n"), context)
+        results.forEach { r ->
+            if (r.message.isNotBlank()) {
+                appendLine(
+                    "[Macro:${macro.name}] ${r.message}",
+                    if (r.isError) TerminalOutputType.ERROR else TerminalOutputType.INFO
+                )
+            }
+            if (r.isError) {
+                logManager?.e(LogCategory.SCRIPT, "Macro:${macro.name}", r.message)
+            }
+        }
+        return results
+    }
+
     suspend fun runStartupScriptIfConfigured() {
+        syncCustomCommandsNow()
         val settings = settingsRepository.getCurrentSettings()
         val scriptName = settings.startupScriptName.trim()
         if (scriptName.isBlank() || scriptName.equals("none", ignoreCase = true)) return
@@ -229,13 +449,26 @@ class TerminalEngine(
             .filter { it.isNotEmpty() && !it.startsWith("#") }
         if (executableLines.isEmpty()) return
 
-        appendLine("Ejecutando script de inicio '$scriptName'...", TerminalOutputType.ACCENT)
-        val results = zxInterpreter.executeScriptContent(content, context)
+        appendLine("Ejecutando script de inicio '$scriptName' (modo seguro)...", TerminalOutputType.ACCENT)
+        logManager?.i(LogCategory.SCRIPT, "Startup", "Ejecutando script de inicio '$scriptName'")
+        val results = zxInterpreter.executeScriptContent(
+            content = content,
+            ctx = context,
+            blockSensitiveOps = true,
+            onBlockedSensitive = { notice ->
+                logManager?.w(
+                    LogCategory.SCRIPT,
+                    "StartupGuard",
+                    "Operación sensible omitida en $scriptName línea ${notice.lineNumber}: ${notice.commandLine}"
+                )
+            }
+        )
         var errCount = 0
         results.forEach { res ->
             if (res.isError) {
                 errCount++
                 appendLine("[$scriptName] Error: ${res.message}", TerminalOutputType.ERROR)
+                logManager?.w(LogCategory.SCRIPT, scriptName, res.message)
             } else if (res.message.isNotBlank()) {
                 appendLine("[$scriptName] ${res.message}", TerminalOutputType.INFO)
             }
@@ -244,6 +477,11 @@ class TerminalEngine(
             "Script '$scriptName' aplicado (${results.size} salidas, $errCount errores).",
             if (errCount > 0) TerminalOutputType.ERROR else TerminalOutputType.SUCCESS
         )
+    }
+
+    fun recordSensitiveActionDenied(actionDescription: String) {
+        appendLine("Operación sensible cancelada por el usuario: $actionDescription", TerminalOutputType.INFO)
+        logManager?.w(LogCategory.TERMINAL, "Permisos", "Operación sensible rechazada por el usuario: $actionDescription")
     }
 
     private suspend fun runScriptFile(scriptName: String): List<CommandResult> {
@@ -261,6 +499,9 @@ class TerminalEngine(
                     if (r.isError) TerminalOutputType.ERROR else TerminalOutputType.INFO
                 )
             }
+            if (r.isError) {
+                logManager?.e(LogCategory.SCRIPT, fileName, r.message)
+            }
         }
         return results
     }
@@ -277,6 +518,7 @@ class TerminalEngine(
         return try {
             cmd.execute(tokens.drop(1), execCtx)
         } catch (e: Exception) {
+            logManager?.e(LogCategory.TERMINAL, "Dispatch/$cmdName", "Excepción ejecutando '$cmdName'", e)
             CommandResult("Error ejecutando '$cmdName': ${e.message ?: "fallo inesperado"}", isError = true)
         }
     }

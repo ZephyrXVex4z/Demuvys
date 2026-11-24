@@ -511,6 +511,47 @@ class ExampleUnitTest {
         assertEquals(listOf(com.example.model.LibraryTab.SONGS, com.example.model.LibraryTab.SINGLES), advancedTabs)
     }
 
+    @Test
+    fun zxInterpreter_analyzeScriptDetectsSandboxAndSensitiveOps() {
+        val registry = com.example.terminal.CommandRegistry()
+        com.example.terminal.BuiltInCommands.registerAll(registry)
+        val interpreter = ZxScriptInterpreter { _, _ -> CommandResult("ok") }
+
+        val cleanScript = """
+            # Configuración de noche
+            set TEMA amoled
+            fn aplicar(t)
+              theme set ${'$'}t
+            endfn
+            aplicar ${'$'}TEMA
+        """.trimIndent()
+        val cleanReport = interpreter.analyzeScript(cleanScript, registry)
+        assertTrue(cleanReport.isValid)
+        assertTrue(cleanReport.sandboxErrors.isEmpty())
+        assertTrue(cleanReport.unknownCommands.isEmpty())
+        assertTrue(cleanReport.sensitiveOperations.isEmpty())
+
+        val sensitiveScript = """
+            theme set amoled
+            library prune
+            script delete viejo.zx
+            plugin disable lab_lufs
+            restore latest
+        """.trimIndent()
+        val sensitiveReport = interpreter.analyzeScript(sensitiveScript, registry)
+        assertTrue(sensitiveReport.isValid)
+        assertEquals(4, sensitiveReport.sensitiveOperations.size)
+
+        val unsafeScript = """
+            echo hola && rm -rf /
+            comando_inexistente 123
+        """.trimIndent()
+        val unsafeReport = interpreter.analyzeScript(unsafeScript, registry)
+        assertFalse(unsafeReport.isValid)
+        assertTrue(unsafeReport.sandboxErrors.isNotEmpty())
+        assertTrue(unsafeReport.unknownCommands.isNotEmpty())
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

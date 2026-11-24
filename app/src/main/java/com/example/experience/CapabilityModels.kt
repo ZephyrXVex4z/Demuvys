@@ -80,9 +80,11 @@ object CapabilityIds {
     const val FILE_EXPLORER = "file_explorer"
     const val BACKUP_RESTORE = "backup_restore"
 
-    // Experimental y en BETA (Avanzado + terminal, scripts y Lab)
+    // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"
     const val ZX_SCRIPTING = "zx_scripting"
+    const val MACROS_CUSTOM_COMMANDS = "macros_custom_commands"
+    const val LOGS_VIEWER = "logs_viewer"
     const val LAB_LUFS = "lab_lufs"
     const val LAB_CONVOLVER_IR = "lab_convolver_ir"
     const val LAB_VISUALIZERS = "lab_visualizers"
@@ -103,7 +105,8 @@ data class CapabilityDescriptor(
     val minimumMode: ExperienceMode,
     val stability: FeatureStability = FeatureStability.STABLE,
     val warningMessage: String? = null,
-    val requiresRestartOnEnable: Boolean = false
+    val requiresRestartOnEnable: Boolean = false,
+    val canBeDisabledIndividually: Boolean = false
 ) {
     val isAvailableInCode: Boolean
         get() = stability != FeatureStability.COMING_SOON
@@ -116,6 +119,7 @@ data class ExperienceState(
     val hasSelectedExperience: Boolean = false,
     val mode: ExperienceMode = ExperienceMode.SIMPLE,
     val acknowledgedWarnings: Set<String> = emptySet(),
+    val disabledCapabilities: Set<String> = emptySet(),
     val lastChangedAtMs: Long = 0L
 )
 
@@ -142,6 +146,9 @@ data class CapabilitySnapshot(
 
     fun isEnabled(capabilityId: String): Boolean = capabilityId in enabledCapabilityIds
 
+    fun isDisabledIndividually(capabilityId: String): Boolean =
+        capabilityId in experienceState.disabledCapabilities
+
     fun descriptor(capabilityId: String): CapabilityDescriptor? = descriptors[capabilityId]
 
     fun requiresWarning(capabilityId: String): Boolean {
@@ -152,6 +159,9 @@ data class CapabilitySnapshot(
 
     fun experimentalAndUpcomingDescriptors(): List<CapabilityDescriptor> =
         descriptors.values.filter { it.minimumMode == ExperienceMode.EXPERIMENTAL }
+
+    fun toggleablePluginDescriptors(): List<CapabilityDescriptor> =
+        descriptors.values.filter { it.isAvailableInCode && it.canBeDisabledIndividually && mode.includes(it.minimumMode) }
 
     fun allDescriptors(): List<CapabilityDescriptor> = descriptors.values.toList()
 }

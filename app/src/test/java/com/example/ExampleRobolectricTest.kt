@@ -666,6 +666,7 @@ class ExampleRobolectricTest {
         }.koin
         val capManager: com.example.experience.CapabilityManager = koin.get()
         val settingsRepo: SettingsRepository = koin.get()
+        capManager.resetForTesting()
 
         // 1. Estado inicial antes de elegir experiencia
         val initialSnap = capManager.getCurrentSnapshot()
@@ -747,6 +748,153 @@ class ExampleRobolectricTest {
         assertTrue(savedSettings.personalization.coverBasedThemeEnabled)
         assertEquals(WaveformStyle.MIRRORED, savedSettings.personalization.waveform.style)
         assertEquals(64, savedSettings.personalization.waveform.barCount)
+    }
+
+    @Test
+    fun `capabilityManager toggles beta plugins without disabling playback and restores snapshot`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        capManager.resetForTesting()
+
+        capManager.switchExperience(com.example.experience.ExperienceMode.EXPERIMENTAL)
+        settingsRepo.setThemeMode(AppThemeMode.AMOLED)
+        settingsRepo.setCrossfadeSeconds(5)
+
+        // Guardar punto de restauración antes de cambiar plugins y ajustes
+        val snap = backupManager.saveConfigSnapshot("Antes de prueba plugins", capManager)
+        assertEquals(com.example.experience.ExperienceMode.EXPERIMENTAL.key, snap.experienceModeKey)
+
+        // No se puede desactivar la reproducción principal
+        val coreDisable = capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.PLAYBACK_HI_RES, false)
+        assertTrue(coreDisable.isFailure)
+        assertTrue(capManager.getCurrentSnapshot().isEnabled(com.example.experience.CapabilityIds.PLAYBACK_HI_RES))
+
+        // Se pueden desactivar plugins individuales y la reproducción sigue activa
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.LAB_LUFS, false).isSuccess)
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL, false).isSuccess)
+        settingsRepo.setThemeMode(AppThemeMode.LIGHT)
+        settingsRepo.setCrossfadeSeconds(0)
+
+        val midSnap = capManager.getCurrentSnapshot()
+        assertFalse(midSnap.isEnabled(com.example.experience.CapabilityIds.LAB_LUFS))
+        assertFalse(midSnap.isEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL))
+        assertTrue(midSnap.isEnabled(com.example.experience.CapabilityIds.PLAYBACK_HI_RES))
+        assertTrue(midSnap.isEnabled(com.example.experience.CapabilityIds.LAB_CONVOLVER_IR))
+
+        // Restaurar configuración anterior recupera tema, crossfade y reactiva los plugins
+        val restoreReport = backupManager.restoreConfigSnapshot(snap.id, capManager)
+        assertTrue(restoreReport.success)
+        val restoredSnap = capManager.getCurrentSnapshot()
+        assertTrue(restoredSnap.isEnabled(com.example.experience.CapabilityIds.LAB_LUFS))
+        assertTrue(restoredSnap.isEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL))
+        val restoredSettings = settingsRepo.getCurrentSettings()
+        assertEquals(AppThemeMode.AMOLED, restoredSettings.themeMode)
+        assertEquals(5, restoredSettings.crossfadeSeconds)
+    }
+
+    @Test
+    fun `zephyrLogManager persists error archive across clearLiveLogs and reload`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = com.example.logging.ZephyrLogManager(context)
+        manager.clearPersistedErrors()
+        kotlinx.coroutines.delay(150)
+
+        manager.i(com.example.logging.LogCategory.AUDIO, "TestAudio", "Reproducción iniciada")
+        manager.w(com.example.logging.LogCategory.SCRIPT, "TestScript", "Operación sensible advertida")
+        manager.e(com.example.logging.LogCategory.AUDIO, "TestCodec", "Archivo dañado", IllegalStateException("Bad header"))
+
+        assertTrue(manager.liveLogs.value.any { it.tag == "TestAudio" })
+        assertTrue(manager.persistedErrorLogs.value.any { it.tag == "TestCodec" && it.stackTraceSummary != null })
+
+        manager.clearLiveLogs()
+        assertTrue(manager.persistedErrorLogs.value.any { it.tag == "TestCodec" })
+
+        kotlinx.coroutines.delay(250)
+        val reloaded = com.example.logging.ZephyrLogManager(context)
+        assertTrue(reloaded.persistedErrorLogs.value.any { it.tag == "TestCodec" })
+        assertTrue(reloaded.formatForExport().contains("TestCodec"))
+        reloaded.clearPersistedErrors()
+    }
+
+    @Test
+    fun `terminalEngine runs macros custom commands protects builtins and guards startup`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val scriptRepo: com.example.data.preferences.ScriptRepository = koin.get()
+
+        // 1. Macro multipaso
+        val createMacroRes = engine.executeCommand("macro create \"NocheHiFi\" \"theme set amoled;;crossfade 6\"")
+        assertFalse(createMacroRes.isError)
+        val runMacroRes = engine.executeCommand("macro run \"NocheHiFi\"")
+        assertFalse(runMacroRes.isError)
+        assertEquals(AppThemeMode.AMOLED, settingsRepo.getCurrentSettings().themeMode)
+        assertEquals(6, settingsRepo.getCurrentSettings().crossfadeSeconds)
+
+        // 2. Comando personalizado no puede sobrescribir integrado
+        val shadowRes = engine.executeCommand("cmd create theme \"Ilegal\" \"echo no\"")
+        assertTrue(shadowRes.isError)
+
+        val customRes = engine.executeCommand("cmd create perfil_estudio \"Activa LUFS y luz\" \"theme set light;;lab lufs on\"")
+        assertFalse(customRes.isError)
+        val execCustom = engine.executeCommand("perfil_estudio")
+        assertFalse(execCustom.isError)
+        assertEquals(AppThemeMode.LIGHT, settingsRepo.getCurrentSettings().themeMode)
+        assertTrue(settingsRepo.getCurrentSettings().zephyrLab.lufsAnalysisEnabled)
+
+        // 3. Startup bloquea operaciones sensibles (library prune) pero aplica comandos seguros (theme set amoled)
+        scriptRepo.saveScript("startup.zx", "theme set amoled\nlibrary prune\n")
+        settingsRepo.setStartupScriptName("startup.zx")
+        engine.runStartupScriptIfConfigured()
+        assertEquals(AppThemeMode.AMOLED, settingsRepo.getCurrentSettings().themeMode)
+        assertTrue(engine.lines.value.any { it.text.contains("Operación sensible omitida") })
+    }
+
+    @Test
+    fun `macroAndCommandCodec round-trips macros and custom commands`() {
+        val macros = listOf(
+            com.example.model.ZephyrMacro(
+                id = "m1",
+                name = "Modo Estudio",
+                description = "AMOLED + LUFS",
+                steps = listOf("theme set amoled", "lab lufs on"),
+                createdAtMs = 1000L
+            )
+        )
+        val decodedMacros = com.example.model.MacroAndCommandCodec.decodeMacros(
+            com.example.model.MacroAndCommandCodec.encodeMacros(macros)
+        )
+        assertEquals(1, decodedMacros.size)
+        assertEquals("Modo Estudio", decodedMacros[0].name)
+        assertEquals(listOf("theme set amoled", "lab lufs on"), decodedMacros[0].steps)
+
+        val cmds = listOf(
+            com.example.model.CustomTerminalCommandDef(
+                name = "noche_eq",
+                syntax = "noche_eq",
+                description = "Activa Rock y AMOLED",
+                bodyLines = listOf("theme set amoled", "eq preset \"Rock\""),
+                enabled = true,
+                createdAtMs = 2000L
+            )
+        )
+        val decodedCmds = com.example.model.MacroAndCommandCodec.decodeCustomCommands(
+            com.example.model.MacroAndCommandCodec.encodeCustomCommands(cmds)
+        )
+        assertEquals(1, decodedCmds.size)
+        assertEquals("noche_eq", decodedCmds[0].name)
+        assertTrue(decodedCmds[0].enabled)
+        assertEquals(2, decodedCmds[0].bodyLines.size)
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

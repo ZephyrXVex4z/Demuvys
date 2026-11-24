@@ -14,6 +14,8 @@ import androidx.media3.session.SessionToken
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioHeaderParser
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.DetectedAudioDeviceInfo
@@ -51,7 +53,8 @@ class PlaybackController(
     private val settingsRepository: SettingsRepository,
     private val libraryRepository: LibraryRepository,
     private val dspCoordinator: ZephyrDspCoordinator,
-    private val audioDeviceMonitor: AudioDeviceMonitor
+    private val audioDeviceMonitor: AudioDeviceMonitor,
+    private val logManager: ZephyrLogManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -267,16 +270,16 @@ class PlaybackController(
                             libraryRepository.isUriAccessible(failingSong.uri)
                         }
                         if (!accessible) {
-                            _playbackEvents.tryEmit(
-                                "Archivo eliminado o inaccesible: '${failingSong.title}'. Se omitió de la cola."
-                            )
+                            val msg = "Archivo eliminado o inaccesible: '${failingSong.title}'. Se omitió de la cola."
+                            logManager?.w(LogCategory.AUDIO, "PlaybackController", msg)
+                            _playbackEvents.tryEmit(msg)
                             if (failingSong.id > 0L) {
                                 libraryRepository.removeSongsByIds(listOf(failingSong.id))
                             }
                         } else {
-                            _playbackEvents.tryEmit(
-                                "Error al decodificar '${failingSong.title}': ${error.errorCodeName}."
-                            )
+                            val msg = "Error al decodificar '${failingSong.title}': ${error.errorCodeName}."
+                            logManager?.e(LogCategory.AUDIO, "PlaybackController", msg, error)
+                            _playbackEvents.tryEmit(msg)
                         }
                         if (failingIdx in currentQueue.indices) {
                             currentQueue.removeAt(failingIdx)
@@ -285,7 +288,9 @@ class PlaybackController(
                             persistSessionSnapshot()
                         }
                     } else {
-                        _playbackEvents.tryEmit("Error de reproducción: ${error.errorCodeName}")
+                        val msg = "Error de reproducción: ${error.errorCodeName}"
+                        logManager?.e(LogCategory.AUDIO, "PlaybackController", msg, error)
+                        _playbackEvents.tryEmit(msg)
                     }
 
                     if (currentQueue.isNotEmpty() && consecutiveErrors < 4) {

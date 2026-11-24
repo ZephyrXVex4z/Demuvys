@@ -19,11 +19,14 @@ import com.example.experience.CapabilityManager
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.ExperienceSwitchResult
+import com.example.logging.ZephyrLogEntry
+import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
+import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.DetectedAudioDeviceInfo
@@ -65,7 +68,8 @@ class SettingsViewModel(
     private val audioDeviceMonitor: AudioDeviceMonitor,
     private val dspCoordinator: ZephyrDspCoordinator,
     private val capabilityManager: CapabilityManager,
-    private val scriptRepository: ScriptRepository
+    private val scriptRepository: ScriptRepository,
+    private val logManager: ZephyrLogManager
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -89,6 +93,12 @@ class SettingsViewModel(
     private val _localBackups = MutableStateFlow<List<String>>(emptyList())
     val localBackups: StateFlow<List<String>> = _localBackups.asStateFlow()
 
+    private val _configSnapshots = MutableStateFlow<List<ConfigSnapshotSummary>>(emptyList())
+    val configSnapshots: StateFlow<List<ConfigSnapshotSummary>> = _configSnapshots.asStateFlow()
+
+    val liveLogs: StateFlow<List<ZephyrLogEntry>> = logManager.liveLogs
+    val persistedErrorLogs: StateFlow<List<ZephyrLogEntry>> = logManager.persistedErrorLogs
+
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
 
@@ -105,6 +115,7 @@ class SettingsViewModel(
     fun refreshBackupAndCacheInfo() {
         viewModelScope.launch {
             _localBackups.value = backupManager.listLocalBackups().map { it.name }
+            _configSnapshots.value = backupManager.listConfigSnapshots()
             _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
         }
     }
@@ -118,12 +129,14 @@ class SettingsViewModel(
 
     fun switchExperienceMode(mode: ExperienceMode) {
         viewModelScope.launch {
+            backupManager.saveConfigSnapshot("Antes de cambiar a ${mode.shortLabel}", capabilityManager)
             val startupName = settings.value.startupScriptName.trim()
             val hasCustomStartup = startupName.isNotBlank() &&
                 !startupName.equals("none", ignoreCase = true) &&
                 !scriptRepository.readScript(startupName).isNullOrBlank()
             val res = capabilityManager.switchExperience(mode, hasCustomStartup)
             _experienceSwitchResult.value = res
+            _configSnapshots.value = backupManager.listConfigSnapshots()
         }
     }
 
@@ -134,6 +147,55 @@ class SettingsViewModel(
     fun acknowledgeBetaWarning(capabilityId: String) {
         viewModelScope.launch {
             capabilityManager.acknowledgeWarning(capabilityId)
+        }
+    }
+
+    fun togglePluginCapability(capabilityId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val title = capabilityManager.getCurrentSnapshot().descriptor(capabilityId)?.title ?: capabilityId
+            backupManager.saveConfigSnapshot(
+                reason = "Antes de ${if (enabled) "activar" else "desactivar"} '$title'",
+                capabilityManager = capabilityManager
+            )
+            val result = capabilityManager.setCapabilityEnabled(capabilityId, enabled)
+            _backupStatus.value = result.fold(
+                onSuccess = { "$it La reproducción principal sigue intacta." },
+                onFailure = { it.message ?: "No se pudo cambiar el estado del plugin." }
+            )
+            _configSnapshots.value = backupManager.listConfigSnapshots()
+        }
+    }
+
+    fun saveManualConfigSnapshot(reason: String = "Punto manual desde Ajustes") {
+        viewModelScope.launch {
+            val snap = backupManager.saveConfigSnapshot(reason, capabilityManager)
+            _configSnapshots.value = backupManager.listConfigSnapshots()
+            _backupStatus.value = "Configuración guardada (${snap.reason})."
+        }
+    }
+
+    fun restoreConfigSnapshot(snapshotIdOrLatest: String = "latest") {
+        viewModelScope.launch {
+            val report = backupManager.restoreConfigSnapshot(snapshotIdOrLatest, capabilityManager)
+            _configSnapshots.value = backupManager.listConfigSnapshots()
+            _backupStatus.value = report.message
+        }
+    }
+
+    fun clearLiveLogs() {
+        logManager.clearLiveLogs()
+    }
+
+    fun clearPersistedErrors() {
+        logManager.clearPersistedErrors()
+        _backupStatus.value = "Archivo histórico de errores limpiado."
+    }
+
+    fun exportLogsOffline() {
+        viewModelScope.launch {
+            val fileName = "zephyr_logs_${System.currentTimeMillis()}.txt"
+            val out = backupManager.exportTextToLocalFile(fileName, logManager.formatForExport())
+            _backupStatus.value = "Logs exportados offline: ${out.name}"
         }
     }
 

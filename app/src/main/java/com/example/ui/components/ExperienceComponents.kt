@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +53,7 @@ import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.ExperienceSwitchResult
 import com.example.experience.FeatureStability
+import com.example.model.ConfigSnapshotSummary
 
 val LocalCapabilities = staticCompositionLocalOf { CapabilitySnapshot() }
 
@@ -298,8 +303,17 @@ fun ExperienceSwitcherSection(
 @Composable
 fun CapabilityDeveloperInspectorCard(
     capabilities: CapabilitySnapshot,
+    snapshots: List<ConfigSnapshotSummary> = emptyList(),
+    persistedErrorCount: Int = 0,
+    onToggleCapability: (CapabilityDescriptor, Boolean) -> Unit = { _, _ -> },
+    onSaveSnapshot: () -> Unit = {},
+    onRestoreSnapshot: (String) -> Unit = {},
+    onOpenLogsViewer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val toggleables = capabilities.toggleablePluginDescriptors()
+    val upcoming = capabilities.allDescriptors().filter { it.stability == FeatureStability.COMING_SOON }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = MaterialTheme.shapes.large,
@@ -317,7 +331,7 @@ fun CapabilityDeveloperInspectorCard(
             ) {
                 Icon(Icons.Filled.DeveloperMode, null, tint = MaterialTheme.colorScheme.error)
                 Text(
-                    text = "Herramientas de desarrollo • Registro",
+                    text = "Plugins Beta, Logs y Restauración",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -326,15 +340,20 @@ fun CapabilityDeveloperInspectorCard(
                 StabilityBadge(FeatureStability.UNSTABLE)
             }
             Text(
-                text = "Administrador centralizado de capacidades (${capabilities.enabledCapabilityIds.size}/${capabilities.descriptors.size} activas en modo ${capabilities.mode.shortLabel}).",
+                text = "Desactiva o activa cada plugin por separado (${capabilities.enabledCapabilityIds.size}/${capabilities.descriptors.size} activos). La reproducción Hi-Res principal permanece protegida e ininterrumpida.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-            capabilities.experimentalAndUpcomingDescriptors().forEach { desc ->
-                val isUpcoming = desc.stability == FeatureStability.COMING_SOON
+            Text(
+                text = "Módulos y plugins desactivables",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            toggleables.forEach { desc ->
                 val enabled = capabilities.isEnabled(desc.id)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -344,7 +363,7 @@ fun CapabilityDeveloperInspectorCard(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
@@ -365,13 +384,130 @@ fun CapabilityDeveloperInspectorCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (!isUpcoming) {
-                            Text(
-                                text = if (enabled) "ACTIVA" else "OCULTA",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { newEnabled -> onToggleCapability(desc, newEnabled) },
+                            modifier = Modifier.testTag("plugin_toggle_${desc.id}")
+                        )
+                    }
+                }
+            }
+
+            if (upcoming.isNotEmpty()) {
+                upcoming.forEach { desc ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = desc.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    StabilityBadge(desc.stability)
+                                }
+                                Text(
+                                    text = desc.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+            // Punto de restauración de configuración y errores persistentes
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Configuración guardada (${snapshots.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (onOpenLogsViewer != null) {
+                    TextButton(
+                        onClick = onOpenLogsViewer,
+                        modifier = Modifier.testTag("open_logs_from_dev_card")
+                    ) {
+                        Icon(Icons.Filled.BugReport, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Logs / Errores ($persistedErrorCount)")
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onSaveSnapshot,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("save_snapshot_button")
+                ) {
+                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Guardar punto")
+                }
+                Button(
+                    onClick = { onRestoreSnapshot("latest") },
+                    enabled = snapshots.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("restore_previous_snapshot_button")
+                ) {
+                    Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Restaurar anterior")
+                }
+            }
+
+            if (snapshots.isNotEmpty()) {
+                snapshots.take(4).forEach { snap ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = snap.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${snap.formattedTime()} • modo=${snap.experienceModeKey} • off=${snap.disabledCapabilitiesCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { onRestoreSnapshot(snap.id) }) {
+                                Text("Restaurar")
+                            }
                         }
                     }
                 }

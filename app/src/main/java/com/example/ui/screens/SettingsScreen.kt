@@ -101,6 +101,7 @@ import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsCustomizationContent
+import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.StabilityBadge
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.viewmodel.PlayerViewModel
@@ -125,7 +126,11 @@ fun SettingsScreen(
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canDspPro = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
     val canBackup = caps.isEnabled(CapabilityIds.BACKUP_RESTORE)
-    val canLab = caps.isEnabled(CapabilityIds.LAB_LUFS)
+    val canLabLufs = caps.isEnabled(CapabilityIds.LAB_LUFS)
+    val canLabConvolver = caps.isEnabled(CapabilityIds.LAB_CONVOLVER_IR)
+    val canLabVis = caps.isEnabled(CapabilityIds.LAB_VISUALIZERS)
+    val canLab = canLabLufs || canLabConvolver || canLabVis
+    val canLogs = caps.isEnabled(CapabilityIds.LOGS_VIEWER)
     val canDevTools = caps.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
@@ -134,6 +139,9 @@ fun SettingsScreen(
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val backupStatus by settingsViewModel.backupStatus.collectAsStateWithLifecycle()
     val localBackups by settingsViewModel.localBackups.collectAsStateWithLifecycle()
+    val configSnapshots by settingsViewModel.configSnapshots.collectAsStateWithLifecycle()
+    val liveLogs by settingsViewModel.liveLogs.collectAsStateWithLifecycle()
+    val persistedErrors by settingsViewModel.persistedErrorLogs.collectAsStateWithLifecycle()
     val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
     val dspTelemetry by settingsViewModel.dspTelemetry.collectAsStateWithLifecycle()
     val lufsTelemetry by settingsViewModel.lufsTelemetry.collectAsStateWithLifecycle()
@@ -146,6 +154,7 @@ fun SettingsScreen(
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showDspSheet by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
+    var showLogsSheet by remember { mutableStateOf(false) }
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
     var bgHexInput by remember(settings.personalization.playerBackgroundHex) {
@@ -843,6 +852,7 @@ fun SettingsScreen(
                 }
 
                 // A. Análisis LUFS (ITU-R BS.1770-4)
+                if (canLabLufs) {
                 SettingSwitchRow(
                     title = "Análisis LUFS en tiempo real (BS.1770)",
                     subtitle = "Calcula Momentáneo, Corto Plazo, Integrado y True Peak dBTP",
@@ -930,9 +940,13 @@ fun SettingsScreen(
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                if (canLabConvolver || canLabVis) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                }
+                } // fin canLabLufs
 
                 // B. Convolver IR
+                if (canLabConvolver) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Convolver IR", style = MaterialTheme.typography.labelLarge)
                     StabilityBadge(FeatureStability.EXPERIMENTAL)
@@ -1030,9 +1044,13 @@ fun SettingsScreen(
                     valueRange = -12f..12f
                 )
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                if (canLabVis) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                }
+                } // fin canLabConvolver
 
                 // C. Visualizadores experimentales
+                if (canLabVis) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Visualizador en Reproduciendo ahora", style = MaterialTheme.typography.labelLarge)
                     StabilityBadge(FeatureStability.BETA)
@@ -1054,13 +1072,32 @@ fun SettingsScreen(
                         )
                     }
                 }
+                } // fin canLabVis
             }
         }
         } // fin canLab
 
-        // 5A4. Herramientas de desarrollo e Inspector de Capacidades
+        // 5A4. Herramientas de desarrollo, Plugins Beta por separado y Snapshots
         if (canDevTools) {
-            CapabilityDeveloperInspectorCard(capabilities = caps)
+            CapabilityDeveloperInspectorCard(
+                capabilities = caps,
+                snapshots = configSnapshots,
+                persistedErrorCount = persistedErrors.size,
+                onToggleCapability = { desc, enabled ->
+                    if (enabled && caps.requiresWarning(desc.id)) {
+                        runWithBetaWarning(desc.id) {
+                            settingsViewModel.togglePluginCapability(desc.id, true)
+                        }
+                    } else {
+                        settingsViewModel.togglePluginCapability(desc.id, enabled)
+                    }
+                },
+                onSaveSnapshot = { settingsViewModel.saveManualConfigSnapshot() },
+                onRestoreSnapshot = { id -> settingsViewModel.restoreConfigSnapshot(id) },
+                onOpenLogsViewer = if (canLogs) {
+                    { showLogsSheet = true }
+                } else null
+            )
         }
 
         if (canBackup) {
@@ -1273,6 +1310,31 @@ fun SettingsScreen(
                     onSaveProfile = { settingsViewModel.saveProfileForDevice(it) },
                     onApplyProfile = { settingsViewModel.applyProfileForDevice(it) },
                     onResetProfile = { settingsViewModel.resetProfileForDevice(it) }
+                )
+            }
+        }
+    }
+
+    if (showLogsSheet) {
+        ModalBottomSheet(onDismissRequest = { showLogsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "Logs en tiempo real y Errores guardados",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                RealTimeLogViewerPanel(
+                    liveLogs = liveLogs,
+                    persistedErrors = persistedErrors,
+                    onClearLive = { settingsViewModel.clearLiveLogs() },
+                    onClearPersistedErrors = { settingsViewModel.clearPersistedErrors() },
+                    onExportOffline = { settingsViewModel.exportLogsOffline() }
                 )
             }
         }

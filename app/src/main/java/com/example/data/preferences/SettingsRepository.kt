@@ -19,6 +19,7 @@ import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
+import com.example.model.CustomTerminalCommandDef
 import com.example.model.CustomizationAndLabCodec
 import com.example.model.DefaultLyricsPresets
 import com.example.model.DeviceAudioProfile
@@ -38,6 +39,7 @@ import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
 import com.example.model.PersonalizationSettings
@@ -50,6 +52,7 @@ import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.ZephyrLabSettings
+import com.example.model.ZephyrMacro
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -179,6 +182,8 @@ class SettingsRepository(private val context: Context) {
         val ZEPHYR_LAB_JSON = stringPreferencesKey("zephyr_lab_json")
         val EXPLORER_RECENTS_JSON = stringPreferencesKey("explorer_recents_json")
         val TERMINAL_ALIASES_JSON = stringPreferencesKey("terminal_aliases_json")
+        val MACROS_JSON = stringPreferencesKey("macros_json")
+        val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -267,6 +272,8 @@ class SettingsRepository(private val context: Context) {
 
         val explorerRecents = CustomizationAndLabCodec.decodeRecents(prefs[Keys.EXPLORER_RECENTS_JSON])
         val terminalAliases = CustomizationAndLabCodec.decodeAliases(prefs[Keys.TERMINAL_ALIASES_JSON])
+        val macros = MacroAndCommandCodec.decodeMacros(prefs[Keys.MACROS_JSON])
+        val customCommands = MacroAndCommandCodec.decodeCustomCommands(prefs[Keys.CUSTOM_COMMANDS_JSON])
 
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
@@ -296,7 +303,9 @@ class SettingsRepository(private val context: Context) {
             personalization = personalization,
             zephyrLab = zephyrLab,
             explorerRecents = explorerRecents,
-            terminalAliases = terminalAliases
+            terminalAliases = terminalAliases,
+            macros = macros,
+            customCommands = customCommands
         )
     }
 
@@ -704,6 +713,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PERSONALIZATION_JSON] = CustomizationAndLabCodec.encodePersonalization(s.personalization).toString()
             prefs[Keys.ZEPHYR_LAB_JSON] = CustomizationAndLabCodec.encodeLab(s.zephyrLab).toString()
             prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(s.terminalAliases)
+            prefs[Keys.MACROS_JSON] = MacroAndCommandCodec.encodeMacros(s.macros)
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(s.customCommands)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
@@ -876,6 +887,73 @@ class SettingsRepository(private val context: Context) {
         current.remove(cleanName)
         context.zephyrDataStore.edit { prefs ->
             prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(current)
+        }
+        return true
+    }
+
+    // ==========================================
+    // Macros y Comandos Personalizados (Modo Experimental)
+    // ==========================================
+
+    suspend fun saveMacro(macro: ZephyrMacro) {
+        val current = getCurrentSettings().macros.toMutableList()
+        val idx = current.indexOfFirst { it.id == macro.id || it.name.equals(macro.name, ignoreCase = true) }
+        if (idx >= 0) {
+            current[idx] = macro
+        } else {
+            current += macro
+        }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.MACROS_JSON] = MacroAndCommandCodec.encodeMacros(current)
+        }
+    }
+
+    suspend fun deleteMacro(nameOrId: String): Boolean {
+        val target = nameOrId.trim()
+        val current = getCurrentSettings().macros
+        val next = current.filterNot { it.id == target || it.name.equals(target, ignoreCase = true) }
+        if (next.size == current.size) return false
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.MACROS_JSON] = MacroAndCommandCodec.encodeMacros(next)
+        }
+        return true
+    }
+
+    suspend fun saveCustomCommand(def: CustomTerminalCommandDef) {
+        val cleanName = def.name.trim().lowercase()
+        if (cleanName.isBlank()) return
+        val normalized = def.copy(name = cleanName, syntax = def.syntax.ifBlank { cleanName })
+        val current = getCurrentSettings().customCommands.toMutableList()
+        val idx = current.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        if (idx >= 0) {
+            current[idx] = normalized
+        } else {
+            current += normalized
+        }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(current)
+        }
+    }
+
+    suspend fun setCustomCommandEnabled(name: String, enabled: Boolean): Boolean {
+        val cleanName = name.trim().lowercase()
+        val current = getCurrentSettings().customCommands.toMutableList()
+        val idx = current.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        if (idx < 0) return false
+        current[idx] = current[idx].copy(enabled = enabled)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(current)
+        }
+        return true
+    }
+
+    suspend fun deleteCustomCommand(name: String): Boolean {
+        val cleanName = name.trim().lowercase()
+        val current = getCurrentSettings().customCommands
+        val next = current.filterNot { it.name.equals(cleanName, ignoreCase = true) }
+        if (next.size == current.size) return false
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(next)
         }
         return true
     }

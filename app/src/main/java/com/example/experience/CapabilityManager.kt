@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
 import com.example.model.LibraryTab
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,18 +25,20 @@ private val Context.experienceDataStore: DataStore<Preferences> by preferencesDa
 
 /**
  * Administrador centralizado de capacidades y experiencia de MuZicBit.
- * - Persiste el modo de experiencia en un DataStore dedicado, totalmente separado de UserSettings.
- * - Decide en un único punto qué capacidades están habilitadas según el modo activo.
- * - Permite registrar nuevas capacidades futuras sin modificar las pantallas existentes.
- * - Al cambiar de modo nunca borra ajustes ni datos del usuario; solo habilita/oculta capacidades.
+ * - Persiste el modo de experiencia y plugins desactivados en un DataStore dedicado, separado de UserSettings.
+ * - Decide en un único punto qué capacidades están habilitadas según el modo activo y toggles individuales.
+ * - Nunca permite desactivar la reproducción principal (PLAYBACK_HI_RES / LIBRARY_CORE).
+ * - Permite registrar nuevas capacidades/plugins futuros sin modificar pantallas.
  */
 class CapabilityManager(
-    private val context: Context
+    private val context: Context,
+    private val logManager: ZephyrLogManager? = null
 ) {
     private object Keys {
         val HAS_SELECTED_EXPERIENCE = booleanPreferencesKey("has_selected_experience")
         val EXPERIENCE_MODE = stringPreferencesKey("experience_mode")
         val ACKNOWLEDGED_WARNINGS = stringSetPreferencesKey("acknowledged_warnings")
+        val DISABLED_CAPABILITIES = stringSetPreferencesKey("disabled_capabilities")
         val LAST_CHANGED_AT = longPreferencesKey("last_changed_at")
     }
 
@@ -45,6 +49,7 @@ class CapabilityManager(
             hasSelectedExperience = prefs[Keys.HAS_SELECTED_EXPERIENCE] ?: false,
             mode = ExperienceMode.fromKey(prefs[Keys.EXPERIENCE_MODE]),
             acknowledgedWarnings = prefs[Keys.ACKNOWLEDGED_WARNINGS] ?: emptySet(),
+            disabledCapabilities = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet(),
             lastChangedAtMs = prefs[Keys.LAST_CHANGED_AT] ?: 0L
         )
     }
@@ -54,7 +59,11 @@ class CapabilityManager(
         registryState
     ) { expState, descriptors ->
         val enabled = descriptors.values
-            .filter { desc -> desc.isAvailableInCode && expState.mode.includes(desc.minimumMode) }
+            .filter { desc ->
+                desc.isAvailableInCode &&
+                    expState.mode.includes(desc.minimumMode) &&
+                    (!desc.canBeDisabledIndividually || desc.id !in expState.disabledCapabilities)
+            }
             .mapTo(LinkedHashSet()) { it.id }
 
         CapabilitySnapshot(
@@ -65,6 +74,8 @@ class CapabilityManager(
     }
 
     suspend fun getCurrentSnapshot(): CapabilitySnapshot = capabilitiesFlow.first()
+
+    suspend fun getCurrentExperienceState(): ExperienceState = experienceStateFlow.first()
 
     suspend fun getCurrentMode(): ExperienceMode = experienceStateFlow.first().mode
 
@@ -79,6 +90,7 @@ class CapabilityManager(
         registryState.update { current ->
             current + (descriptor.id to descriptor)
         }
+        logManager?.i(LogCategory.CAPABILITY, "CapabilityManager", "Capacidad registrada: ${descriptor.id} (${descriptor.minimumMode.key})")
     }
 
     /**
@@ -90,6 +102,7 @@ class CapabilityManager(
             prefs[Keys.EXPERIENCE_MODE] = mode.key
             prefs[Keys.LAST_CHANGED_AT] = System.currentTimeMillis()
         }
+        logManager?.i(LogCategory.CAPABILITY, "CapabilityManager", "Experiencia inicial seleccionada: ${mode.title}")
     }
 
     /**
@@ -117,6 +130,8 @@ class CapabilityManager(
             )
         }
 
+        logManager?.i(LogCategory.CAPABILITY, "CapabilityManager", "Cambio de experiencia: ${prevMode.title} -> ${newMode.title}")
+
         val needsRestart = newMode == ExperienceMode.EXPERIMENTAL && hasCustomStartupScript
         val msg = if (needsRestart) {
             "Cambiado a ${newMode.title}. Tus datos y ajustes se conservan; reinicia la app si deseas ejecutar tu script .zx de inicio."
@@ -133,6 +148,55 @@ class CapabilityManager(
     }
 
     /**
+     * Activa o desactiva individualmente un plugin o función beta/experimental sin afectar
+     * nunca a la reproducción principal ni a los datos del usuario.
+     */
+    suspend fun setCapabilityEnabled(capabilityId: String, enabled: Boolean): Result<String> {
+        val desc = registryState.value[capabilityId]
+            ?: return Result.failure(IllegalArgumentException("Plugin o capacidad '$capabilityId' no encontrada."))
+        if (!desc.isAvailableInCode) {
+            return Result.failure(IllegalStateException("'${desc.title}' aún no está disponible (Próximamente)."))
+        }
+        if (!enabled && !desc.canBeDisabledIndividually) {
+            return Result.failure(IllegalStateException("'${desc.title}' forma parte de la reproducción esencial y no puede desactivarse."))
+        }
+        context.experienceDataStore.edit { prefs ->
+            val current = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet()
+            prefs[Keys.DISABLED_CAPABILITIES] = if (enabled) {
+                current - capabilityId
+            } else {
+                current + capabilityId
+            }
+            prefs[Keys.LAST_CHANGED_AT] = System.currentTimeMillis()
+        }
+        val stateLabel = if (enabled) "activado" else "desactivado"
+        logManager?.i(LogCategory.CAPABILITY, "Plugins", "Plugin '${desc.title}' ($capabilityId) $stateLabel individualmente.")
+        return Result.success("'${desc.title}' $stateLabel.")
+    }
+
+    /**
+     * Restaura modo y toggles de capacidades desde un punto de restauración guardado.
+     */
+    suspend fun restoreExperienceState(
+        mode: ExperienceMode,
+        disabledCapabilities: Set<String>,
+        acknowledgedWarnings: Set<String>
+    ) {
+        context.experienceDataStore.edit { prefs ->
+            prefs[Keys.HAS_SELECTED_EXPERIENCE] = true
+            prefs[Keys.EXPERIENCE_MODE] = mode.key
+            prefs[Keys.DISABLED_CAPABILITIES] = disabledCapabilities
+            prefs[Keys.ACKNOWLEDGED_WARNINGS] = acknowledgedWarnings
+            prefs[Keys.LAST_CHANGED_AT] = System.currentTimeMillis()
+        }
+        logManager?.i(
+            LogCategory.CAPABILITY,
+            "Snapshot",
+            "Estado de experiencia restaurado: ${mode.title} (${disabledCapabilities.size} plugins desactivados)."
+        )
+    }
+
+    /**
      * Marca una advertencia BETA/EXPERIMENTAL/INESTABLE como aceptada explícitamente por el usuario.
      */
     suspend fun acknowledgeWarning(capabilityId: String) {
@@ -140,6 +204,10 @@ class CapabilityManager(
             val current = prefs[Keys.ACKNOWLEDGED_WARNINGS] ?: emptySet()
             prefs[Keys.ACKNOWLEDGED_WARNINGS] = current + capabilityId
         }
+    }
+
+    suspend fun resetForTesting() {
+        context.experienceDataStore.edit { it.clear() }
     }
 
     companion object {
@@ -158,54 +226,62 @@ class CapabilityManager(
 
         private fun buildDefaultRegistry(): Map<String, CapabilityDescriptor> {
             val list = listOf(
-                // === SIMPLE ===
+                // === SIMPLE (Reproducción esencial: no desactivable individualmente) ===
                 CapabilityDescriptor(
                     id = CapabilityIds.PLAYBACK_HI_RES,
                     title = "Motor Hi-Res 32-bit Float",
                     description = "Reproducción lossless hasta 32 bits / 384 kHz sin pérdida ni remuestreo en los 3 modos.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LIBRARY_CORE,
                     title = "Biblioteca esencial",
                     description = "Canciones, álbumes, artistas, carpetas, búsqueda, favoritos, playlists básicas y cola.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.HISTORY_STATS,
                     title = "Historial y recientes",
                     description = "Canciones reproducidas recientemente, historial y tiempo total.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.SLEEP_TIMER,
                     title = "Temporizador de apagado",
                     description = "Detener la música tras X minutos o al terminar la pista actual.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.EQ_BASIC,
                     title = "Ecualizador básico y presets",
                     description = "Graves, medios, agudos, refuerzo de bajos y presets integrados.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.THEME_BASIC,
                     title = "Temas esenciales",
                     description = "Modo Claro, Oscuro y Automático según el sistema.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.SETTINGS_BASIC,
                     title = "Ajustes esenciales",
                     description = "Crossfade, reproducción continua (gapless) y escaneo al abrir.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LYRICS_VIEW,
                     title = "Letras sincronizadas (.lrc)",
                     description = "Visualización sincronizada con salto al tocar línea.",
-                    minimumMode = ExperienceMode.SIMPLE
+                    minimumMode = ExperienceMode.SIMPLE,
+                    canBeDisabledIndividually = false
                 ),
 
                 // === AVANZADO ===
@@ -213,73 +289,102 @@ class CapabilityManager(
                     id = CapabilityIds.EQ_PARAMETRIC,
                     title = "EQ paramétrico (10–31 bandas) y Limitador",
                     description = "Control por frecuencia y factor Q, limitador anti-clipping, balance L/R, Auto-EQ y JSON.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.AUDIO_DSP_PRO,
                     title = "Cadena DSP 32-bit y Perfiles de Dispositivo",
                     description = "ReplayGain, normalización, crossfeed, compresor, dither y perfiles USB DAC / Bluetooth.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.AUDIO_TECHNICAL_INFO,
                     title = "Diagnóstico e información técnica",
                     description = "Insignias de formato/kHz/bits, ruta AudioSink y DAC activo.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.METADATA_EDITOR,
                     title = "Editor de metadatos y herramientas offline",
                     description = "Edición individual y por lotes para FLAC/MP3/M4A, duplicados y distribución de calidad.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.SINGLES_AND_SMART_PLAYLISTS,
                     title = "Sencillos y Playlists inteligentes",
                     description = "Sección de sencillos y listas dinámicas con reglas personalizadas.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.CUSTOMIZATION_FULL,
                     title = "Personalización completa",
                     description = "AMOLED, acento/tema de portada, forma de onda, gestos, swipe, fondos, pestañas y letras.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.FOLDER_MANAGEMENT,
                     title = "Gestión de carpetas SAF",
                     description = "Añadir, organizar y quitar carpetas persistentes de biblioteca.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.FILE_EXPLORER,
                     title = "Explorador de archivos local",
                     description = "Navegación por almacenamiento interno/SD, reproducción externa, copia/movimiento y recientes.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.BACKUP_RESTORE,
                     title = "Respaldo y restauración JSON",
                     description = "Exportar e importar ajustes, playlists y presets offline.",
-                    minimumMode = ExperienceMode.ADVANCED
+                    minimumMode = ExperienceMode.ADVANCED,
+                    canBeDisabledIndividually = false
                 ),
 
-                // === EXPERIMENTAL Y EN BETA ===
+                // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===
                 CapabilityDescriptor(
                     id = CapabilityIds.TERMINAL_SHELL,
                     title = "Terminal integrada MuZicBit",
                     description = "Consola interactiva de comandos, alias persistentes e inspección en vivo.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
-                    warningMessage = "La Terminal permite alterar múltiples parámetros del reproductor y DSP en tiempo real. Úsala con precaución."
+                    warningMessage = "La Terminal permite alterar múltiples parámetros del reproductor y DSP en tiempo real. Úsala con precaución.",
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.ZX_SCRIPTING,
-                    title = "Motor de scripts .zx (Sandbox)",
-                    description = "Automatización segura con variables, condicionales y funciones.",
+                    title = "Editor y motor de scripts .zx",
+                    description = "Editor con análisis de sandbox, permiso previo en operaciones sensibles y automatización segura.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
-                    warningMessage = "Los scripts .zx están en fase BETA y pueden modificar ajustes de interfaz y audio al ejecutarse."
+                    warningMessage = "Los scripts .zx están en fase BETA y pueden modificar ajustes de interfaz y audio al ejecutarse.",
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.MACROS_CUSTOM_COMMANDS,
+                    title = "Macros y comandos personalizados",
+                    description = "Secuencias reutilizables y comandos propios integrados en la Terminal.",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "Las macros y comandos personalizados ejecutan múltiples pasos encadenados sobre la app.",
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.LOGS_VIEWER,
+                    title = "Visor de logs y archivo de errores",
+                    description = "Stream en tiempo real de audio, scripts y sistema junto al historial persistente de fallos.",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "El visor captura eventos internos de diagnóstico en tiempo real y conserva registros de errores en disco.",
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_LUFS,
@@ -287,7 +392,8 @@ class CapabilityManager(
                     description = "Medición Momentánea, Corto Plazo, Integrada, True Peak dBTP y análisis offline completo.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.EXPERIMENTAL,
-                    warningMessage = "El análisis LUFS continuo ejecuta filtros de ponderación K sobre audio 32-bit en tiempo real y aumenta el consumo de CPU/batería."
+                    warningMessage = "El análisis LUFS continuo ejecuta filtros de ponderación K sobre audio 32-bit en tiempo real y aumenta el consumo de CPU/batería.",
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_CONVOLVER_IR,
@@ -295,7 +401,8 @@ class CapabilityManager(
                     description = "Convolución acústica particionada con archivos .wav externos o presets de sala.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.EXPERIMENTAL,
-                    warningMessage = "El Convolver IR está en fase EXPERIMENTAL: impulsos muy largos o con mucha ganancia pueden generar picos de CPU, latencia o saturación."
+                    warningMessage = "El Convolver IR está en fase EXPERIMENTAL: impulsos muy largos o con mucha ganancia pueden generar picos de CPU, latencia o saturación.",
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_VISUALIZERS,
@@ -303,15 +410,17 @@ class CapabilityManager(
                     description = "Osciloscopio PCM, Halo Radial, Espejo Dual y Medidor VU + LUFS.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
-                    warningMessage = "Los visualizadores experimentales están en BETA y realizan renderizado continuo de alta frecuencia."
+                    warningMessage = "Los visualizadores experimentales están en BETA y realizan renderizado continuo de alta frecuencia.",
+                    canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.DEVELOPER_TOOLS,
                     title = "Herramientas de desarrollo e inspector",
-                    description = "Registro de capacidades activas, estado del administrador centralizado y diagnóstico de laboratorio.",
+                    description = "Control individual de plugins beta, puntos de restauración de configuración e inspector.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.UNSTABLE,
-                    warningMessage = "Estas herramientas muestran estado interno de laboratorio y funciones marcadas como INESTABLES para pruebas avanzadas."
+                    warningMessage = "Estas herramientas muestran estado interno de laboratorio y controles de plugins marcados como INESTABLES.",
+                    canBeDisabledIndividually = false
                 ),
 
                 // === PRÓXIMAMENTE (no simuladas) ===

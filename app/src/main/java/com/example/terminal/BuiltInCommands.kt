@@ -50,6 +50,7 @@ object BuiltInCommands {
         LibraryTerminalCommands.registerAll(registry)
         AudioDeviceTerminalCommands.registerAll(registry)
         LabAndPersonalizationTerminalCommands.registerAll(registry)
+        ExperimentalTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -59,6 +60,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
+                "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "personalize", "audio", "device", "library", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"

@@ -14,9 +14,14 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
+import com.example.experience.CapabilityManager
+import com.example.experience.ExperienceMode
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.AudioDspSettings
+import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
@@ -34,6 +39,7 @@ import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
 import com.example.model.PlayerStyle
@@ -74,11 +80,15 @@ class ZephyrBackupManager(
     private val eqPresetDao: EqPresetDao,
     private val playlistDao: PlaylistDao,
     private val smartPlaylistDao: SmartPlaylistDao,
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    private val logManager: ZephyrLogManager? = null
 ) {
 
     private val backupsDir: File
         get() = File(context.filesDir, "backups").apply { if (!exists()) mkdirs() }
+
+    private val snapshotsDir: File
+        get() = File(context.filesDir, "config_snapshots").apply { if (!exists()) mkdirs() }
 
     private val exportsDir: File
         get() = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
@@ -341,6 +351,128 @@ class ZephyrBackupManager(
         file
     }
 
+    /**
+     * Guarda un punto de restauración automático o manual de la configuración actual
+     * (incluyendo ajustes, EQ, playlists, macros, comandos propios y estado de experiencia/plugins).
+     */
+    suspend fun saveConfigSnapshot(
+        reason: String,
+        capabilityManager: CapabilityManager? = null
+    ): ConfigSnapshotSummary = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val id = "snap_$now"
+        val fileName = "$id.json"
+        val backupObj = JSONObject(exportBackupJson())
+        val expState = capabilityManager?.getCurrentExperienceState()
+        val modeKey = expState?.mode?.key ?: ExperienceMode.EXPERIMENTAL.key
+        val disabledList = expState?.disabledCapabilities ?: emptySet()
+        val ackList = expState?.acknowledgedWarnings ?: emptySet()
+
+        val root = JSONObject().apply {
+            put("id", id)
+            put("createdAtMs", now)
+            put("reason", reason.ifBlank { "Punto de restauración" })
+            put("experienceMode", modeKey)
+            put("disabledCapabilities", JSONArray().apply { disabledList.forEach { put(it) } })
+            put("acknowledgedWarnings", JSONArray().apply { ackList.forEach { put(it) } })
+            put("backupPayload", backupObj)
+        }
+        File(snapshotsDir, fileName).writeText(root.toString(), Charsets.UTF_8)
+
+        // Conservar únicamente los últimos 8 snapshots para mantener el almacenamiento ligero
+        val allFiles = snapshotsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        if (allFiles.size > 8) {
+            allFiles.drop(8).forEach { it.delete() }
+        }
+
+        logManager?.i(LogCategory.SYSTEM, "Snapshot", "Configuración guardada ($reason).")
+        ConfigSnapshotSummary(
+            id = id,
+            fileName = fileName,
+            createdAtMs = now,
+            reason = reason.ifBlank { "Punto de restauración" },
+            experienceModeKey = modeKey,
+            disabledCapabilitiesCount = disabledList.size
+        )
+    }
+
+    suspend fun listConfigSnapshots(): List<ConfigSnapshotSummary> = withContext(Dispatchers.IO) {
+        val files = snapshotsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return@withContext emptyList()
+
+        files.mapNotNull { file ->
+            runCatching {
+                val obj = JSONObject(file.readText(Charsets.UTF_8))
+                val disabledCount = obj.optJSONArray("disabledCapabilities")?.length() ?: 0
+                ConfigSnapshotSummary(
+                    id = obj.optString("id", file.nameWithoutExtension),
+                    fileName = file.name,
+                    createdAtMs = obj.optLong("createdAtMs", file.lastModified()),
+                    reason = obj.optString("reason", "Punto de restauración"),
+                    experienceModeKey = obj.optString("experienceMode", ExperienceMode.SIMPLE.key),
+                    disabledCapabilitiesCount = disabledCount
+                )
+            }.getOrNull()
+        }.sortedByDescending { it.createdAtMs }
+    }
+
+    suspend fun restoreConfigSnapshot(
+        snapshotIdOrLatest: String = "latest",
+        capabilityManager: CapabilityManager? = null
+    ): BackupRestoreReport = withContext(Dispatchers.IO) {
+        val list = listConfigSnapshots()
+        val chosen = if (snapshotIdOrLatest.equals("latest", ignoreCase = true) || snapshotIdOrLatest.isBlank()) {
+            list.firstOrNull()
+        } else {
+            list.find { it.id == snapshotIdOrLatest || it.fileName == snapshotIdOrLatest }
+        } ?: return@withContext BackupRestoreReport(
+            success = false,
+            message = "No hay una configuración anterior guardada para restaurar."
+        )
+
+        val file = File(snapshotsDir, chosen.fileName)
+        if (!file.exists()) {
+            return@withContext BackupRestoreReport(false, message = "El snapshot '${chosen.fileName}' ya no existe.")
+        }
+
+        val root = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return@withContext BackupRestoreReport(false, message = "Snapshot corrupto: ${chosen.fileName}.")
+
+        val payload = root.optJSONObject("backupPayload")
+            ?: return@withContext BackupRestoreReport(false, message = "El snapshot no contiene datos de configuración.")
+
+        val backupReport = importBackupJson(payload.toString())
+        if (!backupReport.success) return@withContext backupReport
+
+        if (capabilityManager != null) {
+            val mode = ExperienceMode.fromKey(root.optString("experienceMode", ExperienceMode.EXPERIMENTAL.key))
+            val disabled = mutableSetOf<String>()
+            root.optJSONArray("disabledCapabilities")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) disabled += v
+                }
+            }
+            val acks = mutableSetOf<String>()
+            root.optJSONArray("acknowledgedWarnings")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) acks += v
+                }
+            }
+            capabilityManager.restoreExperienceState(mode, disabled, acks)
+        }
+
+        val msg = "Configuración anterior restaurada (${chosen.reason} • ${chosen.formattedTime()})."
+        logManager?.i(LogCategory.SYSTEM, "Snapshot", msg)
+        backupReport.copy(message = msg)
+    }
+
     private fun encodeSettings(s: UserSettings): JSONObject = JSONObject().apply {
         put("themeMode", s.themeMode.key)
         put("accentMode", s.accentMode.key)
@@ -369,6 +501,8 @@ class ZephyrBackupManager(
         put("personalization", CustomizationAndLabCodec.encodePersonalization(s.personalization))
         put("zephyrLab", CustomizationAndLabCodec.encodeLab(s.zephyrLab))
         put("terminalAliases", JSONObject(CustomizationAndLabCodec.encodeAliases(s.terminalAliases)))
+        put("macros", JSONArray(MacroAndCommandCodec.encodeMacros(s.macros)))
+        put("customCommands", JSONArray(MacroAndCommandCodec.encodeCustomCommands(s.customCommands)))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -391,6 +525,8 @@ class ZephyrBackupManager(
         val personalization = CustomizationAndLabCodec.decodePersonalization(obj.optJSONObject("personalization"))
         val zephyrLab = CustomizationAndLabCodec.decodeLab(obj.optJSONObject("zephyrLab"))
         val terminalAliases = CustomizationAndLabCodec.decodeAliases(obj.optJSONObject("terminalAliases")?.toString())
+        val macros = MacroAndCommandCodec.decodeMacros(obj.optJSONArray("macros")?.toString())
+        val customCommands = MacroAndCommandCodec.decodeCustomCommands(obj.optJSONArray("customCommands")?.toString())
 
         return UserSettings(
             themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
@@ -419,7 +555,9 @@ class ZephyrBackupManager(
             notificationSettings = notif,
             personalization = personalization,
             zephyrLab = zephyrLab,
-            terminalAliases = terminalAliases
+            terminalAliases = terminalAliases,
+            macros = macros,
+            customCommands = customCommands
         )
     }
 

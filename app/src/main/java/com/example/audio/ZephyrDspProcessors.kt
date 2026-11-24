@@ -8,6 +8,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.example.data.preferences.SettingsRepository
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
 import com.example.model.AudioDspSettings
 import com.example.model.LufsTelemetry
 import com.example.model.ReplayGainMetadata
@@ -19,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -626,7 +629,8 @@ class DitherAudioProcessor : BaseAudioProcessor() {
 @OptIn(UnstableApi::class)
 class ZephyrDspCoordinator(
     private val settingsRepository: SettingsRepository,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val capabilityManager: CapabilityManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -668,10 +672,28 @@ class ZephyrDspCoordinator(
                 pipelineSampleRateHz = fmt.sampleRate
             )
         }
-        scope.launch {
-            settingsRepository.settingsFlow.collect { userSettings ->
-                applySettings(userSettings.audioDsp)
-                applyLabSettings(userSettings.zephyrLab)
+        if (capabilityManager != null) {
+            scope.launch {
+                combine(
+                    settingsRepository.settingsFlow,
+                    capabilityManager.capabilitiesFlow
+                ) { userSettings, caps ->
+                    val effectiveLab = userSettings.zephyrLab.copy(
+                        lufsAnalysisEnabled = userSettings.zephyrLab.lufsAnalysisEnabled && caps.isEnabled(CapabilityIds.LAB_LUFS),
+                        convolverEnabled = userSettings.zephyrLab.convolverEnabled && caps.isEnabled(CapabilityIds.LAB_CONVOLVER_IR)
+                    )
+                    userSettings.audioDsp to effectiveLab
+                }.collect { (dsp, effectiveLab) ->
+                    applySettings(dsp)
+                    applyLabSettings(effectiveLab)
+                }
+            }
+        } else {
+            scope.launch {
+                settingsRepository.settingsFlow.collect { userSettings ->
+                    applySettings(userSettings.audioDsp)
+                    applyLabSettings(userSettings.zephyrLab)
+                }
             }
         }
     }

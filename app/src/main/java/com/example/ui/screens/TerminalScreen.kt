@@ -1,11 +1,9 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,20 +22,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +61,11 @@ import com.example.experience.CapabilityIds
 import com.example.experience.FeatureStability
 import com.example.terminal.TerminalOutputType
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.MacrosAndCustomCommandsPanel
+import com.example.ui.components.RealTimeLogViewerPanel
+import com.example.ui.components.SensitiveOperationPermissionDialog
 import com.example.ui.components.StabilityBadge
+import com.example.ui.components.ZxScriptEditorPanel
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
@@ -73,10 +75,17 @@ import com.example.ui.theme.TerminalPrompt
 import com.example.ui.theme.TerminalRed
 import com.example.ui.viewmodel.TerminalViewModel
 
+private enum class ExperimentalWorkspaceTab(val label: String) {
+    CONSOLE("Consola"),
+    EDITOR("Editor .zx"),
+    MACROS("Macros y Comandos"),
+    LOGS("Logs")
+}
+
 /**
- * Pantalla "Terminal" integrada en Zephyr.
- * Permite personalizar tema, acentos, EQ, rejilla, pestañas, crossfade, escaneo y scripts .zx
- * en tiempo real mediante comandos simples sincronizados con DataStore.
+ * Espacio de trabajo Experimental y BETA de Zephyr:
+ * Consola restringida, Editor .zx con sandbox y permisos sensibles, Macros/Comandos propios,
+ * Visor de logs en tiempo real con registro de errores y restauración de configuración.
  */
 @Composable
 fun TerminalScreen(
@@ -85,6 +94,10 @@ fun TerminalScreen(
     modifier: Modifier = Modifier
 ) {
     val caps = LocalCapabilities.current
+    val canScripts = caps.isEnabled(CapabilityIds.ZX_SCRIPTING)
+    val canMacros = caps.isEnabled(CapabilityIds.MACROS_CUSTOM_COMMANDS)
+    val canLogs = caps.isEnabled(CapabilityIds.LOGS_VIEWER)
+
     val lines by terminalViewModel.lines.collectAsStateWithLifecycle()
     val history by terminalViewModel.history.collectAsStateWithLifecycle()
     val inputText by terminalViewModel.inputText.collectAsStateWithLifecycle()
@@ -93,14 +106,37 @@ fun TerminalScreen(
     val startupScript by terminalViewModel.startupScriptName.collectAsStateWithLifecycle()
     val editingScriptName by terminalViewModel.editingScriptName.collectAsStateWithLifecycle()
     val editingScriptContent by terminalViewModel.editingScriptContent.collectAsStateWithLifecycle()
+    val sandboxReport by terminalViewModel.sandboxReport.collectAsStateWithLifecycle()
+    val scriptLastRunResults by terminalViewModel.scriptLastRunResults.collectAsStateWithLifecycle()
+    val liveLogs by terminalViewModel.liveLogs.collectAsStateWithLifecycle()
+    val persistedErrors by terminalViewModel.persistedErrorLogs.collectAsStateWithLifecycle()
+    val macros by terminalViewModel.macros.collectAsStateWithLifecycle()
+    val customCommands by terminalViewModel.customCommands.collectAsStateWithLifecycle()
+    val configSnapshots by terminalViewModel.configSnapshots.collectAsStateWithLifecycle()
+    val pendingSensitiveAction by terminalViewModel.pendingSensitiveAction.collectAsStateWithLifecycle()
+    val statusFeedback by terminalViewModel.statusFeedback.collectAsStateWithLifecycle()
 
-    var showScriptsModal by remember { mutableStateOf(false) }
-    var showEditorDialog by remember { mutableStateOf(false) }
+    val availableTabs = remember(canScripts, canMacros, canLogs) {
+        buildList {
+            add(ExperimentalWorkspaceTab.CONSOLE)
+            if (canScripts) add(ExperimentalWorkspaceTab.EDITOR)
+            if (canMacros) add(ExperimentalWorkspaceTab.MACROS)
+            if (canLogs) add(ExperimentalWorkspaceTab.LOGS)
+        }
+    }
+
+    var activeTab by rememberSaveable { mutableStateOf(ExperimentalWorkspaceTab.CONSOLE) }
+    LaunchedEffect(availableTabs) {
+        if (activeTab !in availableTabs) {
+            activeTab = availableTabs.firstOrNull() ?: ExperimentalWorkspaceTab.CONSOLE
+        }
+    }
+
     var showHistorySheet by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) {
+    LaunchedEffect(lines.size, activeTab) {
+        if (activeTab == ExperimentalWorkspaceTab.CONSOLE && lines.isNotEmpty()) {
             listState.animateScrollToItem(lines.lastIndex)
         }
     }
@@ -111,7 +147,7 @@ fun TerminalScreen(
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .padding(bottom = 96.dp)
     ) {
-        // Cabecera de Terminal
+        // Cabecera
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
@@ -128,17 +164,29 @@ fun TerminalScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Terminal Zephyr",
+                        text = "Terminal y Lab .zx",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     StabilityBadge(FeatureStability.BETA)
                 }
                 Text(
-                    text = "Inicio automático: $startupScript",
+                    text = "Inicio seguro: $startupScript • Errores: ${persistedErrors.size}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (configSnapshots.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { terminalViewModel.restorePreviousSnapshot("latest") },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("terminal_quick_restore_button")
+                ) {
+                    Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Restaurar")
+                }
+                Spacer(modifier = Modifier.width(6.dp))
             }
             OutlinedButton(
                 onClick = { showHistorySheet = true },
@@ -148,23 +196,39 @@ fun TerminalScreen(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Historial")
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Button(
-                onClick = {
-                    terminalViewModel.refreshScripts()
-                    showScriptsModal = true
-                },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("terminal_scripts_button")
-            ) {
-                Icon(Icons.Filled.Code, null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(".zx")
+        }
+
+        // Selector de pestañas del modo Experimental
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            availableTabs.forEach { tab ->
+                val badgeText = if (tab == ExperimentalWorkspaceTab.LOGS && persistedErrors.isNotEmpty()) {
+                    "${tab.label} (${persistedErrors.size})"
+                } else {
+                    tab.label
+                }
+                FilterChip(
+                    selected = activeTab == tab,
+                    onClick = { activeTab = tab },
+                    leadingIcon = when (tab) {
+                        ExperimentalWorkspaceTab.CONSOLE -> ({ Icon(Icons.Filled.Terminal, null, Modifier.size(15.dp)) })
+                        ExperimentalWorkspaceTab.EDITOR -> ({ Icon(Icons.Filled.Code, null, Modifier.size(15.dp)) })
+                        ExperimentalWorkspaceTab.MACROS -> ({ Icon(Icons.Filled.Bolt, null, Modifier.size(15.dp)) })
+                        ExperimentalWorkspaceTab.LOGS -> ({ Icon(Icons.Filled.BugReport, null, Modifier.size(15.dp)) })
+                    },
+                    label = { Text(badgeText) },
+                    modifier = Modifier.testTag("terminal_tab_${tab.name.lowercase()}")
+                )
             }
         }
 
         if (caps.requiresWarning(CapabilityIds.TERMINAL_SHELL)) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                 modifier = Modifier.fillMaxWidth()
@@ -172,10 +236,10 @@ fun TerminalScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "Función BETA: los comandos y scripts .zx modifican la app y el DSP en vivo.",
+                        text = "Función BETA: operaciones sensibles pedirán permiso antes de aplicarse y guardarán punto de restauración.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.weight(1f)
@@ -187,229 +251,217 @@ fun TerminalScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Consola oscura monoespaciada
-        Surface(
-            color = TerminalBg,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .border(1.dp, TerminalBorder, MaterialTheme.shapes.medium)
-        ) {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxSize()
+        if (!statusFeedback.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                items(lines, key = { it.id }) { line ->
-                    val color = when (line.type) {
-                        TerminalOutputType.COMMAND -> TerminalPrompt
-                        TerminalOutputType.SUCCESS -> TerminalGreen
-                        TerminalOutputType.ERROR -> TerminalRed
-                        TerminalOutputType.ACCENT -> TerminalCyan
-                        TerminalOutputType.INFO -> Color(0xFFD1D5DB)
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
                     Text(
-                        text = line.text,
-                        color = color,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp
+                        text = statusFeedback.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(onClick = { terminalViewModel.clearStatusFeedback() }) {
+                        Text("OK")
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Barra de autocompletado interactivo
-        if (suggestions.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-            ) {
-                suggestions.forEach { hint ->
-                    AssistChip(
-                        onClick = { terminalViewModel.applySuggestion(hint) },
-                        label = {
-                            Text(
-                                text = hint,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp
+        when (activeTab) {
+            ExperimentalWorkspaceTab.CONSOLE -> {
+                if (canMacros && macros.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        macros.forEach { macro ->
+                            AssistChip(
+                                onClick = { terminalViewModel.requestRunMacro(macro) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                },
+                                label = { Text(macro.name, fontSize = 11.5.sp) }
                             )
                         }
-                    )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Campo de entrada de comandos
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { terminalViewModel.onInputChanged(it) },
-                placeholder = {
-                    Text(
-                        "Ej: theme set amoled | eq preset \"Rock\"",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.sp
-                    )
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { terminalViewModel.submitCommand() }),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("terminal_command_input")
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = { terminalViewModel.submitCommand() },
-                modifier = Modifier
-                    .size(52.dp)
-                    .testTag("terminal_send_button")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ejecutar comando")
-            }
-        }
-    }
-
-    // Diálogo gestor de scripts (.zx)
-    if (showScriptsModal) {
-        var newScriptName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showScriptsModal = false },
-            title = { Text("Scripts ejecutables (.zx)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Scripts .zx en sandbox estricto: admiten variables (set X 1), alias, condicionales (if/else/endif) y funciones (fn/endfn).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    scripts.forEach { scriptName ->
-                        val isStartup = scriptName == startupScript
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                // Consola oscura monoespaciada
+                Surface(
+                    color = TerminalBg,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .border(1.dp, TerminalBorder, MaterialTheme.shapes.medium)
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(lines, key = { it.id }) { line ->
+                            val color = when (line.type) {
+                                TerminalOutputType.COMMAND -> TerminalPrompt
+                                TerminalOutputType.SUCCESS -> TerminalGreen
+                                TerminalOutputType.ERROR -> TerminalRed
+                                TerminalOutputType.ACCENT -> TerminalCyan
+                                TerminalOutputType.INFO -> Color(0xFFD1D5DB)
+                            }
+                            Text(
+                                text = line.text,
+                                color = color,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp
                             )
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        terminalViewModel.openScriptForEditing(scriptName)
-                                        showScriptsModal = false
-                                        showEditorDialog = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(scriptName, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
-                                    if (isStartup) {
-                                        Text(
-                                            "Inicio automático",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { terminalViewModel.submitCommand("script run $scriptName") }) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Ejecutar")
-                                }
-                                IconButton(onClick = { terminalViewModel.setAsStartupScript(scriptName) }) {
-                                    Icon(
-                                        Icons.Filled.Star,
-                                        contentDescription = "Fijar como inicio",
-                                        tint = if (isStartup) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Barra de autocompletado interactivo
+                if (suggestions.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        suggestions.forEach { hint ->
+                            AssistChip(
+                                onClick = { terminalViewModel.applySuggestion(hint) },
+                                label = {
+                                    Text(
+                                        text = hint,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp
                                     )
                                 }
-                                if (scriptName != "startup.zx") {
-                                    IconButton(onClick = { terminalViewModel.deleteScript(scriptName) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Eliminar")
-                                    }
-                                }
-                            }
+                            )
                         }
                     }
-                    OutlinedTextField(
-                        value = newScriptName,
-                        onValueChange = { newScriptName = it },
-                        label = { Text("Crear nuevo (ej. noche.zx)") },
-                        singleLine = true
-                    )
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val target = newScriptName.trim().ifBlank { "custom.zx" }
-                    terminalViewModel.saveAndOptionallyRunScript(
-                        target,
-                        """
-                        # Script $target (.zx sandbox)
-                        set MODO amoled
-                        fn aplicar_estilo(tema)
-                          theme set ${'$'}tema
-                          echo Tema aplicado: ${'$'}tema (dispositivo: ${'$'}ACTIVE_DEVICE)
-                        endfn
-                        if ${'$'}ACTIVE_DEVICE contains USB
-                          lab lufs on
-                        else
-                          personalize waveform mirrored 56
-                        endif
-                        aplicar_estilo ${'$'}MODO
-                        """.trimIndent() + "\n",
-                        runNow = false
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Campo de entrada de comandos
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { terminalViewModel.onInputChanged(it) },
+                        placeholder = {
+                            Text(
+                                "Ej: macro list | logs tail | plugin list | snapshot list",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { terminalViewModel.submitCommand() }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("terminal_command_input")
                     )
-                    newScriptName = ""
-                }) { Text("Crear") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showScriptsModal = false }) { Text("Cerrar") }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledIconButton(
+                        onClick = { terminalViewModel.submitCommand() },
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("terminal_send_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ejecutar comando")
+                    }
+                }
             }
-        )
+
+            ExperimentalWorkspaceTab.EDITOR -> {
+                ZxScriptEditorPanel(
+                    scripts = scripts,
+                    startupScriptName = startupScript,
+                    editingScriptName = editingScriptName,
+                    editingScriptContent = editingScriptContent,
+                    sandboxReport = sandboxReport,
+                    lastRunResults = scriptLastRunResults,
+                    hasRestorePoint = configSnapshots.isNotEmpty(),
+                    onSelectScript = { terminalViewModel.openScriptForEditing(it) },
+                    onCreateScript = { terminalViewModel.createNewScriptTemplate(it) },
+                    onContentChanged = { terminalViewModel.onEditingScriptContentChanged(it) },
+                    onSaveScript = { terminalViewModel.saveEditingScript() },
+                    onRunScript = { terminalViewModel.requestRunEditingScript(saveBeforeRun = true) },
+                    onSetStartup = { terminalViewModel.setAsStartupScript(it) },
+                    onDeleteScript = { terminalViewModel.deleteScript(it) },
+                    onRestorePreviousConfig = { terminalViewModel.restorePreviousSnapshot("latest") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+
+            ExperimentalWorkspaceTab.MACROS -> {
+                MacrosAndCustomCommandsPanel(
+                    macros = macros,
+                    customCommands = customCommands,
+                    configSnapshots = configSnapshots,
+                    onRunMacro = { terminalViewModel.requestRunMacro(it) },
+                    onSaveMacro = { existingId, name, desc, steps ->
+                        terminalViewModel.saveMacro(existingId, name, desc, steps)
+                    },
+                    onDeleteMacro = { terminalViewModel.deleteMacro(it) },
+                    onSaveCustomCommand = { name, desc, body ->
+                        terminalViewModel.saveCustomCommand(name, desc, body)
+                    },
+                    onToggleCustomCommand = { name, enabled ->
+                        terminalViewModel.toggleCustomCommand(name, enabled)
+                    },
+                    onDeleteCustomCommand = { terminalViewModel.deleteCustomCommand(it) },
+                    onRestoreSnapshot = { terminalViewModel.restorePreviousSnapshot(it) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+
+            ExperimentalWorkspaceTab.LOGS -> {
+                RealTimeLogViewerPanel(
+                    liveLogs = liveLogs,
+                    persistedErrors = persistedErrors,
+                    onClearLive = { terminalViewModel.clearLiveLogs() },
+                    onClearPersistedErrors = { terminalViewModel.clearPersistedErrors() },
+                    onExportOffline = { terminalViewModel.exportLogsOffline() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        }
     }
 
-    // Editor de script .zx
-    if (showEditorDialog) {
-        var editorText by remember(editingScriptContent) { mutableStateOf(editingScriptContent) }
-        AlertDialog(
-            onDismissRequest = { showEditorDialog = false },
-            title = { Text("Editar $editingScriptName", fontFamily = JetBrainsMonoFamily) },
-            text = {
-                OutlinedTextField(
-                    value = editorText,
-                    onValueChange = { editorText = it },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                    minLines = 7,
-                    maxLines = 12,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    terminalViewModel.saveAndOptionallyRunScript(editingScriptName, editorText, runNow = true)
-                    showEditorDialog = false
-                }) { Text("Guardar y ejecutar") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    terminalViewModel.saveAndOptionallyRunScript(editingScriptName, editorText, runNow = false)
-                    showEditorDialog = false
-                }) { Text("Solo guardar") }
-            }
+    pendingSensitiveAction?.let { action ->
+        SensitiveOperationPermissionDialog(
+            action = action,
+            onAllow = { terminalViewModel.confirmPendingSensitiveAction() },
+            onDeny = { terminalViewModel.dismissPendingSensitiveAction() }
         )
     }
 
@@ -432,6 +484,7 @@ fun TerminalScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         terminalViewModel.onInputChanged(cmd)
+                                        activeTab = ExperimentalWorkspaceTab.CONSOLE
                                         showHistorySheet = false
                                     }
                                     .padding(vertical = 4.dp)

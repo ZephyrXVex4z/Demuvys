@@ -9,6 +9,26 @@ data class ZxFunctionDef(
     val bodyLines: List<String>
 )
 
+enum class SensitiveOpRisk(val label: String) {
+    MEDIUM("Media"),
+    HIGH("Alta")
+}
+
+data class SensitiveOpNotice(
+    val lineNumber: Int,
+    val commandLine: String,
+    val reason: String,
+    val risk: SensitiveOpRisk
+)
+
+data class ZxSandboxReport(
+    val totalLines: Int,
+    val sandboxErrors: List<String>,
+    val unknownCommands: List<String>,
+    val sensitiveOperations: List<SensitiveOpNotice>,
+    val isValid: Boolean
+)
+
 /**
  * Intérprete seguro (sandboxed) del lenguaje Zephyr Script (.zx).
  * Soporta variables locales y de entorno ($SONG_TITLE, $THEME, etc.), alias persistentes,
@@ -29,6 +49,10 @@ class ZxScriptInterpreter(
         private val FORBIDDEN_OS_PREFIXES = listOf(
             "/system/", "/bin/", "/sbin/", "/vendor/", "/proc/", "/etc/",
             "su ", "sh ", "bash ", "ash ", "chmod ", "chown ", "mount ", "dd ", "kill "
+        )
+        private val ZX_BUILTIN_KEYWORDS = setOf(
+            "set", "let", "unset", "vars", "alias", "unalias",
+            "echo", "sleep", "if", "else", "endif", "fn", "endfn", "return"
         )
     }
 
@@ -68,7 +92,9 @@ class ZxScriptInterpreter(
     suspend fun executeScriptContent(
         content: String,
         ctx: CommandExecutionContext,
-        args: List<String> = emptyList()
+        args: List<String> = emptyList(),
+        blockSensitiveOps: Boolean = false,
+        onBlockedSensitive: ((SensitiveOpNotice) -> Unit)? = null
     ): List<CommandResult> {
         val rawLines = content.lines()
             .map { it.trim() }
@@ -84,9 +110,303 @@ class ZxScriptInterpreter(
             positionalArgs = args,
             depth = 0,
             stepCounter = stepCounter,
-            outputs = outputs
+            outputs = outputs,
+            blockSensitiveOps = blockSensitiveOps,
+            onBlockedSensitive = onBlockedSensitive
         )
         return outputs
+    }
+
+    fun inspectSensitiveOperations(
+        content: String,
+        aliases: Map<String, String> = emptyMap()
+    ): List<SensitiveOpNotice> = inspectSensitiveOperations(content.lines(), aliases)
+
+    fun inspectSensitiveOperations(
+        lines: List<String>,
+        aliases: Map<String, String> = emptyMap()
+    ): List<SensitiveOpNotice> {
+        val notices = mutableListOf<SensitiveOpNotice>()
+        lines.forEachIndexed { idx, raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachIndexed
+            val notice = inspectSingleSensitiveLine(trimmed, idx + 1, aliases)
+            if (notice != null) notices += notice
+        }
+        return notices
+    }
+
+    fun analyzeScript(
+        content: String,
+        registry: CommandRegistry,
+        aliases: Map<String, String> = emptyMap()
+    ): ZxSandboxReport {
+        val rawLines = content.lines()
+        val sandboxErrors = mutableListOf<String>()
+        val unknownCommands = mutableListOf<String>()
+        val localFns = mutableSetOf<String>()
+        val activeLines = mutableListOf<String>()
+
+        var ifDepth = 0
+        var fnDepth = 0
+
+        rawLines.forEachIndexed { idx, raw ->
+            val lineNum = idx + 1
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+            activeLines += line
+
+            val sandboxErr = validateSandboxLine(line)
+            if (sandboxErr != null) {
+                sandboxErrors += "Línea $lineNum: $sandboxErr"
+                return@forEachIndexed
+            }
+
+            if (line.startsWith("fn ", ignoreCase = true) || line.equals("fn", ignoreCase = true)) {
+                val parsed = parseFunctionHeader(line)
+                if (parsed == null) {
+                    sandboxErrors += "Línea $lineNum: Cabecera de función inválida ('$line')."
+                } else {
+                    localFns += parsed.first.lowercase()
+                }
+                fnDepth++
+                return@forEachIndexed
+            }
+            if (line.equals("endfn", ignoreCase = true)) {
+                if (fnDepth == 0) sandboxErrors += "Línea $lineNum: 'endfn' sin 'fn' previo."
+                else fnDepth--
+                return@forEachIndexed
+            }
+            if (line.startsWith("if ", ignoreCase = true)) {
+                val isInlineThen = Regex("^if\\s+(.+?)\\s+then\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(line)
+                if (isInlineThen != null) {
+                    val inlineCmd = isInlineThen.groupValues[2].trim()
+                    val inlineErr = validateSandboxLine(inlineCmd)
+                    if (inlineErr != null) sandboxErrors += "Línea $lineNum: $inlineErr"
+                    checkCommandKnown(inlineCmd, lineNum, registry, aliases, localFns, unknownCommands)
+                } else {
+                    ifDepth++
+                }
+                return@forEachIndexed
+            }
+            if (line.equals("else", ignoreCase = true)) {
+                if (ifDepth == 0) sandboxErrors += "Línea $lineNum: 'else' fuera de bloque 'if'."
+                return@forEachIndexed
+            }
+            if (line.equals("endif", ignoreCase = true)) {
+                if (ifDepth == 0) sandboxErrors += "Línea $lineNum: 'endif' sin 'if' previo."
+                else ifDepth--
+                return@forEachIndexed
+            }
+
+            // Asignación directa VAR=valor
+            if (Regex("^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)$").matches(line)) return@forEachIndexed
+
+            checkCommandKnown(line, lineNum, registry, aliases, localFns, unknownCommands)
+        }
+
+        if (ifDepth > 0) sandboxErrors += "Falta(n) $ifDepth cierre(s) 'endif'."
+        if (fnDepth > 0) sandboxErrors += "Falta(n) $fnDepth cierre(s) 'endfn'."
+
+        val sensitiveOps = inspectSensitiveOperations(rawLines, aliases)
+        return ZxSandboxReport(
+            totalLines = activeLines.size,
+            sandboxErrors = sandboxErrors,
+            unknownCommands = unknownCommands,
+            sensitiveOperations = sensitiveOps,
+            isValid = sandboxErrors.isEmpty() && unknownCommands.isEmpty()
+        )
+    }
+
+    private fun checkCommandKnown(
+        line: String,
+        lineNum: Int,
+        registry: CommandRegistry,
+        aliases: Map<String, String>,
+        localFns: Set<String>,
+        unknownOut: MutableList<String>
+    ) {
+        val tokens = CommandTokenizer.tokenize(line)
+        val head = tokens.firstOrNull()?.trim() ?: return
+        val lower = head.lowercase()
+        if (lower.startsWith("$")) return
+        val known = lower in ZX_BUILTIN_KEYWORDS ||
+            registry.get(lower) != null ||
+            aliases.containsKey(head) ||
+            aliases.containsKey(lower) ||
+            lower in localFns ||
+            userFunctions.containsKey(lower)
+        if (!known) {
+            unknownOut += "Línea $lineNum: Comando desconocido o bloqueado '$head'."
+        }
+    }
+
+    private fun inspectSingleSensitiveLine(
+        trimmedLine: String,
+        lineNumber: Int,
+        aliases: Map<String, String>,
+        depth: Int = 0
+    ): SensitiveOpNotice? {
+        if (depth > 3) return null
+        val effectiveLine = if (trimmedLine.startsWith("if ", ignoreCase = true)) {
+            val inlineMatch = Regex("^if\\s+(.+?)\\s+then\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(trimmedLine)
+            inlineMatch?.groupValues?.getOrNull(2)?.trim() ?: return null
+        } else {
+            trimmedLine
+        }
+
+        val tokens = CommandTokenizer.tokenize(effectiveLine)
+        if (tokens.isEmpty()) return null
+        val cmd = tokens[0].lowercase()
+        val aliasBody = aliases[tokens[0]] ?: aliases[cmd]
+        if (aliasBody != null) {
+            return inspectSingleSensitiveLine(aliasBody, lineNumber, aliases, depth + 1)
+                ?.copy(commandLine = trimmedLine)
+        }
+
+        val arg1 = tokens.getOrNull(1)?.lowercase().orEmpty()
+        val arg2 = tokens.getOrNull(2)?.lowercase().orEmpty()
+        val arg3 = tokens.getOrNull(3)?.lowercase().orEmpty()
+
+        return when (cmd) {
+            "library" -> if (arg1 == "prune") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Elimina entradas de canciones inaccesibles de la base de datos.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+            } else null
+
+            "playlist" -> when {
+                arg1 == "delete" || arg1 == "remove" -> SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Elimina permanentemente una playlist guardada.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+                arg1 == "smart" && (arg2 == "delete" || arg2 == "remove") -> SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Elimina una playlist inteligente personalizada.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+                else -> null
+            }
+
+            "script" -> when (arg1) {
+                "delete" -> SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Borra el archivo de script .zx del almacenamiento local.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+                "startup" -> SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Modifica el script .zx que se ejecuta automáticamente al iniciar la app.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+                else -> null
+            }
+
+            "restore" -> SensitiveOpNotice(
+                lineNumber = lineNumber,
+                commandLine = trimmedLine,
+                reason = "Sobrescribe ajustes, ecualizador y playlists desde un archivo de respaldo.",
+                risk = SensitiveOpRisk.HIGH
+            )
+
+            "snapshot" -> if (arg1 == "restore") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Restaura toda la configuración y plugins a un punto anterior.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+            } else null
+
+            "backup", "export" -> SensitiveOpNotice(
+                lineNumber = lineNumber,
+                commandLine = trimmedLine,
+                reason = "Genera o sobrescribe archivos de copia/exportación JSON en el almacenamiento.",
+                risk = SensitiveOpRisk.MEDIUM
+            )
+
+            "plugin" -> if (arg1 == "disable" || arg1 == "off") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Desactiva un módulo/plugin experimental o avanzado de la interfaz.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            "macro" -> if (arg1 == "delete" || arg1 == "remove") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Elimina una macro guardada por el usuario.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+            } else null
+
+            "cmd" -> if (arg1 == "delete" || arg1 == "remove" || arg1 == "disable") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Desactiva o elimina un comando personalizado de la terminal.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            "logs" -> if (arg1 == "clear-errors" || arg1 == "clear_errors") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Borra el archivo histórico persistente de errores.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+            } else null
+
+            "eq" -> if (arg1 == "enable" && arg2 == "off") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Desactiva el ecualizador paramétrico activo.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            "lab" -> if (arg1 == "convolver" && arg2 == "clear") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Limpia el impulso IR cargado en el Convolver.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            "lyrics" -> if (arg1 == "reset" || (arg1 == "preset" && arg2 == "delete")) {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Restablece o elimina presets personalizados de letras.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            "audio" -> if (arg1 == "reset" || (arg1 == "profile" && arg2 == "reset" && arg3.isNotBlank())) {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Restablece perfiles DSP o ajustes de audio por dispositivo.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
+            else -> null
+        }
     }
 
     /**
@@ -115,7 +435,9 @@ class ZxScriptInterpreter(
         positionalArgs: List<String>,
         depth: Int,
         stepCounter: IntArray,
-        outputs: MutableList<CommandResult>
+        outputs: MutableList<CommandResult>,
+        blockSensitiveOps: Boolean = false,
+        onBlockedSensitive: ((SensitiveOpNotice) -> Unit)? = null
     ): Boolean {
         if (depth > MAX_CALL_DEPTH) {
             outputs += CommandResult("Límite de recursión alcanzado ($MAX_CALL_DEPTH niveles).", isError = true)
@@ -178,7 +500,9 @@ class ZxScriptInterpreter(
                             positionalArgs = positionalArgs,
                             depth = depth,
                             stepCounter = stepCounter,
-                            outputs = outputs
+                            outputs = outputs,
+                            blockSensitiveOps = blockSensitiveOps,
+                            onBlockedSensitive = onBlockedSensitive
                         )
                         if (returned) return true
                     }
@@ -206,7 +530,9 @@ class ZxScriptInterpreter(
                         positionalArgs = positionalArgs,
                         depth = depth,
                         stepCounter = stepCounter,
-                        outputs = outputs
+                        outputs = outputs,
+                        blockSensitiveOps = blockSensitiveOps,
+                        onBlockedSensitive = onBlockedSensitive
                     )
                     if (returned) return true
                 }
@@ -231,6 +557,20 @@ class ZxScriptInterpreter(
                     outputs += CommandResult(resolvedRet)
                 }
                 return true
+            }
+
+            if (blockSensitiveOps) {
+                val aliases = ctx.settingsRepository.getCurrentSettings().terminalAliases
+                val sensitive = inspectSingleSensitiveLine(line, idx + 1, aliases)
+                if (sensitive != null) {
+                    onBlockedSensitive?.invoke(sensitive)
+                    outputs += CommandResult(
+                        "Operación sensible omitida en ejecución automática '${line}': ${sensitive.reason}",
+                        isError = true
+                    )
+                    idx++
+                    continue
+                }
             }
 
             // 4. Sentencia única (asignación, builtins .zx, alias, función o comando registrado)

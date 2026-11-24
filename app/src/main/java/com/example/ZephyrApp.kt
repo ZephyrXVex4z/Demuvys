@@ -14,6 +14,8 @@ import com.example.data.coil.AudioArtworkFetcher
 import com.example.di.appModule
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilityManager
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
 import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,8 +27,8 @@ import org.koin.core.context.startKoin
 
 /**
  * Clase Application de Zephyr.
- * Inicializa Koin, caché de portadas Coil optimizada en RAM, canal de notificaciones
- * y ejecuta el script de inicio (.zx).
+ * Inicializa Koin, sistema de registro offline, caché de portadas Coil optimizada en RAM,
+ * canal de notificaciones y ejecuta el script de inicio (.zx) en modo seguro.
  */
 class ZephyrApp : Application(), ImageLoaderFactory {
 
@@ -40,6 +42,9 @@ class ZephyrApp : Application(), ImageLoaderFactory {
             modules(appModule)
         }
 
+        val logManager: ZephyrLogManager = getKoin().get()
+        logManager.installUncaughtExceptionHandler()
+
         createNotificationChannel()
 
         // Ejecutar script de inicio configurado (ej. startup.zx) solo si la capacidad .zx está habilitada
@@ -50,6 +55,8 @@ class ZephyrApp : Application(), ImageLoaderFactory {
                     val engine: TerminalEngine = getKoin().get()
                     engine.runStartupScriptIfConfigured()
                 }
+            }.onFailure { err ->
+                logManager.e(LogCategory.SYSTEM, "ZephyrApp", "Error ejecutando script de inicio", err)
             }
         }
     }

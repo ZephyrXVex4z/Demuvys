@@ -428,5 +428,7 @@ data class UserSettings(
     val personalization: PersonalizationSettings = PersonalizationSettings(),
     val zephyrLab: ZephyrLabSettings = ZephyrLabSettings(),
     val explorerRecents: List<ExplorerRecentEntry> = emptyList(),
-    val terminalAliases: Map<String, String> = emptyMap()
+    val terminalAliases: Map<String, String> = emptyMap(),
+    val macros: List<ZephyrMacro> = emptyList(),
+    val customCommands: List<CustomTerminalCommandDef> = emptyList()
 )
