@@ -13,7 +13,12 @@ import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
+import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.experience.CapabilityManager
+import com.example.experience.CapabilitySnapshot
+import com.example.experience.ExperienceMode
+import com.example.experience.ExperienceSwitchResult
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.AudioDiagnosticsReport
@@ -58,11 +63,19 @@ class SettingsViewModel(
     private val backupManager: ZephyrBackupManager,
     private val playbackController: PlaybackController,
     private val audioDeviceMonitor: AudioDeviceMonitor,
-    private val dspCoordinator: ZephyrDspCoordinator
+    private val dspCoordinator: ZephyrDspCoordinator,
+    private val capabilityManager: CapabilityManager,
+    private val scriptRepository: ScriptRepository
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    val capabilities: StateFlow<CapabilitySnapshot?> = capabilityManager.capabilitiesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _experienceSwitchResult = MutableStateFlow<ExperienceSwitchResult?>(null)
+    val experienceSwitchResult: StateFlow<ExperienceSwitchResult?> = _experienceSwitchResult.asStateFlow()
 
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
@@ -93,6 +106,34 @@ class SettingsViewModel(
         viewModelScope.launch {
             _localBackups.value = backupManager.listLocalBackups().map { it.name }
             _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
+        }
+    }
+
+    // Experiencia MuZicBit / Administrador de capacidades
+    fun completeInitialExperience(mode: ExperienceMode) {
+        viewModelScope.launch {
+            capabilityManager.completeInitialSelection(mode)
+        }
+    }
+
+    fun switchExperienceMode(mode: ExperienceMode) {
+        viewModelScope.launch {
+            val startupName = settings.value.startupScriptName.trim()
+            val hasCustomStartup = startupName.isNotBlank() &&
+                !startupName.equals("none", ignoreCase = true) &&
+                !scriptRepository.readScript(startupName).isNullOrBlank()
+            val res = capabilityManager.switchExperience(mode, hasCustomStartup)
+            _experienceSwitchResult.value = res
+        }
+    }
+
+    fun dismissExperienceSwitchNotice() {
+        _experienceSwitchResult.value = null
+    }
+
+    fun acknowledgeBetaWarning(capabilityId: String) {
+        viewModelScope.launch {
+            capabilityManager.acknowledgeWarning(capabilityId)
         }
     }
 

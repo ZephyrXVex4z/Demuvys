@@ -12,6 +12,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.di.appModule
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
 import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,11 +42,14 @@ class ZephyrApp : Application(), ImageLoaderFactory {
 
         createNotificationChannel()
 
-        // Ejecutar script de inicio configurado (ej. startup.zx) al abrir la aplicación
+        // Ejecutar script de inicio configurado (ej. startup.zx) solo si la capacidad .zx está habilitada
         appScope.launch {
             runCatching {
-                val engine: TerminalEngine = getKoin().get()
-                engine.runStartupScriptIfConfigured()
+                val capManager: CapabilityManager = getKoin().get()
+                if (capManager.isEnabled(CapabilityIds.ZX_SCRIPTING)) {
+                    val engine: TerminalEngine = getKoin().get()
+                    engine.runStartupScriptIfConfigured()
+                }
             }
         }
     }

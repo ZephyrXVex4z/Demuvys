@@ -43,6 +43,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,9 +61,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.experience.CapabilityIds
 import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.ExperienceOnboardingScreen
 import com.example.ui.screens.FileExplorerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
@@ -80,9 +83,9 @@ import kotlinx.coroutines.flow.StateFlow
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * Actividad principal de Zephyr.
- * Implementa Edge-to-Edge, gestión de permisos offline, atajos de app, widgets, diseño adaptativo
- * y navegación entre Biblioteca, Ecualizador, Terminal, Ajustes y Reproduciendo ahora.
+ * Actividad principal de Zephyr / MuZicBit.
+ * Implementa Edge-to-Edge, selector de experiencia inicial, permisos offline,
+ * atajos de app, diseño adaptativo y navegación gobernada por capacidades.
  */
 class MainActivity : ComponentActivity() {
     private val latestIntent = MutableStateFlow<Intent?>(null)
@@ -109,12 +112,13 @@ private enum class RootDestination(
     val route: String,
     val label: String,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val unselectedIcon: ImageVector,
+    val requiredCapabilityId: String? = null
 ) {
     LIBRARY("library", "Biblioteca", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-    EXPLORER("explorer", "Archivos", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen),
+    EXPLORER("explorer", "Archivos", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen, CapabilityIds.FILE_EXPLORER),
     EQUALIZER("equalizer", "EQ", Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
-    TERMINAL("terminal", "Terminal", Icons.Filled.Terminal, Icons.Outlined.Terminal),
+    TERMINAL("terminal", "Terminal", Icons.Filled.Terminal, Icons.Outlined.Terminal, CapabilityIds.TERMINAL_SHELL),
     SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
@@ -131,6 +135,8 @@ private fun ZephyrRootApp(
     val terminalViewModel: TerminalViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val capabilities by settingsViewModel.capabilities.collectAsStateWithLifecycle()
+    val experienceSwitchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
@@ -140,7 +146,22 @@ private fun ZephyrRootApp(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(pendingIntent) {
+    val visibleDestinations = remember(capabilities) {
+        val snap = capabilities ?: return@remember emptyList()
+        RootDestination.entries.filter { dest ->
+            dest.requiredCapabilityId == null || snap.isEnabled(dest.requiredCapabilityId)
+        }
+    }
+
+    LaunchedEffect(visibleDestinations) {
+        if (visibleDestinations.isNotEmpty() && currentDest !in visibleDestinations) {
+            currentDest = RootDestination.SETTINGS
+        }
+    }
+
+    LaunchedEffect(pendingIntent, capabilities) {
+        val caps = capabilities ?: return@LaunchedEffect
+        if (!caps.hasSelectedExperience) return@LaunchedEffect
         val action = pendingIntent?.action ?: return@LaunchedEffect
         when (action) {
             ZephyrShortcutManager.ACTION_SHORTCUT_EQUALIZER -> {
@@ -148,8 +169,12 @@ private fun ZephyrRootApp(
                 currentDest = RootDestination.EQUALIZER
             }
             ZephyrShortcutManager.ACTION_SHORTCUT_TERMINAL -> {
-                showNowPlaying = false
-                currentDest = RootDestination.TERMINAL
+                if (caps.isEnabled(CapabilityIds.TERMINAL_SHELL)) {
+                    showNowPlaying = false
+                    currentDest = RootDestination.TERMINAL
+                } else {
+                    snackbarHostState.showSnackbar("Activa el modo Experimental y en BETA en Ajustes para usar la Terminal.")
+                }
             }
             ZephyrShortcutManager.ACTION_SHORTCUT_SEARCH -> {
                 showNowPlaying = false
@@ -173,6 +198,12 @@ private fun ZephyrRootApp(
             }
         }
         onIntentConsumed()
+    }
+
+    LaunchedEffect(experienceSwitchResult) {
+        experienceSwitchResult?.let { result ->
+            snackbarHostState.showSnackbar(result.message)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -201,137 +232,158 @@ private fun ZephyrRootApp(
     ZephyrTheme(
         settings = settings,
         albumAccentColor = albumAccentColor,
-        albumPalette = albumPalette
+        albumPalette = albumPalette,
+        capabilities = capabilities
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWideScreen = maxWidth >= 600.dp
+        val resolvedCaps = capabilities
+        when {
+            resolvedCaps == null -> {
+                Surface(modifier = Modifier.fillMaxSize()) {}
+            }
 
-            Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                bottomBar = {
-                    if (!isWideScreen && !showNowPlaying) {
-                        Column(modifier = Modifier.navigationBarsPadding()) {
-                            PersistentMiniPlayer(
-                                playbackState = playbackState,
-                                onOpenNowPlaying = { showNowPlaying = true },
-                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                                onNext = { playerViewModel.next() },
-                                onPrevious = { playerViewModel.previous() }
-                            )
-                            NavigationBar {
-                                RootDestination.entries.forEach { dest ->
-                                    val selected = dest == currentDest
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { currentDest = dest },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = dest.label
+            !resolvedCaps.hasSelectedExperience -> {
+                ExperienceOnboardingScreen(
+                    onConfirmExperience = { chosenMode ->
+                        settingsViewModel.completeInitialExperience(chosenMode)
+                    }
+                )
+            }
+
+            else -> {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isWideScreen = maxWidth >= 600.dp
+
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                        bottomBar = {
+                            if (!isWideScreen && !showNowPlaying) {
+                                Column(modifier = Modifier.navigationBarsPadding()) {
+                                    PersistentMiniPlayer(
+                                        playbackState = playbackState,
+                                        onOpenNowPlaying = { showNowPlaying = true },
+                                        onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                        onNext = { playerViewModel.next() },
+                                        onPrevious = { playerViewModel.previous() }
+                                    )
+                                    NavigationBar {
+                                        visibleDestinations.forEach { dest ->
+                                            val selected = dest == currentDest
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { currentDest = dest },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        contentDescription = dest.label
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = dest.label,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("nav_${dest.route}")
                                             )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = dest.label,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (isWideScreen && !showNowPlaying) {
+                                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                                    visibleDestinations.forEach { dest ->
+                                        val selected = dest == currentDest
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { currentDest = dest },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = dest.label
+                                                )
+                                            },
+                                            label = { Text(dest.label) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (currentDest) {
+                                    RootDestination.LIBRARY -> LibraryScreen(
+                                        libraryViewModel = libraryViewModel,
+                                        playerViewModel = playerViewModel,
+                                        settingsViewModel = settingsViewModel
+                                    )
+                                    RootDestination.EXPLORER -> FileExplorerScreen(
+                                        viewModel = fileExplorerViewModel
+                                    )
+                                    RootDestination.EQUALIZER -> EqualizerScreen(
+                                        equalizerViewModel = equalizerViewModel
+                                    )
+                                    RootDestination.TERMINAL -> TerminalScreen(
+                                        terminalViewModel = terminalViewModel,
+                                        onAcknowledgeBetaWarning = {
+                                            settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
+                                        }
+                                    )
+                                    RootDestination.SETTINGS -> SettingsScreen(
+                                        settingsViewModel = settingsViewModel,
+                                        playerViewModel = playerViewModel
+                                    )
+                                }
+
+                                if (isWideScreen && !showNowPlaying) {
+                                    PersistentMiniPlayer(
+                                        playbackState = playbackState,
+                                        onOpenNowPlaying = { showNowPlaying = true },
+                                        onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                        onNext = { playerViewModel.next() },
+                                        onPrevious = { playerViewModel.previous() },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(horizontal = 24.dp, vertical = 10.dp)
                                     )
                                 }
                             }
                         }
                     }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (isWideScreen && !showNowPlaying) {
-                        NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                            RootDestination.entries.forEach { dest ->
-                                val selected = dest == currentDest
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { currentDest = dest },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = dest.label
-                                        )
-                                    },
-                                    label = { Text(dest.label) }
-                                )
-                            }
-                        }
-                    }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (currentDest) {
-                            RootDestination.LIBRARY -> LibraryScreen(
-                                libraryViewModel = libraryViewModel,
-                                playerViewModel = playerViewModel,
-                                settingsViewModel = settingsViewModel
-                            )
-                            RootDestination.EXPLORER -> FileExplorerScreen(
-                                viewModel = fileExplorerViewModel
-                            )
-                            RootDestination.EQUALIZER -> EqualizerScreen(
-                                equalizerViewModel = equalizerViewModel
-                            )
-                            RootDestination.TERMINAL -> TerminalScreen(
-                                terminalViewModel = terminalViewModel
-                            )
-                            RootDestination.SETTINGS -> SettingsScreen(
-                                settingsViewModel = settingsViewModel,
-                                playerViewModel = playerViewModel
-                            )
-                        }
-
-                        if (isWideScreen && !showNowPlaying) {
-                            PersistentMiniPlayer(
-                                playbackState = playbackState,
-                                onOpenNowPlaying = { showNowPlaying = true },
-                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                                onNext = { playerViewModel.next() },
-                                onPrevious = { playerViewModel.previous() },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 24.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Pantalla "Reproduciendo ahora" con BackHandler
-            AnimatedVisibility(
-                visible = showNowPlaying,
-                enter = slideInVertically { it },
-                exit = slideOutVertically { it }
-            ) {
-                BackHandler(enabled = showNowPlaying) {
-                    showNowPlaying = false
-                }
-                Scaffold(
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-                ) { npPadding ->
-                    NowPlayingScreen(
-                        playerViewModel = playerViewModel,
-                        settingsViewModel = settingsViewModel,
-                        onClose = { showNowPlaying = false },
-                        onOpenEqualizer = {
+                    // Pantalla "Reproduciendo ahora" con BackHandler
+                    AnimatedVisibility(
+                        visible = showNowPlaying,
+                        enter = slideInVertically { it },
+                        exit = slideOutVertically { it }
+                    ) {
+                        BackHandler(enabled = showNowPlaying) {
                             showNowPlaying = false
-                            currentDest = RootDestination.EQUALIZER
-                        },
-                        modifier = Modifier.padding(npPadding)
-                    )
+                        }
+                        Scaffold(
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                        ) { npPadding ->
+                            NowPlayingScreen(
+                                playerViewModel = playerViewModel,
+                                settingsViewModel = settingsViewModel,
+                                onClose = { showNowPlaying = false },
+                                onOpenEqualizer = {
+                                    showNowPlaying = false
+                                    currentDest = RootDestination.EQUALIZER
+                                },
+                                modifier = Modifier.padding(npPadding)
+                            )
+                        }
+                    }
                 }
             }
         }

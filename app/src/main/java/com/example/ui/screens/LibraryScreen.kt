@@ -89,6 +89,8 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.example.R
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
 import com.example.model.LibraryTab
@@ -101,6 +103,7 @@ import com.example.model.ViewMode
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.LibraryToolsSheet
+import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
@@ -125,6 +128,12 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val settings = LocalUserSettings.current
+    val caps = LocalCapabilities.current
+    val canManageFolders = caps.isEnabled(CapabilityIds.FOLDER_MANAGEMENT)
+    val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
+    val canSinglesSmart = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
+    val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
+    val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
 
     val searchQuery by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
     val sortField by libraryViewModel.sortField.collectAsStateWithLifecycle()
@@ -147,9 +156,13 @@ fun LibraryScreen(
     val smartCounts by libraryViewModel.smartPlaylistCounts.collectAsStateWithLifecycle()
     val selectedSongIds by libraryViewModel.selectedSongIds.collectAsStateWithLifecycle()
 
-    val selectionMode = selectedSongIds.isNotEmpty()
+    val selectionMode = canEditMeta && selectedSongIds.isNotEmpty()
+    val effectiveViewMode = if (canFullCustom) settings.viewMode else ViewMode.LIST
+    val effectiveGridColumns = if (canFullCustom) settings.gridColumns else 2
 
-    val tabs = settings.visibleTabs
+    val tabs = remember(caps, settings.visibleTabs) {
+        CapabilityManager.allowedLibraryTabs(caps, settings.visibleTabs)
+    }
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val safeTabIndex = selectedTabIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     val activeTab = tabs.getOrElse(safeTabIndex) { LibraryTab.SONGS }
@@ -203,12 +216,12 @@ fun LibraryScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Zephyr",
+                    text = "MuZicBit",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "$songCount pistas locales • Hi-Res Offline",
+                    text = if (canTechInfo) "$songCount pistas locales • Hi-Res Offline" else "$songCount pistas locales",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -221,11 +234,13 @@ fun LibraryScreen(
                 Icon(Icons.Filled.QueryStats, contentDescription = "Historial y estadísticas")
             }
 
-            IconButton(
-                onClick = { showToolsSheet = true },
-                modifier = Modifier.testTag("open_tools_button")
-            ) {
-                Icon(Icons.Filled.Build, contentDescription = "Herramientas offline")
+            if (canEditMeta) {
+                IconButton(
+                    onClick = { showToolsSheet = true },
+                    modifier = Modifier.testTag("open_tools_button")
+                ) {
+                    Icon(Icons.Filled.Build, contentDescription = "Herramientas offline")
+                }
             }
 
             IconButton(
@@ -238,17 +253,19 @@ fun LibraryScreen(
                 )
             }
 
-            IconButton(
-                onClick = {
-                    val nextMode = if (settings.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
-                    settingsViewModel.setViewMode(nextMode)
-                },
-                modifier = Modifier.testTag("toggle_view_mode_button")
-            ) {
-                Icon(
-                    imageVector = if (settings.viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList,
-                    contentDescription = "Cambiar vista lista/cuadrícula"
-                )
+            if (canFullCustom) {
+                IconButton(
+                    onClick = {
+                        val nextMode = if (settings.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
+                        settingsViewModel.setViewMode(nextMode)
+                    },
+                    modifier = Modifier.testTag("toggle_view_mode_button")
+                ) {
+                    Icon(
+                        imageVector = if (settings.viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList,
+                        contentDescription = "Cambiar vista lista/cuadrícula"
+                    )
+                }
             }
 
             Box {
@@ -281,11 +298,13 @@ fun LibraryScreen(
                 }
             }
 
-            FilledTonalIconButton(
-                onClick = { folderPickerLauncher.launch(null) },
-                modifier = Modifier.testTag("add_folder_button")
-            ) {
-                Icon(Icons.Filled.CreateNewFolder, contentDescription = "Añadir carpeta de música")
+            if (canManageFolders || folders.isEmpty()) {
+                FilledTonalIconButton(
+                    onClick = { folderPickerLauncher.launch(null) },
+                    modifier = Modifier.testTag("add_folder_button")
+                ) {
+                    Icon(Icons.Filled.CreateNewFolder, contentDescription = "Añadir carpeta de música")
+                }
             }
         }
 
@@ -416,8 +435,9 @@ fun LibraryScreen(
                     pagedSongs = pagedSongs,
                     recentlyPlayed = if (searchQuery.isBlank()) recentlyPlayed else emptyList(),
                     currentSongId = playbackState.currentSong?.id,
-                    viewMode = settings.viewMode,
-                    gridColumns = settings.gridColumns,
+                    viewMode = effectiveViewMode,
+                    gridColumns = effectiveGridColumns,
+                    canTechInfo = canTechInfo,
                     selectionMode = selectionMode,
                     selectedIds = selectedSongIds,
                     onShuffleAll = { libraryViewModel.shuffleAll() },
@@ -427,13 +447,13 @@ fun LibraryScreen(
                         if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
                         else libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
                     },
-                    onLongClickSong = { song -> libraryViewModel.toggleSongSelection(song.id) },
+                    onLongClickSong = { song -> if (canEditMeta) libraryViewModel.toggleSongSelection(song.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
                     onAddToPlaylist = { songForPlaylistDialog = it },
-                    onEditMetadata = { songForMetadataEditor = it }
+                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                 )
 
                 LibraryTab.ALBUMS -> {
@@ -443,7 +463,7 @@ fun LibraryScreen(
                             .collectAsStateWithLifecycle(initialValue = emptyList())
                         DetailSongsView(
                             title = albumName,
-                            subtitle = "${albumSongs.size} pistas (sin sencillos)",
+                            subtitle = if (canSinglesSmart) "${albumSongs.size} pistas (sin sencillos)" else "${albumSongs.size} pistas",
                             songs = albumSongs,
                             currentSongId = playbackState.currentSong?.id,
                             selectionMode = selectionMode,
@@ -455,18 +475,18 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                 else libraryViewModel.playSongFromList(albumSongs, idx)
                             },
-                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = { songForMetadataEditor = it }
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                         )
                     } else {
                         AlbumsGridOrList(
                             albums = albums,
-                            gridColumns = settings.gridColumns,
+                            gridColumns = effectiveGridColumns,
                             onAlbumClick = { selectedAlbum = it.albumName }
                         )
                     }
@@ -491,13 +511,13 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                 else libraryViewModel.playSongFromList(artistSongs, idx)
                             },
-                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = { songForMetadataEditor = it }
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                         )
                     } else {
                         ArtistsList(
@@ -518,13 +538,13 @@ fun LibraryScreen(
                         if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                         else libraryViewModel.playSongFromList(singles, idx)
                     },
-                    onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                    onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
                     onAddToPlaylist = { songForPlaylistDialog = it },
-                    onEditMetadata = { songForMetadataEditor = it }
+                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                 )
 
                 LibraryTab.FOLDERS -> {
@@ -546,18 +566,19 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                 else libraryViewModel.playSongFromList(folderSongs, idx)
                             },
-                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = { songForMetadataEditor = it }
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                         )
                     } else {
                         FoldersTabContent(
                             safFolders = folders,
                             folderPaths = folderPaths,
+                            canManageFolders = canManageFolders,
                             onAddFolder = { folderPickerLauncher.launch(null) },
                             onRescan = { libraryViewModel.rescanAll() },
                             onRemoveFolder = { libraryViewModel.removeFolder(it) },
@@ -567,7 +588,7 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.PLAYLISTS -> {
-                    val smartPl = selectedSmartPlaylist
+                    val smartPl = if (canSinglesSmart) selectedSmartPlaylist else null
                     val playlist = selectedPlaylist
                     when {
                         smartPl != null -> {
@@ -587,13 +608,13 @@ fun LibraryScreen(
                                     if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                     else libraryViewModel.playSongFromList(spSongs, idx)
                                 },
-                                onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                                onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                                 onToggleSingle = { libraryViewModel.toggleSingle(it) },
                                 onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                                 onPlayNext = { libraryViewModel.playNext(it) },
                                 onAddToQueue = { libraryViewModel.addToQueue(it) },
                                 onAddToPlaylist = { songForPlaylistDialog = it },
-                                onEditMetadata = { songForMetadataEditor = it }
+                                onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                             )
                         }
                         playlist != null -> {
@@ -613,16 +634,17 @@ fun LibraryScreen(
                                     if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                     else libraryViewModel.playSongFromList(plSongs, idx)
                                 },
-                                onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                                onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                                 onToggleSingle = { libraryViewModel.toggleSingle(it) },
                                 onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                                 onPlayNext = { libraryViewModel.playNext(it) },
                                 onAddToQueue = { libraryViewModel.addToQueue(it) },
                                 onAddToPlaylist = { songForPlaylistDialog = it },
-                                onEditMetadata = { songForMetadataEditor = it }
+                                onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                             )
                         }
                         else -> PlaylistsTabContent(
+                            allowSmartPlaylists = canSinglesSmart,
                             smartPlaylists = smartPlaylists,
                             smartCounts = smartCounts,
                             playlists = playlists,
@@ -656,13 +678,13 @@ fun LibraryScreen(
                         if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                         else libraryViewModel.playSongFromList(favorites, idx)
                     },
-                    onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
+                    onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
                     onToggleSingle = { libraryViewModel.toggleSingle(it) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                     onPlayNext = { libraryViewModel.playNext(it) },
                     onAddToQueue = { libraryViewModel.addToQueue(it) },
                     onAddToPlaylist = { songForPlaylistDialog = it },
-                    onEditMetadata = { songForMetadataEditor = it }
+                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                 )
             }
         }
@@ -839,6 +861,7 @@ private fun SongsTabContent(
     currentSongId: Long?,
     viewMode: ViewMode,
     gridColumns: Int,
+    canTechInfo: Boolean,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     onShuffleAll: () -> Unit,
@@ -851,7 +874,7 @@ private fun SongsTabContent(
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: (Song) -> Unit
+    onEditMetadata: ((Song) -> Unit)?
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -908,7 +931,7 @@ private fun SongsTabContent(
                         onPlayNext = { onPlayNext(song) },
                         onAddToQueue = { onAddToQueue(song) },
                         onAddToPlaylist = { onAddToPlaylist(song) },
-                        onEditMetadata = { onEditMetadata(song) }
+                        onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
                     )
                 }
             }
@@ -953,11 +976,13 @@ private fun SongsTabContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            AudioQualityBadge(
-                                text = "${song.format} ${song.sampleRate / 1000}kHz",
-                                isHiRes = song.formatInfo().isHiRes
-                            )
+                            if (canTechInfo) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                AudioQualityBadge(
+                                    text = "${song.format} ${song.sampleRate / 1000}kHz",
+                                    isHiRes = song.formatInfo().isHiRes
+                                )
+                            }
                         }
                     }
                 }
@@ -1147,7 +1172,7 @@ private fun SimpleSongsList(
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: (Song) -> Unit
+    onEditMetadata: ((Song) -> Unit)?
 ) {
     if (songs.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1177,7 +1202,7 @@ private fun SimpleSongsList(
                 onPlayNext = { onPlayNext(song) },
                 onAddToQueue = { onAddToQueue(song) },
                 onAddToPlaylist = { onAddToPlaylist(song) },
-                onEditMetadata = { onEditMetadata(song) }
+                onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
             )
         }
     }
@@ -1187,6 +1212,7 @@ private fun SimpleSongsList(
 private fun FoldersTabContent(
     safFolders: List<com.example.model.MusicFolder>,
     folderPaths: List<String>,
+    canManageFolders: Boolean,
     onAddFolder: () -> Unit,
     onRescan: () -> Unit,
     onRemoveFolder: (String) -> Unit,
@@ -1199,10 +1225,12 @@ private fun FoldersTabContent(
     ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onAddFolder, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.CreateNewFolder, null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Añadir carpeta")
+                if (canManageFolders || safFolders.isEmpty()) {
+                    Button(onClick = onAddFolder, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.CreateNewFolder, null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Añadir carpeta")
+                    }
                 }
                 OutlinedButton(onClick = onRescan, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Refresh, null)
@@ -1215,7 +1243,7 @@ private fun FoldersTabContent(
         if (safFolders.isNotEmpty()) {
             item {
                 Text(
-                    text = "Carpetas raíz autorizadas (SAF)",
+                    text = "Carpetas autorizadas",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -1241,8 +1269,10 @@ private fun FoldersTabContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onRemoveFolder(folder.treeUri) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Quitar carpeta")
+                        if (canManageFolders) {
+                            IconButton(onClick = { onRemoveFolder(folder.treeUri) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Quitar carpeta")
+                            }
                         }
                     }
                 }
@@ -1253,7 +1283,7 @@ private fun FoldersTabContent(
             item {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Subcarpetas detectadas",
+                    text = "Carpetas detectadas",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -1291,6 +1321,7 @@ private fun FoldersTabContent(
 
 @Composable
 private fun PlaylistsTabContent(
+    allowSmartPlaylists: Boolean,
     smartPlaylists: List<SmartPlaylist>,
     smartCounts: Map<Long, Int>,
     playlists: List<PlaylistSummary>,
@@ -1313,13 +1344,15 @@ private fun PlaylistsTabContent(
     ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = onCreateSmartPlaylist,
-                    modifier = Modifier.weight(1f).testTag("create_smart_playlist_button")
-                ) {
-                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Inteligente")
+                if (allowSmartPlaylists) {
+                    Button(
+                        onClick = onCreateSmartPlaylist,
+                        modifier = Modifier.weight(1f).testTag("create_smart_playlist_button")
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Inteligente")
+                    }
                 }
                 OutlinedButton(
                     onClick = onCreatePlaylist,
@@ -1327,12 +1360,12 @@ private fun PlaylistsTabContent(
                 ) {
                     Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Manual")
+                    Text(if (allowSmartPlaylists) "Manual" else "Nueva playlist")
                 }
             }
         }
 
-        if (smartPlaylists.isNotEmpty()) {
+        if (allowSmartPlaylists && smartPlaylists.isNotEmpty()) {
             item {
                 Text(
                     text = "Playlists Inteligentes",
@@ -1472,7 +1505,7 @@ private fun DetailSongsView(
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: (Song) -> Unit
+    onEditMetadata: ((Song) -> Unit)?
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1524,7 +1557,7 @@ private fun DetailSongsView(
                     onPlayNext = { onPlayNext(song) },
                     onAddToQueue = { onAddToQueue(song) },
                     onAddToPlaylist = { onAddToPlaylist(song) },
-                    onEditMetadata = { onEditMetadata(song) }
+                    onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
                 )
             }
         }

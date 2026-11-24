@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,11 +71,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.experience.CapabilityDescriptor
+import com.example.experience.CapabilityIds
+import com.example.experience.FeatureStability
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
@@ -89,9 +94,14 @@ import com.example.model.UiDensity
 import com.example.model.ViewMode
 import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
+import com.example.ui.components.BetaFeatureWarningDialog
+import com.example.ui.components.CapabilityDeveloperInspectorCard
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
+import com.example.ui.components.ExperienceSwitcherSection
+import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsCustomizationContent
+import com.example.ui.components.StabilityBadge
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -109,7 +119,17 @@ fun SettingsScreen(
     playerViewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val caps = LocalCapabilities.current
+    val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
+    val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
+    val canDspPro = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
+    val canBackup = caps.isEnabled(CapabilityIds.BACKUP_RESTORE)
+    val canLab = caps.isEnabled(CapabilityIds.LAB_LUFS)
+    val canDevTools = caps.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
+
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val switchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val backupStatus by settingsViewModel.backupStatus.collectAsStateWithLifecycle()
@@ -126,9 +146,34 @@ fun SettingsScreen(
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showDspSheet by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
+    var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
     var bgHexInput by remember(settings.personalization.playerBackgroundHex) {
         mutableStateOf(settings.personalization.playerBackgroundHex)
+    }
+
+    val runWithBetaWarning: (String, () -> Unit) -> Unit = { capId, action ->
+        if (caps.requiresWarning(capId)) {
+            val desc = caps.descriptor(capId)
+            if (desc != null) {
+                pendingBetaAction = desc to {
+                    settingsViewModel.acknowledgeBetaWarning(capId)
+                    action()
+                }
+            } else {
+                action()
+            }
+        } else {
+            action()
+        }
+    }
+
+    val restartApp: () -> Unit = {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            context.startActivity(launchIntent)
+        }
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -164,16 +209,30 @@ fun SettingsScreen(
             .padding(bottom = 120.dp)
     ) {
         Text(
-            text = "Ajustes y Personalización",
+            text = if (canFullCustom) "Ajustes y Personalización" else "Ajustes",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
+        )
+
+        // 0. Selector de Experiencia MuZicBit en cualquier momento
+        ExperienceSwitcherSection(
+            currentMode = caps.mode,
+            switchResult = switchResult,
+            onSelectMode = { settingsViewModel.switchExperienceMode(it) },
+            onRestartApp = restartApp,
+            onDismissNotice = { settingsViewModel.dismissExperienceSwitchNotice() }
         )
 
         // 1. Tema y Color
         SettingsSectionCard(title = "Tema y Color") {
             Text("Modo de tema", style = MaterialTheme.typography.labelLarge)
+            val themeModes = if (canFullCustom) {
+                AppThemeMode.entries
+            } else {
+                listOf(AppThemeMode.AUTO, AppThemeMode.LIGHT, AppThemeMode.DARK)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppThemeMode.entries.forEach { mode ->
+                themeModes.forEach { mode ->
                     FilterChip(
                         selected = settings.themeMode == mode,
                         onClick = { settingsViewModel.setThemeMode(mode) },
@@ -183,65 +242,68 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Origen del color de acento", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccentMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.accentMode == mode,
-                        onClick = { settingsViewModel.setAccentMode(mode) },
-                        label = { Text(mode.label) }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("Selector rápido de acento", style = MaterialTheme.typography.labelLarge)
-            val swatches = listOf("#00E5FF", "#7C4DFF", "#FF4081", "#00E676", "#FFAB40", "#38BDF8")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                swatches.forEach { hex ->
-                    val color = parseHexColorOrDefault(hex)
-                    val selected = settings.accentMode == AccentMode.CUSTOM &&
-                        settings.customAccentHex.equals(hex, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                            .border(
-                                width = if (selected) 3.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape = CircleShape
-                            )
-                            .clickable { settingsViewModel.setCustomAccentHex(hex) }
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = hexInput,
-                    onValueChange = { hexInput = it },
-                    label = { Text("HEX (#RRGGBB)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(onClick = {
-                    if (Regex("^#?[0-9a-fA-F]{6}$").matches(hexInput.trim())) {
-                        settingsViewModel.setCustomAccentHex(hexInput.trim())
+            if (canFullCustom) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Origen del color de acento", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.accentMode == mode,
+                            onClick = { settingsViewModel.setAccentMode(mode) },
+                            label = { Text(mode.label) }
+                        )
                     }
-                }) { Text("Aplicar") }
-            }
-
-            SettingSwitchRow(
-                title = "Tema dinámico completo desde portada",
-                subtitle = "Adapta fondo, contenedores y acento Material 3 a la carátula actual",
-                checked = settings.personalization.coverBasedThemeEnabled,
-                onCheckedChange = { enabled ->
-                    settingsViewModel.updatePersonalization { it.copy(coverBasedThemeEnabled = enabled) }
                 }
-            )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Selector rápido de acento", style = MaterialTheme.typography.labelLarge)
+                val swatches = listOf("#00E5FF", "#7C4DFF", "#FF4081", "#00E676", "#FFAB40", "#38BDF8")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    swatches.forEach { hex ->
+                        val color = parseHexColorOrDefault(hex)
+                        val selected = settings.accentMode == AccentMode.CUSTOM &&
+                            settings.customAccentHex.equals(hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { settingsViewModel.setCustomAccentHex(hex) }
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hexInput,
+                        onValueChange = { hexInput = it },
+                        label = { Text("HEX (#RRGGBB)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        if (Regex("^#?[0-9a-fA-F]{6}$").matches(hexInput.trim())) {
+                            settingsViewModel.setCustomAccentHex(hexInput.trim())
+                        }
+                    }) { Text("Aplicar") }
+                }
+
+                SettingSwitchRow(
+                    title = "Tema dinámico completo desde portada",
+                    subtitle = "Adapta fondo, contenedores y acento Material 3 a la carátula actual",
+                    checked = settings.personalization.coverBasedThemeEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsViewModel.updatePersonalization { it.copy(coverBasedThemeEnabled = enabled) }
+                    }
+                )
+            }
         }
 
+        if (canFullCustom) {
         // 2. Interfaz y Tipografía
         SettingsSectionCard(title = "Interfaz, Rejilla y Tipografía") {
             Text("Vista de biblioteca", style = MaterialTheme.typography.labelLarge)
@@ -601,9 +663,10 @@ fun SettingsScreen(
                 }
             }
         }
+        } // fin if (canFullCustom) de personalización UI / letras / pestañas
 
         // 5. Motor de Audio y Escaneo
-        SettingsSectionCard(title = "Motor de Audio Hi-Res y Biblioteca") {
+        SettingsSectionCard(title = if (canTechInfo) "Motor de Audio Hi-Res y Biblioteca" else "Reproducción y Biblioteca") {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
@@ -625,45 +688,54 @@ fun SettingsScreen(
             )
             SettingSwitchRow(
                 title = "Reescaneo automático al iniciar",
-                subtitle = "Detecta nuevos archivos en tus carpetas SAF al abrir Zephyr",
+                subtitle = "Detecta nuevos archivos en tus carpetas SAF al abrir MuZicBit",
                 checked = settings.autoScanOnLaunch,
                 onCheckedChange = { settingsViewModel.setAutoScanOnLaunch(it) }
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Salida activa: ${activeDevice?.productName ?: "Altavoz"} (${activeDevice?.deviceType?.label ?: "Altavoz"})",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { showDiagnosticsSheet = true },
-                    modifier = Modifier.weight(1f).testTag("settings_open_diagnostics")
-                ) {
-                    Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Diagnóstico")
+            if (canTechInfo || canDspPro) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Salida activa: ${activeDevice?.productName ?: "Altavoz"} (${activeDevice?.deviceType?.label ?: "Altavoz"})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (canTechInfo) {
+                        OutlinedButton(
+                            onClick = { showDiagnosticsSheet = true },
+                            modifier = Modifier.weight(1f).testTag("settings_open_diagnostics")
+                        ) {
+                            Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Diagnóstico")
+                        }
+                    }
+                    if (canDspPro) {
+                        OutlinedButton(
+                            onClick = { showDspSheet = true },
+                            modifier = Modifier.weight(1f).testTag("settings_open_dsp")
+                        ) {
+                            Icon(Icons.Filled.Tune, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("DSP 32-bit")
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = { showDspSheet = true },
-                    modifier = Modifier.weight(1f).testTag("settings_open_dsp")
-                ) {
-                    Icon(Icons.Filled.Tune, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("DSP 32-bit")
+                if (canDspPro) {
+                    OutlinedButton(
+                        onClick = { showDevicesSheet = true },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_open_devices")
+                    ) {
+                        Icon(Icons.Filled.Headphones, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Dispositivos y Perfiles EQ/DSP (${connectedDevices.size})")
+                    }
                 }
-            }
-            OutlinedButton(
-                onClick = { showDevicesSheet = true },
-                modifier = Modifier.fillMaxWidth().testTag("settings_open_devices")
-            ) {
-                Icon(Icons.Filled.Headphones, null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Dispositivos y Perfiles EQ/DSP (${connectedDevices.size})")
             }
         }
 
+        if (canFullCustom) {
         // 5A. Notificación Multimedia Personalizable
         SettingsSectionCard(title = "Notificación Multimedia") {
             val notif = settings.notificationSettings
@@ -734,8 +806,10 @@ fun SettingsScreen(
                 )
             }
         }
+        } // fin canFullCustom notificación/widgets
 
         // 5A3. Zephyr Lab (Experimental: LUFS BS.1770, Convolver IR y Visualizadores)
+        if (canLab) {
         val lab = settings.zephyrLab
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
@@ -750,13 +824,16 @@ fun SettingsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text(
-                            text = "Zephyr Lab (Experimental)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Zephyr Lab",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            StabilityBadge(FeatureStability.EXPERIMENTAL)
+                        }
                         Text(
                             text = "Procesamiento experimental en coma flotante 32-bit offline",
                             style = MaterialTheme.typography.bodySmall,
@@ -771,7 +848,13 @@ fun SettingsScreen(
                     subtitle = "Calcula Momentáneo, Corto Plazo, Integrado y True Peak dBTP",
                     checked = lab.lufsAnalysisEnabled,
                     onCheckedChange = { enabled ->
-                        settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = enabled) }
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.LAB_LUFS) {
+                                settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = true) }
+                            }
+                        } else {
+                            settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = false) }
+                        }
                     }
                 )
 
@@ -807,7 +890,11 @@ fun SettingsScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { settingsViewModel.analyzeCurrentTrackLufs() },
+                    onClick = {
+                        runWithBetaWarning(CapabilityIds.LAB_LUFS) {
+                            settingsViewModel.analyzeCurrentTrackLufs()
+                        }
+                    },
                     enabled = !isAnalyzingLufs && playbackState.currentSong != null,
                     modifier = Modifier.fillMaxWidth().testTag("lab_analyze_track_lufs_button")
                 ) {
@@ -846,12 +933,22 @@ fun SettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                 // B. Convolver IR
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Convolver IR", style = MaterialTheme.typography.labelLarge)
+                    StabilityBadge(FeatureStability.EXPERIMENTAL)
+                }
                 SettingSwitchRow(
                     title = "Convolver acústico con respuestas IR",
                     subtitle = "Carga archivos .wav reales o presets acústicos por FFT particionada",
                     checked = lab.convolverEnabled,
                     onCheckedChange = { enabled ->
-                        settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = enabled) }
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = true) }
+                            }
+                        } else {
+                            settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = false) }
+                        }
                     }
                 )
                 Text(
@@ -863,7 +960,9 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = {
-                            pickConvolverIrLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*", "*/*"))
+                            runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                pickConvolverIrLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*", "*/*"))
+                            }
                         },
                         modifier = Modifier.weight(1f).testTag("lab_load_ir_wav_button")
                     ) {
@@ -881,17 +980,29 @@ fun SettingsScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = lab.convolverIrUri == "builtin://room",
-                        onClick = { settingsViewModel.loadSyntheticConvolverIr("room") },
+                        onClick = {
+                            runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                settingsViewModel.loadSyntheticConvolverIr("room")
+                            }
+                        },
                         label = { Text("Estudio cercano") }
                     )
                     FilterChip(
                         selected = lab.convolverIrUri == "builtin://hall",
-                        onClick = { settingsViewModel.loadSyntheticConvolverIr("hall") },
+                        onClick = {
+                            runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                settingsViewModel.loadSyntheticConvolverIr("hall")
+                            }
+                        },
                         label = { Text("Sala sinfónica") }
                     )
                     FilterChip(
                         selected = lab.convolverIrUri == "builtin://warm",
-                        onClick = { settingsViewModel.loadSyntheticConvolverIr("warm") },
+                        onClick = {
+                            runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                settingsViewModel.loadSyntheticConvolverIr("warm")
+                            }
+                        },
                         label = { Text("Calidez analógica") }
                     )
                 }
@@ -922,13 +1033,22 @@ fun SettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                 // C. Visualizadores experimentales
-                Text("Visualizador en Reproduciendo ahora", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Visualizador en Reproduciendo ahora", style = MaterialTheme.typography.labelLarge)
+                    StabilityBadge(FeatureStability.BETA)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExperimentalVisualizerStyle.entries.forEach { vis ->
                         FilterChip(
                             selected = lab.experimentalVisualizerStyle == vis,
                             onClick = {
-                                settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                                if (vis == ExperimentalVisualizerStyle.SPECTRUM) {
+                                    settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                                } else {
+                                    runWithBetaWarning(CapabilityIds.LAB_VISUALIZERS) {
+                                        settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                                    }
+                                }
                             },
                             label = { Text(vis.label) }
                         )
@@ -936,7 +1056,14 @@ fun SettingsScreen(
                 }
             }
         }
+        } // fin canLab
 
+        // 5A4. Herramientas de desarrollo e Inspector de Capacidades
+        if (canDevTools) {
+            CapabilityDeveloperInspectorCard(capabilities = caps)
+        }
+
+        if (canBackup) {
         // 5B. Respaldo y Restauración JSON
         SettingsSectionCard(title = "Respaldo y Restauración JSON") {
             Text(
@@ -1034,6 +1161,7 @@ fun SettingsScreen(
                 }
             }
         }
+        } // fin canBackup
 
         // 6. Acerca de / Créditos (Texto exacto requerido)
         SettingsSectionCard(title = "Acerca de / Créditos") {
@@ -1148,6 +1276,17 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    pendingBetaAction?.let { (descriptor, onConfirmAction) ->
+        BetaFeatureWarningDialog(
+            descriptor = descriptor,
+            onConfirm = {
+                pendingBetaAction = null
+                onConfirmAction()
+            },
+            onDismiss = { pendingBetaAction = null }
+        )
     }
 }
 

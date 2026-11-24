@@ -14,6 +14,7 @@ import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.experience.CapabilityManager
 import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
@@ -41,6 +42,7 @@ val appModule = module {
 
     single { SettingsRepository(androidContext()) }
     single { ScriptRepository(androidContext()) }
+    single { CapabilityManager(androidContext()) }
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext()) }
@@ -67,5 +69,5 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
 }

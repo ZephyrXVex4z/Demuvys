@@ -23,10 +23,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.coil.AlbumThemePalette
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilitySnapshot
 import com.example.model.AccentMode
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
+import com.example.model.FontStyle
 import com.example.model.UserSettings
+import com.example.ui.components.LocalCapabilities
 
 val LocalUserSettings = staticCompositionLocalOf { UserSettings() }
 
@@ -39,33 +43,47 @@ fun ZephyrTheme(
     settings: UserSettings,
     albumAccentColor: Color? = null,
     albumPalette: AlbumThemePalette? = null,
+    capabilities: CapabilitySnapshot? = null,
     content: @Composable () -> Unit
 ) {
+    val fullCustomization = capabilities?.isEnabled(CapabilityIds.CUSTOMIZATION_FULL) ?: true
+    val effectiveThemeMode = if (fullCustomization) {
+        settings.themeMode
+    } else if (settings.themeMode == AppThemeMode.AMOLED) {
+        AppThemeMode.DARK
+    } else {
+        settings.themeMode
+    }
+
     val systemDark = isSystemInDarkTheme()
-    val useDark = when (settings.themeMode) {
+    val useDark = when (effectiveThemeMode) {
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK, AppThemeMode.AMOLED -> true
         AppThemeMode.AUTO -> systemDark
     }
-    val isAmoled = settings.themeMode == AppThemeMode.AMOLED
-    val coverFullTheme = settings.personalization.coverBasedThemeEnabled && albumPalette != null
+    val isAmoled = effectiveThemeMode == AppThemeMode.AMOLED
+    val coverFullTheme = fullCustomization &&
+        settings.personalization.coverBasedThemeEnabled &&
+        albumPalette != null
 
+    val effectiveAccentMode = if (fullCustomization) settings.accentMode else AccentMode.DYNAMIC
     val customOrAlbumAccent = when {
         coverFullTheme -> albumPalette!!.primary
-        settings.accentMode == AccentMode.ALBUM -> albumAccentColor ?: parseHexColorOrDefault(settings.customAccentHex)
-        settings.accentMode == AccentMode.CUSTOM -> parseHexColorOrDefault(settings.customAccentHex)
+        effectiveAccentMode == AccentMode.ALBUM -> albumAccentColor ?: parseHexColorOrDefault(settings.customAccentHex)
+        effectiveAccentMode == AccentMode.CUSTOM -> parseHexColorOrDefault(settings.customAccentHex)
         else -> parseHexColorOrDefault(settings.customAccentHex)
     }
 
     val colorScheme: ColorScheme = buildColorScheme(
         useDark = useDark,
         isAmoled = isAmoled,
-        accentMode = if (coverFullTheme) AccentMode.ALBUM else settings.accentMode,
+        accentMode = if (coverFullTheme) AccentMode.ALBUM else effectiveAccentMode,
         accentColor = customOrAlbumAccent,
         albumPalette = if (coverFullTheme) albumPalette else null
     )
 
-    val shapes = when (settings.cornerStyle) {
+    val effectiveCornerStyle = if (fullCustomization) settings.cornerStyle else CornerStyle.ROUNDED
+    val shapes = when (effectiveCornerStyle) {
         CornerStyle.SHARP -> Shapes(
             extraSmall = RoundedCornerShape(4.dp),
             small = RoundedCornerShape(4.dp),
@@ -100,10 +118,14 @@ fun ZephyrTheme(
         }
     }
 
-    CompositionLocalProvider(LocalUserSettings provides settings) {
+    val effectiveFontStyle = if (fullCustomization) settings.fontStyle else FontStyle.GEOMETRIC
+    CompositionLocalProvider(
+        LocalUserSettings provides settings,
+        LocalCapabilities provides (capabilities ?: CapabilitySnapshot())
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildZephyrTypography(settings.fontStyle),
+            typography = buildZephyrTypography(effectiveFontStyle),
             shapes = shapes,
             content = content
         )

@@ -437,6 +437,80 @@ class ExampleUnitTest {
         assertEquals(null, interpreter.validateSandboxLine("echo \"Hola \$SONG_TITLE\""))
     }
 
+    @Test
+    fun capabilityModels_enforceHierarchyWarningsAndLibraryTabFiltering() {
+        assertTrue(com.example.experience.ExperienceMode.SIMPLE.includes(com.example.experience.ExperienceMode.SIMPLE))
+        assertFalse(com.example.experience.ExperienceMode.SIMPLE.includes(com.example.experience.ExperienceMode.ADVANCED))
+        assertTrue(com.example.experience.ExperienceMode.ADVANCED.includes(com.example.experience.ExperienceMode.SIMPLE))
+        assertFalse(com.example.experience.ExperienceMode.ADVANCED.includes(com.example.experience.ExperienceMode.EXPERIMENTAL))
+        assertTrue(com.example.experience.ExperienceMode.EXPERIMENTAL.includes(com.example.experience.ExperienceMode.ADVANCED))
+
+        assertEquals(
+            com.example.experience.ExperienceMode.EXPERIMENTAL,
+            com.example.experience.ExperienceMode.fromKey("EXPERIMENTAL")
+        )
+        assertEquals(
+            com.example.experience.ExperienceMode.SIMPLE,
+            com.example.experience.ExperienceMode.fromKey("unknown_key")
+        )
+
+        assertFalse(com.example.experience.FeatureStability.STABLE.requiresWarningBeforeEnable)
+        assertTrue(com.example.experience.FeatureStability.BETA.requiresWarningBeforeEnable)
+        assertTrue(com.example.experience.FeatureStability.EXPERIMENTAL.requiresWarningBeforeEnable)
+        assertTrue(com.example.experience.FeatureStability.UNSTABLE.requiresWarningBeforeEnable)
+        assertFalse(com.example.experience.FeatureStability.COMING_SOON.requiresWarningBeforeEnable)
+
+        val lufsDesc = com.example.experience.CapabilityDescriptor(
+            id = com.example.experience.CapabilityIds.LAB_LUFS,
+            title = "LUFS",
+            description = "Desc",
+            minimumMode = com.example.experience.ExperienceMode.EXPERIMENTAL,
+            stability = com.example.experience.FeatureStability.EXPERIMENTAL
+        )
+        val unackedSnap = com.example.experience.CapabilitySnapshot(
+            experienceState = com.example.experience.ExperienceState(
+                hasSelectedExperience = true,
+                mode = com.example.experience.ExperienceMode.EXPERIMENTAL
+            ),
+            descriptors = mapOf(lufsDesc.id to lufsDesc),
+            enabledCapabilityIds = setOf(lufsDesc.id)
+        )
+        assertTrue(unackedSnap.isEnabled(lufsDesc.id))
+        assertTrue(unackedSnap.requiresWarning(lufsDesc.id))
+
+        val ackedSnap = unackedSnap.copy(
+            experienceState = unackedSnap.experienceState.copy(acknowledgedWarnings = setOf(lufsDesc.id))
+        )
+        assertFalse(ackedSnap.requiresWarning(lufsDesc.id))
+
+        val simpleTabs = com.example.experience.CapabilityManager.allowedLibraryTabs(
+            snapshot = com.example.experience.CapabilitySnapshot(),
+            userConfiguredTabs = listOf(
+                com.example.model.LibraryTab.SONGS,
+                com.example.model.LibraryTab.SINGLES,
+                com.example.model.LibraryTab.ALBUMS
+            )
+        )
+        assertEquals(listOf(com.example.model.LibraryTab.SONGS, com.example.model.LibraryTab.ALBUMS), simpleTabs)
+
+        val onlySinglesFallback = com.example.experience.CapabilityManager.allowedLibraryTabs(
+            snapshot = com.example.experience.CapabilitySnapshot(),
+            userConfiguredTabs = listOf(com.example.model.LibraryTab.SINGLES)
+        )
+        assertEquals(listOf(com.example.model.LibraryTab.SONGS), onlySinglesFallback)
+
+        val advancedTabs = com.example.experience.CapabilityManager.allowedLibraryTabs(
+            snapshot = com.example.experience.CapabilitySnapshot(
+                enabledCapabilityIds = setOf(com.example.experience.CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
+            ),
+            userConfiguredTabs = listOf(
+                com.example.model.LibraryTab.SONGS,
+                com.example.model.LibraryTab.SINGLES
+            )
+        )
+        assertEquals(listOf(com.example.model.LibraryTab.SONGS, com.example.model.LibraryTab.SINGLES), advancedTabs)
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

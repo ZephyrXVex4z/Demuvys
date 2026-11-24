@@ -59,7 +59,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.experience.CapabilityIds
+import com.example.experience.FeatureStability
 import com.example.terminal.TerminalOutputType
+import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.StabilityBadge
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
@@ -77,8 +81,10 @@ import com.example.ui.viewmodel.TerminalViewModel
 @Composable
 fun TerminalScreen(
     terminalViewModel: TerminalViewModel,
+    onAcknowledgeBetaWarning: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val caps = LocalCapabilities.current
     val lines by terminalViewModel.lines.collectAsStateWithLifecycle()
     val history by terminalViewModel.history.collectAsStateWithLifecycle()
     val inputText by terminalViewModel.inputText.collectAsStateWithLifecycle()
@@ -117,11 +123,17 @@ fun TerminalScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Terminal Zephyr",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Terminal Zephyr",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    StabilityBadge(FeatureStability.BETA)
+                }
                 Text(
                     text = "Inicio automático: $startupScript",
                     style = MaterialTheme.typography.labelSmall,
@@ -148,6 +160,30 @@ fun TerminalScreen(
                 Icon(Icons.Filled.Code, null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(".zx")
+            }
+        }
+
+        if (caps.requiresWarning(CapabilityIds.TERMINAL_SHELL)) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Función BETA: los comandos y scripts .zx modifican la app y el DSP en vivo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onAcknowledgeBetaWarning) {
+                        Text("Entendido")
+                    }
+                }
             }
         }
 

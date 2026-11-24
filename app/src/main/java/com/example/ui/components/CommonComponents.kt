@@ -71,6 +71,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.coil.AudioArtRequest
+import com.example.experience.CapabilityIds
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
@@ -193,13 +194,18 @@ fun SongListRow(
     onEditMetadata: (() -> Unit)? = null
 ) {
     val settings = LocalUserSettings.current
+    val caps = LocalCapabilities.current
+    val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
+    val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
+    val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
+    val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val rowPaddingV = settings.uiDensity.verticalPaddingDp.dp
-    val coverDp = settings.coverSize.listDp.dp
+    val rowPaddingV = if (canFullCustom) settings.uiDensity.verticalPaddingDp.dp else 10.dp
+    val coverDp = if (canFullCustom) settings.coverSize.listDp.dp else 54.dp
 
-    val swipeLeftAction = if (selectionMode) SongSwipeAction.NONE else settings.personalization.songSwipeLeftAction
-    val swipeRightAction = if (selectionMode) SongSwipeAction.NONE else settings.personalization.songSwipeRightAction
+    val swipeLeftAction = if (selectionMode || !canFullCustom) SongSwipeAction.NONE else settings.personalization.songSwipeLeftAction
+    val swipeRightAction = if (selectionMode || !canFullCustom) SongSwipeAction.NONE else settings.personalization.songSwipeRightAction
     val density = LocalDensity.current
     val maxSwipePx = with(density) { 128.dp.toPx() }
     val triggerThresholdPx = with(density) { 78.dp.toPx() }
@@ -344,14 +350,14 @@ fun SongListRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (song.isSingle) {
+                    if (canSingles && song.isSingle) {
                         Spacer(modifier = Modifier.width(6.dp))
                         AudioQualityBadge(text = "SENCILLO", isHiRes = true)
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (song.isSingle) song.artist else "${song.artist} • ${song.album}",
+                    text = if (canSingles && song.isSingle) song.artist else "${song.artist} • ${song.album}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -362,11 +368,13 @@ fun SongListRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val info = song.formatInfo()
-                    AudioQualityBadge(
-                        text = "${info.format} ${info.sampleRateHz / 1000}kHz",
-                        isHiRes = info.isHiRes
-                    )
+                    if (canTechInfo) {
+                        val info = song.formatInfo()
+                        AudioQualityBadge(
+                            text = "${info.format} ${info.sampleRateHz / 1000}kHz",
+                            isHiRes = info.isHiRes
+                        )
+                    }
                     Text(
                         text = formatDurationMs(song.durationMs),
                         style = MaterialTheme.typography.labelSmall,
@@ -435,22 +443,24 @@ fun SongListRow(
                                 onAddToPlaylist()
                             }
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    if (song.isSingle) Icons.Outlined.Album else Icons.Filled.Album,
-                                    null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleSingle()
-                            }
-                        )
-                        if (onEditMetadata != null) {
+                        if (canSingles) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (song.isSingle) Icons.Outlined.Album else Icons.Filled.Album,
+                                        null
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleSingle()
+                                }
+                            )
+                        }
+                        if (canEditMeta && onEditMetadata != null) {
                             DropdownMenuItem(
                                 text = { Text("Editar metadatos") },
                                 leadingIcon = { Icon(Icons.Filled.Edit, null) },
@@ -490,6 +500,7 @@ fun PersistentMiniPlayer(
     modifier: Modifier = Modifier
 ) {
     val song = playbackState.currentSong ?: return
+    val canTechInfo = LocalCapabilities.current.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val progress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -527,7 +538,7 @@ fun PersistentMiniPlayer(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${song.artist} • ${song.formatInfo().format}",
+                        text = if (canTechInfo) "${song.artist} • ${song.formatInfo().format}" else song.artist,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

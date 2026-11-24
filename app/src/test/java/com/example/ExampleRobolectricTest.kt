@@ -657,6 +657,98 @@ class ExampleRobolectricTest {
         assertEquals(lab, decodedL)
     }
 
+    @Test
+    fun `capabilityManager enforces modes preserves settings handles warnings and supports extensions`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+
+        // 1. Estado inicial antes de elegir experiencia
+        val initialSnap = capManager.getCurrentSnapshot()
+        assertFalse(initialSnap.hasSelectedExperience)
+        assertEquals(com.example.experience.ExperienceMode.SIMPLE, initialSnap.mode)
+
+        // Guardar ajustes avanzados del usuario para verificar que NUNCA se pierden al cambiar de modo
+        settingsRepo.setThemeMode(AppThemeMode.AMOLED)
+        settingsRepo.setCrossfadeSeconds(7)
+        settingsRepo.updatePersonalization {
+            it.copy(
+                coverBasedThemeEnabled = true,
+                waveform = it.waveform.copy(style = WaveformStyle.MIRRORED, barCount = 64)
+            )
+        }
+
+        // 2. Selección inicial: Simple y básico
+        capManager.completeInitialSelection(com.example.experience.ExperienceMode.SIMPLE)
+        val simpleSnap = capManager.getCurrentSnapshot()
+        assertTrue(simpleSnap.hasSelectedExperience)
+        assertEquals(com.example.experience.ExperienceMode.SIMPLE, simpleSnap.mode)
+        assertTrue(simpleSnap.isEnabled(com.example.experience.CapabilityIds.PLAYBACK_HI_RES))
+        assertTrue(simpleSnap.isEnabled(com.example.experience.CapabilityIds.EQ_BASIC))
+        assertTrue(simpleSnap.isEnabled(com.example.experience.CapabilityIds.THEME_BASIC))
+        assertFalse(simpleSnap.isEnabled(com.example.experience.CapabilityIds.EQ_PARAMETRIC))
+        assertFalse(simpleSnap.isEnabled(com.example.experience.CapabilityIds.FILE_EXPLORER))
+        assertFalse(simpleSnap.isEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL))
+        assertFalse(simpleSnap.isEnabled(com.example.experience.CapabilityIds.UPCOMING_LAN_SYNC))
+
+        // 3. Cambio a Avanzado sin reinicio requerido
+        val advSwitch = capManager.switchExperience(com.example.experience.ExperienceMode.ADVANCED, hasCustomStartupScript = false)
+        assertFalse(advSwitch.requiresRestart)
+        val advSnap = capManager.getCurrentSnapshot()
+        assertEquals(com.example.experience.ExperienceMode.ADVANCED, advSnap.mode)
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.EQ_PARAMETRIC))
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.AUDIO_DSP_PRO))
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.FILE_EXPLORER))
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.CUSTOMIZATION_FULL))
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.BACKUP_RESTORE))
+        assertFalse(advSnap.isEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL))
+        assertFalse(advSnap.isEnabled(com.example.experience.CapabilityIds.LAB_LUFS))
+
+        // 4. Cambio a Experimental con script de inicio -> requiresRestart = true
+        val expSwitch = capManager.switchExperience(com.example.experience.ExperienceMode.EXPERIMENTAL, hasCustomStartupScript = true)
+        assertTrue(expSwitch.requiresRestart)
+        val expSnap = capManager.getCurrentSnapshot()
+        assertTrue(expSnap.isEnabled(com.example.experience.CapabilityIds.TERMINAL_SHELL))
+        assertTrue(expSnap.isEnabled(com.example.experience.CapabilityIds.ZX_SCRIPTING))
+        assertTrue(expSnap.isEnabled(com.example.experience.CapabilityIds.LAB_LUFS))
+        assertTrue(expSnap.isEnabled(com.example.experience.CapabilityIds.LAB_CONVOLVER_IR))
+        assertTrue(expSnap.isEnabled(com.example.experience.CapabilityIds.DEVELOPER_TOOLS))
+        assertFalse(expSnap.isEnabled(com.example.experience.CapabilityIds.UPCOMING_LAN_SYNC))
+
+        // 5. Advertencia explícita antes de activar capacidad experimental
+        assertTrue(expSnap.requiresWarning(com.example.experience.CapabilityIds.LAB_LUFS))
+        capManager.acknowledgeWarning(com.example.experience.CapabilityIds.LAB_LUFS)
+        assertFalse(capManager.getCurrentSnapshot().requiresWarning(com.example.experience.CapabilityIds.LAB_LUFS))
+
+        // 6. Registro dinámico de capacidad futura extensible sin tocar pantallas
+        capManager.registerCapability(
+            com.example.experience.CapabilityDescriptor(
+                id = "custom_spectral_tilt",
+                title = "Filtro Tilt",
+                description = "Capacidad registrada dinámicamente",
+                minimumMode = com.example.experience.ExperienceMode.ADVANCED,
+                stability = com.example.experience.FeatureStability.BETA
+            )
+        )
+        assertTrue(capManager.getCurrentSnapshot().isEnabled("custom_spectral_tilt"))
+
+        // 7. Regresar a Simple conserva intactos los ajustes de UserSettings
+        val backToSimple = capManager.switchExperience(com.example.experience.ExperienceMode.SIMPLE)
+        assertFalse(backToSimple.requiresRestart)
+        val afterSimpleSnap = capManager.getCurrentSnapshot()
+        assertFalse(afterSimpleSnap.isEnabled("custom_spectral_tilt"))
+        val savedSettings = settingsRepo.getCurrentSettings()
+        assertEquals(AppThemeMode.AMOLED, savedSettings.themeMode)
+        assertEquals(7, savedSettings.crossfadeSeconds)
+        assertTrue(savedSettings.personalization.coverBasedThemeEnabled)
+        assertEquals(WaveformStyle.MIRRORED, savedSettings.personalization.waveform.style)
+        assertEquals(64, savedSettings.personalization.waveform.barCount)
+    }
+
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(8 + payload.size)
         val total = 8 + payload.size

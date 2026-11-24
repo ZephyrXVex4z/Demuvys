@@ -68,12 +68,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.experience.CapabilityIds
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
+import com.example.ui.components.LocalCapabilities
 import com.example.ui.viewmodel.EqualizerViewModel
 import kotlin.math.roundToInt
 
@@ -93,6 +95,11 @@ fun EqualizerScreen(
     equalizerViewModel: EqualizerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val caps = LocalCapabilities.current
+    val canParametric = caps.isEnabled(CapabilityIds.EQ_PARAMETRIC)
+    val canDsp = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
+    val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
+
     val eqState by equalizerViewModel.eqState.collectAsStateWithLifecycle()
     val presets by equalizerViewModel.presets.collectAsStateWithLifecycle()
     val statusMessage by equalizerViewModel.statusMessage.collectAsStateWithLifecycle()
@@ -112,6 +119,12 @@ fun EqualizerScreen(
     }
 
     var activeSection by remember { mutableStateOf(EqTabSection.EQ) }
+    LaunchedEffect(canDsp) {
+        if (!canDsp && activeSection != EqTabSection.EQ) {
+            activeSection = EqTabSection.EQ
+        }
+    }
+
     var showSaveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<EqPreset?>(null) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
@@ -143,18 +156,26 @@ fun EqualizerScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ecualizador DSP",
+                        text = if (canDsp) "Ecualizador DSP" else "Ecualizador",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    AudioQualityBadge(
-                        text = buildString {
-                            append("32-bit Float • ${eqState.presetName}")
-                            activeDevice?.let { append(" • ${it.deviceType.label}") }
-                        },
-                        isHiRes = eqState.enabled
-                    )
+                    if (canTechInfo) {
+                        AudioQualityBadge(
+                            text = buildString {
+                                append("32-bit Float • ${eqState.presetName}")
+                                activeDevice?.let { append(" • ${it.deviceType.label}") }
+                            },
+                            isHiRes = eqState.enabled
+                        )
+                    } else {
+                        Text(
+                            text = "Preset: ${eqState.presetName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Switch(
                     checked = eqState.enabled,
@@ -165,29 +186,30 @@ fun EqualizerScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Navegación interna: EQ Paramétrico | DSP 32-bit | Dispositivos
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                EqTabSection.entries.forEachIndexed { index, sec ->
-                    SegmentedButton(
-                        selected = activeSection == sec,
-                        onClick = { activeSection = sec },
-                        shape = SegmentedButtonDefaults.itemShape(index, EqTabSection.entries.size),
-                        modifier = Modifier.testTag("eq_section_${sec.key}")
-                    ) {
-                        Text(sec.label)
+            if (canDsp) {
+                // Navegación interna: EQ Paramétrico | DSP 32-bit | Dispositivos
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    EqTabSection.entries.forEachIndexed { index, sec ->
+                        SegmentedButton(
+                            selected = activeSection == sec,
+                            onClick = { activeSection = sec },
+                            shape = SegmentedButtonDefaults.itemShape(index, EqTabSection.entries.size),
+                            modifier = Modifier.testTag("eq_section_${sec.key}")
+                        ) {
+                            Text(sec.label)
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (activeSection == EqTabSection.DSP) {
+            if (canDsp && activeSection == EqTabSection.DSP) {
                 DspEffectsPanel(
                     dsp = dspSettings,
                     telemetry = dspTelemetry,
                     onUpdateDsp = { equalizerViewModel.updateAudioDsp(it) }
                 )
-            } else if (activeSection == EqTabSection.DEVICES) {
+            } else if (canDsp && activeSection == EqTabSection.DEVICES) {
                 DeviceProfilesPanel(
                     activeDevice = activeDevice,
                     connectedDevices = connectedDevices,
@@ -200,33 +222,35 @@ fun EqualizerScreen(
                     onResetProfile = { equalizerViewModel.resetProfileForDevice(it) }
                 )
             } else {
-            // Gráfica de curva de respuesta en tiempo real
-            val curveDb = remember(eqState) { equalizerViewModel.computeResponseDb(eqState) }
-            EqResponseCurveCanvas(
-                curveDb = curveDb,
-                enabled = eqState.enabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(156.dp)
-            )
+            if (canParametric) {
+                // Gráfica de curva de respuesta en tiempo real
+                val curveDb = remember(eqState) { equalizerViewModel.computeResponseDb(eqState) }
+                EqResponseCurveCanvas(
+                    curveDb = curveDb,
+                    enabled = eqState.enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(156.dp)
+                )
 
-            Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // Selector de modo Básico / Avanzado
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                EqMode.entries.forEachIndexed { index, mode ->
-                    SegmentedButton(
-                        selected = eqState.mode == mode,
-                        onClick = { equalizerViewModel.setMode(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(index, EqMode.entries.size),
-                        modifier = Modifier.testTag("eq_mode_${mode.key}")
-                    ) {
-                        Text(mode.label)
+                // Selector de modo Básico / Avanzado
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    EqMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = eqState.mode == mode,
+                            onClick = { equalizerViewModel.setMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index, EqMode.entries.size),
+                            modifier = Modifier.testTag("eq_mode_${mode.key}")
+                        ) {
+                            Text(mode.label)
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+            }
 
             // Presets
             Row(
@@ -239,14 +263,16 @@ fun EqualizerScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { showSaveDialog = true }) {
-                    Icon(Icons.Filled.Save, contentDescription = "Guardar preset")
-                }
-                IconButton(onClick = { exportLauncher.launch("${eqState.presetName}.zephyreq.json") }) {
-                    Icon(Icons.Filled.Upload, contentDescription = "Exportar preset JSON")
-                }
-                IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
-                    Icon(Icons.Filled.Download, contentDescription = "Importar preset JSON")
+                if (canParametric) {
+                    IconButton(onClick = { showSaveDialog = true }) {
+                        Icon(Icons.Filled.Save, contentDescription = "Guardar preset")
+                    }
+                    IconButton(onClick = { exportLauncher.launch("${eqState.presetName}.zephyreq.json") }) {
+                        Icon(Icons.Filled.Upload, contentDescription = "Exportar preset JSON")
+                    }
+                    IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
+                        Icon(Icons.Filled.Download, contentDescription = "Importar preset JSON")
+                    }
                 }
             }
 
@@ -260,7 +286,7 @@ fun EqualizerScreen(
                         selected = selected,
                         onClick = { equalizerViewModel.applyPreset(preset) },
                         label = { Text(preset.name) },
-                        trailingIcon = if (!preset.isBuiltIn && selected) {
+                        trailingIcon = if (canParametric && !preset.isBuiltIn && selected) {
                             {
                                 Row {
                                     IconButton(
@@ -284,7 +310,7 @@ fun EqualizerScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (eqState.mode == EqMode.BASIC) {
+            if (!canParametric || eqState.mode == EqMode.BASIC) {
                 // MODO BÁSICO
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -506,47 +532,49 @@ fun EqualizerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (canParametric) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // Preset automático por canción o álbum
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(16.dp)
+                // Preset automático por canción o álbum
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.large
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Preset automático por pista / álbum", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Cambia automáticamente el ecualizador al reproducir canciones o álbumes vinculados.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Preset automático por pista / álbum", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Cambia automáticamente el ecualizador al reproducir canciones o álbumes vinculados.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = eqState.autoEqPerTrack,
+                                onCheckedChange = { equalizerViewModel.setAutoEqPerTrack(it) }
                             )
                         }
-                        Switch(
-                            checked = eqState.autoEqPerTrack,
-                            onCheckedChange = { equalizerViewModel.setAutoEqPerTrack(it) }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { equalizerViewModel.assignCurrentPresetToCurrentSong() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.MusicNote, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Fijar a canción")
-                        }
-                        OutlinedButton(
-                            onClick = { equalizerViewModel.assignCurrentPresetToCurrentAlbum() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.Album, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Fijar a álbum")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { equalizerViewModel.assignCurrentPresetToCurrentSong() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.MusicNote, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fijar a canción")
+                            }
+                            OutlinedButton(
+                                onClick = { equalizerViewModel.assignCurrentPresetToCurrentAlbum() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Album, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fijar a álbum")
+                            }
                         }
                     }
                 }
