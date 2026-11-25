@@ -99,6 +99,21 @@ enum class PlayerStyle(val key: String, val label: String) {
     }
 }
 
+enum class AnimationLevel(val key: String, val label: String) {
+    NORMAL("normal", "Normal"),
+    REDUCED("reduced", "Reducida"),
+    OFF("off", "Desactivada");
+
+    companion object {
+        fun fromKey(key: String): AnimationLevel? = when (key.trim().lowercase()) {
+            "normal", "full", "on", "alta" -> NORMAL
+            "reduced", "reducida", "low", "baja", "suave" -> REDUCED
+            "off", "none", "desactivada", "ninguna" -> OFF
+            else -> null
+        }
+    }
+}
+
 // ==========================================
 // Personalización completa de Letras (.lrc)
 // ==========================================
@@ -411,6 +426,7 @@ data class UserSettings(
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,
     val fontStyle: FontStyle = FontStyle.GEOMETRIC,
     val animationsEnabled: Boolean = true,
+    val animationLevel: AnimationLevel = AnimationLevel.NORMAL,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),

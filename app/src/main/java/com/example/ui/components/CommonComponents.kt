@@ -2,19 +2,24 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -58,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,15 +74,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
+import com.example.model.AnimationLevel
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
+import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalUserSettings
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -102,11 +114,18 @@ fun SongArtwork(
     audioUri: String?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    size: Dp? = null
+    size: Dp? = null,
+    targetDecodePx: Int? = null
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val animLevel = LocalAnimationLevel.current
     val shape = MaterialTheme.shapes.medium
     val sizedMod = if (size != null) modifier.size(size) else modifier
+    val decodePx = remember(size, targetDecodePx, density.density) {
+        targetDecodePx ?: size?.let { with(density) { it.toPx().roundToInt().coerceIn(128, 900) } } ?: 640
+    }
+    val useCrossfade = animLevel != AnimationLevel.OFF
 
     Box(
         modifier = sizedMod
@@ -115,11 +134,15 @@ fun SongArtwork(
         contentAlignment = Alignment.Center
     ) {
         if (!audioUri.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val request = remember(context, audioUri, decodePx, useCrossfade) {
+                ImageRequest.Builder(context)
                     .data(AudioArtRequest(audioUri))
-                    .crossfade(true)
-                    .build(),
+                    .size(decodePx)
+                    .crossfade(useCrossfade)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = contentDescription,
                 placeholder = painterResource(R.drawable.img_default_album_1795414585198),
                 error = painterResource(R.drawable.img_default_album_1795414585198),
@@ -207,12 +230,17 @@ fun SongListRow(
     val swipeLeftAction = if (selectionMode || !canFullCustom) SongSwipeAction.NONE else settings.personalization.songSwipeLeftAction
     val swipeRightAction = if (selectionMode || !canFullCustom) SongSwipeAction.NONE else settings.personalization.songSwipeRightAction
     val density = LocalDensity.current
+    val animLevel = LocalAnimationLevel.current
     val maxSwipePx = with(density) { 128.dp.toPx() }
     val triggerThresholdPx = with(density) { 78.dp.toPx() }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     val animatedOffsetX by animateFloatAsState(
         targetValue = dragOffsetX,
-        animationSpec = spring(stiffness = 550f, dampingRatio = 0.85f),
+        animationSpec = if (animLevel == AnimationLevel.OFF) {
+            snap()
+        } else {
+            spring(stiffness = 550f, dampingRatio = 0.85f)
+        },
         label = "song_row_swipe"
     )
 
@@ -488,7 +516,8 @@ private fun swipeActionIcon(action: SongSwipeAction, song: Song) = when (action)
 }
 
 /**
- * Mini reproductor persistente encima de la barra de navegación.
+ * Mini reproductor persistente estilo Poweramp encima de la barra de navegación.
+ * Aísla las actualizaciones de progreso en [MiniPlayerProgressLine] para mantener 60 fps.
  */
 @Composable
 fun PersistentMiniPlayer(
@@ -497,22 +526,26 @@ fun PersistentMiniPlayer(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    positionMsFlow: StateFlow<Long>? = null,
+    artworkModifier: Modifier = Modifier
 ) {
     val song = playbackState.currentSong ?: return
     val canTechInfo = LocalCapabilities.current.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     Surface(
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
+        tonalElevation = 8.dp,
+        shadowElevation = 8.dp,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
+            .border(
+                width = 0.8.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                shape = MaterialTheme.shapes.large
+            )
             .testTag("mini_player")
             .clickable(onClick = onOpenNowPlaying)
     ) {
@@ -526,14 +559,15 @@ fun PersistentMiniPlayer(
                 SongArtwork(
                     audioUri = song.uri,
                     contentDescription = "Portada actual",
-                    size = 46.dp
+                    size = 48.dp,
+                    modifier = artworkModifier
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = song.title,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -574,14 +608,147 @@ fun PersistentMiniPlayer(
                     Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente")
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            MiniPlayerProgressLine(
+                durationMs = playbackState.durationMs,
+                fallbackPositionMs = playbackState.positionMs,
+                positionMsFlow = positionMsFlow
             )
         }
     }
 }
+
+@Composable
+private fun MiniPlayerProgressLine(
+    durationMs: Long,
+    fallbackPositionMs: Long,
+    positionMsFlow: StateFlow<Long>?
+) {
+    val livePos = if (positionMsFlow != null) {
+        val collected by positionMsFlow.collectAsStateWithLifecycle()
+        collected
+    } else {
+        fallbackPositionMs
+    }
+    val progress = if (durationMs > 0L) {
+        (livePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    )
+}
+
+/**
+ * Scroll rápido alfabético vertical (A-Z / #) estilo Poweramp con burbuja flotante de vista previa.
+ */
+@Composable
+fun AlphabetFastScroller(
+    letters: List<String>,
+    onLetterSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (letters.size < 4) return
+    var activeLetter by remember { mutableStateOf<String?>(null) }
+    var railHeightPx by remember { mutableFloatStateOf(1f) }
+
+    fun resolveLetterAtY(y: Float): String {
+        val frac = (y / railHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.9999f)
+        val idx = (frac * letters.size).toInt().coerceIn(0, letters.lastIndex)
+        return letters[idx]
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+    ) {
+        AnimatedVisibility(
+            visible = activeLetter != null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = activeLetter.orEmpty(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+            shape = RoundedCornerShape(14.dp),
+            tonalElevation = 2.dp,
+            modifier = Modifier
+                .width(24.dp)
+                .fillMaxHeight(0.76f)
+                .onSizeChanged { railHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+                .pointerInput(letters) {
+                    detectTapGestures { offset ->
+                        val letter = resolveLetterAtY(offset.y)
+                        activeLetter = letter
+                        onLetterSelected(letter)
+                        activeLetter = null
+                    }
+                }
+                .pointerInput(letters) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            val letter = resolveLetterAtY(offset.y)
+                            activeLetter = letter
+                            onLetterSelected(letter)
+                        },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val letter = resolveLetterAtY(change.position.y)
+                            if (letter != activeLetter) {
+                                activeLetter = letter
+                                onLetterSelected(letter)
+                            }
+                        },
+                        onDragEnd = { activeLetter = null },
+                        onDragCancel = { activeLetter = null }
+                    )
+                }
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 4.dp)
+            ) {
+                letters.forEach { letter ->
+                    val isCurrent = letter == activeLetter
+                    Text(
+                        text = letter,
+                        fontSize = 9.sp,
+                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+

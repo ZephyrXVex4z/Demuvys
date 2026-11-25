@@ -16,6 +16,7 @@ import com.example.model.AccentMode
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSettings
 import com.example.model.AdaptiveEqSpeed
+import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
@@ -85,6 +86,7 @@ class SettingsRepository(private val context: Context) {
         val UI_DENSITY = stringPreferencesKey("ui_density")
         val FONT_STYLE = stringPreferencesKey("font_style")
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
+        val ANIMATION_LEVEL = stringPreferencesKey("animation_level")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
@@ -284,6 +286,10 @@ class SettingsRepository(private val context: Context) {
         val macros = MacroAndCommandCodec.decodeMacros(prefs[Keys.MACROS_JSON])
         val customCommands = MacroAndCommandCodec.decodeCustomCommands(prefs[Keys.CUSTOM_COMMANDS_JSON])
 
+        val legacyAnimations = prefs[Keys.ANIMATIONS_ENABLED] ?: true
+        val resolvedAnimationLevel = prefs[Keys.ANIMATION_LEVEL]?.let { AnimationLevel.fromKey(it) }
+            ?: if (legacyAnimations) AnimationLevel.NORMAL else AnimationLevel.OFF
+
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
             accentMode = AccentMode.fromKey(prefs[Keys.ACCENT_MODE] ?: AccentMode.ALBUM.key),
@@ -293,7 +299,8 @@ class SettingsRepository(private val context: Context) {
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
             fontStyle = FontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: FontStyle.GEOMETRIC.key),
-            animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
+            animationsEnabled = resolvedAnimationLevel != AnimationLevel.OFF,
+            animationLevel = resolvedAnimationLevel,
             playerStyle = PlayerStyle.fromKey(prefs[Keys.PLAYER_STYLE] ?: PlayerStyle.MODERN.key),
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
             visibleTabs = parsedTabs,
@@ -399,7 +406,18 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAnimationsEnabled(enabled: Boolean) {
-        context.zephyrDataStore.edit { it[Keys.ANIMATIONS_ENABLED] = enabled }
+        val level = if (enabled) AnimationLevel.NORMAL else AnimationLevel.OFF
+        context.zephyrDataStore.edit {
+            it[Keys.ANIMATIONS_ENABLED] = enabled
+            it[Keys.ANIMATION_LEVEL] = level.key
+        }
+    }
+
+    suspend fun setAnimationLevel(level: AnimationLevel) {
+        context.zephyrDataStore.edit {
+            it[Keys.ANIMATION_LEVEL] = level.key
+            it[Keys.ANIMATIONS_ENABLED] = level != AnimationLevel.OFF
+        }
     }
 
     suspend fun setPlayerStyle(style: PlayerStyle) {
@@ -739,7 +757,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GRID_COLUMNS] = s.gridColumns.coerceIn(2, 4)
             prefs[Keys.UI_DENSITY] = s.uiDensity.key
             prefs[Keys.FONT_STYLE] = s.fontStyle.key
-            prefs[Keys.ANIMATIONS_ENABLED] = s.animationsEnabled
+            prefs[Keys.ANIMATIONS_ENABLED] = s.animationLevel != AnimationLevel.OFF
+            prefs[Keys.ANIMATION_LEVEL] = s.animationLevel.key
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }

@@ -16,6 +16,8 @@ import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.memory.MemoryCache
 import coil.request.Options
+import coil.size.Dimension
+import coil.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Buffer
@@ -45,12 +47,14 @@ data class AlbumThemePalette(
  */
 class AudioArtworkFetcher(
     private val context: Context,
-    private val data: AudioArtRequest
+    private val data: AudioArtRequest,
+    private val options: Options
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val rawBytes = extractEmbeddedPicture(context, data.audioUri) ?: return@withContext null
-        val optimizedBytes = downsampleArtworkIfNeeded(rawBytes, maxDimensionPx = 900)
+        val targetMaxPx = resolveMaxDimensionPx(options.size)
+        val optimizedBytes = downsampleArtworkIfNeeded(rawBytes, maxDimensionPx = targetMaxPx)
         val buffer = Buffer().write(optimizedBytes)
         SourceResult(
             source = coil.decode.ImageSource(source = buffer, context = context),
@@ -64,7 +68,7 @@ class AudioArtworkFetcher(
             data: AudioArtRequest,
             options: Options,
             imageLoader: coil.ImageLoader
-        ): Fetcher = AudioArtworkFetcher(context, data)
+        ): Fetcher = AudioArtworkFetcher(context, data, options)
     }
 
     companion object {
@@ -84,12 +88,20 @@ class AudioArtworkFetcher(
             }
         }
 
+        fun resolveMaxDimensionPx(size: Size): Int {
+            val w = (size.width as? Dimension.Pixels)?.px
+            val h = (size.height as? Dimension.Pixels)?.px
+            val requested = maxOf(w ?: 0, h ?: 0)
+            return if (requested > 0) requested.coerceIn(128, 900) else 900
+        }
+
         /**
          * Reduce imágenes embebidas de muy alta resolución (ej. 3000x3000 en FLAC)
          * a un máximo de [maxDimensionPx] para evitar picos de RAM y acelerar el scroll.
          */
         fun downsampleArtworkIfNeeded(rawBytes: ByteArray, maxDimensionPx: Int = 900): ByteArray {
-            if (rawBytes.size <= 160 * 1024) return rawBytes
+            val minSizeThreshold = if (maxDimensionPx <= 320) 48 * 1024 else 160 * 1024
+            if (rawBytes.size <= minSizeThreshold) return rawBytes
             return runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)

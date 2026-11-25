@@ -27,6 +27,7 @@ import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +152,7 @@ class LibraryViewModel(
 
     init {
         viewModelScope.launch {
+            delay(750L)
             val settings = settingsRepository.getCurrentSettings()
             if (settings.autoScanOnLaunch) {
                 libraryRepository.rescanAll()

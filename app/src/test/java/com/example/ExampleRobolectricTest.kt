@@ -1114,6 +1114,56 @@ class ExampleRobolectricTest {
         assertFalse(eqRepo.eqState.value.adaptive.enabled)
     }
 
+    @Test
+    fun `animationLevel persists, syncs animationsEnabled, round-trips backup JSON, and responds to terminal ui anim`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+
+        // 1. Persistencia y sincronización con animationsEnabled
+        settingsRepo.setAnimationLevel(com.example.model.AnimationLevel.OFF)
+        var current = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.AnimationLevel.OFF, current.animationLevel)
+        assertFalse(current.animationsEnabled)
+
+        settingsRepo.setAnimationsEnabled(true)
+        current = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.AnimationLevel.NORMAL, current.animationLevel)
+        assertTrue(current.animationsEnabled)
+
+        settingsRepo.setAnimationLevel(com.example.model.AnimationLevel.REDUCED)
+        current = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.AnimationLevel.REDUCED, current.animationLevel)
+        assertTrue(current.animationsEnabled)
+
+        // 2. Respaldo y restauración JSON preserva REDUCED
+        val json = backupManager.exportBackupJson()
+        val parsedSettings = org.json.JSONObject(json).getJSONObject("settings")
+        assertEquals("reduced", parsedSettings.getString("animationLevel"))
+        settingsRepo.setAnimationLevel(com.example.model.AnimationLevel.NORMAL)
+        val report = backupManager.importBackupJson(json)
+        assertTrue(report.success)
+        assertEquals(com.example.model.AnimationLevel.REDUCED, settingsRepo.getCurrentSettings().animationLevel)
+
+        // 3. Comando de terminal ui anim <normal|reduced|off>
+        assertFalse(engine.executeCommand("ui anim off").isError)
+        assertEquals(com.example.model.AnimationLevel.OFF, settingsRepo.getCurrentSettings().animationLevel)
+        assertFalse(settingsRepo.getCurrentSettings().animationsEnabled)
+
+        assertFalse(engine.executeCommand("ui anim reduced").isError)
+        assertEquals(com.example.model.AnimationLevel.REDUCED, settingsRepo.getCurrentSettings().animationLevel)
+        assertTrue(settingsRepo.getCurrentSettings().animationsEnabled)
+
+        assertFalse(engine.executeCommand("ui anim normal").isError)
+        assertEquals(com.example.model.AnimationLevel.NORMAL, settingsRepo.getCurrentSettings().animationLevel)
+        assertTrue(settingsRepo.getCurrentSettings().animationsEnabled)
+    }
+
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(8 + payload.size)
         val total = 8 + payload.size

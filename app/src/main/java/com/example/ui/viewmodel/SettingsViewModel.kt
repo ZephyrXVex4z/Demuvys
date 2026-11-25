@@ -23,6 +23,7 @@ import com.example.experience.ExperienceSwitchResult
 import com.example.logging.ZephyrLogEntry
 import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
+import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
@@ -213,6 +214,7 @@ class SettingsViewModel(
     fun setUiDensity(density: UiDensity) = viewModelScope.launch { settingsRepository.setUiDensity(density) }
     fun setFontStyle(font: FontStyle) = viewModelScope.launch { settingsRepository.setFontStyle(font) }
     fun setAnimationsEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAnimationsEnabled(enabled) }
+    fun setAnimationLevel(level: AnimationLevel) = viewModelScope.launch { settingsRepository.setAnimationLevel(level) }
     fun setPlayerStyle(style: PlayerStyle) = viewModelScope.launch { settingsRepository.setPlayerStyle(style) }
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
@@ -220,6 +222,7 @@ class SettingsViewModel(
     fun setGaplessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setGaplessEnabled(enabled) }
     fun setAutoScanOnLaunch(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAutoScanOnLaunch(enabled) }
     fun setShowVisualizer(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowVisualizer(enabled) }
+    fun setStartupScriptName(name: String) = viewModelScope.launch { settingsRepository.setStartupScriptName(name) }
 
     // Personalización avanzada (forma de onda, gestos, swipe en filas, fondo, tema por portada)
     fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {

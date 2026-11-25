@@ -26,6 +26,7 @@ import com.example.data.coil.AlbumThemePalette
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.model.AccentMode
+import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.FontStyle
@@ -119,9 +120,11 @@ fun ZephyrTheme(
     }
 
     val effectiveFontStyle = if (fullCustomization) settings.fontStyle else FontStyle.GEOMETRIC
+    val effectiveAnimLevel = if (fullCustomization) settings.animationLevel else AnimationLevel.NORMAL
     CompositionLocalProvider(
         LocalUserSettings provides settings,
-        LocalCapabilities provides (capabilities ?: CapabilitySnapshot())
+        LocalCapabilities provides (capabilities ?: CapabilitySnapshot()),
+        LocalAnimationLevel provides effectiveAnimLevel
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

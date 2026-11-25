@@ -22,6 +22,7 @@ import com.example.model.AccentMode
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSettings
 import com.example.model.AdaptiveEqSpeed
+import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AudioDspSettings
 import com.example.model.ConfigSnapshotSummary
@@ -485,6 +486,7 @@ class ZephyrBackupManager(
         put("uiDensity", s.uiDensity.key)
         put("fontStyle", s.fontStyle.key)
         put("animationsEnabled", s.animationsEnabled)
+        put("animationLevel", s.animationLevel.key)
         put("playerStyle", s.playerStyle.key)
         put("cornerStyle", s.cornerStyle.key)
         put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
@@ -530,6 +532,12 @@ class ZephyrBackupManager(
         val macros = MacroAndCommandCodec.decodeMacros(obj.optJSONArray("macros")?.toString())
         val customCommands = MacroAndCommandCodec.decodeCustomCommands(obj.optJSONArray("customCommands")?.toString())
 
+        val legacyAnim = obj.optBoolean("animationsEnabled", true)
+        val animLevel = obj.optString("animationLevel", "")
+            .takeIf { it.isNotBlank() }
+            ?.let { AnimationLevel.fromKey(it) }
+            ?: if (legacyAnim) AnimationLevel.NORMAL else AnimationLevel.OFF
+
         return UserSettings(
             themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
             accentMode = AccentMode.fromKey(obj.optString("accentMode", AccentMode.ALBUM.key)),
@@ -539,7 +547,8 @@ class ZephyrBackupManager(
             gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),
             fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.GEOMETRIC.key)),
-            animationsEnabled = obj.optBoolean("animationsEnabled", true),
+            animationsEnabled = animLevel != AnimationLevel.OFF,
+            animationLevel = animLevel,
             playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
             cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
             visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },

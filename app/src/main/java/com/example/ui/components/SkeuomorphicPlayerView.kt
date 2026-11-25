@@ -75,11 +75,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.CavaVisualizerConfig
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.PlaybackUiState
 import com.example.model.RepeatMode
 import com.example.model.Song
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -245,7 +247,8 @@ fun SkeuomorphicPlayerView(
     onToggleFavorite: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenDiagnostics: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    positionMsFlow: StateFlow<Long>? = null
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -282,8 +285,14 @@ fun SkeuomorphicPlayerView(
     val accentColor = albumAccentColor ?: MaterialTheme.colorScheme.primary
     val palette = rememberHardwarePalette(isDarkTheme, isAmoledTheme, accentColor)
 
+    val livePositionMs = if (positionMsFlow != null) {
+        val collected by positionMsFlow.collectAsStateWithLifecycle()
+        collected
+    } else {
+        playbackState.positionMs
+    }
     val progressFraction = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+        (livePositionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     var scrubbingFraction by remember(song.id) { mutableStateOf<Float?>(null) }
@@ -413,7 +422,7 @@ fun SkeuomorphicPlayerView(
                                 val displayedPosMs = if (scrubbingFraction != null) {
                                     (playbackState.durationMs * (scrubbingFraction ?: 0f)).toLong()
                                 } else {
-                                    playbackState.positionMs
+                                    livePositionMs
                                 }
                                 Text(
                                     text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(playbackState.durationMs)}",

@@ -20,6 +20,7 @@ import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.koin.androidContext
@@ -47,8 +48,9 @@ class ZephyrApp : Application(), ImageLoaderFactory {
 
         createNotificationChannel()
 
-        // Ejecutar script de inicio configurado (ej. startup.zx) solo si la capacidad .zx está habilitada
+        // Ejecutar script de inicio configurado (ej. startup.zx) tras el primer frame de interfaz
         appScope.launch {
+            delay(450L)
             runCatching {
                 val capManager: CapabilityManager = getKoin().get()
                 if (capManager.isEnabled(CapabilityIds.ZX_SCRIPTING)) {

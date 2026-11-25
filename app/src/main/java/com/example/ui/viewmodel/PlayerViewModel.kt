@@ -28,11 +28,13 @@ import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -50,6 +52,33 @@ class PlayerViewModel(
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
+
+    /**
+     * Estado de metadatos y controles sin `positionMs` para aislar recomposiciones del layout raíz
+     * y evitar re-renderizados cada 200ms durante la reproducción.
+     */
+    val playbackMetaState: StateFlow<PlaybackUiState> = playbackController.uiState
+        .map { it.copy(positionMs = 0L) }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = playbackController.uiState.value.copy(positionMs = 0L)
+        )
+
+    /**
+     * Flujo aislado de posición actual en ms, consumido únicamente por barras de progreso,
+     * contadores de tiempo y sincronizador de letras.
+     */
+    val playbackPositionMs: StateFlow<Long> = playbackController.uiState
+        .map { it.positionMs }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = playbackController.uiState.value.positionMs
+        )
+
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
     val waveformSamples: StateFlow<FloatArray> = playbackController.waveformSamples
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry

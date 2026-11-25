@@ -589,8 +589,8 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
-        override val description = "Personaliza el diseño, tipografía, densidad y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
+        override val description = "Personaliza el diseño, tipografía, densidad, animaciones y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf("grid", "view", "cover", "density", "font", "corners", "anim", "player", "visualizer")
@@ -602,7 +602,8 @@ object BuiltInCommands {
                 "density" -> listOf("compact", "comfortable", "spacious")
                 "font" -> listOf("default", "geometric", "editorial", "mono")
                 "corners" -> listOf("sharp", "rounded", "pill")
-                "anim", "visualizer" -> listOf("on", "off")
+                "anim" -> listOf("normal", "reduced", "off")
+                "visualizer" -> listOf("on", "off")
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 else -> emptyList()
             }
@@ -656,9 +657,13 @@ object BuiltInCommands {
                     CommandResult("Forma de esquinas: ${corners.label}.")
                 }
                 "anim" -> {
-                    val on = parseOnOff(valStr) ?: return CommandResult("Usa 'on' o 'off'.", isError = true)
-                    ctx.settingsRepository.setAnimationsEnabled(on)
-                    CommandResult("Animaciones ${if (on) "activadas" else "desactivadas"}.")
+                    val level = com.example.model.AnimationLevel.fromKey(valStr)
+                        ?: parseOnOff(valStr)?.let {
+                            if (it) com.example.model.AnimationLevel.NORMAL else com.example.model.AnimationLevel.OFF
+                        }
+                        ?: return CommandResult("Niveles válidos: normal, reduced, off (o on/off).", isError = true)
+                    ctx.settingsRepository.setAnimationLevel(level)
+                    CommandResult("Nivel de animaciones: ${level.label}.")
                 }
                 "player" -> {
                     val style = PlayerStyle.entries.find { it.key == valStr }

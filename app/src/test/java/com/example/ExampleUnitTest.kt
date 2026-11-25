@@ -741,6 +741,17 @@ class ExampleUnitTest {
         }
     }
 
+    @Test
+    fun animationLevel_parsesKeysAndAliases() {
+        assertEquals(com.example.model.AnimationLevel.NORMAL, com.example.model.AnimationLevel.fromKey("normal"))
+        assertEquals(com.example.model.AnimationLevel.NORMAL, com.example.model.AnimationLevel.fromKey("ON"))
+        assertEquals(com.example.model.AnimationLevel.REDUCED, com.example.model.AnimationLevel.fromKey("reduced"))
+        assertEquals(com.example.model.AnimationLevel.REDUCED, com.example.model.AnimationLevel.fromKey("Reducida"))
+        assertEquals(com.example.model.AnimationLevel.OFF, com.example.model.AnimationLevel.fromKey("off"))
+        assertEquals(com.example.model.AnimationLevel.OFF, com.example.model.AnimationLevel.fromKey("desactivada"))
+        assertEquals(null, com.example.model.AnimationLevel.fromKey("invalid_level"))
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

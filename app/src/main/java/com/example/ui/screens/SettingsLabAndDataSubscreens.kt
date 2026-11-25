@@ -1,0 +1,836 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.audio.OfflineLufsReport
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilitySnapshot
+import com.example.experience.FeatureStability
+import com.example.model.ConfigSnapshotSummary
+import com.example.model.DetectedAudioDeviceInfo
+import com.example.model.ExperimentalVisualizerStyle
+import com.example.model.LufsTelemetry
+import com.example.model.Song
+import com.example.model.UserSettings
+import com.example.ui.components.CapabilityDeveloperInspectorCard
+import com.example.ui.components.StabilityBadge
+import com.example.ui.viewmodel.SettingsViewModel
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+internal fun AudioEqSettingsSubscreen(
+    settings: UserSettings,
+    canTechInfo: Boolean,
+    canDspPro: Boolean,
+    canFullCustom: Boolean,
+    activeDevice: DetectedAudioDeviceInfo?,
+    connectedDeviceCount: Int,
+    settingsViewModel: SettingsViewModel,
+    onOpenDiagnostics: () -> Unit,
+    onOpenDsp: () -> Unit,
+    onOpenDevices: () -> Unit
+) {
+    SettingsSectionCard(title = if (canTechInfo) "Motor de Audio Hi-Res" else "Reproducción de Audio") {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Crossfade entre canciones", style = MaterialTheme.typography.bodyMedium)
+            Text("${settings.crossfadeSeconds} s", color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = settings.crossfadeSeconds.toFloat(),
+            onValueChange = { settingsViewModel.setCrossfadeSeconds(it.roundToInt()) },
+            valueRange = 0f..12f,
+            steps = 11
+        )
+        SettingSwitchRow(
+            title = "Gapless playback",
+            subtitle = "Reproducción continua sin silencios entre pistas",
+            checked = settings.gaplessEnabled,
+            onCheckedChange = { settingsViewModel.setGaplessEnabled(it) }
+        )
+
+        if (canTechInfo || canDspPro) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Salida activa: ${activeDevice?.productName ?: "Altavoz"} (${activeDevice?.deviceType?.label ?: "Altavoz"})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (canTechInfo) {
+                    OutlinedButton(
+                        onClick = onOpenDiagnostics,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_open_diagnostics")
+                    ) {
+                        Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Diagnóstico")
+                    }
+                }
+                if (canDspPro) {
+                    OutlinedButton(
+                        onClick = onOpenDsp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_open_dsp")
+                    ) {
+                        Icon(Icons.Filled.Tune, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("DSP 32-bit")
+                    }
+                }
+            }
+            if (canDspPro) {
+                OutlinedButton(
+                    onClick = onOpenDevices,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_devices")
+                ) {
+                    Icon(Icons.Filled.Headphones, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Dispositivos y Perfiles EQ/DSP ($connectedDeviceCount)")
+                }
+            }
+        }
+    }
+
+    if (canFullCustom) {
+        SettingsSectionCard(title = "Notificación Multimedia") {
+            val notif = settings.notificationSettings
+            SettingSwitchRow(
+                title = "Botones Anterior / Siguiente",
+                subtitle = "Muestra los controles de cambio de pista en la notificación",
+                checked = notif.showSeekButtons,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showSeekButtons = on) } }
+            )
+            SettingSwitchRow(
+                title = "Botón de Favorito",
+                subtitle = "Marca o desmarca favoritos directamente desde la notificación",
+                checked = notif.showFavoriteButton,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showFavoriteButton = on) } }
+            )
+            SettingSwitchRow(
+                title = "Botón de Aleatorio",
+                subtitle = "Alterna el modo aleatorio desde la barra de estado",
+                checked = notif.showShuffleButton,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showShuffleButton = on) } }
+            )
+            SettingSwitchRow(
+                title = "Mostrar formato Hi-Res en subtítulo",
+                subtitle = "Incluye códec, bits y frecuencia junto al artista",
+                checked = notif.showFormatInSubtitle,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(showFormatInSubtitle = on) } }
+            )
+            SettingSwitchRow(
+                title = "Colorización desde portada",
+                subtitle = "Aplica el tono dominante de la carátula en la notificación",
+                checked = notif.colorized,
+                onCheckedChange = { on -> settingsViewModel.updateNotificationSettings { it.copy(colorized = on) } }
+            )
+        }
+
+        SettingsSectionCard(title = "Widgets, Atajos y Android Auto") {
+            Text(
+                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de Zephyr o navega tu biblioteca desde Android Auto.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { settingsViewModel.requestPinWidget(isExpanded = false) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("pin_compact_widget_button")
+                ) {
+                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Widget 4×1")
+                }
+                OutlinedButton(
+                    onClick = { settingsViewModel.requestPinWidget(isExpanded = true) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("pin_expanded_widget_button")
+                ) {
+                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Widget 4×2")
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DirectionsCar, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Android Auto activo vía MediaLibraryService (Recientes, Favoritos, Álbumes, Artistas, Playlists y Búsqueda offline).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LibrarySettingsSubscreen(
+    settings: UserSettings,
+    artworkCacheBytes: Long,
+    settingsViewModel: SettingsViewModel
+) {
+    SettingsSectionCard(title = "Escaneo y Carpetas") {
+        SettingSwitchRow(
+            title = "Reescaneo automático al iniciar",
+            subtitle = "Detecta nuevos archivos en tus carpetas SAF al abrir MuZicBit (diferido tras el primer frame)",
+            checked = settings.autoScanOnLaunch,
+            onCheckedChange = { settingsViewModel.setAutoScanOnLaunch(it) }
+        )
+        Text(
+            text = "Para agregar o eliminar carpetas musicales y usar herramientas de diagnóstico (duplicados por hash, metadatos faltantes o archivos dañados), abre Biblioteca → Carpetas o Herramientas.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    SettingsSectionCard(title = "Memoria y Caché de Portadas") {
+        val cacheMb = String.format(Locale.US, "%.1f MB", artworkCacheBytes / (1024.0 * 1024.0))
+        Text(
+            text = "Portadas decodificadas al tamaño exacto de cada vista (RGB_565 ≤900px) con caché LRU en RAM y disco.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Caché en disco: $cacheMb", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            OutlinedButton(
+                onClick = { settingsViewModel.clearArtworkCache() },
+                modifier = Modifier.testTag("clear_artwork_cache_button")
+            ) {
+                Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Limpiar caché")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TerminalSettingsSubscreen(
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel
+) {
+    var scriptInput by remember(settings.startupScriptName) { mutableStateOf(settings.startupScriptName) }
+
+    SettingsSectionCard(title = "Script de inicio (.zx)") {
+        Text(
+            text = "Se ejecuta en segundo plano tras arrancar la interfaz (solo comandos seguros de Zephyr).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = scriptInput,
+                onValueChange = { scriptInput = it },
+                label = { Text("Archivo .zx (o 'none')") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = {
+                val target = scriptInput.trim().ifBlank { "none" }
+                settingsViewModel.setStartupScriptName(target)
+            }) {
+                Text("Guardar")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = settings.startupScriptName.equals("startup.zx", ignoreCase = true),
+                onClick = { settingsViewModel.setStartupScriptName("startup.zx") },
+                label = { Text("startup.zx") }
+            )
+            FilterChip(
+                selected = settings.startupScriptName.equals("none", ignoreCase = true) ||
+                    settings.startupScriptName.isBlank(),
+                onClick = { settingsViewModel.setStartupScriptName("none") },
+                label = { Text("Desactivado (none)") }
+            )
+        }
+    }
+
+    SettingsSectionCard(title = "Estado de la Terminal") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(
+                text = "Alias: ${settings.terminalAliases.size} • Macros: ${settings.macros.size} • Comandos personalizados: ${settings.customCommands.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        Text(
+            text = "Comandos rápidos útiles:\n" +
+                "• ui anim <normal|reduced|off> — cambia el nivel de animaciones\n" +
+                "• audio / device — diagnóstico de salida y perfiles DSP\n" +
+                "• lab lufs — telemetría LUFS BS.1770\n" +
+                "• scrobble export — genera .scrobbler.log offline",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BetaLabSettingsSubscreen(
+    settings: UserSettings,
+    capabilities: CapabilitySnapshot,
+    currentSong: Song?,
+    lufsTelemetry: LufsTelemetry,
+    offlineLufsReport: OfflineLufsReport?,
+    isAnalyzingLufs: Boolean,
+    configSnapshots: List<ConfigSnapshotSummary>,
+    persistedErrorCount: Int,
+    settingsViewModel: SettingsViewModel,
+    runWithBetaWarning: (String, () -> Unit) -> Unit,
+    onPickConvolverIr: () -> Unit,
+    onOpenLogsSheet: () -> Unit
+) {
+    val canLabLufs = capabilities.isEnabled(CapabilityIds.LAB_LUFS)
+    val canLabConvolver = capabilities.isEnabled(CapabilityIds.LAB_CONVOLVER_IR)
+    val canLabVis = capabilities.isEnabled(CapabilityIds.LAB_VISUALIZERS)
+    val canLab = canLabLufs || canLabConvolver || canLabVis
+    val canLogs = capabilities.isEnabled(CapabilityIds.LOGS_VIEWER)
+    val canDevTools = capabilities.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
+
+    if (canLab) {
+        val lab = settings.zephyrLab
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_zephyr_lab_section")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Zephyr Lab",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            StabilityBadge(FeatureStability.EXPERIMENTAL)
+                        }
+                        Text(
+                            text = "Procesamiento experimental en coma flotante 32-bit offline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (canLabLufs) {
+                    SettingSwitchRow(
+                        title = "Análisis LUFS en tiempo real (BS.1770)",
+                        subtitle = "Calcula Momentáneo, Corto Plazo, Integrado y True Peak dBTP",
+                        checked = lab.lufsAnalysisEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                runWithBetaWarning(CapabilityIds.LAB_LUFS) {
+                                    settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = true) }
+                                }
+                            } else {
+                                settingsViewModel.updateZephyrLab { it.copy(lufsAnalysisEnabled = false) }
+                            }
+                        }
+                    )
+
+                    if (lab.lufsAnalysisEnabled) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(10.dp)
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "M: %.1f LUFS  •  S: %.1f LUFS  •  I: %.1f LUFS  •  TP: %.1f dBTP",
+                                        lufsTelemetry.momentaryLufs,
+                                        lufsTelemetry.shortTermLufs,
+                                        lufsTelemetry.integratedLufs,
+                                        lufsTelemetry.truePeakDbTp
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "También visible en vivo en Reproduciendo ahora y con el comando 'lab lufs'.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runWithBetaWarning(CapabilityIds.LAB_LUFS) {
+                                settingsViewModel.analyzeCurrentTrackLufs()
+                            }
+                        },
+                        enabled = !isAnalyzingLufs && currentSong != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lab_analyze_track_lufs_button")
+                    ) {
+                        Text(
+                            if (isAnalyzingLufs) "Analizando pista completa..."
+                            else "Analizar pista actual (LUFS completo offline)"
+                        )
+                    }
+                    if (isAnalyzingLufs) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    offlineLufsReport?.let { rep ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "Reporte completo • Integrado: %.1f LUFS | Corto máx: %.1f LUFS | True Peak: %.2f dBTP | Rango dinámico: %.1f LU (%d Hz, %d ch)",
+                                    rep.integratedLufs,
+                                    rep.shortTermMaxLufs,
+                                    rep.truePeakDbTp,
+                                    rep.dynamicRangeLu,
+                                    rep.sampleRateHz,
+                                    rep.channelCount
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    if (canLabConvolver || canLabVis) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+
+                if (canLabConvolver) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Convolver IR", style = MaterialTheme.typography.labelLarge)
+                        StabilityBadge(FeatureStability.EXPERIMENTAL)
+                    }
+                    SettingSwitchRow(
+                        title = "Convolver acústico con respuestas IR",
+                        subtitle = "Carga archivos .wav reales o presets acústicos por FFT particionada",
+                        checked = lab.convolverEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                    settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = true) }
+                                }
+                            } else {
+                                settingsViewModel.updateZephyrLab { it.copy(convolverEnabled = false) }
+                            }
+                        }
+                    )
+                    Text(
+                        text = "Impulso activo: ${lab.convolverIrName}" +
+                            if (lufsTelemetry.irSampleCount > 0) " (${lufsTelemetry.irSampleCount} muestras @ ${lufsTelemetry.irSampleRateHz} Hz)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                    onPickConvolverIr()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lab_load_ir_wav_button")
+                        ) {
+                            Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cargar .wav IR")
+                        }
+                        if (lab.convolverIrUri.isNotBlank()) {
+                            OutlinedButton(onClick = { settingsViewModel.clearConvolverIr() }) {
+                                Text("Quitar IR")
+                            }
+                        }
+                    }
+                    Text("Presets IR integrados:", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = lab.convolverIrUri == "builtin://room",
+                            onClick = {
+                                runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                    settingsViewModel.loadSyntheticConvolverIr("room")
+                                }
+                            },
+                            label = { Text("Estudio cercano") }
+                        )
+                        FilterChip(
+                            selected = lab.convolverIrUri == "builtin://hall",
+                            onClick = {
+                                runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                    settingsViewModel.loadSyntheticConvolverIr("hall")
+                                }
+                            },
+                            label = { Text("Sala sinfónica") }
+                        )
+                        FilterChip(
+                            selected = lab.convolverIrUri == "builtin://warm",
+                            onClick = {
+                                runWithBetaWarning(CapabilityIds.LAB_CONVOLVER_IR) {
+                                    settingsViewModel.loadSyntheticConvolverIr("warm")
+                                }
+                            },
+                            label = { Text("Calidez analógica") }
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Mezcla Dry / Wet", style = MaterialTheme.typography.bodyMedium)
+                        Text("${lab.convolverMixPercent}%", color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = lab.convolverMixPercent.toFloat(),
+                        onValueChange = { m ->
+                            settingsViewModel.updateZephyrLab { it.copy(convolverMixPercent = m.roundToInt().coerceIn(0, 100)) }
+                        },
+                        valueRange = 0f..100f
+                    )
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Preamp del Convolver", style = MaterialTheme.typography.bodyMedium)
+                        Text(String.format(Locale.US, "%+.1f dB", lab.convolverPreampDb), color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = lab.convolverPreampDb,
+                        onValueChange = { pDb ->
+                            settingsViewModel.updateZephyrLab { it.copy(convolverPreampDb = pDb.coerceIn(-12f, 12f)) }
+                        },
+                        valueRange = -12f..12f
+                    )
+
+                    if (canLabVis) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+
+                if (canLabVis) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Visualizador en Reproduciendo ahora", style = MaterialTheme.typography.labelLarge)
+                        StabilityBadge(FeatureStability.BETA)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExperimentalVisualizerStyle.entries.forEach { vis ->
+                            FilterChip(
+                                selected = lab.experimentalVisualizerStyle == vis,
+                                onClick = {
+                                    if (vis == ExperimentalVisualizerStyle.SPECTRUM) {
+                                        settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                                    } else {
+                                        runWithBetaWarning(CapabilityIds.LAB_VISUALIZERS) {
+                                            settingsViewModel.updateZephyrLab { it.copy(experimentalVisualizerStyle = vis) }
+                                        }
+                                    }
+                                },
+                                label = { Text(vis.label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (canDevTools) {
+        CapabilityDeveloperInspectorCard(
+            capabilities = capabilities,
+            snapshots = configSnapshots,
+            persistedErrorCount = persistedErrorCount,
+            onToggleCapability = { desc, enabled ->
+                if (enabled && capabilities.requiresWarning(desc.id)) {
+                    runWithBetaWarning(desc.id) {
+                        settingsViewModel.togglePluginCapability(desc.id, true)
+                    }
+                } else {
+                    settingsViewModel.togglePluginCapability(desc.id, enabled)
+                }
+            },
+            onSaveSnapshot = { settingsViewModel.saveManualConfigSnapshot() },
+            onRestoreSnapshot = { id -> settingsViewModel.restoreConfigSnapshot(id) },
+            onOpenLogsViewer = if (canLogs) onOpenLogsSheet else null
+        )
+    } else if (canLogs) {
+        SettingsSectionCard(title = "Visor de registros (Logs)") {
+            OutlinedButton(onClick = onOpenLogsSheet, modifier = Modifier.fillMaxWidth()) {
+                Text("Abrir visor de logs en tiempo real")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BackupAndDataSettingsSubscreen(
+    canBackup: Boolean,
+    backupStatus: String?,
+    localBackups: List<String>,
+    scrobbleCount: Int,
+    artworkCacheBytes: Long,
+    settingsViewModel: SettingsViewModel,
+    onExportJson: () -> Unit,
+    onImportJson: () -> Unit,
+    onExportScrobblerLog: () -> Unit
+) {
+    if (canBackup) {
+        SettingsSectionCard(title = "Respaldo y Restauración JSON") {
+            Text(
+                text = "Exporta e importa tus ajustes, nivel de animaciones, presets de letras, ecualizador, playlists manuales, playlists inteligentes, favoritos y sencillos en JSON offline.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!backupStatus.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = backupStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onExportJson,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("export_backup_button")
+                ) {
+                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Exportar JSON")
+                }
+                OutlinedButton(
+                    onClick = onImportJson,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("import_backup_button")
+                ) {
+                    Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Importar JSON")
+                }
+            }
+
+            OutlinedButton(
+                onClick = { settingsViewModel.createLocalBackup() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_local_backup_button")
+            ) {
+                Icon(Icons.Filled.Backup, null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Crear copia rápida interna")
+            }
+
+            if (localBackups.isNotEmpty()) {
+                Text("Copias internas recientes:", style = MaterialTheme.typography.labelMedium)
+                localBackups.take(3).forEach { fileName ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = fileName,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { settingsViewModel.restoreLocalBackup(fileName) }) {
+                            Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Restaurar")
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsSectionCard(title = "Memoria y Caché de Portadas") {
+            val cacheMb = String.format(Locale.US, "%.1f MB", artworkCacheBytes / (1024.0 * 1024.0))
+            Text(
+                text = "Portadas reducidas automáticamente (RGB_565 ≤900px) con caché LRU en RAM y disco.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Caché en disco: $cacheMb", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                OutlinedButton(
+                    onClick = { settingsViewModel.clearArtworkCache() },
+                    modifier = Modifier.testTag("clear_artwork_cache_button")
+                ) {
+                    Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Limpiar caché")
+                }
+            }
+        }
+    }
+
+    SettingsSectionCard(title = "Scrobbles Offline (.scrobbler.log)") {
+        Text(
+            text = "Guarda cada reproducción válida localmente sin conexión y expórtala en formato estándar .scrobbler.log (Last.fm / Libre.fm).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Scrobbles registrados: $scrobbleCount",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onExportScrobblerLog,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_export_scrobble_button")
+            ) {
+                Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Exportar .scrobbler.log")
+            }
+            OutlinedButton(
+                onClick = { settingsViewModel.exportScrobblerLogInternal() },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_export_scrobble_internal_button")
+            ) {
+                Icon(Icons.Filled.Backup, null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copia interna")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AboutSettingsSubscreen(
+    onOpenLicenseDialog: () -> Unit
+) {
+    SettingsSectionCard(title = "Acerca de / Créditos") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = "Maked by: Zephyr • Open Source",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("credits_text")
+                )
+                Text(
+                    text = "Versión ${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% Offline",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onOpenLicenseDialog,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Licencia Open Source (GNU GPL-3.0)")
+        }
+    }
+}
