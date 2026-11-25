@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 
 data class WidgetPlaybackSnapshot(
-    val title: String = "Zephyr Offline",
+    val title: String = "MuZicBit Offline",
     val subtitle: String = "Audio Hi-Res 32-bit Float",
     val qualityBadge: String = "32-bit Float • DSP",
     val artworkUri: String = "",
@@ -126,7 +126,7 @@ object ZephyrWidgetUpdater {
     ): WidgetPlaybackSnapshot {
         if (song == null) {
             return WidgetPlaybackSnapshot(
-                title = "Zephyr Offline",
+                title = "MuZicBit Offline",
                 subtitle = activeDeviceLabel?.let { "Salida: $it" } ?: "Toca para abrir biblioteca",
                 qualityBadge = "32-bit Float • Listo",
                 artworkUri = "",
@@ -350,7 +350,7 @@ object ZephyrWidgetUpdater {
     private fun loadSnapshot(context: Context): WidgetPlaybackSnapshot {
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return WidgetPlaybackSnapshot(
-            title = sp.getString("title", "Zephyr Offline") ?: "Zephyr Offline",
+            title = sp.getString("title", "MuZicBit Offline") ?: "MuZicBit Offline",
             subtitle = sp.getString("subtitle", "Audio Hi-Res 32-bit Float") ?: "Audio Hi-Res 32-bit Float",
             qualityBadge = sp.getString("badge", "32-bit Float • DSP") ?: "32-bit Float • DSP",
             artworkUri = sp.getString("uri", "") ?: "",

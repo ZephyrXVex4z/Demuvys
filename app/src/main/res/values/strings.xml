@@ -1,18 +1,18 @@
 <resources>
-    <string name="app_name">Zephyr</string>
+    <string name="app_name">MuZicBit</string>
     <string name="notification_channel_playback">Reproducción de audio</string>
     <string name="notification_channel_playback_desc">Controles de reproducción de música en segundo plano</string>
     <string name="credits_maker">Maked by: Zephyr • Open Source</string>
-    <string name="widget_compact_name">Zephyr Compacto (4×1)</string>
+    <string name="widget_compact_name">MuZicBit Compacto (4×1)</string>
     <string name="widget_compact_desc">Control rápido con carátula, título y reproducción offline Hi-Res.</string>
-    <string name="widget_expanded_name">Zephyr Audiófilo (4×2)</string>
+    <string name="widget_expanded_name">MuZicBit Audiófilo (4×2)</string>
     <string name="widget_expanded_desc">Reproductor completo en escritorio con calidad Hi-Res, progreso, favorito y aleatorio.</string>
     <string name="shortcut_shuffle_short">Aleatorio</string>
     <string name="shortcut_shuffle_long">Reproducción aleatoria</string>
     <string name="shortcut_eq_short">Ecualizador</string>
     <string name="shortcut_eq_long">Ecualizador DSP 32-bit</string>
     <string name="shortcut_terminal_short">Terminal</string>
-    <string name="shortcut_terminal_long">Abrir Zephyr Shell</string>
+    <string name="shortcut_terminal_long">Abrir MuZicBit Shell</string>
     <string name="shortcut_search_short">Buscar</string>
     <string name="shortcut_search_long">Buscar en biblioteca</string>
 </resources>

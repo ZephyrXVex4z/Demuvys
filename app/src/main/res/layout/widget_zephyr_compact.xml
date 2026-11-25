@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Zephyr Offline"
+            android:text="MuZicBit Offline"
             android:textColor="#F1F5F9"
             android:textSize="14sp"
             android:textStyle="bold" />

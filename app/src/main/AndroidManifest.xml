@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Permisos estrictamente necesarios para reproducción 100% offline. SIN permiso INTERNET. -->
+    <!-- Permisos locales offline + INTERNET usado únicamente cuando el usuario activa la búsqueda opcional de letras (LRCLIB). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

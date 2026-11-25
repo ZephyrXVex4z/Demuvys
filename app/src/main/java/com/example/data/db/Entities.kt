@@ -332,6 +332,30 @@ data class ScrobbleEntity(
 }
 
 /**
+ * Letras guardadas en base de datos local (descargadas opcionalmente desde LRCLIB o editadas por el usuario).
+ */
+@Entity(
+    tableName = "saved_lyrics",
+    indices = [
+        Index(value = ["title", "artist"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class SavedLyricsEntity(
+    @PrimaryKey val songUri: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val rawLrc: String,
+    val source: String = "lrclib",
+    val isSynced: Boolean = true,
+    val hasWordTiming: Boolean = false,
+    val hasTranslation: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
  * Playlist inteligente persistida (predeterminada o creada por el usuario).
  */
 @Entity(

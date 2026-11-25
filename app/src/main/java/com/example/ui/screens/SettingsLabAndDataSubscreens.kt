@@ -187,7 +187,7 @@ internal fun AudioEqSettingsSubscreen(
 
         SettingsSectionCard(title = "Widgets, Atajos y Android Auto") {
             Text(
-                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de Zephyr o navega tu biblioteca desde Android Auto.",
+                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de MuZicBit o navega tu biblioteca desde Android Auto.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -280,7 +280,7 @@ internal fun TerminalSettingsSubscreen(
 
     SettingsSectionCard(title = "Script de inicio (.zx)") {
         Text(
-            text = "Se ejecuta en segundo plano tras arrancar la interfaz (solo comandos seguros de Zephyr).",
+            text = "Se ejecuta en segundo plano tras arrancar la interfaz (solo comandos seguros de MuZicBit).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -328,10 +328,10 @@ internal fun TerminalSettingsSubscreen(
         }
         Text(
             text = "Comandos rápidos útiles:\n" +
-                "• ui anim <normal|reduced|off> — cambia el nivel de animaciones\n" +
+                "• ui effects <max|balanced|min|off> / ui haptics <on|off>\n" +
+                "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
-                "• lab lufs — telemetría LUFS BS.1770\n" +
-                "• scrobble export — genera .scrobbler.log offline",
+                "• lab lufs — telemetría LUFS BS.1770 • scrobble export",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -817,7 +817,7 @@ internal fun AboutSettingsSubscreen(
                     modifier = Modifier.testTag("credits_text")
                 )
                 Text(
-                    text = "Versión ${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% Offline",
+                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% offline salvo la búsqueda opcional de letras (LRCLIB)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

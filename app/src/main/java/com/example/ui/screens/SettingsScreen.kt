@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +84,7 @@ import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.RealTimeLogViewerPanel
+import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -134,6 +138,9 @@ fun SettingsScreen(
     val isAnalyzingLufs by settingsViewModel.isAnalyzingLufs.collectAsStateWithLifecycle()
     val activeDevice by settingsViewModel.activeDevice.collectAsStateWithLifecycle()
     val connectedDevices by settingsViewModel.connectedDevices.collectAsStateWithLifecycle()
+    val savedLyrics by settingsViewModel.savedLyrics.collectAsStateWithLifecycle()
+    val savedLyricsCount by settingsViewModel.savedLyricsCount.collectAsStateWithLifecycle()
+    val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -144,6 +151,7 @@ fun SettingsScreen(
     var showDspSheet by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
+    var showSavedLyricsManager by remember { mutableStateOf(false) }
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
     val availableCategories = remember(canFullCustom, canTerminal, canLab, canDevTools, canLogs) {
@@ -268,45 +276,53 @@ fun SettingsScreen(
                 }
             }
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Encabezado compacto estilo Poweramp
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    if (onOpenDrawer != null) {
-                        IconButton(
-                            onClick = onOpenDrawer,
-                            modifier = Modifier.testTag("settings_open_drawer_button")
-                        ) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Abrir menú")
-                        }
-                    }
-                    Text(
-                        text = if (canFullCustom) "Ajustes y Personalización" else "Ajustes",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
+            val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+            ) {
+                MediumTopAppBar(
+                    title = {
                         Text(
-                            text = caps.mode.shortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = if (canFullCustom) "Ajustes y Personalización" else "Ajustes",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
+                    },
+                    navigationIcon = {
+                        if (onOpenDrawer != null) {
+                            IconButton(
+                                onClick = onOpenDrawer,
+                                modifier = Modifier.testTag("settings_open_drawer_button")
+                            ) {
+                                Icon(Icons.Filled.Menu, contentDescription = "Abrir menú")
+                            }
+                        }
+                    },
+                    actions = {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = caps.mode.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    },
+                    windowInsets = WindowInsets(0),
+                    colors = TopAppBarDefaults.mediumTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                    scrollBehavior = scrollBehavior
+                )
 
                 // Barra de búsqueda de ajustes
                 OutlinedTextField(
@@ -450,7 +466,10 @@ fun SettingsScreen(
                             settings = settings,
                             currentSong = playbackMeta.currentSong,
                             albumAccentColor = albumAccentColor,
-                            settingsViewModel = settingsViewModel
+                            settingsViewModel = settingsViewModel,
+                            savedLyricsCount = savedLyricsCount,
+                            bulkProgress = bulkLyricsProgress,
+                            onOpenSavedLyricsManager = { showSavedLyricsManager = true }
                         )
 
                         SettingsCategory.AUDIO_EQ -> AudioEqSettingsSubscreen(
@@ -522,13 +541,13 @@ fun SettingsScreen(
             text = {
                 Text(
                     """
-                    Zephyr Music Player — Maked by: Zephyr • Open Source
+                    MuZicBit — Maked by: Zephyr • Open Source
                     Licencia: GNU General Public License v3.0 (GPL-3.0)
                     https://www.gnu.org/licenses/gpl-3.0.html
 
                     Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia, o cualquier versión posterior.
 
-                    Este programa se distribuye sin garantía alguna, 100% offline y sin telemetría ni permisos de red.
+                    Este programa se distribuye sin garantía alguna y es 100% offline salvo la búsqueda opcional de letras en LRCLIB (desactivada por defecto y sin telemetría).
                     """.trimIndent(),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -624,6 +643,21 @@ fun SettingsScreen(
         }
     }
 
+    if (showSavedLyricsManager) {
+        SavedLyricsManagerSheet(
+            savedLyrics = savedLyrics,
+            bulkProgress = bulkLyricsProgress,
+            onlineSearchEnabled = settings.onlineLyricsSearchEnabled,
+            onToggleOnlineSearch = { settingsViewModel.setOnlineLyricsSearchEnabled(it) },
+            onStartBulkDownload = { settingsViewModel.startBulkLyricsDownload() },
+            onCancelBulkDownload = { settingsViewModel.cancelBulkLyricsDownload() },
+            onUpdateLyrics = { entry, raw -> settingsViewModel.saveEditedSavedLyrics(entry, raw) },
+            onExportBesideSong = { entry -> settingsViewModel.exportSavedLyricsBesideSong(entry) },
+            onDeleteLyrics = { uri -> settingsViewModel.deleteSavedLyrics(uri) },
+            onDismiss = { showSavedLyricsManager = false }
+        )
+    }
+
     pendingBetaAction?.let { (descriptor, onConfirmAction) ->
         BetaFeatureWarningDialog(
             descriptor = descriptor,
@@ -706,12 +740,12 @@ private fun categorySubtitle(
 ): String = when (category) {
     SettingsCategory.EXPERIENCE -> "Modo actual: $experienceLabel (Simple, Avanzado, Experimental)"
     SettingsCategory.APPEARANCE -> "${settings.themeMode.label} • ${settings.accentMode.label} • ${settings.fontStyle.label}"
-    SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Animaciones: ${settings.animationLevel.label}"
-    SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.fontSizeSp.toInt()}sp • ${settings.lyrics.backgroundMode.label}"
+    SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"
+    SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}"
     SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • DSP 32-bit"
     SettingsCategory.LIBRARY -> if (settings.autoScanOnLaunch) "Reescaneo automático activo • Caché LRU" else "Escaneo manual • Caché LRU"
     SettingsCategory.TERMINAL -> "Inicio: ${settings.startupScriptName} • ${settings.terminalAliases.size} alias"
     SettingsCategory.BETA_LAB -> "Zephyr Lab (LUFS, Convolver IR), plugins y logs"
     SettingsCategory.BACKUP_DATA -> "JSON offline • $scrobbleCount scrobbles registrados"
-    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • GNU GPL-3.0 • 100% Offline"
+    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • GNU GPL-3.0 • Offline (LRCLIB opcional)"
 }

@@ -13,9 +13,12 @@ import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
+import com.example.data.db.SavedLyricsEntity
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.LibraryRepository
+import com.example.data.repository.OnlineLyricsRepository
 import com.example.experience.CapabilityManager
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
@@ -33,6 +36,7 @@ import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.DetectedAudioDeviceInfo
+import com.example.model.EffectsLevel
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
 import com.example.model.LufsTelemetry
@@ -42,7 +46,9 @@ import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
+import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPreset
+import com.example.model.LyricsWordEffect
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerBackgroundMode
@@ -73,7 +79,8 @@ class SettingsViewModel(
     private val capabilityManager: CapabilityManager,
     private val scriptRepository: ScriptRepository,
     private val logManager: ZephyrLogManager,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -104,6 +111,15 @@ class SettingsViewModel(
     val persistedErrorLogs: StateFlow<List<ZephyrLogEntry>> = logManager.persistedErrorLogs
     val scrobbleCount: StateFlow<Int> = libraryRepository.observeScrobbleCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val savedLyrics: StateFlow<List<SavedLyricsEntity>> = libraryRepository.observeSavedLyrics()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedLyricsCount: StateFlow<Int> = libraryRepository.observeSavedLyricsCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val bulkLyricsProgress: StateFlow<BulkLyricsProgress> =
+        onlineLyricsRepository?.bulkProgress ?: MutableStateFlow(BulkLyricsProgress())
 
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
@@ -215,6 +231,9 @@ class SettingsViewModel(
     fun setFontStyle(font: FontStyle) = viewModelScope.launch { settingsRepository.setFontStyle(font) }
     fun setAnimationsEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAnimationsEnabled(enabled) }
     fun setAnimationLevel(level: AnimationLevel) = viewModelScope.launch { settingsRepository.setAnimationLevel(level) }
+    fun setEffectsLevel(level: EffectsLevel) = viewModelScope.launch { settingsRepository.setEffectsLevel(level) }
+    fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setHapticsEnabled(enabled) }
+    fun setOnlineLyricsSearchEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setOnlineLyricsSearchEnabled(enabled) }
     fun setPlayerStyle(style: PlayerStyle) = viewModelScope.launch { settingsRepository.setPlayerStyle(style) }
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
@@ -355,13 +374,22 @@ class SettingsViewModel(
     fun setLyricsLineSpacing(spacingDp: Int) = viewModelScope.launch { settingsRepository.setLyricsLineSpacing(spacingDp) }
     fun setLyricsColorSource(source: LyricsColorSource) = viewModelScope.launch { settingsRepository.setLyricsColorSource(source) }
     fun setLyricsActiveColorHex(hex: String) = viewModelScope.launch { settingsRepository.setLyricsActiveColorHex(hex) }
+    fun setLyricsActiveWordColorHex(hexOrAuto: String) = viewModelScope.launch { settingsRepository.setLyricsActiveWordColorHex(hexOrAuto) }
+    fun setLyricsSungWordColorHex(hexOrAuto: String) = viewModelScope.launch { settingsRepository.setLyricsSungWordColorHex(hexOrAuto) }
     fun setLyricsInactiveColorHex(hexOrAuto: String) = viewModelScope.launch { settingsRepository.setLyricsInactiveColorHex(hexOrAuto) }
     fun setLyricsPastColorHex(hexOrAuto: String) = viewModelScope.launch { settingsRepository.setLyricsPastColorHex(hexOrAuto) }
+    fun setLyricsGradientEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsGradientEnabled(enabled) }
+    fun setLyricsSecondaryGradientHex(hex: String) = viewModelScope.launch { settingsRepository.setLyricsSecondaryGradientHex(hex) }
     fun setLyricsInactiveOpacity(opacity: Float) = viewModelScope.launch { settingsRepository.setLyricsInactiveOpacity(opacity) }
     fun setLyricsInactiveBlur(blurDp: Float) = viewModelScope.launch { settingsRepository.setLyricsInactiveBlur(blurDp) }
     fun setLyricsActiveScale(scale: Float) = viewModelScope.launch { settingsRepository.setLyricsActiveScale(scale) }
     fun setLyricsAnimationType(type: LyricsAnimationType) = viewModelScope.launch { settingsRepository.setLyricsAnimationType(type) }
+    fun setLyricsLineTransition(transition: LyricsLineTransition) = viewModelScope.launch { settingsRepository.setLyricsLineTransition(transition) }
     fun setLyricsWordByWordHighlight(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsWordByWordHighlight(enabled) }
+    fun setLyricsWordEffect(effect: LyricsWordEffect) = viewModelScope.launch { settingsRepository.setLyricsWordEffect(effect) }
+    fun setLyricsWordEffectIntensity(intensity: Float) = viewModelScope.launch { settingsRepository.setLyricsWordEffectIntensity(intensity) }
+    fun setLyricsWordEffectDurationMs(durationMs: Int) = viewModelScope.launch { settingsRepository.setLyricsWordEffectDurationMs(durationMs) }
+    fun setLyricsShowTranslated(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsShowTranslated(enabled) }
     fun setLyricsBackgroundMode(mode: LyricsBackgroundMode) = viewModelScope.launch { settingsRepository.setLyricsBackgroundMode(mode) }
     fun setLyricsSolidBackgroundHex(hex: String) = viewModelScope.launch { settingsRepository.setLyricsSolidBackgroundHex(hex) }
     fun setLyricsAutoScroll(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsAutoScroll(enabled) }
@@ -373,6 +401,57 @@ class SettingsViewModel(
     fun setSongLyricsOffset(songUri: String, offsetMs: Long) = viewModelScope.launch { settingsRepository.setSongLyricsOffset(songUri, offsetMs) }
     fun adjustSongLyricsOffset(songUri: String, deltaMs: Long) = viewModelScope.launch { settingsRepository.adjustSongLyricsOffset(songUri, deltaMs) }
     fun resetLyricsSettings() = viewModelScope.launch { settingsRepository.resetLyricsSettings() }
+
+    // Gestor de letras guardadas y descarga masiva LRCLIB
+    fun startBulkLyricsDownload() {
+        val repo = onlineLyricsRepository ?: return
+        viewModelScope.launch {
+            val allSongs = libraryRepository.getAllSongsSnapshot()
+            repo.startBulkDownload(allSongs, viewModelScope)
+        }
+    }
+
+    fun cancelBulkLyricsDownload() {
+        onlineLyricsRepository?.cancelBulkDownload()
+    }
+
+    fun saveEditedSavedLyrics(entry: SavedLyricsEntity, newRawLrc: String) {
+        viewModelScope.launch {
+            libraryRepository.saveSavedLyrics(
+                songUri = entry.songUri,
+                title = entry.title,
+                artist = entry.artist,
+                album = entry.album,
+                durationMs = entry.durationMs,
+                rawLrc = newRawLrc,
+                source = "manual"
+            )
+            _backupStatus.value = "Letra de '${entry.title}' actualizada en Room."
+        }
+    }
+
+    fun exportSavedLyricsBesideSong(entry: SavedLyricsEntity) {
+        viewModelScope.launch {
+            val songs = libraryRepository.resolveSongsByUris(listOf(entry.songUri))
+            val song = songs.firstOrNull()
+            if (song == null) {
+                _backupStatus.value = "No se encontró el archivo original en las carpetas SAF."
+                return@launch
+            }
+            val res = libraryRepository.saveLyricsBesideSong(song, entry.rawLrc)
+            _backupStatus.value = res.fold(
+                onSuccess = { "Archivo .lrc guardado junto a '${song.title}'." },
+                onFailure = { it.message ?: "No se pudo guardar .lrc junto a la canción." }
+            )
+        }
+    }
+
+    fun deleteSavedLyrics(songUri: String) {
+        viewModelScope.launch {
+            libraryRepository.deleteSavedLyrics(songUri)
+            _backupStatus.value = "Letra eliminada del almacenamiento local."
+        }
+    }
 
     // Respaldo y restauración JSON
     fun createLocalBackup() {

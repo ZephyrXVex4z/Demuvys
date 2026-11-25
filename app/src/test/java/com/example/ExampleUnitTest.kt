@@ -752,6 +752,60 @@ class ExampleUnitTest {
         assertEquals(null, com.example.model.AnimationLevel.fromKey("invalid_level"))
     }
 
+    @Test
+    fun lrcParser_supportsMetrolistAppleWordFormatsBilingualAndPlainFallback() {
+        // 1. Metrolist / Apple rango explícito y XML + pares de corchetes
+        val raw = """
+            [00:10.00]<00:10.00-00:10.50>Hola <00:10.50-00:11.20>mundo
+            [00:10.02]Hello world
+            <00:15.00>Brilla </00:15.60><00:15.60>fuerte</00:16.40>
+            [00:20.00]Canta [00:20.50] [00:20.55]libre[00:21.30]
+        """.trimIndent()
+        val doc = LrcParser.parse(raw, sourceLabel = "metrolist")
+        assertTrue(doc.hasEnhancedTiming)
+        assertTrue(doc.hasBilingualLines)
+        assertEquals(3, doc.lines.size)
+
+        val line0 = doc.lines[0]
+        assertEquals("Hola mundo", line0.text)
+        assertEquals("Hello world", line0.secondaryText)
+        assertEquals(2, line0.words.size)
+        assertEquals(0.5f, line0.words[0].progressAt(10_250L), 0.01f)
+        assertEquals(1.0f, line0.words[0].progressAt(10_600L), 0.01f)
+        assertEquals(0.0f, line0.words[1].progressAt(10_400L), 0.01f)
+
+        val line1 = doc.lines[1]
+        assertEquals("Brilla fuerte", line1.text)
+        assertEquals(15_000L, line1.words[0].startMs)
+        assertEquals(15_600L, line1.words[0].endMs)
+        assertEquals(16_400L, line1.words[1].endMs)
+
+        val line2 = doc.lines[2]
+        assertEquals("Canta libre", line2.text)
+        assertEquals(2, line2.words.size)
+
+        // 2. Degradación limpia a texto plano cuando no hay marcas de tiempo
+        val plain = LrcParser.parseOrPlain("Primera estrofa\nSegunda estrofa", sourceLabel = "lrclib")
+        assertTrue(plain.isPlainOnly)
+        assertEquals(2, plain.lines.size)
+        assertEquals(-1, plain.activeLineIndex(5_000L))
+    }
+
+    @Test
+    fun effectsLevelAndExtendedLyricsEnums_parseAliasesAndSync() {
+        assertEquals(com.example.model.EffectsLevel.MAX, com.example.model.EffectsLevel.fromKey("máximo"))
+        assertEquals(com.example.model.EffectsLevel.BALANCED, com.example.model.EffectsLevel.fromKey("equilibrado"))
+        assertEquals(com.example.model.EffectsLevel.MIN, com.example.model.EffectsLevel.fromKey("mínimo"))
+        assertEquals(com.example.model.EffectsLevel.OFF, com.example.model.EffectsLevel.fromKey("off"))
+        assertEquals(com.example.model.AnimationLevel.NORMAL, com.example.model.EffectsLevel.BALANCED.toAnimationLevel())
+        assertEquals(com.example.model.AnimationLevel.REDUCED, com.example.model.EffectsLevel.MIN.toAnimationLevel())
+        assertEquals(com.example.model.AnimationLevel.OFF, com.example.model.EffectsLevel.OFF.toAnimationLevel())
+
+        assertEquals(com.example.model.LyricsWordEffect.WAVE, com.example.model.LyricsWordEffect.fromKey("onda"))
+        assertEquals(com.example.model.LyricsWordEffect.SUBTLE_VIBRATION, com.example.model.LyricsWordEffect.fromKey("vibración"))
+        assertEquals(com.example.model.LyricsLineTransition.APPLE_MUSIC, com.example.model.LyricsLineTransition.fromKey("apple"))
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

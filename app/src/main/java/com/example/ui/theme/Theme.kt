@@ -29,6 +29,7 @@ import com.example.model.AccentMode
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
+import com.example.model.EffectsLevel
 import com.example.model.FontStyle
 import com.example.model.UserSettings
 import com.example.ui.components.LocalCapabilities
@@ -93,21 +94,22 @@ fun ZephyrTheme(
             extraLarge = RoundedCornerShape(10.dp)
         )
         CornerStyle.ROUNDED -> Shapes(
-            extraSmall = RoundedCornerShape(6.dp),
-            small = RoundedCornerShape(10.dp),
-            medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(22.dp),
-            extraLarge = RoundedCornerShape(28.dp)
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(12.dp),
+            medium = RoundedCornerShape(18.dp),
+            large = RoundedCornerShape(24.dp),
+            extraLarge = RoundedCornerShape(30.dp)
         )
         CornerStyle.PILL -> Shapes(
-            extraSmall = RoundedCornerShape(10.dp),
-            small = RoundedCornerShape(16.dp),
-            medium = RoundedCornerShape(24.dp),
-            large = RoundedCornerShape(30.dp),
-            extraLarge = RoundedCornerShape(36.dp)
+            extraSmall = RoundedCornerShape(12.dp),
+            small = RoundedCornerShape(18.dp),
+            medium = RoundedCornerShape(26.dp),
+            large = RoundedCornerShape(32.dp),
+            extraLarge = RoundedCornerShape(38.dp)
         )
     }
 
+    val context = LocalContext.current
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -119,12 +121,23 @@ fun ZephyrTheme(
         }
     }
 
-    val effectiveFontStyle = if (fullCustomization) settings.fontStyle else FontStyle.GEOMETRIC
-    val effectiveAnimLevel = if (fullCustomization) settings.animationLevel else AnimationLevel.NORMAL
+    val effectiveFontStyle = if (fullCustomization) settings.fontStyle else FontStyle.DEFAULT
+    val requestedEffects = if (fullCustomization) settings.effectsLevel else EffectsLevel.BALANCED
+    val effectiveEffectsLevel = resolveEffectiveEffectsLevel(context, requestedEffects)
+    val effectiveAnimLevel = when {
+        !fullCustomization -> AnimationLevel.NORMAL
+        settings.animationLevel == AnimationLevel.OFF || effectiveEffectsLevel == EffectsLevel.OFF -> AnimationLevel.OFF
+        settings.animationLevel == AnimationLevel.REDUCED || effectiveEffectsLevel == EffectsLevel.MIN -> AnimationLevel.REDUCED
+        else -> effectiveEffectsLevel.toAnimationLevel()
+    }
+    val effectiveHaptics = settings.hapticsEnabled && effectiveEffectsLevel != EffectsLevel.OFF
+
     CompositionLocalProvider(
         LocalUserSettings provides settings,
         LocalCapabilities provides (capabilities ?: CapabilitySnapshot()),
-        LocalAnimationLevel provides effectiveAnimLevel
+        LocalAnimationLevel provides effectiveAnimLevel,
+        LocalEffectsLevel provides effectiveEffectsLevel,
+        LocalHapticsEnabled provides effectiveHaptics
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

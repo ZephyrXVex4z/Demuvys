@@ -22,9 +22,10 @@ import com.example.model.DefaultSmartPlaylists
         EqAssignmentEntity::class,
         PlaybackHistoryEntity::class,
         SmartPlaylistEntity::class,
-        ScrobbleEntity::class
+        ScrobbleEntity::class,
+        SavedLyricsEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -35,6 +36,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
     abstract fun smartPlaylistDao(): SmartPlaylistDao
     abstract fun scrobbleDao(): ScrobbleDao
+    abstract fun savedLyricsDao(): SavedLyricsDao
 
     companion object {
         /**
@@ -127,13 +129,41 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v4 a v5: crea tabla local saved_lyrics para letras guardadas y búsqueda opcional LRCLIB.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_lyrics` (
+                        `songUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `rawLrc` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL,
+                        `hasWordTiming` INTEGER NOT NULL,
+                        `hasTranslation` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`songUri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZephyrDatabase::class.java,
                 "zephyr_music.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
 

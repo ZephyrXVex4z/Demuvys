@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +28,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,6 +42,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +65,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -62,26 +73,33 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.repository.BulkLyricsProgress
 import com.example.model.DefaultLyricsPresets
+import com.example.model.EffectsLevel
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
+import com.example.model.LyricsLineTransition
 import com.example.model.LyricsSettings
+import com.example.model.LyricsWordEffect
 import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.theme.AmoledBackground
+import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private enum class LyricsCustomizeTab(val label: String) {
     PRESETS("Presets"),
@@ -94,8 +112,11 @@ private enum class LyricsCustomizeTab(val label: String) {
 
 data class ResolvedLyricsColors(
     val active: Color,
+    val activeWord: Color,
+    val sungWord: Color,
     val inactive: Color,
-    val past: Color
+    val past: Color,
+    val secondaryGradient: Color
 )
 
 @Composable
@@ -113,6 +134,18 @@ fun resolveLyricsColors(
         LyricsColorSource.CUSTOM -> parseHexColorOrDefault(lyricsSettings.activeColorHex, primaryAccent)
     }
 
+    val activeWord = if (lyricsSettings.activeWordColorHex.isNotBlank()) {
+        parseHexColorOrDefault(lyricsSettings.activeWordColorHex, active)
+    } else {
+        active
+    }
+
+    val sungWord = if (lyricsSettings.sungWordColorHex.isNotBlank()) {
+        parseHexColorOrDefault(lyricsSettings.sungWordColorHex, active)
+    } else {
+        active.copy(alpha = 0.86f)
+    }
+
     val defaultInactive = if (isLightSolidBg) Color(0xFF1E293B) else Color(0xFFF1F5F9)
     val defaultPast = if (isLightSolidBg) Color(0xFF475569) else Color(0xFF94A3B8)
 
@@ -126,7 +159,18 @@ fun resolveLyricsColors(
     } else {
         defaultPast
     }
-    return ResolvedLyricsColors(active = active, inactive = inactive, past = past)
+    val secondaryGradient = parseHexColorOrDefault(
+        lyricsSettings.secondaryGradientHex,
+        albumAccentColor ?: primaryAccent
+    )
+    return ResolvedLyricsColors(
+        active = active,
+        activeWord = activeWord,
+        sungWord = sungWord,
+        inactive = inactive,
+        past = past,
+        secondaryGradient = secondaryGradient
+    )
 }
 
 @Composable
@@ -136,7 +180,15 @@ fun LyricsBackgroundBackdrop(
     lyricsSettings: LyricsSettings,
     modifier: Modifier = Modifier
 ) {
+    val fxLevel = LocalEffectsLevel.current
+    val allowBlur = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED
     val accent = albumAccentColor ?: MaterialTheme.colorScheme.primary
+    val secondaryGrad = if (lyricsSettings.gradientEnabled) {
+        parseHexColorOrDefault(lyricsSettings.secondaryGradientHex, accent)
+    } else {
+        accent
+    }
+
     when (lyricsSettings.backgroundMode) {
         LyricsBackgroundMode.BLURRED_COVER -> {
             Box(modifier = modifier.fillMaxSize()) {
@@ -145,12 +197,19 @@ fun LyricsBackgroundBackdrop(
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(26.dp)
+                        .then(if (allowBlur) Modifier.blur(26.dp) else Modifier)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = if (allowBlur) 0.56f else 0.70f),
+                                    Color.Black.copy(alpha = 0.68f)
+                                )
+                            )
+                        )
                 )
             }
         }
@@ -162,7 +221,7 @@ fun LyricsBackgroundBackdrop(
                         Brush.verticalGradient(
                             colors = listOf(
                                 accent.copy(alpha = 0.56f),
-                                accent.copy(alpha = 0.22f),
+                                secondaryGrad.copy(alpha = 0.28f),
                                 Color(0xFF0A0D16)
                             )
                         )
@@ -174,7 +233,19 @@ fun LyricsBackgroundBackdrop(
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(solidColor)
+                    .background(
+                        if (lyricsSettings.gradientEnabled) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    solidColor,
+                                    secondaryGrad.copy(alpha = 0.24f),
+                                    solidColor
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(listOf(solidColor, solidColor))
+                        }
+                    )
             )
         }
         LyricsBackgroundMode.AMOLED_BLACK -> {
@@ -195,6 +266,8 @@ fun LyricsLivePreviewCard(
     modifier: Modifier = Modifier
 ) {
     val lyrics = settings.lyrics
+    val fxLevel = LocalEffectsLevel.current
+    val allowBlur = (fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED) && lyrics.inactiveBlurDp > 0.1f
     val colors = resolveLyricsColors(lyrics, MaterialTheme.colorScheme.primary, albumAccentColor)
     val fontFamily = resolveLyricsFontFamily(lyrics.fontOption, settings.fontStyle)
     val weight = if (lyrics.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
@@ -209,12 +282,26 @@ fun LyricsLivePreviewCard(
         LyricsAlignment.RIGHT -> TransformOrigin(1f, 0.5f)
     }
 
+    val pulse = if (fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED) {
+        val inf = rememberInfiniteTransition(label = "lyrics_preview_pulse")
+        val v by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = lyrics.wordEffectDurationMs.coerceIn(180, 900) * 3, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "lyrics_preview_v"
+        )
+        v
+    } else 0.75f
+
     Surface(
         shape = MaterialTheme.shapes.large,
         tonalElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(152.dp)
+            .height(176.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             LyricsBackgroundBackdrop(
@@ -223,17 +310,17 @@ fun LyricsLivePreviewCard(
                 lyricsSettings = lyrics
             )
             Column(
-                verticalArrangement = Arrangement.spacedBy(lyrics.lineSpacingDp.coerceAtMost(14).dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(lyrics.lineSpacingDp.coerceAtMost(12).dp, Alignment.CenterVertically),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                val inactiveBlur = if (lyrics.inactiveBlurDp > 0.1f) Modifier.blur(lyrics.inactiveBlurDp.dp) else Modifier
+                val inactiveBlur = if (allowBlur) Modifier.blur(lyrics.inactiveBlurDp.coerceAtMost(6f).dp) else Modifier
                 Text(
                     text = "Cuando cae la tarde en silencio",
                     fontFamily = fontFamily,
                     fontWeight = weight,
-                    fontSize = (lyrics.fontSizeSp * 0.8f).sp,
+                    fontSize = (lyrics.fontSizeSp * 0.78f).sp,
                     color = colors.past,
                     textAlign = textAlign,
                     maxLines = 1,
@@ -244,12 +331,54 @@ fun LyricsLivePreviewCard(
                         .then(inactiveBlur)
                 )
 
+                val intensity = lyrics.wordEffectIntensity.coerceIn(0f, 1f)
+                val activeBaseSp = lyrics.fontSizeSp.coerceAtMost(24f)
+                val activeWordStyle = when (lyrics.wordEffect) {
+                    LyricsWordEffect.PROGRESSIVE_FILL -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    LyricsWordEffect.GLOW -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold,
+                        shadow = Shadow(color = colors.activeWord, blurRadius = 16f * intensity * (0.6f + 0.4f * pulse))
+                    )
+                    LyricsWordEffect.SOFT_AURA -> SpanStyle(
+                        color = colors.activeWord,
+                        background = colors.activeWord.copy(alpha = 0.22f * intensity),
+                        shadow = Shadow(color = colors.activeWord.copy(alpha = 0.7f), blurRadius = 10f * intensity)
+                    )
+                    LyricsWordEffect.LIFT -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold,
+                        baselineShift = BaselineShift(0.16f * intensity * pulse)
+                    )
+                    LyricsWordEffect.SCALE -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (activeBaseSp * (1f + 0.14f * intensity * pulse)).sp
+                    )
+                    LyricsWordEffect.SUBTLE_VIBRATION -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold,
+                        baselineShift = BaselineShift(0.05f * intensity * sin(pulse * 18f))
+                    )
+                    LyricsWordEffect.WAVE -> SpanStyle(
+                        color = colors.activeWord,
+                        fontWeight = FontWeight.ExtraBold,
+                        baselineShift = BaselineShift(0.14f * intensity * sin(pulse * 6.28f))
+                    )
+                }
+
                 val activeLineText = if (lyrics.wordByWordHighlight) {
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = colors.active)) {
-                            append("Siento cada ")
+                        withStyle(SpanStyle(color = colors.sungWord, fontWeight = weight)) {
+                            append("Siento ")
                         }
-                        withStyle(SpanStyle(color = colors.active.copy(alpha = 0.45f))) {
+                        withStyle(activeWordStyle) {
+                            append("cada ")
+                        }
+                        withStyle(SpanStyle(color = colors.active.copy(alpha = 0.42f))) {
                             append("nota vibrar")
                         }
                     }
@@ -264,7 +393,7 @@ fun LyricsLivePreviewCard(
                     text = activeLineText,
                     fontFamily = fontFamily,
                     fontWeight = weight,
-                    fontSize = lyrics.fontSizeSp.coerceAtMost(26f).sp,
+                    fontSize = activeBaseSp.sp,
                     textAlign = textAlign,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -277,11 +406,25 @@ fun LyricsLivePreviewCard(
                         }
                 )
 
+                if (lyrics.showTranslatedLyrics) {
+                    Text(
+                        text = "Feeling every note come alive",
+                        fontFamily = fontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = (activeBaseSp * 0.68f).sp,
+                        color = colors.active.copy(alpha = 0.80f),
+                        textAlign = textAlign,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Text(
                     text = "Y la música envuelve el lugar",
                     fontFamily = fontFamily,
                     fontWeight = weight,
-                    fontSize = (lyrics.fontSizeSp * 0.8f).sp,
+                    fontSize = (lyrics.fontSizeSp * 0.78f).sp,
                     color = colors.inactive,
                     textAlign = textAlign,
                     maxLines = 1,
@@ -303,7 +446,11 @@ fun LyricsCustomizationSheet(
     settingsViewModel: SettingsViewModel,
     currentSong: Song?,
     albumAccentColor: Color?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    savedLyricsCount: Int = 0,
+    bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    onOpenSavedLyricsManager: (() -> Unit)? = null,
+    onOpenOnlineSearch: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -328,10 +475,18 @@ fun LyricsCustomizationSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Preset activo: ${settings.lyrics.presetName}",
+                        text = "Preset: ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
+                }
+                if (onOpenOnlineSearch != null) {
+                    IconButton(onClick = {
+                        onDismiss()
+                        onOpenOnlineSearch()
+                    }) {
+                        Icon(Icons.Filled.Search, contentDescription = "Buscar letra en LRCLIB")
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "Cerrar opciones de letras")
@@ -341,7 +496,7 @@ fun LyricsCustomizationSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(410.dp)
+                    .height(430.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 LyricsCustomizationContent(
@@ -349,7 +504,10 @@ fun LyricsCustomizationSheet(
                     settingsViewModel = settingsViewModel,
                     currentSong = currentSong,
                     albumAccentColor = albumAccentColor,
-                    showPreview = false
+                    showPreview = false,
+                    savedLyricsCount = savedLyricsCount,
+                    bulkProgress = bulkProgress,
+                    onOpenSavedLyricsManager = onOpenSavedLyricsManager ?: {}
                 )
             }
         }
@@ -364,7 +522,10 @@ fun LyricsCustomizationContent(
     currentSong: Song?,
     albumAccentColor: Color?,
     showPreview: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    savedLyricsCount: Int = 0,
+    bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    onOpenSavedLyricsManager: () -> Unit = {}
 ) {
     val lyrics = settings.lyrics
     var selectedTab by remember { mutableStateOf(LyricsCustomizeTab.PRESETS) }
@@ -521,6 +682,20 @@ fun LyricsCustomizationContent(
                     onPickHex = { settingsViewModel.setLyricsActiveColorHex(it) }
                 )
 
+                Text("Color de palabra activa", style = MaterialTheme.typography.labelLarge)
+                ColorSwatchPickerRow(
+                    currentHex = lyrics.activeWordColorHex,
+                    includeAuto = true,
+                    onPickHex = { settingsViewModel.setLyricsActiveWordColorHex(it) }
+                )
+
+                Text("Color de palabras ya cantadas", style = MaterialTheme.typography.labelLarge)
+                ColorSwatchPickerRow(
+                    currentHex = lyrics.sungWordColorHex,
+                    includeAuto = true,
+                    onPickHex = { settingsViewModel.setLyricsSungWordColorHex(it) }
+                )
+
                 Text("Color de líneas inactivas", style = MaterialTheme.typography.labelLarge)
                 ColorSwatchPickerRow(
                     currentHex = lyrics.inactiveColorHex,
@@ -534,6 +709,21 @@ fun LyricsCustomizationContent(
                     includeAuto = true,
                     onPickHex = { settingsViewModel.setLyricsPastColorHex(it) }
                 )
+
+                LyricsSwitchRow(
+                    title = "Degradado de colores y portada",
+                    subtitle = "Mezcla un segundo tono en fondo y resaltado progresivo",
+                    checked = lyrics.gradientEnabled,
+                    onCheckedChange = { settingsViewModel.setLyricsGradientEnabled(it) }
+                )
+                if (lyrics.gradientEnabled) {
+                    Text("Color secundario del degradado", style = MaterialTheme.typography.labelLarge)
+                    ColorSwatchPickerRow(
+                        currentHex = lyrics.secondaryGradientHex,
+                        includeAuto = false,
+                        onPickHex = { settingsViewModel.setLyricsSecondaryGradientHex(it) }
+                    )
+                }
             }
 
             LyricsCustomizeTab.EFFECTS -> {
@@ -561,7 +751,18 @@ fun LyricsCustomizationContent(
                     valueRange = 1.0f..1.4f
                 )
 
-                Text("Animación de transición", style = MaterialTheme.typography.labelLarge)
+                Text("Transición entre líneas", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LyricsLineTransition.entries.forEach { trans ->
+                        FilterChip(
+                            selected = lyrics.lineTransition == trans,
+                            onClick = { settingsViewModel.setLyricsLineTransition(trans) },
+                            label = { Text(trans.label) }
+                        )
+                    }
+                }
+
+                Text("Animación base", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LyricsAnimationType.entries.forEach { anim ->
                         FilterChip(
@@ -574,9 +775,46 @@ fun LyricsCustomizationContent(
 
                 LyricsSwitchRow(
                     title = "Resaltado palabra por palabra",
-                    subtitle = "Usa marcas mejoradas <mm:ss.xx> cuando el .lrc las incluye",
+                    subtitle = "Compatible con LRC mejorado, Metrolist y Apple Music",
                     checked = lyrics.wordByWordHighlight,
                     onCheckedChange = { settingsViewModel.setLyricsWordByWordHighlight(it) }
+                )
+
+                if (lyrics.wordByWordHighlight) {
+                    Text("Efecto de la palabra activa", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LyricsWordEffect.entries.forEach { effect ->
+                            FilterChip(
+                                selected = lyrics.wordEffect == effect,
+                                onClick = { settingsViewModel.setLyricsWordEffect(effect) },
+                                label = { Text(effect.label) },
+                                modifier = Modifier.testTag("lyrics_word_effect_${effect.key}")
+                            )
+                        }
+                    }
+
+                    LabeledSliderRow(
+                        title = "Intensidad del efecto",
+                        valueLabel = "${(lyrics.wordEffectIntensity * 100).roundToInt()}%",
+                        value = lyrics.wordEffectIntensity,
+                        onValueChange = { settingsViewModel.setLyricsWordEffectIntensity(it) },
+                        valueRange = 0f..1f
+                    )
+
+                    LabeledSliderRow(
+                        title = "Velocidad de animación",
+                        valueLabel = "${lyrics.wordEffectDurationMs} ms",
+                        value = lyrics.wordEffectDurationMs.toFloat(),
+                        onValueChange = { settingsViewModel.setLyricsWordEffectDurationMs(it.roundToInt()) },
+                        valueRange = 120f..800f
+                    )
+                }
+
+                LyricsSwitchRow(
+                    title = "Mostrar línea traducida / romanizada",
+                    subtitle = "Muestra una segunda línea cuando el archivo .lrc la incluye",
+                    checked = lyrics.showTranslatedLyrics,
+                    onCheckedChange = { settingsViewModel.setLyricsShowTranslated(it) }
                 )
             }
 
@@ -687,6 +925,65 @@ fun LyricsCustomizationContent(
                     checked = lyrics.keepScreenOn,
                     onCheckedChange = { settingsViewModel.setLyricsKeepScreenOn(it) }
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                Text("Búsqueda opcional y Letras guardadas (LRCLIB)", style = MaterialTheme.typography.labelLarge)
+                LyricsSwitchRow(
+                    title = "Buscar letras en internet (LRCLIB)",
+                    subtitle = "Opcional y apagado por defecto. Solo realiza peticiones si lo activas.",
+                    checked = settings.onlineLyricsSearchEnabled,
+                    onCheckedChange = { settingsViewModel.setOnlineLyricsSearchEnabled(it) }
+                )
+
+                if (bulkProgress.isRunning) {
+                    val frac = if (bulkProgress.total > 0) {
+                        (bulkProgress.processed.toFloat() / bulkProgress.total.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = bulkProgress.statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedButton(
+                        onClick = { settingsViewModel.cancelBulkLyricsDownload() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cancelar descarga (${bulkProgress.processed}/${bulkProgress.total})")
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = { settingsViewModel.startBulkLyricsDownload() },
+                            enabled = settings.onlineLyricsSearchEnabled,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bulk_lyrics_download_button")
+                        ) {
+                            Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Descarga masiva")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenSavedLyricsManager,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_saved_lyrics_manager_button")
+                        ) {
+                            Icon(Icons.Filled.FolderSpecial, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Guardadas ($savedLyricsCount)")
+                        }
+                    }
+                    if (bulkProgress.finished && bulkProgress.statusMessage.isNotBlank()) {
+                        Text(
+                            text = bulkProgress.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
     }

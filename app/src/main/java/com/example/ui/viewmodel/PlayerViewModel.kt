@@ -15,6 +15,9 @@ import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.repository.LrclibLyricsCandidate
+import com.example.data.repository.OnlineLyricsDisabledException
+import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
 import com.example.model.AudioDiagnosticsReport
@@ -22,8 +25,10 @@ import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LrcDocument
+import com.example.model.LrcParser
 import com.example.model.LufsTelemetry
 import com.example.model.PlaybackUiState
+import com.example.model.Song
 import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +53,8 @@ class PlayerViewModel(
     private val eqRepository: EqRepository,
     private val settingsRepository: SettingsRepository,
     private val audioDeviceMonitor: AudioDeviceMonitor,
-    private val dspCoordinator: ZephyrDspCoordinator
+    private val dspCoordinator: ZephyrDspCoordinator,
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -95,6 +101,18 @@ class PlayerViewModel(
     private val _lyrics = MutableStateFlow(LrcDocument())
     val lyrics: StateFlow<LrcDocument> = _lyrics.asStateFlow()
 
+    private val _lyricsRawText = MutableStateFlow<String?>(null)
+    val lyricsRawText: StateFlow<String?> = _lyricsRawText.asStateFlow()
+
+    private val _onlineSearchResults = MutableStateFlow<List<LrclibLyricsCandidate>>(emptyList())
+    val onlineSearchResults: StateFlow<List<LrclibLyricsCandidate>> = _onlineSearchResults.asStateFlow()
+
+    private val _isSearchingOnlineLyrics = MutableStateFlow(false)
+    val isSearchingOnlineLyrics: StateFlow<Boolean> = _isSearchingOnlineLyrics.asStateFlow()
+
+    private val _onlineLyricsError = MutableStateFlow<String?>(null)
+    val onlineLyricsError: StateFlow<String?> = _onlineLyricsError.asStateFlow()
+
     private val _albumAccentColor = MutableStateFlow<Color?>(null)
     val albumAccentColor: StateFlow<Color?> = _albumAccentColor.asStateFlow()
 
@@ -120,12 +138,16 @@ class PlayerViewModel(
                 .distinctUntilChanged { a, b -> a?.id == b?.id && a?.uri == b?.uri }
                 .collect { song ->
                     _offlineLufsReport.value = null
+                    _onlineSearchResults.value = emptyList()
+                    _onlineLyricsError.value = null
                     if (song == null) {
                         _lyrics.value = LrcDocument()
+                        _lyricsRawText.value = null
                         _albumAccentColor.value = null
                         _albumPalette.value = null
                     } else {
                         _lyrics.value = libraryRepository.loadLyricsForSong(song)
+                        _lyricsRawText.value = libraryRepository.getRawLyricsForSong(song)
                         val palette = AudioArtworkFetcher.extractAlbumPalette(context, song.uri)
                         _albumPalette.value = palette
                         _albumAccentColor.value = palette?.primary
@@ -252,6 +274,106 @@ class PlayerViewModel(
                 }
             }
             _editorFeedback.tryEmit(outcome.message)
+        }
+    }
+
+    // ==========================================
+    // Letras: Recarga, Búsqueda LRCLIB y Guardado .lrc
+    // ==========================================
+
+    fun reloadCurrentLyrics() {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            _lyrics.value = libraryRepository.loadLyricsForSong(current)
+            _lyricsRawText.value = libraryRepository.getRawLyricsForSong(current)
+        }
+    }
+
+    fun searchOnlineLyrics(title: String, artist: String, album: String) {
+        val repo = onlineLyricsRepository ?: return
+        viewModelScope.launch {
+            _isSearchingOnlineLyrics.value = true
+            _onlineLyricsError.value = null
+            runCatching {
+                repo.searchCandidates(title, artist, album)
+            }.onSuccess { list ->
+                _onlineSearchResults.value = list
+                if (list.isEmpty()) {
+                    _onlineLyricsError.value = "No se encontraron letras en LRCLIB para esa búsqueda."
+                }
+            }.onFailure { err ->
+                _onlineSearchResults.value = emptyList()
+                _onlineLyricsError.value = when (err) {
+                    is OnlineLyricsDisabledException -> err.message
+                    else -> "Sin conexión o error consultando LRCLIB: ${err.message ?: "revisa tu red"}"
+                }
+            }
+            _isSearchingOnlineLyrics.value = false
+        }
+    }
+
+    fun enableOnlineLyricsAndSearch(title: String, artist: String, album: String) {
+        viewModelScope.launch {
+            settingsRepository.setOnlineLyricsSearchEnabled(true)
+            searchOnlineLyrics(title, artist, album)
+        }
+    }
+
+    fun clearOnlineLyricsSearch() {
+        _onlineSearchResults.value = emptyList()
+        _onlineLyricsError.value = null
+    }
+
+    fun applyOnlineLyrics(song: Song, candidate: LrclibLyricsCandidate, alsoSaveBesideSong: Boolean = false) {
+        val repo = onlineLyricsRepository ?: return
+        viewModelScope.launch {
+            val saved = repo.applyCandidateToSong(song, candidate)
+            if (playbackState.value.currentSong?.uri == song.uri) {
+                _lyrics.value = LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = "lrclib")
+                _lyricsRawText.value = saved.rawLrc
+            }
+            if (alsoSaveBesideSong) {
+                val res = libraryRepository.saveLyricsBesideSong(song, saved.rawLrc)
+                res.onSuccess { lrcUri ->
+                    if (song.id > 0L) {
+                        playbackController.updateSongInQueue(song.copy(lrcUri = lrcUri))
+                    }
+                    _editorFeedback.tryEmit("Letra guardada en Room y como archivo .lrc junto a la canción.")
+                }.onFailure { err ->
+                    _editorFeedback.tryEmit("Guardada en Room, pero no se pudo escribir .lrc local: ${err.message}")
+                }
+            } else {
+                _editorFeedback.tryEmit("Letra aplicada y guardada offline en Room.")
+            }
+        }
+    }
+
+    fun saveCurrentLyricsBesideSong(rawOverride: String? = null) {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            val raw = rawOverride?.takeIf { it.isNotBlank() }
+                ?: _lyricsRawText.value
+                ?: libraryRepository.getRawLyricsForSong(current)
+                ?: _lyrics.value.lines.joinToString("\n") { line ->
+                    if (_lyrics.value.isPlainOnly) line.text
+                    else {
+                        val m = line.timestampMs / 60_000L
+                        val s = (line.timestampMs % 60_000L) / 1000L
+                        val cs = (line.timestampMs % 1000L) / 10L
+                        String.format("[%02d:%02d.%02d]%s", m, s, cs, line.text)
+                    }
+                }
+            val result = libraryRepository.saveLyricsBesideSong(current, raw)
+            result.onSuccess { lrcUri ->
+                if (current.id > 0L) {
+                    playbackController.updateSongInQueue(current.copy(lrcUri = lrcUri))
+                }
+                _lyrics.value = LrcParser.parseOrPlain(raw, sourceLabel = "local")
+                _lyricsRawText.value = raw
+                _editorFeedback.tryEmit("Archivo .lrc guardado junto a la canción.")
+            }.onFailure { err ->
+                _editorFeedback.tryEmit(err.message ?: "No se pudo guardar el archivo .lrc.")
+            }
         }
     }
 }

@@ -1,16 +1,72 @@
 package com.example.ui.theme
 
+import android.app.ActivityManager
+import android.content.Context
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import com.example.model.AnimationLevel
+import com.example.model.EffectsLevel
 
 val LocalAnimationLevel = staticCompositionLocalOf { AnimationLevel.NORMAL }
+val LocalEffectsLevel = staticCompositionLocalOf { EffectsLevel.MAX }
+val LocalHapticsEnabled = staticCompositionLocalOf { true }
+
+/**
+ * Ajusta automáticamente el nivel de efectos en dispositivos con poca RAM para conservar 60 fps.
+ */
+fun resolveEffectiveEffectsLevel(context: Context, requested: EffectsLevel): EffectsLevel {
+    if (requested == EffectsLevel.OFF || requested == EffectsLevel.MIN) return requested
+    val am = runCatching { context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
+    val isLowRam = am?.isLowRamDevice == true
+    val heapLow = Runtime.getRuntime().maxMemory() <= 192L * 1024L * 1024L
+    return when {
+        isLowRam -> EffectsLevel.MIN
+        heapLow && requested == EffectsLevel.MAX -> EffectsLevel.BALANCED
+        else -> requested
+    }
+}
+
+@Composable
+fun shimmerBrush(enabled: Boolean = true): Brush {
+    val base = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlight = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f)
+    if (!enabled) {
+        return remember(base, highlight) {
+            Brush.linearGradient(colors = listOf(base, highlight))
+        }
+    }
+    val transition = rememberInfiniteTransition(label = "muzicbit_shimmer")
+    val translate by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_x"
+    )
+    return Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translate - 320f, 0f),
+        end = Offset(translate, 320f)
+    )
+}
 
 object ZephyrMotion {
     @Composable

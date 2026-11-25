@@ -1,9 +1,9 @@
-# Zephyr — Reproductor de Música Offline Hi-Res (Open Source)
+# MuZicBit — Reproductor de Música Hi-Res (Open Source)
 
 **Maked by: Zephyr • Open Source**  
 Licencia: **GNU GPL-3.0**
 
-Zephyr es un reproductor de música local **100% offline** (sin permiso `INTERNET`, sin telemetría ni anuncios) construido en **Kotlin + Jetpack Compose (Material 3) + Media3/ExoPlayer**.
+MuZicBit es un reproductor de música local **100% offline salvo la búsqueda opcional de letras** (mediante LRCLIB activable manualmente por el usuario; sin telemetría ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
 
 ---
 
@@ -17,12 +17,13 @@ Zephyr es un reproductor de música local **100% offline** (sin permiso `INTERNE
 2. **Biblioteca por carpetas (SAF + Room + Paging 3)**
    - Selección de múltiples carpetas con permisos persistentes (`ACTION_OPEN_DOCUMENT_TREE`).
    - Escaneo recursivo de subcarpetas optimizado para bibliotecas de +10,000 canciones.
-   - Pestañas personalizables en orden y visibilidad: **Canciones, Álbumes, Artistas, Sencillos, Carpetas, Playlists, Favoritos**.
+   - Pestañas personalizables en orden y visibilidad: **Reproduciendo ahora, Canciones, Álbumes, Artistas, Sencillos, Carpetas, Playlists, Favoritos**.
    - Función **Sencillos**: marca/desmarca pistas individuales para mostrarlas en su sección y excluirlas automáticamente de la vista de Álbumes.
 
-3. **Letras sincronizadas (.lrc)**
-   - Detección automática de archivos `.lrc` con el mismo nombre base en la misma carpeta/subcarpeta.
-   - Resaltado automático con desplazamiento fluido y salto al tocar cualquier línea; muestra `"Sin letras"` si no existe `.lrc`.
+3. **Letras palabra por palabra (.lrc, LRC mejorado, Metrolist/Apple Music y búsqueda opcional LRCLIB)**
+   - Detección automática de `.lrc` locales, soporte bilingüe/romanizado en segunda línea y relleno progresivo palabra por palabra con múltiples efectos (relleno progresivo, brillo, aura suave, elevación, escala, vibración sutil, onda) y transiciones de línea (Fade, Blur, Slide, Zoom, Apple Music).
+   - Presets integrados (**Pixel, Apple, Neón, Karaoke, Minimal**) + personalización total de fuentes, colores y degradados.
+   - Búsqueda opcional en **LRCLIB** (desactivada por defecto), descarga masiva para la biblioteca, gestor de letras guardadas en Room y exportación explícita de `.lrc` junto al archivo de audio mediante SAF.
 
 4. **Ecualizador DSP propio en 32-bit Float**
    - Implementado con `ZephyrEqualizerAudioProcessor` (`Media3 BaseAudioProcessor`) usando filtros **Biquad IIR** en coma flotante de 32 bits.
@@ -30,17 +31,16 @@ Zephyr es un reproductor de música local **100% offline** (sin permiso `INTERNE
    - **Modo Avanzado**: 10 a 31 bandas paramétricas (Frecuencia, Ganancia y Factor Q), Preamp, Limitador anti-clipping, Balance L/R y gráfica de respuesta en tiempo real.
    - 13 presets integrados + creación, edición, borrado, importación/exportación JSON y asignación automática por canción o álbum.
 
-5. **Terminal integrada y scripts `.zx`**
-   - Consola dentro de la app con autocompletado, historial y comandos modulares (`CommandRegistry`) sincronizados vía DataStore.
-   - Soporte de scripts ejecutables al inicio (ej. `startup.zx`).
+5. **Interfaz Material 3 Expressive + Terminal integrada `.zx`**
+   - Tipografía principal **Roboto Flex**, botones morfables, retroalimentación háptica opcional y selector de **Nivel de efectos** (Máximo / Equilibrado / Mínimo / Desactivado) con ajuste automático para dispositivos con poca RAM.
+   - Consola dentro de la app (`MuZicBit Shell`) con autocompletado, macros, alias, scripts `.zx` y sincronización en vivo con DataStore.
    - Ejemplos:
      - `theme set amoled`
      - `accent set #FF4081`
+     - `ui effects balanced`
+     - `lyrics preset "Pixel"`
+     - `lyrics online off`
      - `eq preset "Rock"`
-     - `eq band 3 +4.5`
-     - `ui grid 3`
-     - `tabs order songs,albums,singles`
-     - `crossfade 5`
      - `scan`
      - `help`
 

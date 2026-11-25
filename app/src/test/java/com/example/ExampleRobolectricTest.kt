@@ -70,7 +70,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Zephyr", appName)
+        assertEquals("MuZicBit", appName)
     }
 
     @Test
@@ -164,7 +164,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 ZephyrDatabase.MIGRATION_1_2,
                 ZephyrDatabase.MIGRATION_2_3,
-                ZephyrDatabase.MIGRATION_3_4
+                ZephyrDatabase.MIGRATION_3_4,
+                ZephyrDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()
@@ -175,6 +176,7 @@ class ExampleRobolectricTest {
         assertEquals(0, migrated[0].playCount)
         assertEquals("", migrated[0].composer)
         assertEquals(0, roomDb.scrobbleDao().getAllScrobblesChronological().size)
+        assertEquals(0, roomDb.savedLyricsDao().getAllSnapshot().size)
 
         ZephyrDatabase.ensureDefaultSmartPlaylistsSeeded(roomDb.smartPlaylistDao())
         assertTrue(roomDb.smartPlaylistDao().getAllSmartPlaylistsSnapshot().size >= 6)
@@ -1162,6 +1164,176 @@ class ExampleRobolectricTest {
         assertFalse(engine.executeCommand("ui anim normal").isError)
         assertEquals(com.example.model.AnimationLevel.NORMAL, settingsRepo.getCurrentSettings().animationLevel)
         assertTrue(settingsRepo.getCurrentSettings().animationsEnabled)
+    }
+
+    @Test
+    fun `onlineLyrics parses LRCLIB JSON array and picks best synced word-timed candidate`() {
+        val rawArray = """
+            [
+              {
+                "id": 1,
+                "trackName": "Starlight",
+                "artistName": "Muse",
+                "albumName": "Black Holes",
+                "duration": 240.0,
+                "instrumental": false,
+                "syncedLyrics": "",
+                "plainLyrics": "Far away"
+              },
+              {
+                "id": 2,
+                "trackName": "Starlight",
+                "artistName": "Muse",
+                "albumName": "Black Holes",
+                "duration": 241.0,
+                "instrumental": false,
+                "syncedLyrics": "[00:10.00]<00:10.00>Far <00:10.50>away",
+                "plainLyrics": "Far away"
+              },
+              {
+                "id": 3,
+                "trackName": "Starlight (Instrumental)",
+                "artistName": "Muse",
+                "duration": 240.0,
+                "instrumental": true,
+                "syncedLyrics": "[00:01.00]♪",
+                "plainLyrics": ""
+              }
+            ]
+        """.trimIndent()
+        val parsed = com.example.data.repository.OnlineLyricsRepository.parseLrclibArray(rawArray)
+        assertEquals(3, parsed.size)
+        val best = com.example.data.repository.OnlineLyricsRepository.pickBestCandidate(parsed, targetDurationSec = 240)
+        org.junit.Assert.assertNotNull(best)
+        assertEquals(2L, best!!.id)
+        assertTrue(best.isSynced)
+        assertTrue(best.hasWordTiming)
+    }
+
+    @Test
+    fun `onlineLyricsRepository strictly blocks network when disabled and persists LRCLIB matches when enabled`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        var networkCalls = 0
+        val fakeJson = """
+            {
+              "id": 77,
+              "trackName": "Time",
+              "artistName": "Pink Floyd",
+              "albumName": "DSOTM",
+              "duration": 420.0,
+              "instrumental": false,
+              "syncedLyrics": "[00:10.00]<00:10.00>Ticking <00:10.80>away",
+              "plainLyrics": "Ticking away"
+            }
+        """.trimIndent()
+        val repo = com.example.data.repository.OnlineLyricsRepository(
+            context = context,
+            settingsRepository = settingsRepo,
+            savedLyricsDao = db.savedLyricsDao(),
+            songDao = db.songDao(),
+            httpFetcher = {
+                networkCalls++
+                200 to fakeJson
+            }
+        )
+
+        val testSong = Song(
+            id = 55L, uri = "content://song/55", fileName = "time.flac", folderPath = "/music", folderUri = "tree://m",
+            title = "Time", artist = "Pink Floyd", album = "DSOTM", albumArtist = "Pink Floyd",
+            year = 1973, genre = "Prog Rock", composer = "Waters", trackNumber = 4, discNumber = 1,
+            durationMs = 420_000L, sizeBytes = 40_000_000L, format = "FLAC", bitDepth = 24, sampleRate = 96_000,
+            bitrateKbps = 2800, channels = 2, lrcUri = null, isSingle = false, isFavorite = false,
+            dateAdded = 0L, dateModified = 0L
+        )
+
+        // Por defecto debe estar desactivado y no hacer ninguna llamada de red
+        assertFalse(settingsRepo.getCurrentSettings().onlineLyricsSearchEnabled)
+        assertEquals(null, repo.fetchBestForSong(testSong))
+        assertEquals(0, networkCalls)
+
+        var disabledThrown = false
+        try {
+            repo.searchCandidates("Time", "Pink Floyd")
+        } catch (_: com.example.data.repository.OnlineLyricsDisabledException) {
+            disabledThrown = true
+        }
+        assertTrue(disabledThrown)
+        assertEquals(0, networkCalls)
+
+        // Al activar explícitamente el ajuste opcional, permite buscar y guardar en saved_lyrics
+        settingsRepo.setOnlineLyricsSearchEnabled(true)
+        val matched = repo.fetchBestForSong(testSong)
+        assertTrue(matched != null && matched.isSynced && matched.hasWordTiming)
+        assertEquals(1, networkCalls)
+
+        val saved = repo.applyCandidateToSong(testSong, matched!!)
+        assertEquals("lrclib", saved.source)
+        assertTrue(saved.isSynced)
+        assertTrue(saved.hasWordTiming)
+        assertEquals(saved.rawLrc, db.savedLyricsDao().getBySongUri(testSong.uri)?.rawLrc)
+        assertEquals(saved.rawLrc, db.savedLyricsDao().findByMetadata("time", "pink floyd")?.rawLrc)
+
+        db.savedLyricsDao().deleteBySongUri(testSong.uri)
+        assertEquals(null, db.savedLyricsDao().getBySongUri(testSong.uri))
+        db.close()
+    }
+
+    @Test
+    fun `effectsLevel extended lyrics and terminal commands persist and round-trip backup`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+
+        assertTrue(DefaultLyricsPresets.builtInPresets.any { it.name == "Pixel" })
+        assertTrue(DefaultLyricsPresets.builtInPresets.any { it.name == "Apple" })
+        assertTrue(DefaultLyricsPresets.builtInPresets.any { it.name == "Neón" })
+
+        assertFalse(engine.executeCommand("ui effects balanced").isError)
+        assertFalse(engine.executeCommand("ui haptics off").isError)
+        assertFalse(engine.executeCommand("lyrics wordeffect wave").isError)
+        assertFalse(engine.executeCommand("lyrics wordintensity 85").isError)
+        assertFalse(engine.executeCommand("lyrics wordduration 340").isError)
+        assertFalse(engine.executeCommand("lyrics transition zoom").isError)
+        assertFalse(engine.executeCommand("lyrics wordcolor #FFD54F").isError)
+        assertFalse(engine.executeCommand("lyrics sungcolor #80DEEA").isError)
+        assertFalse(engine.executeCommand("lyrics translated off").isError)
+        assertFalse(engine.executeCommand("lyrics online off").isError)
+
+        val configured = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.EffectsLevel.BALANCED, configured.effectsLevel)
+        assertEquals(com.example.model.AnimationLevel.NORMAL, configured.animationLevel)
+        assertFalse(configured.hapticsEnabled)
+        assertEquals(com.example.model.LyricsWordEffect.WAVE, configured.lyrics.wordEffect)
+        assertEquals(0.85f, configured.lyrics.wordEffectIntensity, 0.01f)
+        assertEquals(340, configured.lyrics.wordEffectDurationMs)
+        assertEquals(com.example.model.LyricsLineTransition.ZOOM, configured.lyrics.lineTransition)
+        assertEquals("#FFD54F", configured.lyrics.activeWordColorHex)
+        assertEquals("#80DEEA", configured.lyrics.sungWordColorHex)
+        assertFalse(configured.lyrics.showTranslatedLyrics)
+        assertFalse(configured.onlineLyricsSearchEnabled)
+
+        val backupJson = backupManager.exportBackupJson()
+        assertFalse(engine.executeCommand("ui effects min").isError)
+        assertFalse(engine.executeCommand("ui haptics on").isError)
+        assertFalse(engine.executeCommand("lyrics wordeffect fill").isError)
+
+        val report = backupManager.importBackupJson(backupJson)
+        assertTrue(report.success)
+        val restored = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.EffectsLevel.BALANCED, restored.effectsLevel)
+        assertFalse(restored.hapticsEnabled)
+        assertEquals(com.example.model.LyricsWordEffect.WAVE, restored.lyrics.wordEffect)
+        assertEquals(com.example.model.LyricsLineTransition.ZOOM, restored.lyrics.lineTransition)
+        assertEquals("#FFD54F", restored.lyrics.activeWordColorHex)
+        assertEquals("#80DEEA", restored.lyrics.sungWordColorHex)
+        assertFalse(restored.lyrics.showTranslatedLyrics)
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

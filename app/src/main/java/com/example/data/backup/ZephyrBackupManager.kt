@@ -31,6 +31,7 @@ import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
 import com.example.model.CustomizationAndLabCodec
 import com.example.model.DeviceAudioProfileCodec
+import com.example.model.EffectsLevel
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.FontStyle
@@ -41,8 +42,10 @@ import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
+import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.LyricsWordEffect
 import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
@@ -111,7 +114,7 @@ class ZephyrBackupManager(
         val root = JSONObject().apply {
             put("zephyrBackupVersion", 1)
             put("exportedAt", System.currentTimeMillis())
-            put("appName", "Zephyr")
+            put("appName", "MuZicBit")
 
             put("settings", encodeSettings(settings))
             put("eqState", encodeEqState(eqState))
@@ -173,7 +176,7 @@ class ZephyrBackupManager(
             ?: return@withContext BackupRestoreReport(false, message = "JSON de respaldo inválido o corrupto.")
 
         if (!root.has("zephyrBackupVersion") && !root.has("settings") && !root.has("playlists")) {
-            return@withContext BackupRestoreReport(false, message = "El archivo no corresponde a un respaldo de Zephyr.")
+            return@withContext BackupRestoreReport(false, message = "El archivo no corresponde a un respaldo de MuZicBit.")
         }
 
         // 1. Restaurar ajustes y letras
@@ -487,6 +490,9 @@ class ZephyrBackupManager(
         put("fontStyle", s.fontStyle.key)
         put("animationsEnabled", s.animationsEnabled)
         put("animationLevel", s.animationLevel.key)
+        put("effectsLevel", s.effectsLevel.key)
+        put("hapticsEnabled", s.hapticsEnabled)
+        put("onlineLyricsSearchEnabled", s.onlineLyricsSearchEnabled)
         put("playerStyle", s.playerStyle.key)
         put("cornerStyle", s.cornerStyle.key)
         put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
@@ -537,6 +543,10 @@ class ZephyrBackupManager(
             .takeIf { it.isNotBlank() }
             ?.let { AnimationLevel.fromKey(it) }
             ?: if (legacyAnim) AnimationLevel.NORMAL else AnimationLevel.OFF
+        val fxLevel = obj.optString("effectsLevel", "")
+            .takeIf { it.isNotBlank() }
+            ?.let { EffectsLevel.fromKey(it) }
+            ?: EffectsLevel.fromAnimationLevel(animLevel)
 
         return UserSettings(
             themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.DARK.key)),
@@ -546,9 +556,12 @@ class ZephyrBackupManager(
             viewMode = ViewMode.fromKey(obj.optString("viewMode", ViewMode.LIST.key)),
             gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),
-            fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.GEOMETRIC.key)),
+            fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.DEFAULT.key)),
             animationsEnabled = animLevel != AnimationLevel.OFF,
             animationLevel = animLevel,
+            effectsLevel = fxLevel,
+            hapticsEnabled = obj.optBoolean("hapticsEnabled", true),
+            onlineLyricsSearchEnabled = obj.optBoolean("onlineLyricsSearchEnabled", false),
             playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
             cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
             visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },
@@ -651,13 +664,22 @@ class ZephyrBackupManager(
         put("lineSpacingDp", l.lineSpacingDp)
         put("colorSource", l.colorSource.key)
         put("activeColorHex", l.activeColorHex)
+        put("activeWordColorHex", l.activeWordColorHex)
+        put("sungWordColorHex", l.sungWordColorHex)
         put("inactiveColorHex", l.inactiveColorHex)
         put("pastColorHex", l.pastColorHex)
+        put("gradientEnabled", l.gradientEnabled)
+        put("secondaryGradientHex", l.secondaryGradientHex)
         put("inactiveOpacity", l.inactiveOpacity.toDouble())
         put("inactiveBlurDp", l.inactiveBlurDp.toDouble())
         put("activeScale", l.activeScale.toDouble())
         put("animationType", l.animationType.key)
+        put("lineTransition", l.lineTransition.key)
         put("wordByWordHighlight", l.wordByWordHighlight)
+        put("wordEffect", l.wordEffect.key)
+        put("wordEffectIntensity", l.wordEffectIntensity.toDouble())
+        put("wordEffectDurationMs", l.wordEffectDurationMs)
+        put("showTranslatedLyrics", l.showTranslatedLyrics)
         put("backgroundMode", l.backgroundMode.key)
         put("solidBackgroundHex", l.solidBackgroundHex)
         put("autoScroll", l.autoScroll)
@@ -666,21 +688,30 @@ class ZephyrBackupManager(
     }
 
     private fun decodeLyrics(obj: JSONObject): LyricsSettings = LyricsSettings(
-        presetName = obj.optString("presetName", "Clásico"),
-        fontSizeSp = obj.optDouble("fontSizeSp", 21.0).toFloat().coerceIn(14f, 40f),
+        presetName = obj.optString("presetName", "Pixel"),
+        fontSizeSp = obj.optDouble("fontSizeSp", 22.0).toFloat().coerceIn(14f, 40f),
         fontOption = LyricsFontOption.fromKey(obj.optString("fontOption", "app")),
         fontWeight = LyricsFontWeight.fromKey(obj.optString("fontWeight", "bold")),
         alignment = LyricsAlignment.fromKey(obj.optString("alignment", "center")) ?: LyricsAlignment.CENTER,
-        lineSpacingDp = obj.optInt("lineSpacingDp", 10).coerceIn(2, 28),
+        lineSpacingDp = obj.optInt("lineSpacingDp", 12).coerceIn(2, 28),
         colorSource = LyricsColorSource.fromKey(obj.optString("colorSource", "accent")),
         activeColorHex = obj.optString("activeColorHex", "#00E5FF"),
+        activeWordColorHex = obj.optString("activeWordColorHex", ""),
+        sungWordColorHex = obj.optString("sungWordColorHex", ""),
         inactiveColorHex = obj.optString("inactiveColorHex", ""),
         pastColorHex = obj.optString("pastColorHex", ""),
-        inactiveOpacity = obj.optDouble("inactiveOpacity", 0.55).toFloat().coerceIn(0.15f, 1.0f),
-        inactiveBlurDp = obj.optDouble("inactiveBlurDp", 0.0).toFloat().coerceIn(0f, 12f),
+        gradientEnabled = obj.optBoolean("gradientEnabled", true),
+        secondaryGradientHex = obj.optString("secondaryGradientHex", "#7C4DFF"),
+        inactiveOpacity = obj.optDouble("inactiveOpacity", 0.50).toFloat().coerceIn(0.15f, 1.0f),
+        inactiveBlurDp = obj.optDouble("inactiveBlurDp", 1.5).toFloat().coerceIn(0f, 12f),
         activeScale = obj.optDouble("activeScale", 1.10).toFloat().coerceIn(1.0f, 1.4f),
         animationType = LyricsAnimationType.fromKey(obj.optString("animationType", "smooth")) ?: LyricsAnimationType.SMOOTH,
+        lineTransition = LyricsLineTransition.fromKey(obj.optString("lineTransition", "apple")) ?: LyricsLineTransition.APPLE_MUSIC,
         wordByWordHighlight = obj.optBoolean("wordByWordHighlight", true),
+        wordEffect = LyricsWordEffect.fromKey(obj.optString("wordEffect", "fill")) ?: LyricsWordEffect.PROGRESSIVE_FILL,
+        wordEffectIntensity = obj.optDouble("wordEffectIntensity", 0.72).toFloat().coerceIn(0f, 1f),
+        wordEffectDurationMs = obj.optInt("wordEffectDurationMs", 260).coerceIn(120, 800),
+        showTranslatedLyrics = obj.optBoolean("showTranslatedLyrics", true),
         backgroundMode = LyricsBackgroundMode.fromKey(obj.optString("backgroundMode", "gradient")) ?: LyricsBackgroundMode.COVER_GRADIENT,
         solidBackgroundHex = obj.optString("solidBackgroundHex", "#111622"),
         autoScroll = obj.optBoolean("autoScroll", true),

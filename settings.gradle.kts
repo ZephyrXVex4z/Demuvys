@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Zephyr"
+rootProject.name = "MuZicBit"
 
 include(":app")

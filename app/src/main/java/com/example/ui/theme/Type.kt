@@ -13,6 +13,7 @@ import com.example.model.LyricsFontOption
 /**
  * Familias tipográficas locales instaladas con font-util en res/font/.
  */
+val RobotoFlexFamily = FontFamily(Font(R.font.roboto_flex, FontWeight.Normal))
 val SpaceGroteskFamily = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal))
 val PlusJakartaFamily = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
 val PlayfairDisplayFamily = FontFamily(Font(R.font.playfair_display, FontWeight.Normal))
@@ -30,7 +31,7 @@ fun resolveLyricsFontFamily(option: LyricsFontOption, appFontStyle: FontStyle): 
         LyricsFontOption.MONO -> FontStyle.MONO
     }
     return when (effective) {
-        FontStyle.DEFAULT -> PlusJakartaFamily
+        FontStyle.DEFAULT -> RobotoFlexFamily
         FontStyle.GEOMETRIC -> SpaceGroteskFamily
         FontStyle.EDITORIAL -> PlayfairDisplayFamily
         FontStyle.MONO -> JetBrainsMonoFamily
@@ -42,7 +43,7 @@ fun resolveLyricsFontFamily(option: LyricsFontOption, appFontStyle: FontStyle): 
  */
 fun buildZephyrTypography(fontStyle: FontStyle): Typography {
     val (displayFamily, bodyFamily) = when (fontStyle) {
-        FontStyle.DEFAULT -> PlusJakartaFamily to PlusJakartaFamily
+        FontStyle.DEFAULT -> RobotoFlexFamily to RobotoFlexFamily
         FontStyle.GEOMETRIC -> SpaceGroteskFamily to PlusJakartaFamily
         FontStyle.EDITORIAL -> PlayfairDisplayFamily to PlusJakartaFamily
         FontStyle.MONO -> JetBrainsMonoFamily to JetBrainsMonoFamily

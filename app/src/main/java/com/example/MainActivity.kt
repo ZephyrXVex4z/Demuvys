@@ -68,6 +68,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -89,7 +90,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +116,7 @@ import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TerminalScreen
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.ZephyrTheme
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.ui.viewmodel.FileExplorerViewModel
@@ -298,6 +302,8 @@ private fun ZephyrRootApp(
     ) {
         val resolvedCaps = capabilities
         val animLevel = LocalAnimationLevel.current
+        val hapticsEnabled = LocalHapticsEnabled.current
+        val haptic = LocalHapticFeedback.current
 
         when {
             resolvedCaps == null -> {
@@ -385,12 +391,23 @@ private fun ZephyrRootApp(
                                                 enter = fadeIn(tween(180)),
                                                 exit = fadeOut(tween(150))
                                             ) {
-                                                NavigationBar {
+                                                NavigationBar(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                    tonalElevation = 4.dp
+                                                ) {
                                                     visibleDestinations.forEach { dest ->
                                                         val selected = dest == currentDest
                                                         NavigationBarItem(
                                                             selected = selected,
-                                                            onClick = { currentDest = dest },
+                                                            onClick = {
+                                                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                currentDest = dest
+                                                            },
+                                                            colors = NavigationBarItemDefaults.colors(
+                                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                selectedTextColor = MaterialTheme.colorScheme.onSurface
+                                                            ),
                                                             icon = {
                                                                 Icon(
                                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -425,7 +442,10 @@ private fun ZephyrRootApp(
                                                 val selected = dest == currentDest
                                                 NavigationRailItem(
                                                     selected = selected,
-                                                    onClick = { currentDest = dest },
+                                                    onClick = {
+                                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        currentDest = dest
+                                                    },
                                                     icon = {
                                                         Icon(
                                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -648,7 +668,7 @@ private fun ZephyrNavigationDrawerSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentSong?.title ?: "MuZicBit / Zephyr",
+                        text = currentSong?.title ?: "MuZicBit",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -656,7 +676,7 @@ private fun ZephyrNavigationDrawerSheet(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = currentSong?.artist ?: "Motor 32-bit Float • Offline",
+                        text = currentSong?.artist ?: "Motor 32-bit Float • Hi-Res",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

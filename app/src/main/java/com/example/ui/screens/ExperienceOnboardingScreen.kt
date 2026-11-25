@@ -116,7 +116,7 @@ fun ExperienceOnboardingScreen(
                     }
                     Column {
                         Text(
-                            text = "MuZicBit • Zephyr Hi-Res",
+                            text = "MuZicBit Hi-Res",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold

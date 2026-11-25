@@ -8,6 +8,7 @@ import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.DefaultEqPresets
 import com.example.model.DefaultLyricsPresets
+import com.example.model.EffectsLevel
 import com.example.model.EqMode
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
@@ -17,6 +18,8 @@ import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
+import com.example.model.LyricsLineTransition
+import com.example.model.LyricsWordEffect
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.UiDensity
@@ -330,28 +333,35 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | karaoke <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo la apariencia, efectos, fondo, presets y sincronización de las letras .lrc."
+            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, efectos, transiciones, colores, presets y búsqueda LRCLIB."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
-                "size", "align", "color", "blur", "offset", "preset", "autoscroll",
-                "font", "weight", "spacing", "inactive", "past", "opacity", "scale",
-                "anim", "karaoke", "bg", "bgcolor", "tap", "keepon", "reset"
+                "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
+                "offset", "preset", "autoscroll", "font", "weight", "spacing", "inactive",
+                "past", "opacity", "scale", "anim", "transition", "karaoke", "wordeffect",
+                "wordintensity", "wordduration", "translated", "online", "bg", "bgcolor",
+                "tap", "keepon", "reset"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
-                "size" -> listOf("18", "21", "24", "28")
+                "size" -> listOf("18", "22", "25", "28")
                 "font" -> LyricsFontOption.entries.map { it.key }
                 "weight" -> listOf("normal", "bold")
                 "align" -> listOf("left", "center", "right")
-                "spacing" -> listOf("6", "10", "14", "20")
+                "spacing" -> listOf("8", "12", "16", "20")
                 "color" -> listOf("#FF4081", "#00E5FF", "accent", "album")
-                "inactive", "past" -> listOf("auto", "#9BA5C0", "#64748B")
-                "opacity" -> listOf("0.35", "0.55", "0.8")
+                "wordcolor", "sungcolor", "inactive", "past" -> listOf("auto", "#FFFFFF", "#FF4081", "#00E5FF")
+                "gradient" -> listOf("on", "off", "#7C4DFF", "#FF4081")
+                "opacity" -> listOf("0.35", "0.50", "0.80")
                 "blur" -> listOf("0", "2", "4", "8")
                 "scale" -> listOf("1.0", "1.1", "1.2", "1.3")
                 "anim" -> listOf("none", "smooth", "spring")
-                "karaoke", "wordhighlight", "autoscroll", "tap", "keepon" -> listOf("on", "off")
+                "transition" -> LyricsLineTransition.entries.map { it.key }
+                "wordeffect" -> LyricsWordEffect.entries.map { it.key }
+                "wordintensity" -> listOf("0.4", "0.7", "1.0")
+                "wordduration" -> listOf("180", "260", "400")
+                "karaoke", "wordhighlight", "translated", "online", "autoscroll", "tap", "keepon" -> listOf("on", "off")
                 "bg" -> listOf("blur", "gradient", "solid", "amoled")
                 "bgcolor" -> listOf("#111622", "#0F172A", "#1E1B4B")
                 "offset" -> listOf("+300", "-300", "0", "add", "reset")
@@ -481,6 +491,87 @@ object BuiltInCommands {
                     ctx.settingsRepository.setLyricsAnimationType(anim)
                     CommandResult("Animación de transición: ${anim.label}.")
                 }
+                "transition" -> {
+                    val tr = arg1?.let { LyricsLineTransition.fromKey(it) }
+                        ?: return CommandResult("Transiciones válidas: fade, blur, slide, zoom, apple.", isError = true)
+                    ctx.settingsRepository.setLyricsLineTransition(tr)
+                    CommandResult("Transición de línea: ${tr.label}.")
+                }
+                "wordcolor" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics wordcolor <#RRGGBB|auto>", isError = true)
+                    if (valStr == "auto") {
+                        ctx.settingsRepository.setLyricsActiveWordColorHex("auto")
+                        CommandResult("Color de palabra activa: Automático.")
+                    } else if (isValidHexColor(valStr)) {
+                        val formatted = normalizeHex(valStr)
+                        ctx.settingsRepository.setLyricsActiveWordColorHex(formatted)
+                        CommandResult("Color de palabra activa actualizado a $formatted.")
+                    } else {
+                        CommandResult("Usa formato #RRGGBB o 'auto'.", isError = true)
+                    }
+                }
+                "sungcolor" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics sungcolor <#RRGGBB|auto>", isError = true)
+                    if (valStr == "auto") {
+                        ctx.settingsRepository.setLyricsSungWordColorHex("auto")
+                        CommandResult("Color de palabras ya cantadas: Automático.")
+                    } else if (isValidHexColor(valStr)) {
+                        val formatted = normalizeHex(valStr)
+                        ctx.settingsRepository.setLyricsSungWordColorHex(formatted)
+                        CommandResult("Color de palabras ya cantadas actualizado a $formatted.")
+                    } else {
+                        CommandResult("Usa formato #RRGGBB o 'auto'.", isError = true)
+                    }
+                }
+                "gradient" -> {
+                    val valStr = arg1?.lowercase()
+                        ?: return CommandResult("Usa: lyrics gradient <on|off|#RRGGBB>", isError = true)
+                    val toggle = parseOnOff(valStr)
+                    if (toggle != null) {
+                        ctx.settingsRepository.setLyricsGradientEnabled(toggle)
+                        CommandResult("Degradado de letras ${if (toggle) "activado" else "desactivado"}.")
+                    } else if (isValidHexColor(valStr)) {
+                        val formatted = normalizeHex(valStr)
+                        ctx.settingsRepository.setLyricsGradientEnabled(true)
+                        ctx.settingsRepository.setLyricsSecondaryGradientHex(formatted)
+                        CommandResult("Color secundario de degradado fijado en $formatted.")
+                    } else {
+                        CommandResult("Usa 'on', 'off' o un color HEX #RRGGBB.", isError = true)
+                    }
+                }
+                "wordeffect" -> {
+                    val fx = arg1?.let { LyricsWordEffect.fromKey(it) }
+                        ?: return CommandResult("Efectos válidos: fill, glow, aura, lift, scale, vibration, wave.", isError = true)
+                    ctx.settingsRepository.setLyricsWordEffect(fx)
+                    CommandResult("Efecto de palabra activa: ${fx.label}.")
+                }
+                "wordintensity" -> {
+                    val raw = arg1?.toFloatOrNull()
+                        ?: return CommandResult("Indica intensidad entre 0.0 y 1.0 (o 0..100).", isError = true)
+                    val normalized = if (raw > 1f) (raw / 100f) else raw
+                    val clamped = normalized.coerceIn(0f, 1f)
+                    ctx.settingsRepository.setLyricsWordEffectIntensity(clamped)
+                    CommandResult("Intensidad del efecto de palabra: ${(clamped * 100).toInt()}%.")
+                }
+                "wordduration" -> {
+                    val ms = arg1?.toIntOrNull()
+                        ?: return CommandResult("Indica duración en ms (120..800).", isError = true)
+                    val clamped = ms.coerceIn(120, 800)
+                    ctx.settingsRepository.setLyricsWordEffectDurationMs(clamped)
+                    CommandResult("Duración de efecto por palabra: $clamped ms.")
+                }
+                "translated" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics translated on|off", isError = true)
+                    ctx.settingsRepository.setLyricsShowTranslated(on)
+                    CommandResult("Línea traducida/romanizada ${if (on) "activada" else "desactivada"}.")
+                }
+                "online" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics online on|off", isError = true)
+                    ctx.settingsRepository.setOnlineLyricsSearchEnabled(on)
+                    CommandResult("Búsqueda opcional de letras en internet (LRCLIB): ${if (on) "ACTIVADA" else "DESACTIVADA"}.")
+                }
                 "karaoke", "wordhighlight" -> {
                     val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics karaoke on|off", isError = true)
                     ctx.settingsRepository.setLyricsWordByWordHighlight(on)
@@ -589,11 +680,11 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
-        override val description = "Personaliza el diseño, tipografía, densidad, animaciones y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
+        override val description = "Personaliza el diseño, tipografía, densidad, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "density", "font", "corners", "anim", "player", "visualizer")
+            1 -> listOf("grid", "view", "cover", "density", "font", "corners", "anim", "effects", "haptics", "player", "visualizer")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
@@ -603,7 +694,8 @@ object BuiltInCommands {
                 "font" -> listOf("default", "geometric", "editorial", "mono")
                 "corners" -> listOf("sharp", "rounded", "pill")
                 "anim" -> listOf("normal", "reduced", "off")
-                "visualizer" -> listOf("on", "off")
+                "effects" -> listOf("max", "balanced", "min", "off")
+                "haptics", "visualizer" -> listOf("on", "off")
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 else -> emptyList()
             }
@@ -664,6 +756,17 @@ object BuiltInCommands {
                         ?: return CommandResult("Niveles válidos: normal, reduced, off (o on/off).", isError = true)
                     ctx.settingsRepository.setAnimationLevel(level)
                     CommandResult("Nivel de animaciones: ${level.label}.")
+                }
+                "effects" -> {
+                    val fx = EffectsLevel.fromKey(valStr)
+                        ?: return CommandResult("Niveles válidos: max, balanced, min, off.", isError = true)
+                    ctx.settingsRepository.setEffectsLevel(fx)
+                    CommandResult("Nivel de efectos: ${fx.label}.")
+                }
+                "haptics" -> {
+                    val on = parseOnOff(valStr) ?: return CommandResult("Usa 'on' o 'off'.", isError = true)
+                    ctx.settingsRepository.setHapticsEnabled(on)
+                    CommandResult("Vibración háptica ${if (on) "activada" else "desactivada"}.")
                 }
                 "player" -> {
                     val style = PlayerStyle.entries.find { it.key == valStr }
@@ -830,12 +933,12 @@ object BuiltInCommands {
             val playback = ctx.playbackController.uiState.value
             val mins = listening.totalListenedMs / 60_000L
             val summary = buildString {
-                appendLine("=== Estado de Zephyr ===")
+                appendLine("=== Estado de MuZicBit ===")
                 appendLine("Pistas en Room: $totalSongs | Carpetas SAF: $folders | Playlists Inteligentes: $smartCount")
                 appendLine("Reproducciones: ${listening.totalPlays} | Tiempo escuchado: ${mins / 60}h ${mins % 60}m")
-                appendLine("Tema: ${settings.themeMode.key} | Fuente: ${settings.fontStyle.key} | Grid: ${settings.gridColumns}")
+                appendLine("Tema: ${settings.themeMode.key} | Fuente: ${settings.fontStyle.key} | Efectos: ${settings.effectsLevel.key} | Grid: ${settings.gridColumns}")
                 appendLine("EQ: ${if (eq.enabled) "ON" else "OFF"} | Preset: ${eq.presetName} | Bandas: ${eq.bandCount}")
-                appendLine("Letras: ${settings.lyrics.presetName} | ${settings.lyrics.fontSizeSp.toInt()}sp | ${settings.lyrics.alignment.key} | Fondo: ${settings.lyrics.backgroundMode.key}")
+                appendLine("Letras: ${settings.lyrics.presetName} | ${settings.lyrics.fontSizeSp.toInt()}sp | ${settings.lyrics.wordEffect.key} | ${settings.lyrics.lineTransition.key} | LRCLIB: ${if (settings.onlineLyricsSearchEnabled) "ON" else "OFF"}")
                 appendLine("Crossfade: ${settings.crossfadeSeconds}s | Script inicio: ${settings.startupScriptName}")
                 playback.currentSong?.let {
                     appendLine("Reproduciendo: ${it.title} — ${it.artist} [${it.formatInfo().toDisplayBadge()}]")

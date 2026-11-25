@@ -6,6 +6,7 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
+import androidx.documentfile.provider.DocumentFile
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.db.FolderDao
 import com.example.data.db.PlaybackHistoryDao
@@ -13,6 +14,8 @@ import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistDao
 import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.SavedLyricsDao
+import com.example.data.db.SavedLyricsEntity
 import com.example.data.db.ScrobbleDao
 import com.example.data.db.ScrobbleEntity
 import com.example.data.db.SmartPlaylistDao
@@ -66,7 +69,9 @@ class LibraryRepository(
     private val smartPlaylistDao: SmartPlaylistDao,
     private val scanner: LibraryScanner,
     private val tagEditor: AudioTagEditor,
-    private val scrobbleDao: ScrobbleDao? = null
+    private val scrobbleDao: ScrobbleDao? = null,
+    private val savedLyricsDao: SavedLyricsDao? = null,
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -485,15 +490,151 @@ class LibraryRepository(
         songDao.getRandomSongs(limit).map { it.toDomain() }
 
     /**
-     * Lee y parsea el archivo .lrc asociado a la canción.
+     * Resolución en 3 niveles:
+     * 1) Archivo `.lrc` local junto a la canción (`song.lrcUri`).
+     * 2) Letras guardadas en Room (`saved_lyrics`).
+     * 3) Búsqueda opcional en LRCLIB únicamente si `onlineLyricsSearchEnabled == true`.
      */
     suspend fun loadLyricsForSong(song: Song): LrcDocument = withContext(Dispatchers.IO) {
-        val lrcUriStr = song.lrcUri ?: return@withContext LrcDocument()
+        // 1. Archivo .lrc local
+        val lrcUriStr = song.lrcUri
+        if (!lrcUriStr.isNullOrBlank()) {
+            val localText = runCatching {
+                context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()
+            if (!localText.isNullOrBlank()) {
+                val doc = LrcParser.parseOrPlain(localText, sourceLabel = "local")
+                if (!doc.isEmpty) return@withContext doc
+            }
+        }
+
+        // 2. Room saved_lyrics
+        val cached = savedLyricsDao?.getBySongUri(song.uri)
+            ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
+        if (cached != null && cached.rawLrc.isNotBlank()) {
+            val doc = LrcParser.parseOrPlain(cached.rawLrc, sourceLabel = cached.source)
+            if (!doc.isEmpty) return@withContext doc
+        }
+
+        // 3. Búsqueda opcional en internet (solo si el usuario activó el interruptor en Ajustes)
+        val candidate = onlineLyricsRepository?.fetchBestForSong(song)
+        if (candidate != null && candidate.bestRawText.isNotBlank()) {
+            val saved = onlineLyricsRepository.applyCandidateToSong(song, candidate)
+            return@withContext LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = "lrclib")
+        }
+
+        LrcDocument()
+    }
+
+    suspend fun getRawLyricsForSong(song: Song): String? = withContext(Dispatchers.IO) {
+        val lrcUriStr = song.lrcUri
+        if (!lrcUriStr.isNullOrBlank()) {
+            val localText = runCatching {
+                context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()
+            if (!localText.isNullOrBlank()) return@withContext localText
+        }
+        val cached = savedLyricsDao?.getBySongUri(song.uri)
+            ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
+        cached?.rawLrc
+    }
+
+    fun observeSavedLyrics(): Flow<List<SavedLyricsEntity>> =
+        savedLyricsDao?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    fun observeSavedLyricsCount(): Flow<Int> =
+        savedLyricsDao?.observeCount() ?: kotlinx.coroutines.flow.flowOf(0)
+
+    suspend fun saveSavedLyrics(
+        songUri: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        rawLrc: String,
+        source: String = "manual"
+    ): SavedLyricsEntity = withContext(Dispatchers.IO) {
+        val parsed = LrcParser.parseOrPlain(rawLrc, sourceLabel = source)
+        val entity = SavedLyricsEntity(
+            songUri = songUri,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            rawLrc = rawLrc,
+            source = source,
+            isSynced = !parsed.isPlainOnly,
+            hasWordTiming = parsed.hasEnhancedTiming,
+            hasTranslation = parsed.hasBilingualLines,
+            updatedAt = System.currentTimeMillis()
+        )
+        savedLyricsDao?.upsert(entity)
+        entity
+    }
+
+    suspend fun deleteSavedLyrics(songUri: String) = withContext(Dispatchers.IO) {
+        savedLyricsDao?.deleteBySongUri(songUri)
+    }
+
+    /**
+     * Escribe explícitamente un archivo `<nombreBase>.lrc` junto a la pista de audio dentro
+     * de su árbol SAF autorizado y actualiza `songs.lrcUri`.
+     */
+    suspend fun saveLyricsBesideSong(song: Song, rawLrc: String): Result<String> = withContext(Dispatchers.IO) {
+        if (rawLrc.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("No hay texto de letra para guardar."))
+        }
+        if (song.folderUri.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("La pista no pertenece a una carpeta SAF autorizada."))
+        }
+
         runCatching {
-            context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
-                val text = stream.bufferedReader(Charsets.UTF_8).readText()
-                LrcParser.parse(text)
-            } ?: LrcDocument()
-        }.getOrDefault(LrcDocument())
+            val treeRoot = DocumentFile.fromTreeUri(context, Uri.parse(song.folderUri))
+                ?: error("No se pudo acceder a la carpeta autorizada.")
+
+            var targetDir: DocumentFile = treeRoot
+            val segments = song.folderPath.split('/').filter { it.isNotBlank() }
+            val subSegments = if (segments.isNotEmpty() && segments.first().equals(treeRoot.name, ignoreCase = true)) {
+                segments.drop(1)
+            } else {
+                emptyList()
+            }
+            for (seg in subSegments) {
+                val child = targetDir.findFile(seg)
+                if (child != null && child.isDirectory) {
+                    targetDir = child
+                }
+            }
+
+            val baseName = song.fileName.substringBeforeLast('.').ifBlank { song.title }
+            val lrcFileName = "$baseName.lrc"
+            val existing = targetDir.findFile(lrcFileName)
+            val lrcDoc = existing ?: targetDir.createFile("application/octet-stream", lrcFileName)
+                ?: error("Permiso SAF insuficiente para crear $lrcFileName en la carpeta.")
+
+            context.contentResolver.openOutputStream(lrcDoc.uri, "wt")?.use { out ->
+                out.write(rawLrc.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("No se pudo escribir $lrcFileName.")
+
+            val lrcUriStr = lrcDoc.uri.toString()
+            if (song.id > 0L) {
+                songDao.updateLrcUri(song.id, lrcUriStr)
+            }
+            saveSavedLyrics(
+                songUri = song.uri,
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs,
+                rawLrc = rawLrc,
+                source = "local"
+            )
+            lrcUriStr
+        }
     }
 }

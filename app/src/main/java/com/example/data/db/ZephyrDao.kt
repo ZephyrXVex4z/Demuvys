@@ -204,6 +204,9 @@ interface SongDao {
     @Query("UPDATE songs SET fileHash = :hash WHERE id = :songId")
     suspend fun updateSongHash(songId: Long, hash: String)
 
+    @Query("UPDATE songs SET lrcUri = :lrcUri WHERE id = :songId")
+    suspend fun updateLrcUri(songId: Long, lrcUri: String?)
+
     @Query(
         """
         UPDATE songs
@@ -320,6 +323,33 @@ interface ScrobbleDao {
 
     @Query("DELETE FROM scrobbles")
     suspend fun clearScrobbles()
+}
+
+@Dao
+interface SavedLyricsDao {
+    @Query("SELECT * FROM saved_lyrics ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<SavedLyricsEntity>>
+
+    @Query("SELECT COUNT(*) FROM saved_lyrics")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT * FROM saved_lyrics ORDER BY updatedAt DESC")
+    suspend fun getAllSnapshot(): List<SavedLyricsEntity>
+
+    @Query("SELECT * FROM saved_lyrics WHERE songUri = :songUri LIMIT 1")
+    suspend fun getBySongUri(songUri: String): SavedLyricsEntity?
+
+    @Query("SELECT * FROM saved_lyrics WHERE LOWER(title) = LOWER(:title) AND LOWER(artist) = LOWER(:artist) LIMIT 1")
+    suspend fun findByMetadata(title: String, artist: String): SavedLyricsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SavedLyricsEntity)
+
+    @Query("DELETE FROM saved_lyrics WHERE songUri = :songUri")
+    suspend fun deleteBySongUri(songUri: String)
+
+    @Query("DELETE FROM saved_lyrics")
+    suspend fun clearAll()
 }
 
 @Dao

@@ -1,0 +1,570 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.db.SavedLyricsEntity
+import com.example.data.repository.BulkLyricsProgress
+import com.example.data.repository.LrclibLyricsCandidate
+import com.example.model.Song
+
+/**
+ * Hoja modal para buscar letras manualmente en LRCLIB (`https://lrclib.net/api`),
+ * con respeto estricto al consentimiento offline por defecto.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun OnlineLyricsSearchSheet(
+    song: Song,
+    onlineSearchEnabled: Boolean,
+    results: List<LrclibLyricsCandidate>,
+    isSearching: Boolean,
+    errorMessage: String?,
+    onSearch: (title: String, artist: String, album: String) -> Unit,
+    onEnableAndSearch: (title: String, artist: String, album: String) -> Unit,
+    onApplyCandidate: (candidate: LrclibLyricsCandidate, saveLrcBesideSong: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var titleQuery by remember(song.id) { mutableStateOf(song.title) }
+    var artistQuery by remember(song.id) { mutableStateOf(song.artist) }
+    var albumQuery by remember(song.id) {
+        mutableStateOf(
+            if (song.album.equals("Álbum desconocido", ignoreCase = true)) "" else song.album
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Buscar letra en LRCLIB",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Base comunitaria abierta • Guarda localmente en Room o como .lrc",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar búsqueda de letras")
+                }
+            }
+
+            if (!onlineSearchEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lrclib_consent_banner")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "Modo 100% offline activo",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            text = "La búsqueda en internet está desactivada por defecto. Actívala para consultar LRCLIB bajo demanda sin enviar telemetría.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Button(
+                            onClick = { onEnableAndSearch(titleQuery, artistQuery, albumQuery) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lrclib_enable_and_search_button")
+                        ) {
+                            Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Activar búsqueda y buscar ahora")
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = titleQuery,
+                onValueChange = { titleQuery = it },
+                label = { Text("Título de la canción") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = artistQuery,
+                    onValueChange = { artistQuery = it },
+                    label = { Text("Artista") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = albumQuery,
+                    onValueChange = { albumQuery = it },
+                    label = { Text("Álbum (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (onlineSearchEnabled) {
+                Button(
+                    onClick = { onSearch(titleQuery, artistQuery, albumQuery) },
+                    enabled = !isSearching && (titleQuery.isNotBlank() || artistQuery.isNotBlank()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lrclib_search_submit_button")
+                ) {
+                    Icon(Icons.Filled.Search, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isSearching) "Buscando en LRCLIB..." else "Buscar en LRCLIB")
+                }
+            }
+
+            if (isSearching) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 340.dp)
+            ) {
+                items(results, key = { "${it.id}_${it.trackName}_${it.durationSeconds}" }) { candidate ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ),
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Text(
+                                text = candidate.trackName.ifBlank { song.title },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(candidate.artistName.ifBlank { song.artist })
+                                    if (candidate.albumName.isNotBlank()) append(" • ${candidate.albumName}")
+                                    if (candidate.durationSeconds > 0) {
+                                        append(" • ${formatDurationMs(candidate.durationSeconds * 1000L)}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                AudioQualityBadge(
+                                    text = if (candidate.isSynced) "Sincronizada" else "Texto plano",
+                                    isHiRes = candidate.isSynced
+                                )
+                                if (candidate.hasWordTiming) {
+                                    AudioQualityBadge(text = "Palabra×Palabra", isHiRes = true)
+                                }
+                                if (candidate.hasTranslation) {
+                                    AudioQualityBadge(text = "Bilingüe", isHiRes = true)
+                                }
+                            }
+                            val snippet = candidate.bestRawText
+                                .lineSequence()
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .take(2)
+                                .joinToString(" / ")
+                            if (snippet.isNotEmpty()) {
+                                Text(
+                                    text = snippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onApplyCandidate(candidate, false)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Aplicar")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onApplyCandidate(candidate, true)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Guardar .lrc")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Administrador de letras guardadas en Room + descarga masiva para biblioteca desde LRCLIB.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SavedLyricsManagerSheet(
+    savedLyrics: List<SavedLyricsEntity>,
+    bulkProgress: BulkLyricsProgress,
+    onlineSearchEnabled: Boolean,
+    onToggleOnlineSearch: (Boolean) -> Unit,
+    onStartBulkDownload: () -> Unit,
+    onCancelBulkDownload: () -> Unit,
+    onUpdateLyrics: (SavedLyricsEntity, String) -> Unit,
+    onExportBesideSong: (SavedLyricsEntity) -> Unit,
+    onDeleteLyrics: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var filterQuery by remember { mutableStateOf("") }
+    var editingEntry by remember { mutableStateOf<SavedLyricsEntity?>(null) }
+
+    val filtered = remember(savedLyrics, filterQuery) {
+        val q = filterQuery.trim().lowercase()
+        if (q.isEmpty()) savedLyrics
+        else savedLyrics.filter {
+            it.title.lowercase().contains(q) ||
+                it.artist.lowercase().contains(q) ||
+                it.album.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Letras guardadas (${savedLyrics.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Caché offline en Room y exportación a archivos .lrc",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar administrador de letras")
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Buscar letras en internet (LRCLIB)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Opcional y desactivado por defecto",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = onlineSearchEnabled,
+                            onCheckedChange = onToggleOnlineSearch
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (bulkProgress.isRunning) {
+                            OutlinedButton(
+                                onClick = onCancelBulkDownload,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Cancelar descarga (${bulkProgress.processed}/${bulkProgress.total})")
+                            }
+                        } else {
+                            Button(
+                                onClick = onStartBulkDownload,
+                                enabled = onlineSearchEnabled,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Descargar letras de toda la biblioteca")
+                            }
+                        }
+                    }
+
+                    if (bulkProgress.isRunning || bulkProgress.finished) {
+                        val frac = if (bulkProgress.total > 0) {
+                            (bulkProgress.processed.toFloat() / bulkProgress.total.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        if (bulkProgress.isRunning) {
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (bulkProgress.statusMessage.isNotBlank()) {
+                            Text(
+                                text = bulkProgress.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = { Text("Filtrar letras guardadas...") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (filtered.isEmpty()) {
+                Text(
+                    text = "No hay letras guardadas en Room todavía.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp, max = 320.dp)
+                ) {
+                    items(filtered, key = { it.songUri }) { entry ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.title.ifBlank { "Sin título" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = entry.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { editingEntry = entry }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Editar letra")
+                                    }
+                                    IconButton(onClick = { onExportBesideSong(entry) }) {
+                                        Icon(Icons.Filled.Save, contentDescription = "Guardar .lrc junto a canción")
+                                    }
+                                    IconButton(onClick = { onDeleteLyrics(entry.songUri) }) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Eliminar letra")
+                                    }
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AudioQualityBadge(text = entry.source.uppercase(), isHiRes = entry.isSynced)
+                                    if (entry.hasWordTiming) AudioQualityBadge(text = "Palabra×Palabra", isHiRes = true)
+                                    if (entry.hasTranslation) AudioQualityBadge(text = "Bilingüe", isHiRes = true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingEntry?.let { entry ->
+        var rawText by remember(entry.songUri) { mutableStateOf(entry.rawLrc) }
+        AlertDialog(
+            onDismissRequest = { editingEntry = null },
+            title = { Text("Editar letra: ${entry.title}") },
+            text = {
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (rawText.isNotBlank()) {
+                        onUpdateLyrics(entry, rawText)
+                    }
+                    editingEntry = null
+                }) { Text("Guardar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingEntry = null }) { Text("Cancelar") }
+            }
+        )
+    }
+}

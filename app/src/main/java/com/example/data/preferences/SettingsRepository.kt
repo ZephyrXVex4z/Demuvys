@@ -28,6 +28,7 @@ import com.example.model.CustomizationAndLabCodec
 import com.example.model.DefaultLyricsPresets
 import com.example.model.DeviceAudioProfile
 import com.example.model.DeviceAudioProfileCodec
+import com.example.model.EffectsLevel
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
@@ -40,9 +41,11 @@ import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
+import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsSettings
+import com.example.model.LyricsWordEffect
 import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
@@ -87,6 +90,9 @@ class SettingsRepository(private val context: Context) {
         val FONT_STYLE = stringPreferencesKey("font_style")
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
         val ANIMATION_LEVEL = stringPreferencesKey("animation_level")
+        val EFFECTS_LEVEL = stringPreferencesKey("effects_level")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val ONLINE_LYRICS_SEARCH_ENABLED = booleanPreferencesKey("online_lyrics_search_enabled")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
@@ -119,7 +125,7 @@ class SettingsRepository(private val context: Context) {
         val EQ_ADAPTIVE_FROZEN = booleanPreferencesKey("eq_adaptive_frozen")
         val EQ_ADAPTIVE_FROZEN_OFFSETS = stringPreferencesKey("eq_adaptive_frozen_offsets")
 
-        // Personalización de letras (.lrc)
+        // Personalización de letras (.lrc / Word-by-Word)
         val LYRICS_PRESET_NAME = stringPreferencesKey("lyrics_preset_name")
         val LYRICS_FONT_SIZE = floatPreferencesKey("lyrics_font_size")
         val LYRICS_FONT_OPTION = stringPreferencesKey("lyrics_font_option")
@@ -128,13 +134,22 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_LINE_SPACING = intPreferencesKey("lyrics_line_spacing")
         val LYRICS_COLOR_SOURCE = stringPreferencesKey("lyrics_color_source")
         val LYRICS_ACTIVE_COLOR = stringPreferencesKey("lyrics_active_color")
+        val LYRICS_ACTIVE_WORD_COLOR = stringPreferencesKey("lyrics_active_word_color")
+        val LYRICS_SUNG_WORD_COLOR = stringPreferencesKey("lyrics_sung_word_color")
         val LYRICS_INACTIVE_COLOR = stringPreferencesKey("lyrics_inactive_color")
         val LYRICS_PAST_COLOR = stringPreferencesKey("lyrics_past_color")
+        val LYRICS_GRADIENT_ENABLED = booleanPreferencesKey("lyrics_gradient_enabled")
+        val LYRICS_SECONDARY_GRADIENT = stringPreferencesKey("lyrics_secondary_gradient")
         val LYRICS_INACTIVE_OPACITY = floatPreferencesKey("lyrics_inactive_opacity")
         val LYRICS_INACTIVE_BLUR = floatPreferencesKey("lyrics_inactive_blur")
         val LYRICS_ACTIVE_SCALE = floatPreferencesKey("lyrics_active_scale")
         val LYRICS_ANIMATION_TYPE = stringPreferencesKey("lyrics_animation_type")
+        val LYRICS_LINE_TRANSITION = stringPreferencesKey("lyrics_line_transition")
         val LYRICS_WORD_HIGHLIGHT = booleanPreferencesKey("lyrics_word_highlight")
+        val LYRICS_WORD_EFFECT = stringPreferencesKey("lyrics_word_effect")
+        val LYRICS_WORD_EFFECT_INTENSITY = floatPreferencesKey("lyrics_word_effect_intensity")
+        val LYRICS_WORD_EFFECT_DURATION = intPreferencesKey("lyrics_word_effect_duration")
+        val LYRICS_SHOW_TRANSLATED = booleanPreferencesKey("lyrics_show_translated")
         val LYRICS_BACKGROUND_MODE = stringPreferencesKey("lyrics_background_mode")
         val LYRICS_SOLID_BG_HEX = stringPreferencesKey("lyrics_solid_bg_hex")
         val LYRICS_AUTO_SCROLL = booleanPreferencesKey("lyrics_auto_scroll")
@@ -209,24 +224,37 @@ class SettingsRepository(private val context: Context) {
         }
 
         val lyrics = LyricsSettings(
-            presetName = prefs[Keys.LYRICS_PRESET_NAME] ?: "Clásico",
-            fontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE] ?: 21f).coerceIn(14f, 40f),
+            presetName = prefs[Keys.LYRICS_PRESET_NAME] ?: "Pixel",
+            fontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE] ?: 22f).coerceIn(14f, 40f),
             fontOption = LyricsFontOption.fromKey(prefs[Keys.LYRICS_FONT_OPTION] ?: LyricsFontOption.APP.key),
             fontWeight = LyricsFontWeight.fromKey(prefs[Keys.LYRICS_FONT_WEIGHT] ?: LyricsFontWeight.BOLD.key),
             alignment = LyricsAlignment.fromKey(prefs[Keys.LYRICS_ALIGNMENT] ?: LyricsAlignment.CENTER.key)
                 ?: LyricsAlignment.CENTER,
-            lineSpacingDp = (prefs[Keys.LYRICS_LINE_SPACING] ?: 10).coerceIn(2, 28),
+            lineSpacingDp = (prefs[Keys.LYRICS_LINE_SPACING] ?: 12).coerceIn(2, 28),
             colorSource = LyricsColorSource.fromKey(prefs[Keys.LYRICS_COLOR_SOURCE] ?: LyricsColorSource.ACCENT.key),
             activeColorHex = prefs[Keys.LYRICS_ACTIVE_COLOR] ?: "#00E5FF",
+            activeWordColorHex = prefs[Keys.LYRICS_ACTIVE_WORD_COLOR] ?: "",
+            sungWordColorHex = prefs[Keys.LYRICS_SUNG_WORD_COLOR] ?: "",
             inactiveColorHex = prefs[Keys.LYRICS_INACTIVE_COLOR] ?: "",
             pastColorHex = prefs[Keys.LYRICS_PAST_COLOR] ?: "",
-            inactiveOpacity = (prefs[Keys.LYRICS_INACTIVE_OPACITY] ?: 0.55f).coerceIn(0.15f, 1.0f),
-            inactiveBlurDp = (prefs[Keys.LYRICS_INACTIVE_BLUR] ?: 0f).coerceIn(0f, 12f),
+            gradientEnabled = prefs[Keys.LYRICS_GRADIENT_ENABLED] ?: true,
+            secondaryGradientHex = prefs[Keys.LYRICS_SECONDARY_GRADIENT] ?: "#7C4DFF",
+            inactiveOpacity = (prefs[Keys.LYRICS_INACTIVE_OPACITY] ?: 0.50f).coerceIn(0.15f, 1.0f),
+            inactiveBlurDp = (prefs[Keys.LYRICS_INACTIVE_BLUR] ?: 1.5f).coerceIn(0f, 12f),
             activeScale = (prefs[Keys.LYRICS_ACTIVE_SCALE] ?: 1.10f).coerceIn(1.0f, 1.4f),
             animationType = LyricsAnimationType.fromKey(
                 prefs[Keys.LYRICS_ANIMATION_TYPE] ?: LyricsAnimationType.SMOOTH.key
             ) ?: LyricsAnimationType.SMOOTH,
+            lineTransition = LyricsLineTransition.fromKey(
+                prefs[Keys.LYRICS_LINE_TRANSITION] ?: LyricsLineTransition.APPLE_MUSIC.key
+            ) ?: LyricsLineTransition.APPLE_MUSIC,
             wordByWordHighlight = prefs[Keys.LYRICS_WORD_HIGHLIGHT] ?: true,
+            wordEffect = LyricsWordEffect.fromKey(
+                prefs[Keys.LYRICS_WORD_EFFECT] ?: LyricsWordEffect.PROGRESSIVE_FILL.key
+            ) ?: LyricsWordEffect.PROGRESSIVE_FILL,
+            wordEffectIntensity = (prefs[Keys.LYRICS_WORD_EFFECT_INTENSITY] ?: 0.72f).coerceIn(0f, 1f),
+            wordEffectDurationMs = (prefs[Keys.LYRICS_WORD_EFFECT_DURATION] ?: 260).coerceIn(120, 800),
+            showTranslatedLyrics = prefs[Keys.LYRICS_SHOW_TRANSLATED] ?: true,
             backgroundMode = LyricsBackgroundMode.fromKey(
                 prefs[Keys.LYRICS_BACKGROUND_MODE] ?: LyricsBackgroundMode.COVER_GRADIENT.key
             ) ?: LyricsBackgroundMode.COVER_GRADIENT,
@@ -289,6 +317,8 @@ class SettingsRepository(private val context: Context) {
         val legacyAnimations = prefs[Keys.ANIMATIONS_ENABLED] ?: true
         val resolvedAnimationLevel = prefs[Keys.ANIMATION_LEVEL]?.let { AnimationLevel.fromKey(it) }
             ?: if (legacyAnimations) AnimationLevel.NORMAL else AnimationLevel.OFF
+        val resolvedEffectsLevel = prefs[Keys.EFFECTS_LEVEL]?.let { EffectsLevel.fromKey(it) }
+            ?: EffectsLevel.fromAnimationLevel(resolvedAnimationLevel)
 
         UserSettings(
             themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.key),
@@ -298,9 +328,12 @@ class SettingsRepository(private val context: Context) {
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
-            fontStyle = FontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: FontStyle.GEOMETRIC.key),
+            fontStyle = FontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: FontStyle.DEFAULT.key),
             animationsEnabled = resolvedAnimationLevel != AnimationLevel.OFF,
             animationLevel = resolvedAnimationLevel,
+            effectsLevel = resolvedEffectsLevel,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            onlineLyricsSearchEnabled = prefs[Keys.ONLINE_LYRICS_SEARCH_ENABLED] ?: false,
             playerStyle = PlayerStyle.fromKey(prefs[Keys.PLAYER_STYLE] ?: PlayerStyle.MODERN.key),
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
             visibleTabs = parsedTabs,
@@ -407,17 +440,38 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAnimationsEnabled(enabled: Boolean) {
         val level = if (enabled) AnimationLevel.NORMAL else AnimationLevel.OFF
+        val fx = EffectsLevel.fromAnimationLevel(level)
         context.zephyrDataStore.edit {
             it[Keys.ANIMATIONS_ENABLED] = enabled
             it[Keys.ANIMATION_LEVEL] = level.key
+            it[Keys.EFFECTS_LEVEL] = fx.key
         }
     }
 
     suspend fun setAnimationLevel(level: AnimationLevel) {
+        val fx = EffectsLevel.fromAnimationLevel(level)
         context.zephyrDataStore.edit {
             it[Keys.ANIMATION_LEVEL] = level.key
             it[Keys.ANIMATIONS_ENABLED] = level != AnimationLevel.OFF
+            it[Keys.EFFECTS_LEVEL] = fx.key
         }
+    }
+
+    suspend fun setEffectsLevel(level: EffectsLevel) {
+        val anim = level.toAnimationLevel()
+        context.zephyrDataStore.edit {
+            it[Keys.EFFECTS_LEVEL] = level.key
+            it[Keys.ANIMATION_LEVEL] = anim.key
+            it[Keys.ANIMATIONS_ENABLED] = anim != AnimationLevel.OFF
+        }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setOnlineLyricsSearchEnabled(enabled: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.ONLINE_LYRICS_SEARCH_ENABLED] = enabled }
     }
 
     suspend fun setPlayerStyle(style: PlayerStyle) {
@@ -513,12 +567,54 @@ class SettingsRepository(private val context: Context) {
         it.copy(activeScale = scale.coerceIn(1.0f, 1.4f), presetName = "Personalizado")
     }
 
+    suspend fun setLyricsActiveWordColorHex(hexOrAuto: String) = updateLyricsVisual {
+        val cleaned = if (hexOrAuto.isBlank() || hexOrAuto.equals("auto", true)) "" else normalizeHex(hexOrAuto)
+        it.copy(activeWordColorHex = cleaned, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsSungWordColorHex(hexOrAuto: String) = updateLyricsVisual {
+        val cleaned = if (hexOrAuto.isBlank() || hexOrAuto.equals("auto", true)) "" else normalizeHex(hexOrAuto)
+        it.copy(sungWordColorHex = cleaned, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsGradientEnabled(enabled: Boolean) = updateLyricsVisual {
+        it.copy(gradientEnabled = enabled, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsSecondaryGradientHex(hex: String) = updateLyricsVisual {
+        it.copy(secondaryGradientHex = normalizeHex(hex), presetName = "Personalizado")
+    }
+
     suspend fun setLyricsAnimationType(type: LyricsAnimationType) = updateLyricsVisual {
         it.copy(animationType = type, presetName = "Personalizado")
     }
 
+    suspend fun setLyricsLineTransition(transition: LyricsLineTransition) = updateLyricsVisual {
+        it.copy(
+            lineTransition = transition,
+            animationType = transition.toLegacyAnimationType(),
+            presetName = "Personalizado"
+        )
+    }
+
     suspend fun setLyricsWordByWordHighlight(enabled: Boolean) = updateLyricsVisual {
         it.copy(wordByWordHighlight = enabled, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsWordEffect(effect: LyricsWordEffect) = updateLyricsVisual {
+        it.copy(wordEffect = effect, presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsWordEffectIntensity(intensity: Float) = updateLyricsVisual {
+        it.copy(wordEffectIntensity = intensity.coerceIn(0f, 1f), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsWordEffectDurationMs(durationMs: Int) = updateLyricsVisual {
+        it.copy(wordEffectDurationMs = durationMs.coerceIn(120, 800), presetName = "Personalizado")
+    }
+
+    suspend fun setLyricsShowTranslated(enabled: Boolean) = updateLyricsVisual {
+        it.copy(showTranslatedLyrics = enabled)
     }
 
     suspend fun setLyricsBackgroundMode(mode: LyricsBackgroundMode) = updateLyricsVisual {
@@ -636,13 +732,22 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LYRICS_LINE_SPACING] = s.lineSpacingDp.coerceIn(2, 28)
             prefs[Keys.LYRICS_COLOR_SOURCE] = s.colorSource.key
             prefs[Keys.LYRICS_ACTIVE_COLOR] = s.activeColorHex
+            prefs[Keys.LYRICS_ACTIVE_WORD_COLOR] = s.activeWordColorHex
+            prefs[Keys.LYRICS_SUNG_WORD_COLOR] = s.sungWordColorHex
             prefs[Keys.LYRICS_INACTIVE_COLOR] = s.inactiveColorHex
             prefs[Keys.LYRICS_PAST_COLOR] = s.pastColorHex
+            prefs[Keys.LYRICS_GRADIENT_ENABLED] = s.gradientEnabled
+            prefs[Keys.LYRICS_SECONDARY_GRADIENT] = s.secondaryGradientHex
             prefs[Keys.LYRICS_INACTIVE_OPACITY] = s.inactiveOpacity.coerceIn(0.15f, 1.0f)
             prefs[Keys.LYRICS_INACTIVE_BLUR] = s.inactiveBlurDp.coerceIn(0f, 12f)
             prefs[Keys.LYRICS_ACTIVE_SCALE] = s.activeScale.coerceIn(1.0f, 1.4f)
             prefs[Keys.LYRICS_ANIMATION_TYPE] = s.animationType.key
+            prefs[Keys.LYRICS_LINE_TRANSITION] = s.lineTransition.key
             prefs[Keys.LYRICS_WORD_HIGHLIGHT] = s.wordByWordHighlight
+            prefs[Keys.LYRICS_WORD_EFFECT] = s.wordEffect.key
+            prefs[Keys.LYRICS_WORD_EFFECT_INTENSITY] = s.wordEffectIntensity.coerceIn(0f, 1f)
+            prefs[Keys.LYRICS_WORD_EFFECT_DURATION] = s.wordEffectDurationMs.coerceIn(120, 800)
+            prefs[Keys.LYRICS_SHOW_TRANSLATED] = s.showTranslatedLyrics
             prefs[Keys.LYRICS_BACKGROUND_MODE] = s.backgroundMode.key
             prefs[Keys.LYRICS_SOLID_BG_HEX] = s.solidBackgroundHex
             prefs[Keys.LYRICS_AUTO_SCROLL] = s.autoScroll
@@ -759,6 +864,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.FONT_STYLE] = s.fontStyle.key
             prefs[Keys.ANIMATIONS_ENABLED] = s.animationLevel != AnimationLevel.OFF
             prefs[Keys.ANIMATION_LEVEL] = s.animationLevel.key
+            prefs[Keys.EFFECTS_LEVEL] = s.effectsLevel.key
+            prefs[Keys.HAPTICS_ENABLED] = s.hapticsEnabled
+            prefs[Keys.ONLINE_LYRICS_SEARCH_ENABLED] = s.onlineLyricsSearchEnabled
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }

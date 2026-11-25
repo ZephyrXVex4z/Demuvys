@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -62,11 +63,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,16 +80,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.EffectsLevel
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalEffectsLevel
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalUserSettings
+import com.example.ui.theme.ZephyrMotion
+import com.example.ui.theme.shimmerBrush
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -120,12 +129,14 @@ fun SongArtwork(
     val context = LocalContext.current
     val density = LocalDensity.current
     val animLevel = LocalAnimationLevel.current
+    val fxLevel = LocalEffectsLevel.current
     val shape = MaterialTheme.shapes.medium
     val sizedMod = if (size != null) modifier.size(size) else modifier
     val decodePx = remember(size, targetDecodePx, density.density) {
         targetDecodePx ?: size?.let { with(density) { it.toPx().roundToInt().coerceIn(128, 900) } } ?: 640
     }
     val useCrossfade = animLevel != AnimationLevel.OFF
+    var isLoading by remember(audioUri) { mutableStateOf(!audioUri.isNullOrBlank()) }
 
     Box(
         modifier = sizedMod
@@ -146,9 +157,19 @@ fun SongArtwork(
                 contentDescription = contentDescription,
                 placeholder = painterResource(R.drawable.img_default_album_1795414585198),
                 error = painterResource(R.drawable.img_default_album_1795414585198),
+                onLoading = { isLoading = true },
+                onSuccess = { isLoading = false },
+                onError = { isLoading = false },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isLoading && fxLevel != EffectsLevel.OFF) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(shimmerBrush(enabled = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED))
+                )
+            }
         } else {
             AsyncImage(
                 model = R.drawable.img_default_album_1795414585198,
@@ -532,11 +553,19 @@ fun PersistentMiniPlayer(
 ) {
     val song = playbackState.currentSong ?: return
     val canTechInfo = LocalCapabilities.current.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
+    val animLevel = LocalAnimationLevel.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+    val haptic = LocalHapticFeedback.current
+    val playCorner by animateDpAsState(
+        targetValue = if (playbackState.isPlaying) 14.dp else 22.dp,
+        animationSpec = ZephyrMotion.snappySpring(animLevel),
+        label = "mini_play_morph"
+    )
 
     Surface(
         tonalElevation = 8.dp,
         shadowElevation = 8.dp,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier
             .fillMaxWidth()
@@ -544,7 +573,7 @@ fun PersistentMiniPlayer(
             .border(
                 width = 0.8.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                shape = MaterialTheme.shapes.large
+                shape = MaterialTheme.shapes.extraLarge
             )
             .testTag("mini_player")
             .clickable(onClick = onOpenNowPlaying)
@@ -580,18 +609,24 @@ fun PersistentMiniPlayer(
                     )
                 }
                 IconButton(
-                    onClick = onPrevious,
+                    onClick = {
+                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPrevious()
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior")
                 }
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(playCorner),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(44.dp)
                 ) {
                     IconButton(
-                        onClick = onTogglePlayPause,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTogglePlayPause()
+                        },
                         modifier = Modifier.testTag("mini_play_pause")
                     ) {
                         Icon(
@@ -602,7 +637,10 @@ fun PersistentMiniPlayer(
                     }
                 }
                 IconButton(
-                    onClick = onNext,
+                    onClick = {
+                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNext()
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente")

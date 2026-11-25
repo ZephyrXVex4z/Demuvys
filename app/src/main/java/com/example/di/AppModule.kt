@@ -11,6 +11,7 @@ import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
@@ -41,6 +42,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().playbackHistoryDao() }
     single { get<ZephyrDatabase>().smartPlaylistDao() }
     single { get<ZephyrDatabase>().scrobbleDao() }
+    single { get<ZephyrDatabase>().savedLyricsDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -53,7 +55,8 @@ val appModule = module {
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
-    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { OnlineLyricsRepository(androidContext(), get(), get(), get()) }
+    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
@@ -69,8 +72,8 @@ val appModule = module {
 
     viewModel { LibraryViewModel(get(), get(), get(), get()) }
     viewModel { FileExplorerViewModel(get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

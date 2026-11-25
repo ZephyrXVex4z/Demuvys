@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Modos de tema soportados por Zephyr.
+ * Modos de tema soportados por MuZicBit.
  */
 enum class AppThemeMode(val key: String, val label: String) {
     AUTO("auto", "Automático (Sistema)"),
@@ -65,14 +65,14 @@ enum class UiDensity(val key: String, val label: String, val verticalPaddingDp: 
 }
 
 enum class FontStyle(val key: String, val label: String) {
-    DEFAULT("default", "Estándar (Plus Jakarta)"),
+    DEFAULT("default", "Pixel (Roboto Flex)"),
     GEOMETRIC("geometric", "Geométrica (Space Grotesk)"),
     EDITORIAL("editorial", "Editorial (Playfair)"),
     MONO("mono", "Consola (JetBrains Mono)");
 
     companion object {
         fun fromKey(key: String): FontStyle =
-            entries.find { it.key.equals(key.trim(), ignoreCase = true) } ?: GEOMETRIC
+            entries.find { it.key.equals(key.trim(), ignoreCase = true) } ?: DEFAULT
     }
 }
 
@@ -114,13 +114,46 @@ enum class AnimationLevel(val key: String, val label: String) {
     }
 }
 
+/**
+ * Control unificado del nivel de efectos visuales y animaciones (Material 3 Expressive).
+ * Permite equilibrar fluidez a 60 fps y efectos en dispositivos de gama baja o alta.
+ */
+enum class EffectsLevel(val key: String, val label: String, val description: String) {
+    MAX("max", "Máximo", "Transiciones expresivas, blur, brillo de letras, parallax y háptica"),
+    BALANCED("balanced", "Equilibrado", "Mantiene animaciones clave con blur ligero y bajo impacto"),
+    MIN("min", "Mínimo", "Sin blur pesado ni partículas; transiciones rápidas y limpias"),
+    OFF("off", "Desactivado", "Sin animaciones ni efectos costosos para ahorro máximo");
+
+    fun toAnimationLevel(): AnimationLevel = when (this) {
+        MAX, BALANCED -> AnimationLevel.NORMAL
+        MIN -> AnimationLevel.REDUCED
+        OFF -> AnimationLevel.OFF
+    }
+
+    companion object {
+        fun fromKey(key: String): EffectsLevel? = when (key.trim().lowercase()) {
+            "max", "máximo", "maximo", "high", "alto" -> MAX
+            "balanced", "equilibrado", "medium", "medio", "normal" -> BALANCED
+            "min", "mínimo", "minimo", "low", "bajo", "reduced", "reducido" -> MIN
+            "off", "none", "desactivado", "ninguno" -> OFF
+            else -> null
+        }
+
+        fun fromAnimationLevel(level: AnimationLevel): EffectsLevel = when (level) {
+            AnimationLevel.NORMAL -> MAX
+            AnimationLevel.REDUCED -> MIN
+            AnimationLevel.OFF -> OFF
+        }
+    }
+}
+
 // ==========================================
-// Personalización completa de Letras (.lrc)
+// Personalización completa de Letras (.lrc / Word-by-Word)
 // ==========================================
 
 enum class LyricsFontOption(val key: String, val label: String) {
     APP("app", "Igual que la app"),
-    DEFAULT("default", "Plus Jakarta"),
+    DEFAULT("default", "Roboto Flex"),
     GEOMETRIC("geometric", "Space Grotesk"),
     EDITORIAL("editorial", "Playfair Display"),
     MONO("mono", "JetBrains Mono");
@@ -182,6 +215,59 @@ enum class LyricsAnimationType(val key: String, val label: String) {
     }
 }
 
+/**
+ * Efecto visual sobre la palabra activa en letras sincronizadas palabra por palabra.
+ */
+enum class LyricsWordEffect(val key: String, val label: String) {
+    PROGRESSIVE_FILL("fill", "Relleno progresivo"),
+    GLOW("glow", "Brillo (Glow)"),
+    SOFT_AURA("aura", "Resplandor suave"),
+    LIFT("lift", "Subida (Levantar)"),
+    SCALE("scale", "Escala"),
+    SUBTLE_VIBRATION("vibration", "Vibración sutil"),
+    WAVE("wave", "Onda");
+
+    companion object {
+        fun fromKey(key: String): LyricsWordEffect? = when (key.trim().lowercase()) {
+            "fill", "relleno", "progressive", "progressive_fill" -> PROGRESSIVE_FILL
+            "glow", "brillo" -> GLOW
+            "aura", "soft_aura", "resplandor" -> SOFT_AURA
+            "lift", "subida", "levantar", "float" -> LIFT
+            "scale", "escala", "zoom" -> SCALE
+            "vibration", "subtle_vibration", "vibracion", "vibración" -> SUBTLE_VIBRATION
+            "wave", "onda" -> WAVE
+            else -> null
+        }
+    }
+}
+
+/**
+ * Estilo de transición entre líneas de letra.
+ */
+enum class LyricsLineTransition(val key: String, val label: String) {
+    FADE("fade", "Fade"),
+    BLUR("blur", "Blur"),
+    SLIDE("slide", "Slide"),
+    ZOOM("zoom", "Zoom"),
+    APPLE_MUSIC("apple", "Apple Music");
+
+    fun toLegacyAnimationType(): LyricsAnimationType = when (this) {
+        APPLE_MUSIC, ZOOM -> LyricsAnimationType.SPRING
+        FADE, BLUR, SLIDE -> LyricsAnimationType.SMOOTH
+    }
+
+    companion object {
+        fun fromKey(key: String): LyricsLineTransition? = when (key.trim().lowercase()) {
+            "fade", "desvanecer" -> FADE
+            "blur", "desenfoque" -> BLUR
+            "slide", "deslizar" -> SLIDE
+            "zoom", "escala" -> ZOOM
+            "apple", "apple_music", "resorte" -> APPLE_MUSIC
+            else -> null
+        }
+    }
+}
+
 enum class LyricsBackgroundMode(val key: String, val label: String) {
     BLURRED_COVER("blur", "Portada difuminada"),
     COVER_GRADIENT("gradient", "Degradado de portada"),
@@ -200,24 +286,33 @@ enum class LyricsBackgroundMode(val key: String, val label: String) {
 }
 
 /**
- * Todas las opciones de personalización visual y de comportamiento de las letras .lrc.
+ * Todas las opciones de personalización visual y de comportamiento de las letras .lrc / palabra por palabra.
  */
 data class LyricsSettings(
-    val presetName: String = "Clásico",
-    val fontSizeSp: Float = 21f,
+    val presetName: String = "Pixel",
+    val fontSizeSp: Float = 22f,
     val fontOption: LyricsFontOption = LyricsFontOption.APP,
     val fontWeight: LyricsFontWeight = LyricsFontWeight.BOLD,
     val alignment: LyricsAlignment = LyricsAlignment.CENTER,
-    val lineSpacingDp: Int = 10,
+    val lineSpacingDp: Int = 12,
     val colorSource: LyricsColorSource = LyricsColorSource.ACCENT,
     val activeColorHex: String = "#00E5FF",
+    val activeWordColorHex: String = "",
+    val sungWordColorHex: String = "",
     val inactiveColorHex: String = "",
     val pastColorHex: String = "",
-    val inactiveOpacity: Float = 0.55f,
-    val inactiveBlurDp: Float = 0f,
+    val gradientEnabled: Boolean = true,
+    val secondaryGradientHex: String = "#7C4DFF",
+    val inactiveOpacity: Float = 0.50f,
+    val inactiveBlurDp: Float = 1.5f,
     val activeScale: Float = 1.10f,
     val animationType: LyricsAnimationType = LyricsAnimationType.SMOOTH,
+    val lineTransition: LyricsLineTransition = LyricsLineTransition.APPLE_MUSIC,
     val wordByWordHighlight: Boolean = true,
+    val wordEffect: LyricsWordEffect = LyricsWordEffect.PROGRESSIVE_FILL,
+    val wordEffectIntensity: Float = 0.72f,
+    val wordEffectDurationMs: Int = 260,
+    val showTranslatedLyrics: Boolean = true,
     val backgroundMode: LyricsBackgroundMode = LyricsBackgroundMode.COVER_GRADIENT,
     val solidBackgroundHex: String = "#111622",
     val autoScroll: Boolean = true,
@@ -234,42 +329,86 @@ data class LyricsPreset(
 object DefaultLyricsPresets {
     val builtInPresets: List<LyricsPreset> = listOf(
         LyricsPreset(
-            name = "Clásico",
+            name = "Pixel",
             isBuiltIn = true,
             settings = LyricsSettings(
-                presetName = "Clásico",
-                fontSizeSp = 21f,
-                fontOption = LyricsFontOption.APP,
+                presetName = "Pixel",
+                fontSizeSp = 22f,
+                fontOption = LyricsFontOption.DEFAULT,
                 fontWeight = LyricsFontWeight.BOLD,
-                alignment = LyricsAlignment.CENTER,
-                lineSpacingDp = 10,
+                alignment = LyricsAlignment.LEFT,
+                lineSpacingDp = 12,
                 colorSource = LyricsColorSource.ACCENT,
-                activeColorHex = "#00E5FF",
-                inactiveOpacity = 0.58f,
-                inactiveBlurDp = 0f,
-                activeScale = 1.08f,
+                activeColorHex = "#8AB4F8",
+                activeWordColorHex = "#FFFFFF",
+                sungWordColorHex = "#A8C7FA",
+                gradientEnabled = true,
+                secondaryGradientHex = "#34A853",
+                inactiveOpacity = 0.52f,
+                inactiveBlurDp = 0.5f,
+                activeScale = 1.07f,
                 animationType = LyricsAnimationType.SMOOTH,
+                lineTransition = LyricsLineTransition.SLIDE,
                 wordByWordHighlight = true,
+                wordEffect = LyricsWordEffect.PROGRESSIVE_FILL,
+                wordEffectIntensity = 0.75f,
+                wordEffectDurationMs = 240,
                 backgroundMode = LyricsBackgroundMode.COVER_GRADIENT
             )
         ),
         LyricsPreset(
-            name = "Minimal",
+            name = "Apple",
             isBuiltIn = true,
             settings = LyricsSettings(
-                presetName = "Minimal",
-                fontSizeSp = 18f,
-                fontOption = LyricsFontOption.DEFAULT,
-                fontWeight = LyricsFontWeight.NORMAL,
+                presetName = "Apple",
+                fontSizeSp = 25f,
+                fontOption = LyricsFontOption.APP,
+                fontWeight = LyricsFontWeight.BOLD,
                 alignment = LyricsAlignment.LEFT,
-                lineSpacingDp = 12,
-                colorSource = LyricsColorSource.ACCENT,
-                activeColorHex = "#E2E8F0",
-                inactiveOpacity = 0.44f,
-                inactiveBlurDp = 0f,
-                activeScale = 1.03f,
-                animationType = LyricsAnimationType.SMOOTH,
-                wordByWordHighlight = false,
+                lineSpacingDp = 16,
+                colorSource = LyricsColorSource.ALBUM,
+                activeColorHex = "#FFFFFF",
+                activeWordColorHex = "#FFFFFF",
+                sungWordColorHex = "#E2E8F0",
+                gradientEnabled = true,
+                secondaryGradientHex = "#38BDF8",
+                inactiveOpacity = 0.36f,
+                inactiveBlurDp = 3.5f,
+                activeScale = 1.12f,
+                animationType = LyricsAnimationType.SPRING,
+                lineTransition = LyricsLineTransition.APPLE_MUSIC,
+                wordByWordHighlight = true,
+                wordEffect = LyricsWordEffect.LIFT,
+                wordEffectIntensity = 0.85f,
+                wordEffectDurationMs = 280,
+                backgroundMode = LyricsBackgroundMode.BLURRED_COVER
+            )
+        ),
+        LyricsPreset(
+            name = "Neón",
+            isBuiltIn = true,
+            settings = LyricsSettings(
+                presetName = "Neón",
+                fontSizeSp = 23f,
+                fontOption = LyricsFontOption.GEOMETRIC,
+                fontWeight = LyricsFontWeight.BOLD,
+                alignment = LyricsAlignment.CENTER,
+                lineSpacingDp = 14,
+                colorSource = LyricsColorSource.CUSTOM,
+                activeColorHex = "#00F5D4",
+                activeWordColorHex = "#FF3DFF",
+                sungWordColorHex = "#00BBF9",
+                gradientEnabled = true,
+                secondaryGradientHex = "#FF3DFF",
+                inactiveOpacity = 0.42f,
+                inactiveBlurDp = 2.0f,
+                activeScale = 1.14f,
+                animationType = LyricsAnimationType.SPRING,
+                lineTransition = LyricsLineTransition.ZOOM,
+                wordByWordHighlight = true,
+                wordEffect = LyricsWordEffect.GLOW,
+                wordEffectIntensity = 0.95f,
+                wordEffectDurationMs = 300,
                 backgroundMode = LyricsBackgroundMode.AMOLED_BLACK
             )
         ),
@@ -285,32 +424,47 @@ object DefaultLyricsPresets {
                 lineSpacingDp = 14,
                 colorSource = LyricsColorSource.CUSTOM,
                 activeColorHex = "#FF4081",
+                activeWordColorHex = "#FFD54F",
+                sungWordColorHex = "#FF80AB",
+                gradientEnabled = true,
+                secondaryGradientHex = "#FF9100",
                 inactiveOpacity = 0.46f,
                 inactiveBlurDp = 2f,
                 activeScale = 1.20f,
                 animationType = LyricsAnimationType.SPRING,
+                lineTransition = LyricsLineTransition.ZOOM,
                 wordByWordHighlight = true,
+                wordEffect = LyricsWordEffect.WAVE,
+                wordEffectIntensity = 0.90f,
+                wordEffectDurationMs = 260,
                 backgroundMode = LyricsBackgroundMode.BLURRED_COVER
             )
         ),
         LyricsPreset(
-            name = "Cine",
+            name = "Minimal",
             isBuiltIn = true,
             settings = LyricsSettings(
-                presetName = "Cine",
-                fontSizeSp = 22f,
-                fontOption = LyricsFontOption.EDITORIAL,
+                presetName = "Minimal",
+                fontSizeSp = 18f,
+                fontOption = LyricsFontOption.DEFAULT,
                 fontWeight = LyricsFontWeight.NORMAL,
-                alignment = LyricsAlignment.CENTER,
-                lineSpacingDp = 16,
-                colorSource = LyricsColorSource.ALBUM,
-                activeColorHex = "#FFAB40",
-                inactiveOpacity = 0.36f,
-                inactiveBlurDp = 4f,
-                activeScale = 1.14f,
+                alignment = LyricsAlignment.LEFT,
+                lineSpacingDp = 12,
+                colorSource = LyricsColorSource.ACCENT,
+                activeColorHex = "#E2E8F0",
+                activeWordColorHex = "#FFFFFF",
+                sungWordColorHex = "#94A3B8",
+                gradientEnabled = false,
+                inactiveOpacity = 0.44f,
+                inactiveBlurDp = 0f,
+                activeScale = 1.03f,
                 animationType = LyricsAnimationType.SMOOTH,
-                wordByWordHighlight = true,
-                backgroundMode = LyricsBackgroundMode.BLURRED_COVER
+                lineTransition = LyricsLineTransition.FADE,
+                wordByWordHighlight = false,
+                wordEffect = LyricsWordEffect.PROGRESSIVE_FILL,
+                wordEffectIntensity = 0.40f,
+                wordEffectDurationMs = 200,
+                backgroundMode = LyricsBackgroundMode.AMOLED_BLACK
             )
         )
     )
@@ -330,13 +484,22 @@ object LyricsPresetCodec {
                 put("lineSpacingDp", s.lineSpacingDp)
                 put("colorSource", s.colorSource.key)
                 put("activeColorHex", s.activeColorHex)
+                put("activeWordColorHex", s.activeWordColorHex)
+                put("sungWordColorHex", s.sungWordColorHex)
                 put("inactiveColorHex", s.inactiveColorHex)
                 put("pastColorHex", s.pastColorHex)
+                put("gradientEnabled", s.gradientEnabled)
+                put("secondaryGradientHex", s.secondaryGradientHex)
                 put("inactiveOpacity", s.inactiveOpacity.toDouble())
                 put("inactiveBlurDp", s.inactiveBlurDp.toDouble())
                 put("activeScale", s.activeScale.toDouble())
                 put("animationType", s.animationType.key)
+                put("lineTransition", s.lineTransition.key)
                 put("wordByWordHighlight", s.wordByWordHighlight)
+                put("wordEffect", s.wordEffect.key)
+                put("wordEffectIntensity", s.wordEffectIntensity.toDouble())
+                put("wordEffectDurationMs", s.wordEffectDurationMs)
+                put("showTranslatedLyrics", s.showTranslatedLyrics)
                 put("backgroundMode", s.backgroundMode.key)
                 put("solidBackgroundHex", s.solidBackgroundHex)
                 put("autoScroll", s.autoScroll)
@@ -359,21 +522,32 @@ object LyricsPresetCodec {
                 if (name.isEmpty()) continue
                 val settings = LyricsSettings(
                     presetName = name,
-                    fontSizeSp = obj.optDouble("fontSizeSp", 21.0).toFloat().coerceIn(14f, 40f),
+                    fontSizeSp = obj.optDouble("fontSizeSp", 22.0).toFloat().coerceIn(14f, 40f),
                     fontOption = LyricsFontOption.fromKey(obj.optString("fontOption", "app")),
                     fontWeight = LyricsFontWeight.fromKey(obj.optString("fontWeight", "bold")),
                     alignment = LyricsAlignment.fromKey(obj.optString("alignment", "center")) ?: LyricsAlignment.CENTER,
-                    lineSpacingDp = obj.optInt("lineSpacingDp", 10).coerceIn(2, 28),
+                    lineSpacingDp = obj.optInt("lineSpacingDp", 12).coerceIn(2, 28),
                     colorSource = LyricsColorSource.fromKey(obj.optString("colorSource", "accent")),
                     activeColorHex = obj.optString("activeColorHex", "#00E5FF"),
+                    activeWordColorHex = obj.optString("activeWordColorHex", ""),
+                    sungWordColorHex = obj.optString("sungWordColorHex", ""),
                     inactiveColorHex = obj.optString("inactiveColorHex", ""),
                     pastColorHex = obj.optString("pastColorHex", ""),
-                    inactiveOpacity = obj.optDouble("inactiveOpacity", 0.55).toFloat().coerceIn(0.15f, 1.0f),
-                    inactiveBlurDp = obj.optDouble("inactiveBlurDp", 0.0).toFloat().coerceIn(0f, 12f),
+                    gradientEnabled = obj.optBoolean("gradientEnabled", true),
+                    secondaryGradientHex = obj.optString("secondaryGradientHex", "#7C4DFF"),
+                    inactiveOpacity = obj.optDouble("inactiveOpacity", 0.50).toFloat().coerceIn(0.15f, 1.0f),
+                    inactiveBlurDp = obj.optDouble("inactiveBlurDp", 1.5).toFloat().coerceIn(0f, 12f),
                     activeScale = obj.optDouble("activeScale", 1.10).toFloat().coerceIn(1.0f, 1.4f),
                     animationType = LyricsAnimationType.fromKey(obj.optString("animationType", "smooth"))
                         ?: LyricsAnimationType.SMOOTH,
+                    lineTransition = LyricsLineTransition.fromKey(obj.optString("lineTransition", "apple"))
+                        ?: LyricsLineTransition.APPLE_MUSIC,
                     wordByWordHighlight = obj.optBoolean("wordByWordHighlight", true),
+                    wordEffect = LyricsWordEffect.fromKey(obj.optString("wordEffect", "fill"))
+                        ?: LyricsWordEffect.PROGRESSIVE_FILL,
+                    wordEffectIntensity = obj.optDouble("wordEffectIntensity", 0.72).toFloat().coerceIn(0f, 1f),
+                    wordEffectDurationMs = obj.optInt("wordEffectDurationMs", 260).coerceIn(120, 800),
+                    showTranslatedLyrics = obj.optBoolean("showTranslatedLyrics", true),
                     backgroundMode = LyricsBackgroundMode.fromKey(obj.optString("backgroundMode", "gradient"))
                         ?: LyricsBackgroundMode.COVER_GRADIENT,
                     solidBackgroundHex = obj.optString("solidBackgroundHex", "#111622"),
@@ -424,9 +598,12 @@ data class UserSettings(
     val viewMode: ViewMode = ViewMode.LIST,
     val gridColumns: Int = 2,
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,
-    val fontStyle: FontStyle = FontStyle.GEOMETRIC,
+    val fontStyle: FontStyle = FontStyle.DEFAULT,
     val animationsEnabled: Boolean = true,
     val animationLevel: AnimationLevel = AnimationLevel.NORMAL,
+    val effectsLevel: EffectsLevel = EffectsLevel.MAX,
+    val hapticsEnabled: Boolean = true,
+    val onlineLyricsSearchEnabled: Boolean = false,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),

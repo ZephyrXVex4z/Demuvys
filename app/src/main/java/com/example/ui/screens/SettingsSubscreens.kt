@@ -72,11 +72,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.repository.BulkLyricsProgress
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceSwitchResult
 import com.example.model.AccentMode
@@ -84,6 +86,7 @@ import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.EffectsLevel
 import com.example.model.FontStyle
 import com.example.model.LibraryTab
 import com.example.model.PlayerBackgroundMode
@@ -98,6 +101,7 @@ import com.example.ui.components.CavaCustomizationSection
 import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -280,7 +284,7 @@ internal fun AppearanceSettingsSubscreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentSong?.title ?: "Zephyr Hi-Res Preview",
+                        text = currentSong?.title ?: "MuZicBit Hi-Res Preview",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -520,7 +524,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = primaryColor)
                         Text(
-                            text = "${settings.playerStyle.label} • ${settings.animationLevel.label}",
+                            text = "${settings.playerStyle.label} • ${settings.effectsLevel.label}",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -558,23 +562,37 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
         }
     }
 
-    // Nivel de animaciones (accesible siempre)
-    SettingsSectionCard(title = "Fluidez y Nivel de Animaciones") {
+    // Nivel de efectos y animaciones (accesible siempre)
+    val effectiveFxLevel = LocalEffectsLevel.current
+    SettingsSectionCard(title = "Nivel de efectos y animaciones") {
         Text(
-            text = "Ajusta la intensidad de transiciones compartidas, resortes, vinilo giratorio y barras visuales.",
+            text = settings.effectsLevel.description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnimationLevel.entries.forEach { level ->
+            EffectsLevel.entries.forEach { fx ->
                 FilterChip(
-                    selected = settings.animationLevel == level,
-                    onClick = { settingsViewModel.setAnimationLevel(level) },
-                    label = { Text(level.label) },
-                    modifier = Modifier.testTag("anim_level_${level.key}")
+                    selected = settings.effectsLevel == fx,
+                    onClick = { settingsViewModel.setEffectsLevel(fx) },
+                    label = { Text(fx.label) },
+                    modifier = Modifier.testTag("fx_level_${fx.key}")
                 )
             }
         }
+        if (effectiveFxLevel != settings.effectsLevel) {
+            Text(
+                text = "Autoajuste por memoria RAM baja activo (${effectiveFxLevel.label}).",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        SettingSwitchRow(
+            title = "Vibración háptica",
+            subtitle = "Respuesta táctil sutil en botones, navegación y sincronización de letras",
+            checked = settings.hapticsEnabled,
+            onCheckedChange = { settingsViewModel.setHapticsEnabled(it) }
+        )
         SettingSwitchRow(
             title = "Visualizador de espectro",
             subtitle = "Barras y ondas en tiempo real en Reproduciendo ahora",
@@ -872,7 +890,10 @@ internal fun LyricsSettingsSubscreen(
     settings: UserSettings,
     currentSong: Song?,
     albumAccentColor: Color?,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    savedLyricsCount: Int = 0,
+    bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    onOpenSavedLyricsManager: () -> Unit = {}
 ) {
     SettingsSectionCard(title = "Letras Sincronizadas (.lrc)") {
         LyricsCustomizationContent(
@@ -880,7 +901,10 @@ internal fun LyricsSettingsSubscreen(
             settingsViewModel = settingsViewModel,
             currentSong = currentSong,
             albumAccentColor = albumAccentColor,
-            showPreview = true
+            showPreview = true,
+            savedLyricsCount = savedLyricsCount,
+            bulkProgress = bulkProgress,
+            onOpenSavedLyricsManager = onOpenSavedLyricsManager
         )
     }
 }

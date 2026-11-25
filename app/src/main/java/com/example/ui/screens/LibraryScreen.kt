@@ -100,8 +100,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +138,7 @@ import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongListRow
 import com.example.ui.components.StatsAndHistorySheet
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalUserSettings
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
@@ -164,6 +167,8 @@ fun LibraryScreen(
     val context = LocalContext.current
     val settings = LocalUserSettings.current
     val animLevel = LocalAnimationLevel.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+    val haptic = LocalHapticFeedback.current
     val caps = LocalCapabilities.current
     val canManageFolders = caps.isEnabled(CapabilityIds.FOLDER_MANAGEMENT)
     val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
@@ -474,6 +479,7 @@ fun LibraryScreen(
                 Tab(
                     selected = index == safeTabIndex,
                     onClick = {
+                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedAlbum = null
                         selectedArtist = null
                         selectedFolderPath = null
@@ -982,7 +988,7 @@ private fun EmptyLibraryState(onAddFolder: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Selecciona una o varias carpetas con archivos FLAC, WAV, ALAC, DSD, MP3, OGG u OPUS. Zephyr escanea todas las subcarpetas automáticamente.",
+            text = "Selecciona una o varias carpetas con archivos FLAC, WAV, ALAC, DSD, MP3, OGG u OPUS. MuZicBit escanea todas las subcarpetas automáticamente.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
