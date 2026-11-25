@@ -61,6 +61,34 @@ enum class PlayerBackgroundMode(val key: String, val label: String) {
     }
 }
 
+enum class CavaColorMode(val key: String, val label: String) {
+    SOLID("solid", "Color sólido"),
+    GRADIENT("gradient", "Degradado"),
+    ALBUM("album", "Portada del álbum"),
+    CUSTOM("custom", "Acento personalizado");
+
+    companion object {
+        fun fromKey(key: String): CavaColorMode =
+            entries.find { it.key.equals(key.trim(), ignoreCase = true) } ?: GRADIENT
+    }
+}
+
+data class CavaVisualizerConfig(
+    val enabledInPlayer: Boolean = false,
+    val useAsPlayerBackground: Boolean = false,
+    val barCount: Int = 28,
+    val barThicknessDp: Float = 6f,
+    val barSpacingDp: Float = 3f,
+    val cornerRadiusDp: Float = 4f,
+    val mirrorMode: Boolean = false,
+    val colorMode: CavaColorMode = CavaColorMode.GRADIENT,
+    val solidColorHex: String = "#00E5FF",
+    val gradientStartHex: String = "#00E5FF",
+    val gradientEndHex: String = "#7C4DFF",
+    val sensitivity: Float = 1.25f,
+    val smoothing: Float = 0.72f
+)
+
 data class PersonalizationSettings(
     val waveform: WaveformConfig = WaveformConfig(),
     val gestures: PlayerGesturesConfig = PlayerGesturesConfig(),
@@ -70,7 +98,8 @@ data class PersonalizationSettings(
     val playerBackgroundHex: String = "#0E1322",
     val playerBackgroundImagePath: String = "",
     val playerBackgroundOpacity: Float = 0.65f,
-    val coverBasedThemeEnabled: Boolean = false
+    val coverBasedThemeEnabled: Boolean = false,
+    val cava: CavaVisualizerConfig = CavaVisualizerConfig()
 )
 
 // ==========================================
@@ -79,6 +108,7 @@ data class PersonalizationSettings(
 
 enum class ExperimentalVisualizerStyle(val key: String, val label: String) {
     SPECTRUM("spectrum", "Espectro clásico"),
+    CAVA("cava", "CAVA Barras"),
     OSCILLOSCOPE("oscilloscope", "Osciloscopio PCM"),
     RADIAL("radial", "Halo Radial"),
     DUAL_MIRROR("dual_mirror", "Espejo Dual"),
@@ -150,6 +180,19 @@ object CustomizationAndLabCodec {
         put("bgImagePath", p.playerBackgroundImagePath)
         put("bgOpacity", p.playerBackgroundOpacity.toDouble())
         put("coverBasedThemeEnabled", p.coverBasedThemeEnabled)
+        put("cavaEnabledInPlayer", p.cava.enabledInPlayer)
+        put("cavaAsBackground", p.cava.useAsPlayerBackground)
+        put("cavaBarCount", p.cava.barCount)
+        put("cavaBarThicknessDp", p.cava.barThicknessDp.toDouble())
+        put("cavaBarSpacingDp", p.cava.barSpacingDp.toDouble())
+        put("cavaCornerRadiusDp", p.cava.cornerRadiusDp.toDouble())
+        put("cavaMirrorMode", p.cava.mirrorMode)
+        put("cavaColorMode", p.cava.colorMode.key)
+        put("cavaSolidColorHex", p.cava.solidColorHex)
+        put("cavaGradientStartHex", p.cava.gradientStartHex)
+        put("cavaGradientEndHex", p.cava.gradientEndHex)
+        put("cavaSensitivity", p.cava.sensitivity.toDouble())
+        put("cavaSmoothing", p.cava.smoothing.toDouble())
     }
 
     fun decodePersonalization(obj: JSONObject?): PersonalizationSettings {
@@ -173,7 +216,22 @@ object CustomizationAndLabCodec {
             playerBackgroundHex = obj.optString("bgHex", "#0E1322"),
             playerBackgroundImagePath = obj.optString("bgImagePath", ""),
             playerBackgroundOpacity = obj.optDouble("bgOpacity", 0.65).toFloat().coerceIn(0.15f, 1.0f),
-            coverBasedThemeEnabled = obj.optBoolean("coverBasedThemeEnabled", false)
+            coverBasedThemeEnabled = obj.optBoolean("coverBasedThemeEnabled", false),
+            cava = CavaVisualizerConfig(
+                enabledInPlayer = obj.optBoolean("cavaEnabledInPlayer", false),
+                useAsPlayerBackground = obj.optBoolean("cavaAsBackground", false),
+                barCount = obj.optInt("cavaBarCount", 28).coerceIn(8, 64),
+                barThicknessDp = obj.optDouble("cavaBarThicknessDp", 6.0).toFloat().coerceIn(2f, 18f),
+                barSpacingDp = obj.optDouble("cavaBarSpacingDp", 3.0).toFloat().coerceIn(0f, 12f),
+                cornerRadiusDp = obj.optDouble("cavaCornerRadiusDp", 4.0).toFloat().coerceIn(0f, 16f),
+                mirrorMode = obj.optBoolean("cavaMirrorMode", false),
+                colorMode = CavaColorMode.fromKey(obj.optString("cavaColorMode", "gradient")),
+                solidColorHex = obj.optString("cavaSolidColorHex", "#00E5FF"),
+                gradientStartHex = obj.optString("cavaGradientStartHex", "#00E5FF"),
+                gradientEndHex = obj.optString("cavaGradientEndHex", "#7C4DFF"),
+                sensitivity = obj.optDouble("cavaSensitivity", 1.25).toFloat().coerceIn(0.3f, 3.0f),
+                smoothing = obj.optDouble("cavaSmoothing", 0.72).toFloat().coerceIn(0.0f, 0.95f)
+            )
         )
     }
 

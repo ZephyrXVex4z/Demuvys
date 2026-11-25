@@ -74,15 +74,20 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     private var bassBoostState = BiquadState()
     private var limiterEnvelope = 1.0
 
-    // Buffer de visualización (24 barras normalizadas 0f..1f) actualizado sin allocs en el hilo de audio
-    private val _visualizerBars = MutableStateFlow(FloatArray(24))
+    // Buffer de visualización FFT de 64 bandas logarítmicas (0f..1f) actualizado sin allocs en el loop PCM
+    private val _visualizerBars = MutableStateFlow(FloatArray(SPECTRUM_BAR_COUNT))
     val visualizerBars: StateFlow<FloatArray> = _visualizerBars.asStateFlow()
 
     private val _activeSampleRateHz = MutableStateFlow(0)
     val activeSampleRateHz: StateFlow<Int> = _activeSampleRateHz.asStateFlow()
 
     private var visFrameCounter = 0
-    private val visAccum = FloatArray(24)
+    private val fftRingBuffer = FloatArray(FFT_SIZE)
+    private var fftWriteIndex = 0
+    private val fftReal = DoubleArray(FFT_SIZE)
+    private val fftImag = DoubleArray(FFT_SIZE)
+    private val fftMagnitudes = FloatArray(FFT_SIZE / 2)
+    private val prevSpectrum = FloatArray(SPECTRUM_BAR_COUNT) { 0.03f }
 
     fun updateEqState(newState: EqState) {
         currentEqState = newState
@@ -124,7 +129,10 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
         activeStates = emptyArray()
         bassBoostState.reset()
         limiterEnvelope = 1.0
-        _visualizerBars.value = FloatArray(24)
+        fftRingBuffer.fill(0f)
+        fftWriteIndex = 0
+        prevSpectrum.fill(0.03f)
+        _visualizerBars.value = FloatArray(SPECTRUM_BAR_COUNT)
     }
 
     private fun recomputeCoefficients(sampleRate: Int) {
@@ -257,8 +265,8 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                 frameSamples[1] = r
             }
 
-            // Limitador suave anti-clipping + crossfade
-            var peakInFrame = 0.0
+            // Limitador suave anti-clipping + crossfade + tapping mono para FFT
+            var monoSum = 0.0
             for (ch in 0 until channels) {
                 var sample = frameSamples[ch] * fade
                 if (limiterActive) {
@@ -274,33 +282,122 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                         sample = tanh(sample)
                     }
                 }
-                peakInFrame = max(peakInFrame, abs(sample))
+                monoSum += sample
                 output.putFloat(sample.toFloat().coerceIn(-1.0f, 1.0f))
             }
 
-            // Alimentar barras del visualizador periódicamente
-            val barIdx = (frame * 24) / frameCount.coerceAtLeast(1)
-            if (barIdx in 0 until 24) {
-                visAccum[barIdx] = max(visAccum[barIdx], peakInFrame.toFloat())
-            }
+            fftRingBuffer[fftWriteIndex] = (monoSum / channels).toFloat()
+            fftWriteIndex = (fftWriteIndex + 1) and (FFT_SIZE - 1)
         }
 
         visFrameCounter++
         if (visFrameCounter >= 2) {
             visFrameCounter = 0
-            val snapshot = FloatArray(24) { idx ->
-                val v = (visAccum[idx] * 1.45f).coerceIn(0.03f, 1.0f)
-                visAccum[idx] *= 0.35f
-                v
-            }
-            _visualizerBars.value = snapshot
+            computeSpectrumSnapshot()
         }
 
         inputBuffer.position(inputBuffer.limit())
         output.flip()
     }
 
+    private fun computeSpectrumSnapshot() {
+        val sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(44100)
+        // Copiar anillo aplicando ventana de Hann precalculada
+        for (i in 0 until FFT_SIZE) {
+            val ringIdx = (fftWriteIndex + i) and (FFT_SIZE - 1)
+            fftReal[i] = fftRingBuffer[ringIdx] * HANN_WINDOW[i]
+            fftImag[i] = 0.0
+        }
+
+        // Bit-reversal + FFT radix-2 iterativa in-place
+        var j = 0
+        for (i in 1 until FFT_SIZE) {
+            var bit = FFT_SIZE shr 1
+            while (j and bit != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                val tmpR = fftReal[i]
+                fftReal[i] = fftReal[j]
+                fftReal[j] = tmpR
+            }
+        }
+
+        var len = 2
+        while (len <= FFT_SIZE) {
+            val half = len shr 1
+            val angleStep = -2.0 * PI / len
+            val wLenCos = cos(angleStep)
+            val wLenSin = sin(angleStep)
+            var start = 0
+            while (start < FFT_SIZE) {
+                var wCos = 1.0
+                var wSin = 0.0
+                for (k in 0 until half) {
+                    val uR = fftReal[start + k]
+                    val uI = fftImag[start + k]
+                    val evenIdx = start + k + half
+                    val tR = fftReal[evenIdx] * wCos - fftImag[evenIdx] * wSin
+                    val tI = fftReal[evenIdx] * wSin + fftImag[evenIdx] * wCos
+                    fftReal[evenIdx] = uR - tR
+                    fftImag[evenIdx] = uI - tI
+                    fftReal[start + k] = uR + tR
+                    fftImag[start + k] = uI + tI
+                    val nextCos = wCos * wLenCos - wSin * wLenSin
+                    wSin = wCos * wLenSin + wSin * wLenCos
+                    wCos = nextCos
+                }
+                start += len
+            }
+            len = len shl 1
+        }
+
+        val halfSize = FFT_SIZE / 2
+        val invNorm = 2.0 / FFT_SIZE
+        for (bin in 1 until halfSize) {
+            val re = fftReal[bin]
+            val im = fftImag[bin]
+            val mag = sqrt(re * re + im * im) * invNorm
+            fftMagnitudes[bin] = mag.toFloat()
+        }
+
+        val minFreq = 45.0
+        val maxFreq = min(18000.0, sampleRate * 0.46)
+        val freqRatio = maxFreq / minFreq
+        val nyquistBins = halfSize - 1
+        val outBars = FloatArray(SPECTRUM_BAR_COUNT)
+
+        for (bar in 0 until SPECTRUM_BAR_COUNT) {
+            val fLow = minFreq * freqRatio.pow(bar.toDouble() / SPECTRUM_BAR_COUNT)
+            val fHigh = minFreq * freqRatio.pow((bar + 1).toDouble() / SPECTRUM_BAR_COUNT)
+            val binLow = ((fLow * FFT_SIZE) / sampleRate).toInt().coerceIn(1, nyquistBins)
+            val binHigh = ((fHigh * FFT_SIZE) / sampleRate).toInt().coerceIn(binLow, nyquistBins)
+
+            var peak = 0f
+            for (b in binLow..binHigh) {
+                if (fftMagnitudes[b] > peak) peak = fftMagnitudes[b]
+            }
+            // Escala perceptual log-dB con ligero realce en medios-agudos (estilo CAVA)
+            val tilt = 1.0f + (bar.toFloat() / SPECTRUM_BAR_COUNT) * 0.75f
+            val db = 20f * log10((peak * tilt).coerceAtLeast(1e-5f))
+            val normalized = ((db + 54f) / 48f).coerceIn(0.03f, 1.0f)
+            val smoothed = prevSpectrum[bar] * 0.28f + normalized * 0.72f
+            prevSpectrum[bar] = smoothed
+            outBars[bar] = smoothed
+        }
+        _visualizerBars.value = outBars
+    }
+
     companion object {
+        const val FFT_SIZE = 256
+        const val SPECTRUM_BAR_COUNT = 64
+
+        private val HANN_WINDOW = DoubleArray(FFT_SIZE) { i ->
+            0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))
+        }
+
         private fun dbToLinear(db: Float): Double = 10.0.pow(db.toDouble() / 20.0)
 
         private fun buildBiquad(band: EqBandConfig, sampleRate: Int): BiquadCoeffs {

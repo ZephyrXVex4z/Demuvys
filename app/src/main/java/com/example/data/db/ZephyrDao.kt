@@ -305,6 +305,24 @@ interface PlaybackHistoryDao {
 }
 
 @Dao
+interface ScrobbleDao {
+    @Insert
+    suspend fun insertScrobble(entry: ScrobbleEntity): Long
+
+    @Query("SELECT * FROM scrobbles ORDER BY playedAtEpochSec DESC LIMIT :limit")
+    fun observeRecentScrobbles(limit: Int = 100): Flow<List<ScrobbleEntity>>
+
+    @Query("SELECT COUNT(*) FROM scrobbles")
+    fun observeScrobbleCount(): Flow<Int>
+
+    @Query("SELECT * FROM scrobbles ORDER BY playedAtEpochSec ASC")
+    suspend fun getAllScrobblesChronological(): List<ScrobbleEntity>
+
+    @Query("DELETE FROM scrobbles")
+    suspend fun clearScrobbles()
+}
+
+@Dao
 interface FolderDao {
     @Query("SELECT * FROM folders ORDER BY displayName COLLATE NOCASE ASC")
     fun observeFolders(): Flow<List<FolderEntity>>

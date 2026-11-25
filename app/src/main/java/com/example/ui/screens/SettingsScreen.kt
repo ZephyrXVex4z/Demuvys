@@ -96,6 +96,7 @@ import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.BetaFeatureWarningDialog
 import com.example.ui.components.CapabilityDeveloperInspectorCard
+import com.example.ui.components.CavaCustomizationSection
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.ExperienceSwitcherSection
@@ -136,12 +137,14 @@ fun SettingsScreen(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val switchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+    val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val backupStatus by settingsViewModel.backupStatus.collectAsStateWithLifecycle()
     val localBackups by settingsViewModel.localBackups.collectAsStateWithLifecycle()
     val configSnapshots by settingsViewModel.configSnapshots.collectAsStateWithLifecycle()
     val liveLogs by settingsViewModel.liveLogs.collectAsStateWithLifecycle()
     val persistedErrors by settingsViewModel.persistedErrorLogs.collectAsStateWithLifecycle()
+    val scrobbleCount by settingsViewModel.scrobbleCount.collectAsStateWithLifecycle()
     val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
     val dspTelemetry by settingsViewModel.dspTelemetry.collectAsStateWithLifecycle()
     val lufsTelemetry by settingsViewModel.lufsTelemetry.collectAsStateWithLifecycle()
@@ -207,6 +210,12 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) settingsViewModel.loadConvolverIrFromUri(uri)
+    }
+
+    val exportScrobbleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) settingsViewModel.exportScrobblerLogToUri(uri)
     }
 
     Column(
@@ -535,6 +544,19 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
+            CavaCustomizationSection(
+                config = p.cava,
+                liveBars = visualizerBars,
+                isPlaying = playbackState.isPlaying,
+                albumAccentColor = albumAccentColor,
+                onUpdate = { updatedCava ->
+                    settingsViewModel.updatePersonalization { it.copy(cava = updatedCava) }
+                },
+                onReset = { settingsViewModel.resetCavaConfig() }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
             Text("Gestos en la carátula del reproductor", style = MaterialTheme.typography.labelLarge)
             SettingSwitchRow(
                 title = "Deslizar horizontal para cambiar pista",
@@ -624,6 +646,11 @@ fun SettingsScreen(
 
         // 4. Pestañas visibles y orden
         SettingsSectionCard(title = "Pestañas y Orden") {
+            Text(
+                text = "Reordena u oculta pestañas de la Biblioteca. Activa 'Reproduciendo' para fijar el reproductor como pestaña.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             val currentTabs = settings.visibleTabs
             LibraryTab.entries.forEach { tab ->
                 val idx = currentTabs.indexOf(tab)
@@ -1199,6 +1226,43 @@ fun SettingsScreen(
             }
         }
         } // fin canBackup
+
+        // 5D. Registro local de Scrobbles offline (.scrobbler.log)
+        SettingsSectionCard(title = "Scrobbles Offline (.scrobbler.log)") {
+            Text(
+                text = "Guarda cada reproducción válida localmente sin conexión y expórtala en formato estándar .scrobbler.log (Last.fm / Libre.fm).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Scrobbles registrados: $scrobbleCount",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { exportScrobbleLauncher.launch(".scrobbler.log") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_export_scrobble_button")
+                ) {
+                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Exportar .scrobbler.log")
+                }
+                OutlinedButton(
+                    onClick = { settingsViewModel.exportScrobblerLogInternal() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_export_scrobble_internal_button")
+                ) {
+                    Icon(Icons.Filled.Backup, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copia interna")
+                }
+            }
+        }
 
         // 6. Acerca de / Créditos (Texto exacto requerido)
         SettingsSectionCard(title = "Acerca de / Créditos") {

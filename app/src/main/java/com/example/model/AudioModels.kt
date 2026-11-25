@@ -187,10 +187,13 @@ enum class LibraryTab(val key: String, val label: String) {
     SINGLES("singles", "Sencillos"),
     FOLDERS("folders", "Carpetas"),
     PLAYLISTS("playlists", "Playlists"),
-    FAVORITES("favorites", "Favoritos");
+    FAVORITES("favorites", "Favoritos"),
+    NOW_PLAYING("now_playing", "Reproduciendo");
 
     companion object {
         fun fromKey(key: String): LibraryTab? = entries.find { it.key.equals(key.trim(), ignoreCase = true) }
+
+        fun defaultTabs(): List<LibraryTab> = entries.filter { it != NOW_PLAYING }
     }
 }
 

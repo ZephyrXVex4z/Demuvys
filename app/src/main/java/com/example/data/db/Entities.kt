@@ -13,6 +13,7 @@ import com.example.model.EqPreset
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
 import com.example.model.PlaylistSummary
+import com.example.model.ScrobbleEntry
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
 import com.example.model.SmartSortBy
@@ -298,6 +299,37 @@ data class PlaybackHistoryEntity(
     val playedAt: Long = System.currentTimeMillis(),
     val listenedMs: Long = 0L
 )
+
+/**
+ * Registro local de scrobbles offline exportable en formato .scrobbler.log (Last.fm / Libre.fm).
+ */
+@Entity(
+    tableName = "scrobbles",
+    indices = [Index("playedAtEpochSec")]
+)
+data class ScrobbleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val songId: Long = 0L,
+    val artist: String,
+    val album: String,
+    val title: String,
+    val trackNumber: Int = 0,
+    val durationSeconds: Int,
+    val playedAtEpochSec: Long,
+    val rating: String = "L"
+) {
+    fun toDomain(): ScrobbleEntry = ScrobbleEntry(
+        id = id,
+        songId = songId,
+        artist = artist,
+        album = album,
+        title = title,
+        trackNumber = trackNumber,
+        durationSeconds = durationSeconds,
+        playedAtEpochSec = playedAtEpochSec,
+        rating = rating
+    )
+}
 
 /**
  * Playlist inteligente persistida (predeterminada o creada por el usuario).

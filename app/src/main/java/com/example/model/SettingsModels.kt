@@ -90,7 +90,8 @@ enum class CornerStyle(val key: String, val label: String, val cardRadiusDp: Int
 enum class PlayerStyle(val key: String, val label: String) {
     MODERN("modern", "Moderno"),
     VINYL("vinyl", "Vinilo giratorio"),
-    MINIMAL("minimal", "Minimalista");
+    MINIMAL("minimal", "Minimalista"),
+    SKEUOMORPHIC("skeuomorphic", "Esqueumórfico");
 
     companion object {
         fun fromKey(key: String): PlayerStyle =
@@ -412,7 +413,7 @@ data class UserSettings(
     val animationsEnabled: Boolean = true,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
-    val visibleTabs: List<LibraryTab> = LibraryTab.entries,
+    val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),
     val crossfadeSeconds: Int = 0,
     val gaplessEnabled: Boolean = true,
     val autoScanOnLaunch: Boolean = true,

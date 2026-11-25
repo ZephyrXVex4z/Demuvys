@@ -161,7 +161,11 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_1_2, ZephyrDatabase.MIGRATION_2_3)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_1_2,
+                ZephyrDatabase.MIGRATION_2_3,
+                ZephyrDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -170,6 +174,7 @@ class ExampleRobolectricTest {
         assertEquals("Migrated Track", migrated[0].title)
         assertEquals(0, migrated[0].playCount)
         assertEquals("", migrated[0].composer)
+        assertEquals(0, roomDb.scrobbleDao().getAllScrobblesChronological().size)
 
         ZephyrDatabase.ensureDefaultSmartPlaylistsSeeded(roomDb.smartPlaylistDao())
         assertTrue(roomDb.smartPlaylistDao().getAllSmartPlaylistsSnapshot().size >= 6)
@@ -895,6 +900,158 @@ class ExampleRobolectricTest {
         assertEquals("noche_eq", decodedCmds[0].name)
         assertTrue(decodedCmds[0].enabled)
         assertEquals(2, decodedCmds[0].bodyLines.size)
+    }
+
+    @Test
+    fun `cava config codec round-trips and hardware knob angle maps 270 degree sweep`() {
+        val cava = com.example.model.CavaVisualizerConfig(
+            enabledInPlayer = true,
+            useAsPlayerBackground = true,
+            barCount = 48,
+            barThicknessDp = 9f,
+            barSpacingDp = 4.5f,
+            cornerRadiusDp = 6f,
+            mirrorMode = true,
+            colorMode = com.example.model.CavaColorMode.SOLID,
+            solidColorHex = "#FF4081",
+            gradientStartHex = "#112233",
+            gradientEndHex = "#445566",
+            sensitivity = 2.1f,
+            smoothing = 0.85f
+        )
+        val decoded = com.example.model.CustomizationAndLabCodec.decodePersonalization(
+            com.example.model.CustomizationAndLabCodec.encodePersonalization(
+                com.example.model.PersonalizationSettings(cava = cava)
+            )
+        )
+        assertEquals(cava, decoded.cava)
+
+        // Arriba-centro (270° en pantalla = 12 en punto) debe corresponder a ~0.5
+        val midFrac = com.example.ui.components.pointToKnobFraction(100f, 20f, 100f, 100f)
+        assertEquals(0.5f, midFrac, 0.03f)
+        // Abajo-izquierda (135°) debe estar en ~0.0
+        val minFrac = com.example.ui.components.pointToKnobFraction(40f, 160f, 100f, 100f)
+        assertEquals(0.0f, minFrac, 0.03f)
+        // Abajo-derecha (45°) debe estar en ~1.0
+        val maxFrac = com.example.ui.components.pointToKnobFraction(160f, 160f, 100f, 100f)
+        assertEquals(1.0f, maxFrac, 0.03f)
+    }
+
+    @Test
+    fun `scrobbleRecordRule and scrobblerLogFormatter generate valid Lastfm scrobbler log`() {
+        assertFalse(com.example.model.ScrobbleRecordRule.isValidScrobble(durationMs = 25_000L, playedMs = 24_000L))
+        assertFalse(com.example.model.ScrobbleRecordRule.isValidScrobble(durationMs = 180_000L, playedMs = 60_000L))
+        assertTrue(com.example.model.ScrobbleRecordRule.isValidScrobble(durationMs = 180_000L, playedMs = 95_000L))
+        assertTrue(com.example.model.ScrobbleRecordRule.isValidScrobble(durationMs = 600_000L, playedMs = 240_000L))
+
+        val formatted = com.example.model.ScrobblerLogFormatter.format(
+            listOf(
+                com.example.model.ScrobbleEntry(
+                    id = 1L,
+                    artist = "Pink\tFloyd",
+                    album = "Wish You Were Here",
+                    title = "Shine On\nYou Crazy Diamond",
+                    trackNumber = 1,
+                    durationSeconds = 810,
+                    playedAtEpochSec = 1700000000L,
+                    rating = "L"
+                )
+            )
+        )
+        val lines = formatted.lines().filter { it.isNotBlank() }
+        assertEquals("#AUDIOSCROBBLER/1.1", lines[0])
+        assertEquals("#TZ/UTC", lines[1])
+        assertEquals("#CLIENT/Zephyr Offline 1.0", lines[2])
+        assertEquals(
+            "Pink Floyd\tWish You Were Here\tShine On You Crazy Diamond\t1\t810\tL\t1700000000\t",
+            lines[3]
+        )
+    }
+
+    @Test
+    fun `terminal commands configure skeuomorphic player, now_playing tab, cava, and scrobble export`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val libraryRepo: com.example.data.repository.LibraryRepository = koin.get()
+
+        assertFalse(engine.executeCommand("ui player skeuomorphic").isError)
+        assertFalse(engine.executeCommand("tabs show now_playing").isError)
+        assertFalse(engine.executeCommand("cava on").isError)
+        assertFalse(engine.executeCommand("cava bg on").isError)
+        assertFalse(engine.executeCommand("cava bars 40").isError)
+        assertFalse(engine.executeCommand("cava thickness 8").isError)
+        assertFalse(engine.executeCommand("cava spacing 4").isError)
+        assertFalse(engine.executeCommand("cava radius 6").isError)
+        assertFalse(engine.executeCommand("cava mirror on").isError)
+        assertFalse(engine.executeCommand("cava color gradient #112233 #445566").isError)
+        assertFalse(engine.executeCommand("cava sensitivity 1.8").isError)
+        assertFalse(engine.executeCommand("cava smoothing 0.65").isError)
+
+        val settings = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.PlayerStyle.SKEUOMORPHIC, settings.playerStyle)
+        assertTrue(com.example.model.LibraryTab.NOW_PLAYING in settings.visibleTabs)
+        assertTrue(settings.personalization.cava.enabledInPlayer)
+        assertTrue(settings.personalization.cava.useAsPlayerBackground)
+        assertEquals(40, settings.personalization.cava.barCount)
+        assertEquals(8f, settings.personalization.cava.barThicknessDp, 0.01f)
+        assertEquals(4f, settings.personalization.cava.barSpacingDp, 0.01f)
+        assertEquals(6f, settings.personalization.cava.cornerRadiusDp, 0.01f)
+        assertTrue(settings.personalization.cava.mirrorMode)
+        assertEquals(com.example.model.CavaColorMode.GRADIENT, settings.personalization.cava.colorMode)
+        assertEquals("#112233", settings.personalization.cava.gradientStartHex)
+        assertEquals("#445566", settings.personalization.cava.gradientEndHex)
+        assertEquals(1.8f, settings.personalization.cava.sensitivity, 0.01f)
+        assertEquals(0.65f, settings.personalization.cava.smoothing, 0.01f)
+
+        assertFalse(engine.executeCommand("tabs hide now_playing").isError)
+        assertFalse(com.example.model.LibraryTab.NOW_PLAYING in settingsRepo.getCurrentSettings().visibleTabs)
+
+        // Registrar scrobble válido y exportar con 'scrobble export'
+        libraryRepo.clearScrobbles()
+        val testSong = Song(
+            id = 99L,
+            uri = "content://track/scrobble99",
+            fileName = "echoes.flac",
+            folderPath = "/music",
+            folderUri = "tree://1",
+            title = "Echoes",
+            artist = "Pink Floyd",
+            album = "Meddle",
+            albumArtist = "Pink Floyd",
+            year = 1971,
+            genre = "Progressive Rock",
+            composer = "",
+            trackNumber = 6,
+            discNumber = 1,
+            durationMs = 240_000L,
+            sizeBytes = 40_000_000L,
+            format = "FLAC",
+            bitDepth = 24,
+            sampleRate = 96_000,
+            bitrateKbps = 2900,
+            channels = 2,
+            lrcUri = null,
+            isSingle = false,
+            isFavorite = false,
+            dateAdded = 0L,
+            dateModified = 0L
+        )
+        assertTrue(libraryRepo.recordValidScrobble(testSong, playedAtEpochSec = 1710000000L) > 0L)
+
+        val exportRes = engine.executeCommand("scrobble export test_scrobbler.log")
+        assertFalse(exportRes.isError)
+        val exportedFile = File(File(context.filesDir, "exports"), "test_scrobbler.log")
+        assertTrue(exportedFile.exists())
+        val exportedText = exportedFile.readText(Charsets.UTF_8)
+        assertTrue(exportedText.startsWith("#AUDIOSCROBBLER/1.1"))
+        assertTrue(exportedText.contains("Pink Floyd\tMeddle\tEchoes\t6\t240\tL\t1710000000\t"))
+        exportedFile.delete()
+        libraryRepo.clearScrobbles()
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

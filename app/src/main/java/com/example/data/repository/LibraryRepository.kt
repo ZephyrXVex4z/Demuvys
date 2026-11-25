@@ -13,11 +13,15 @@ import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistDao
 import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.ScrobbleDao
+import com.example.data.db.ScrobbleEntity
 import com.example.data.db.SmartPlaylistDao
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
 import com.example.data.db.SongQueryBuilder
 import com.example.data.db.ZephyrDatabase
+import com.example.model.ScrobbleEntry
+import com.example.model.ScrobblerLogFormatter
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.BatchAudioMetadataEdit
@@ -61,7 +65,8 @@ class LibraryRepository(
     private val playbackHistoryDao: PlaybackHistoryDao,
     private val smartPlaylistDao: SmartPlaylistDao,
     private val scanner: LibraryScanner,
-    private val tagEditor: AudioTagEditor
+    private val tagEditor: AudioTagEditor,
+    private val scrobbleDao: ScrobbleDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -186,6 +191,50 @@ class LibraryRepository(
 
     suspend fun clearPlaybackHistory() = withContext(Dispatchers.IO) {
         playbackHistoryDao.clearHistory()
+    }
+
+    // ==========================================
+    // Registro local de Scrobbles (.scrobbler.log offline)
+    // ==========================================
+
+    fun observeScrobbleCount(): Flow<Int> =
+        scrobbleDao?.observeScrobbleCount() ?: kotlinx.coroutines.flow.flowOf(0)
+
+    fun observeRecentScrobbles(limit: Int = 100): Flow<List<ScrobbleEntry>> =
+        scrobbleDao?.observeRecentScrobbles(limit)?.map { list -> list.map { it.toDomain() } }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun recordValidScrobble(
+        song: Song,
+        playedAtEpochSec: Long = System.currentTimeMillis() / 1000L
+    ): Long = withContext(Dispatchers.IO) {
+        val dao = scrobbleDao ?: return@withContext -1L
+        val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(30)
+        dao.insertScrobble(
+            ScrobbleEntity(
+                songId = song.id,
+                artist = song.artist.ifBlank { "Unknown Artist" },
+                album = if (song.isSingle) "" else song.album,
+                title = song.title.ifBlank { song.fileName },
+                trackNumber = song.trackNumber.coerceAtLeast(0),
+                durationSeconds = durSec,
+                playedAtEpochSec = playedAtEpochSec,
+                rating = "L"
+            )
+        )
+    }
+
+    suspend fun getScrobbleEntriesSnapshot(): List<ScrobbleEntry> = withContext(Dispatchers.IO) {
+        scrobbleDao?.getAllScrobblesChronological()?.map { it.toDomain() } ?: emptyList()
+    }
+
+    suspend fun exportScrobblerLogContent(): String = withContext(Dispatchers.IO) {
+        val entries = getScrobbleEntriesSnapshot()
+        ScrobblerLogFormatter.format(entries)
+    }
+
+    suspend fun clearScrobbles() = withContext(Dispatchers.IO) {
+        scrobbleDao?.clearScrobbles()
     }
 
     // ==========================================

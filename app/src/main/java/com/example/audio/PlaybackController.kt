@@ -24,6 +24,7 @@ import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlaybackUiState
 import com.example.model.ReplayGainMetadata
 import com.example.model.RepeatMode
+import com.example.model.ScrobbleRecordRule
 import com.example.model.Song
 import com.example.widget.ZephyrWidgetUpdater
 import com.google.common.util.concurrent.ListenableFuture
@@ -94,6 +95,7 @@ class PlaybackController(
     private var accumulatedTrackPlayMs: Long = 0L
     private var pendingFlushPlayMs: Long = 0L
     private var countedCurrentTrackPlay: Boolean = false
+    private var scrobbledCurrentTrack: Boolean = false
     private var consecutiveErrors = 0
 
     init {
@@ -337,6 +339,14 @@ class PlaybackController(
                             }
                         }
 
+                        if (!scrobbledCurrentTrack && ScrobbleRecordRule.isValidScrobble(dur, accumulatedTrackPlayMs)) {
+                            scrobbledCurrentTrack = true
+                            val songSnapshot = curSong
+                            scope.launch {
+                                libraryRepository.recordValidScrobble(songSnapshot)
+                            }
+                        }
+
                         if (pendingFlushPlayMs >= 3000L) {
                             flushPendingListeningTime()
                         }
@@ -374,6 +384,7 @@ class PlaybackController(
         accumulatedTrackPlayMs = 0L
         pendingFlushPlayMs = 0L
         countedCurrentTrackPlay = false
+        scrobbledCurrentTrack = false
     }
 
     private fun flushPendingListeningTime() {

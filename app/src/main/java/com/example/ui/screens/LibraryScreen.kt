@@ -68,6 +68,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -124,6 +125,8 @@ fun LibraryScreen(
     libraryViewModel: LibraryViewModel,
     playerViewModel: PlayerViewModel,
     settingsViewModel: SettingsViewModel,
+    onOpenEqualizer: () -> Unit = {},
+    onActiveTabChanged: (LibraryTab) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -166,6 +169,10 @@ fun LibraryScreen(
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val safeTabIndex = selectedTabIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     val activeTab = tabs.getOrElse(safeTabIndex) { LibraryTab.SONGS }
+
+    LaunchedEffect(activeTab) {
+        onActiveTabChanged(activeTab)
+    }
 
     // Sub-navegación interna dentro de Álbumes, Artistas, Carpetas o Playlists
     var selectedAlbum by rememberSaveable { mutableStateOf<String?>(null) }
@@ -423,14 +430,28 @@ fun LibraryScreen(
             }
         }
 
-        // Estado vacío si aún no hay carpetas ni pistas
-        if (songCount == 0 && folders.isEmpty() && !scanState.isScanning) {
+        // Estado vacío si aún no hay carpetas ni pistas (excepto pestaña Reproduciendo ahora)
+        if (songCount == 0 && folders.isEmpty() && !scanState.isScanning && activeTab != LibraryTab.NOW_PLAYING) {
             EmptyLibraryState(
                 onAddFolder = { folderPickerLauncher.launch(null) }
             )
         } else {
             // Contenido de la pestaña activa
             when (activeTab) {
+                LibraryTab.NOW_PLAYING -> NowPlayingScreen(
+                    playerViewModel = playerViewModel,
+                    settingsViewModel = settingsViewModel,
+                    onClose = {
+                        val fallbackIdx = tabs.indexOfFirst { it != LibraryTab.NOW_PLAYING }.coerceAtLeast(0)
+                        selectedTabIndex = fallbackIdx
+                    },
+                    onOpenEqualizer = onOpenEqualizer,
+                    isEmbeddedTab = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("embedded_now_playing_tab")
+                )
+
                 LibraryTab.SONGS -> SongsTabContent(
                     pagedSongs = pagedSongs,
                     recentlyPlayed = if (searchQuery.isBlank()) recentlyPlayed else emptyList(),

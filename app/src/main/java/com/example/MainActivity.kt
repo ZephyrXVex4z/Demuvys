@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.CapabilityIds
+import com.example.model.LibraryTab
 import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.screens.EqualizerScreen
@@ -144,7 +145,11 @@ private fun ZephyrRootApp(
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val hideMiniPlayer = showNowPlaying ||
+        (currentDest == RootDestination.LIBRARY && isEmbeddedNowPlayingTabActive)
 
     val visibleDestinations = remember(capabilities) {
         val snap = capabilities ?: return@remember emptyList()
@@ -259,13 +264,15 @@ private fun ZephyrRootApp(
                         bottomBar = {
                             if (!isWideScreen && !showNowPlaying) {
                                 Column(modifier = Modifier.navigationBarsPadding()) {
-                                    PersistentMiniPlayer(
-                                        playbackState = playbackState,
-                                        onOpenNowPlaying = { showNowPlaying = true },
-                                        onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                                        onNext = { playerViewModel.next() },
-                                        onPrevious = { playerViewModel.previous() }
-                                    )
+                                    if (!hideMiniPlayer) {
+                                        PersistentMiniPlayer(
+                                            playbackState = playbackState,
+                                            onOpenNowPlaying = { showNowPlaying = true },
+                                            onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                            onNext = { playerViewModel.next() },
+                                            onPrevious = { playerViewModel.previous() }
+                                        )
+                                    }
                                     NavigationBar {
                                         visibleDestinations.forEach { dest ->
                                             val selected = dest == currentDest
@@ -323,7 +330,11 @@ private fun ZephyrRootApp(
                                     RootDestination.LIBRARY -> LibraryScreen(
                                         libraryViewModel = libraryViewModel,
                                         playerViewModel = playerViewModel,
-                                        settingsViewModel = settingsViewModel
+                                        settingsViewModel = settingsViewModel,
+                                        onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
+                                        onActiveTabChanged = { tab ->
+                                            isEmbeddedNowPlayingTabActive = (tab == LibraryTab.NOW_PLAYING)
+                                        }
                                     )
                                     RootDestination.EXPLORER -> FileExplorerScreen(
                                         viewModel = fileExplorerViewModel
@@ -343,7 +354,7 @@ private fun ZephyrRootApp(
                                     )
                                 }
 
-                                if (isWideScreen && !showNowPlaying) {
+                                if (isWideScreen && !hideMiniPlayer) {
                                     PersistentMiniPlayer(
                                         playbackState = playbackState,
                                         onOpenNowPlaying = { showNowPlaying = true },

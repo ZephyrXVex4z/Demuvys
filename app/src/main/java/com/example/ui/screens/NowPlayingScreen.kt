@@ -42,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -103,6 +104,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +124,7 @@ import coil.request.ImageRequest
 import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
+import com.example.model.AppThemeMode
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.LrcDocument
@@ -140,10 +143,12 @@ import com.example.model.WaveformConfig
 import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.CavaVisualizer
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsBackgroundBackdrop
 import com.example.ui.components.LyricsCustomizationSheet
 import com.example.ui.components.SingleMetadataEditorSheet
+import com.example.ui.components.SkeuomorphicPlayerView
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.resolveLyricsColors
@@ -170,6 +175,7 @@ fun NowPlayingScreen(
     settingsViewModel: SettingsViewModel,
     onClose: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    isEmbeddedTab: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val settings = LocalUserSettings.current
@@ -188,6 +194,8 @@ fun NowPlayingScreen(
     val effectiveLyricsSettings = if (canFullCustom) settings.lyrics else LyricsSettings()
     val effectiveFontStyle = if (canFullCustom) settings.fontStyle else FontStyle.GEOMETRIC
     val effectiveAnimations = if (canFullCustom) settings.animationsEnabled else true
+    val isAmoledTheme = (if (canFullCustom) settings.themeMode else AppThemeMode.AUTO) == AppThemeMode.AMOLED
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
@@ -235,6 +243,18 @@ fun NowPlayingScreen(
             albumAccentColor = albumAccentColor,
             animationsEnabled = effectiveAnimations
         )
+        if (effectivePersonalization.cava.useAsPlayerBackground && song != null) {
+            CavaVisualizer(
+                bars = visualizerBars,
+                config = effectivePersonalization.cava,
+                isPlaying = playbackState.isPlaying,
+                albumAccentColor = albumAccentColor ?: albumPalette?.primary,
+                backgroundMode = true,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("cava_background_visualizer")
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -250,7 +270,10 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.testTag("close_now_playing")) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Minimizar reproductor")
+                    Icon(
+                        imageVector = if (isEmbeddedTab) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (isEmbeddedTab) "Volver a biblioteca" else "Minimizar reproductor"
+                    )
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -325,216 +348,274 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Zona central: Letras LRC personalizables o Carátula (Moderno / Vinilo / Minimalista)
-            if (showLyricsMode) {
-                val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
-                SyncedLyricsPanel(
+            val useSkeuomorphicDeck = effectivePlayerStyle == PlayerStyle.SKEUOMORPHIC && !showLyricsMode
+            val useCavaInPlayer = effectivePersonalization.cava.enabledInPlayer ||
+                effectiveVisualizerStyle == ExperimentalVisualizerStyle.CAVA
+
+            if (useSkeuomorphicDeck) {
+                SkeuomorphicPlayerView(
                     song = song,
-                    lyrics = lyrics,
-                    positionMs = playbackState.positionMs,
-                    albumAccentColor = albumAccentColor,
-                    lyricsSettings = effectiveLyricsSettings,
-                    appFontStyle = effectiveFontStyle,
-                    songOffsetMs = songOffsetMs,
-                    isExpanded = isLyricsExpanded,
-                    canCustomizeLyrics = canFullCustom,
-                    onToggleExpand = { isLyricsExpanded = !isLyricsExpanded },
-                    onOpenOptions = { showLyricsOptionsSheet = true },
-                    onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
+                    playbackState = playbackState,
+                    visualizerBars = visualizerBars,
+                    showVisualizer = effectiveShowVisualizer,
+                    visualizerStyle = effectiveVisualizerStyle,
+                    cavaConfig = effectivePersonalization.cava,
+                    albumAccentColor = albumAccentColor ?: albumPalette?.primary,
+                    isDarkTheme = isDarkTheme,
+                    isAmoledTheme = isAmoledTheme,
+                    canTechInfo = canTechInfo,
                     onSeekTo = { playerViewModel.seekTo(it) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isLyricsExpanded) 480.dp else 330.dp)
+                    onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                    onNext = { playerViewModel.next() },
+                    onPrevious = { playerViewModel.previous() },
+                    onToggleShuffle = { playerViewModel.toggleShuffle() },
+                    onCycleRepeat = { playerViewModel.cycleRepeat() },
+                    onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
+                    onOpenLyrics = { showLyricsMode = true },
+                    onOpenDiagnostics = { showDiagnosticsSheet = true },
+                    modifier = Modifier.fillMaxWidth()
                 )
-            } else {
-                PlayerArtworkHero(
-                    song = song,
-                    isPlaying = playbackState.isPlaying,
-                    playerStyle = effectivePlayerStyle,
-                    animationsEnabled = effectiveAnimations,
-                    gestures = effectivePersonalization.gestures,
-                    onSeekDeltaMs = { deltaMs ->
-                        val nextPos = (playbackState.positionMs + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
-                        playerViewModel.seekTo(nextPos)
-                    },
-                    onNextTrack = { playerViewModel.next() },
-                    onPrevTrack = { playerViewModel.previous() },
-                    onMinimize = onClose,
-                    onOpenLyrics = { showLyricsMode = true }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Visualizador opcional en tiempo real (clásico o Zephyr Lab experimental)
-            if (effectiveShowVisualizer && effectivePlayerStyle != PlayerStyle.MINIMAL) {
-                LiveAudioVisualizer(
-                    bars = visualizerBars,
-                    waveformSamples = waveformSamples,
-                    lufsTelemetry = lufsTelemetry,
-                    style = effectiveVisualizerStyle,
-                    isPlaying = playbackState.isPlaying,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            // Metadatos e insignia de calidad exacta (Formato, bit depth, sample rate, bitrate)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (canSingles && song.isSingle) "${song.artist} • Sencillo" else "${song.artist} — ${song.album}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 if (canEditMeta) {
-                    IconButton(
-                        onClick = { showMetadataEditor = true },
-                        modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Editar metadatos",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        TextButton(
+                            onClick = { showMetadataEditor = true },
+                            modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Editar metadatos")
+                        }
                     }
                 }
-                IconButton(onClick = { playerViewModel.toggleFavoriteCurrent() }) {
-                    Icon(
-                        imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Favorito",
-                        tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                // Zona central: Letras LRC personalizables o Carátula (Moderno / Vinilo / Minimalista)
+                if (showLyricsMode) {
+                    val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
+                    SyncedLyricsPanel(
+                        song = song,
+                        lyrics = lyrics,
+                        positionMs = playbackState.positionMs,
+                        albumAccentColor = albumAccentColor,
+                        lyricsSettings = effectiveLyricsSettings,
+                        appFontStyle = effectiveFontStyle,
+                        songOffsetMs = songOffsetMs,
+                        isExpanded = isLyricsExpanded,
+                        canCustomizeLyrics = canFullCustom,
+                        onToggleExpand = { isLyricsExpanded = !isLyricsExpanded },
+                        onOpenOptions = { showLyricsOptionsSheet = true },
+                        onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
+                        onSeekTo = { playerViewModel.seekTo(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isLyricsExpanded) 480.dp else 330.dp)
+                    )
+                } else {
+                    PlayerArtworkHero(
+                        song = song,
+                        isPlaying = playbackState.isPlaying,
+                        playerStyle = effectivePlayerStyle,
+                        animationsEnabled = effectiveAnimations,
+                        gestures = effectivePersonalization.gestures,
+                        onSeekDeltaMs = { deltaMs ->
+                            val nextPos = (playbackState.positionMs + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
+                            playerViewModel.seekTo(nextPos)
+                        },
+                        onNextTrack = { playerViewModel.next() },
+                        onPrevTrack = { playerViewModel.previous() },
+                        onMinimize = onClose,
+                        onOpenLyrics = { showLyricsMode = true }
                     )
                 }
-            }
 
-            if (canTechInfo) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Insignia técnica Hi-Res + LRC + Dispositivo + Telemetría LUFS si está activa
+                // Visualizador opcional en tiempo real (CAVA configurable o Zephyr Lab)
+                if (effectiveShowVisualizer && effectivePlayerStyle != PlayerStyle.MINIMAL) {
+                    if (useCavaInPlayer) {
+                        CavaVisualizer(
+                            bars = visualizerBars,
+                            config = effectivePersonalization.cava,
+                            isPlaying = playbackState.isPlaying,
+                            albumAccentColor = albumAccentColor ?: albumPalette?.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("player_cava_visualizer")
+                        )
+                    } else {
+                        LiveAudioVisualizer(
+                            bars = visualizerBars,
+                            waveformSamples = waveformSamples,
+                            lufsTelemetry = lufsTelemetry,
+                            style = effectiveVisualizerStyle,
+                            isPlaying = playbackState.isPlaying,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Metadatos e insignia de calidad exacta (Formato, bit depth, sample rate, bitrate)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showDiagnosticsSheet = true }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val info = song.formatInfo()
-                    AudioQualityBadge(
-                        text = info.toDisplayBadge(),
-                        isHiRes = info.isHiRes
-                    )
-                    if (song.lrcUri != null) {
-                        AudioQualityBadge(text = "LRC", isHiRes = true)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (canSingles && song.isSingle) "${song.artist} • Sencillo" else "${song.artist} — ${song.album}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    activeDevice?.let { dev ->
-                        AudioQualityBadge(text = dev.deviceType.label, isHiRes = dev.isUsbDac)
+                    if (canEditMeta) {
+                        IconButton(
+                            onClick = { showMetadataEditor = true },
+                            modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Editar metadatos",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    if (canLabLufs && settings.zephyrLab.lufsAnalysisEnabled && lufsTelemetry.integratedLufs > -69f) {
-                        AudioQualityBadge(
-                            text = "${String.format("%.1f", lufsTelemetry.integratedLufs)} LUFS",
-                            isHiRes = true
+                    IconButton(onClick = { playerViewModel.toggleFavoriteCurrent() }) {
+                        Icon(
+                            imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "Favorito",
+                            tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(18.dp))
+                if (canTechInfo) {
+                    Spacer(modifier = Modifier.height(8.dp))
 
-            // Barra de progreso con forma de onda personalizable
-            val progress = if (playbackState.durationMs > 0L) {
-                (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-
-            WaveformSeekBar(
-                songSeed = song.id,
-                progress = progress,
-                config = effectivePersonalization.waveform,
-                onSeekFraction = { frac ->
-                    val target = (playbackState.durationMs * frac).toLong()
-                    playerViewModel.seekTo(target)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = formatDurationMs(playbackState.positionMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = formatDurationMs(playbackState.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Controles principales de reproducción
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                IconButton(onClick = { playerViewModel.toggleShuffle() }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Aleatorio",
-                        tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // Insignia técnica Hi-Res + LRC + Dispositivo + Telemetría LUFS si está activa
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDiagnosticsSheet = true }
+                    ) {
+                        val info = song.formatInfo()
+                        AudioQualityBadge(
+                            text = info.toDisplayBadge(),
+                            isHiRes = info.isHiRes
+                        )
+                        if (song.lrcUri != null) {
+                            AudioQualityBadge(text = "LRC", isHiRes = true)
+                        }
+                        activeDevice?.let { dev ->
+                            AudioQualityBadge(text = dev.deviceType.label, isHiRes = dev.isUsbDac)
+                        }
+                        if (canLabLufs && settings.zephyrLab.lufsAnalysisEnabled && lufsTelemetry.integratedLufs > -69f) {
+                            AudioQualityBadge(
+                                text = "${String.format("%.1f", lufsTelemetry.integratedLufs)} LUFS",
+                                isHiRes = true
+                            )
+                        }
+                    }
                 }
 
-                IconButton(onClick = { playerViewModel.previous() }, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(34.dp))
-                }
+                Spacer(modifier = Modifier.height(18.dp))
 
-                FilledIconButton(
-                    onClick = { playerViewModel.togglePlayPause() },
-                    shape = CircleShape,
+                // Barra de progreso con forma de onda personalizable
+                val progress = if (playbackState.durationMs > 0L) {
+                    (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                WaveformSeekBar(
+                    songSeed = song.id,
+                    progress = progress,
+                    config = effectivePersonalization.waveform,
+                    onSeekFraction = { frac ->
+                        val target = (playbackState.durationMs * frac).toLong()
+                        playerViewModel.seekTo(target)
+                    },
                     modifier = Modifier
-                        .size(72.dp)
-                        .testTag("now_playing_play_pause")
+                        .fillMaxWidth()
+                        .height(48.dp)
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
-                        modifier = Modifier.size(38.dp)
+                    Text(
+                        text = formatDurationMs(playbackState.positionMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = formatDurationMs(playbackState.durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                IconButton(onClick = { playerViewModel.next() }, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", modifier = Modifier.size(34.dp))
-                }
+                Spacer(modifier = Modifier.height(16.dp))
 
-                IconButton(onClick = { playerViewModel.cycleRepeat() }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = if (playbackState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = "Repetir",
-                        tint = if (playbackState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // Controles principales de reproducción
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconButton(onClick = { playerViewModel.toggleShuffle() }, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = "Aleatorio",
+                            tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(onClick = { playerViewModel.previous() }, modifier = Modifier.size(52.dp)) {
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(34.dp))
+                    }
+
+                    FilledIconButton(
+                        onClick = { playerViewModel.togglePlayPause() },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .testTag("now_playing_play_pause")
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+
+                    IconButton(onClick = { playerViewModel.next() }, modifier = Modifier.size(52.dp)) {
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", modifier = Modifier.size(34.dp))
+                    }
+
+                    IconButton(onClick = { playerViewModel.cycleRepeat() }, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = if (playbackState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                            contentDescription = "Repetir",
+                            tint = if (playbackState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -1042,7 +1123,7 @@ private fun PlayerArtworkHero(
                 )
             }
 
-            PlayerStyle.MODERN -> {
+            PlayerStyle.MODERN, PlayerStyle.SKEUOMORPHIC -> {
                 Surface(
                     shape = MaterialTheme.shapes.extraLarge,
                     shadowElevation = 14.dp,
@@ -1095,7 +1176,7 @@ private fun LiveAudioVisualizer(
     val trackBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
 
     when (style) {
-        ExperimentalVisualizerStyle.SPECTRUM -> {
+        ExperimentalVisualizerStyle.SPECTRUM, ExperimentalVisualizerStyle.CAVA -> {
             Canvas(modifier = modifier) {
                 val count = bars.size.coerceAtLeast(1)
                 val gap = 4.dp.toPx()

@@ -15,6 +15,7 @@ import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.LibraryRepository
 import com.example.experience.CapabilityManager
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
@@ -26,6 +27,7 @@ import com.example.model.AppThemeMode
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
+import com.example.model.CavaVisualizerConfig
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
@@ -69,7 +71,8 @@ class SettingsViewModel(
     private val dspCoordinator: ZephyrDspCoordinator,
     private val capabilityManager: CapabilityManager,
     private val scriptRepository: ScriptRepository,
-    private val logManager: ZephyrLogManager
+    private val logManager: ZephyrLogManager,
+    private val libraryRepository: LibraryRepository
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -98,6 +101,8 @@ class SettingsViewModel(
 
     val liveLogs: StateFlow<List<ZephyrLogEntry>> = logManager.liveLogs
     val persistedErrorLogs: StateFlow<List<ZephyrLogEntry>> = logManager.persistedErrorLogs
+    val scrobbleCount: StateFlow<Int> = libraryRepository.observeScrobbleCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
@@ -219,6 +224,12 @@ class SettingsViewModel(
     // Personalización avanzada (forma de onda, gestos, swipe en filas, fondo, tema por portada)
     fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {
         viewModelScope.launch { settingsRepository.updatePersonalization(transform) }
+    }
+
+    fun resetCavaConfig() {
+        viewModelScope.launch {
+            settingsRepository.updatePersonalization { it.copy(cava = CavaVisualizerConfig()) }
+        }
     }
 
     fun setCustomBackgroundImage(uri: Uri) {
@@ -453,6 +464,36 @@ class SettingsViewModel(
             AudioArtworkFetcher.clearAllArtworkCache(context)
             _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
             _backupStatus.value = "Caché de portadas y paleta limpiada."
+        }
+    }
+
+    // Exportación offline de scrobbles (.scrobbler.log)
+    fun exportScrobblerLogToUri(uri: Uri) {
+        viewModelScope.launch {
+            val content = libraryRepository.exportScrobblerLogContent()
+            val count = libraryRepository.getScrobbleEntriesSnapshot().size
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: false
+            }.isSuccess
+            _backupStatus.value = if (ok) {
+                "Archivo .scrobbler.log exportado ($count scrobbles)."
+            } else {
+                "No se pudo escribir el archivo .scrobbler.log."
+            }
+        }
+    }
+
+    fun exportScrobblerLogInternal() {
+        viewModelScope.launch {
+            val content = libraryRepository.exportScrobblerLogContent()
+            val count = libraryRepository.getScrobbleEntriesSnapshot().size
+            val dir = java.io.File(context.filesDir, "exports").apply { mkdirs() }
+            val outFile = java.io.File(dir, ".scrobbler.log")
+            outFile.writeText(content, Charsets.UTF_8)
+            _backupStatus.value = "Copia interna guardada: exports/${outFile.name} ($count scrobbles)."
         }
     }
 }

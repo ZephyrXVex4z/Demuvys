@@ -40,6 +40,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().eqPresetDao() }
     single { get<ZephyrDatabase>().playbackHistoryDao() }
     single { get<ZephyrDatabase>().smartPlaylistDao() }
+    single { get<ZephyrDatabase>().scrobbleDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -52,7 +53,7 @@ val appModule = module {
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
-    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
@@ -71,5 +72,5 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

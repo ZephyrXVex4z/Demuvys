@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.History
@@ -63,15 +66,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.model.SmartField
 import com.example.model.SmartOperator
 import com.example.model.SmartPlaylist
@@ -102,6 +110,32 @@ fun StatsAndHistorySheet(
     val topArtists by libraryViewModel.topArtists.collectAsStateWithLifecycle()
     val topAlbums by libraryViewModel.topAlbums.collectAsStateWithLifecycle()
     val history by libraryViewModel.recentHistory.collectAsStateWithLifecycle()
+    val scrobbleCount by libraryViewModel.scrobbleCount.collectAsStateWithLifecycle()
+    val recentScrobbles by libraryViewModel.recentScrobbles.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportScrobbleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val content = libraryViewModel.exportScrobblerLogContent()
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: false
+                    }.isSuccess
+                }
+                libraryViewModel.emitStatus(
+                    if (ok) "Exportado .scrobbler.log ($scrobbleCount scrobbles)."
+                    else "No se pudo exportar .scrobbler.log."
+                )
+            }
+        }
+    }
 
     var selectedSection by remember { mutableIntStateOf(0) }
     val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
@@ -145,7 +179,12 @@ fun StatsAndHistorySheet(
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Resumen y Top", "Top Canciones", "Historial (${history.size})").forEachIndexed { idx, label ->
+                listOf(
+                    "Resumen y Top",
+                    "Top Canciones",
+                    "Historial (${history.size})",
+                    "Scrobbles ($scrobbleCount)"
+                ).forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedSection == idx,
                         onClick = { selectedSection = idx },
@@ -309,6 +348,75 @@ fun StatsAndHistorySheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 24.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    3 -> {
+                        item {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = { exportScrobbleLauncher.launch(".scrobbler.log") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("stats_export_scrobble_button")
+                                ) {
+                                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Exportar .scrobbler.log")
+                                }
+                                if (recentScrobbles.isNotEmpty()) {
+                                    TextButton(onClick = { libraryViewModel.clearScrobbles() }) {
+                                        Icon(Icons.Filled.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Limpiar")
+                                    }
+                                }
+                            }
+                        }
+                        if (recentScrobbles.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "Aún no hay scrobbles válidos guardados (≥30s y 50% de reproducción).",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 20.dp)
+                                )
+                            }
+                        } else {
+                            items(recentScrobbles, key = { "scr_${it.id}" }) { sc ->
+                                val stamp = dateFmt.format(Date(sc.playedAtEpochSec * 1000L))
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp)
+                                    ) {
+                                        Text(
+                                            text = sc.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${sc.artist}${if (sc.album.isNotBlank()) " — ${sc.album}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$stamp • ${sc.durationSeconds}s • ${sc.rating}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

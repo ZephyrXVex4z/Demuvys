@@ -189,12 +189,12 @@ class SettingsRepository(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
         val rawTabs = prefs[Keys.VISIBLE_TABS]
         val parsedTabs = if (rawTabs.isNullOrBlank()) {
-            LibraryTab.entries
+            LibraryTab.defaultTabs()
         } else {
             rawTabs.split(",")
                 .mapNotNull { LibraryTab.fromKey(it) }
                 .distinct()
-                .ifEmpty { LibraryTab.entries }
+                .ifEmpty { LibraryTab.defaultTabs() }
         }
 
         val lyrics = LyricsSettings(
@@ -700,7 +700,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ANIMATIONS_ENABLED] = s.animationsEnabled
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
-            prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.entries }.joinToString(",") { it.key }
+            prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }
             prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
             prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled
             prefs[Keys.AUTO_SCAN_ON_LAUNCH] = s.autoScanOnLaunch

@@ -51,6 +51,7 @@ object BuiltInCommands {
         AudioDeviceTerminalCommands.registerAll(registry)
         LabAndPersonalizationTerminalCommands.registerAll(registry)
         ExperimentalTerminalCommands.registerAll(registry)
+        CavaAndScrobbleTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -60,7 +61,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "macro", "cmd", "logs", "plugin", "snapshot",
+                "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "personalize", "audio", "device", "library", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
@@ -526,7 +527,7 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <on|off> | player <modern|vinyl|minimal> | visualizer <on|off>>"
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
         override val description = "Personaliza el diseño, tipografía, densidad y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
@@ -540,7 +541,7 @@ object BuiltInCommands {
                 "font" -> listOf("default", "geometric", "editorial", "mono")
                 "corners" -> listOf("sharp", "rounded", "pill")
                 "anim", "visualizer" -> listOf("on", "off")
-                "player" -> listOf("modern", "vinyl", "minimal")
+                "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 else -> emptyList()
             }
             else -> emptyList()
@@ -599,7 +600,7 @@ object BuiltInCommands {
                 }
                 "player" -> {
                     val style = PlayerStyle.entries.find { it.key == valStr }
-                        ?: return CommandResult("Estilos válidos: modern, vinyl, minimal.", isError = true)
+                        ?: return CommandResult("Estilos válidos: modern, vinyl, minimal, skeuomorphic.", isError = true)
                     ctx.settingsRepository.setPlayerStyle(style)
                     CommandResult("Estilo de reproductor: ${style.label}.")
                 }
@@ -616,12 +617,12 @@ object BuiltInCommands {
     private class TabsCommand : TerminalCommand {
         override val name = "tabs"
         override val syntax = "tabs <order songs,albums,singles,... | show <tab> | hide <tab>>"
-        override val description = "Configura qué pestañas mostrar y su orden (songs, albums, artists, singles, folders, playlists, favorites)."
+        override val description = "Configura qué pestañas mostrar y su orden (songs, albums, artists, singles, folders, playlists, favorites, now_playing)."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf("order", "show", "hide")
             2 -> if (args[0].equals("order", true)) {
-                listOf("songs,albums,artists,singles,folders,playlists,favorites", "songs,albums,singles")
+                listOf("songs,albums,artists,singles,folders,playlists,favorites,now_playing", "now_playing,songs,albums")
             } else {
                 LibraryTab.entries.map { it.key }
             }

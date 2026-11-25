@@ -19,6 +19,7 @@ import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
 import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.ScrobbleEntry
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
@@ -133,6 +134,12 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ListeningStatsSummary())
 
     val recentHistory: StateFlow<List<PlaybackHistoryEntry>> = libraryRepository.observeRecentHistory(100)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val scrobbleCount: StateFlow<Int> = libraryRepository.observeScrobbleCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val recentScrobbles: StateFlow<List<ScrobbleEntry>> = libraryRepository.observeRecentScrobbles(50)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Playlists inteligentes
@@ -289,6 +296,19 @@ class LibraryViewModel(
             libraryRepository.clearPlaybackHistory()
             _statusMessages.tryEmit("Historial de reproducción limpiado.")
         }
+    }
+
+    suspend fun exportScrobblerLogContent(): String = libraryRepository.exportScrobblerLogContent()
+
+    fun clearScrobbles() {
+        viewModelScope.launch {
+            libraryRepository.clearScrobbles()
+            _statusMessages.tryEmit("Registro local de scrobbles limpiado.")
+        }
+    }
+
+    fun emitStatus(message: String) {
+        _statusMessages.tryEmit(message)
     }
 
     // Selección múltiple para edición por lotes

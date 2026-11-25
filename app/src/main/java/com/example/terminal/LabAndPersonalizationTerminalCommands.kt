@@ -18,7 +18,7 @@ object LabAndPersonalizationTerminalCommands {
 
     private class LabCommand : TerminalCommand {
         override val name = "lab"
-        override val syntax = "lab <status | lufs <on|off> | convolver <on|off|preset <room|hall|warm>|mix <0..100>|preamp <-12..12>|clear> | visualizer <spectrum|oscilloscope|radial|dual_mirror|vu_lufs>>"
+        override val syntax = "lab <status | lufs <on|off> | convolver <on|off|preset <room|hall|warm>|mix <0..100>|preamp <-12..12>|clear> | visualizer <spectrum|cava|oscilloscope|radial|dual_mirror|vu_lufs>>"
         override val description = "Configura Zephyr Lab: análisis LUFS BS.1770, convolver IR y visualizadores."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {

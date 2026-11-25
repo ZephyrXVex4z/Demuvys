@@ -21,9 +21,10 @@ import com.example.model.DefaultSmartPlaylists
         EqPresetEntity::class,
         EqAssignmentEntity::class,
         PlaybackHistoryEntity::class,
-        SmartPlaylistEntity::class
+        SmartPlaylistEntity::class,
+        ScrobbleEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun eqPresetDao(): EqPresetDao
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
     abstract fun smartPlaylistDao(): SmartPlaylistDao
+    abstract fun scrobbleDao(): ScrobbleDao
 
     companion object {
         /**
@@ -101,13 +103,37 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v3 a v4: crea tabla local de scrobbles offline (.scrobbler.log).
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scrobbles` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `songId` INTEGER NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `trackNumber` INTEGER NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `playedAtEpochSec` INTEGER NOT NULL,
+                        `rating` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZephyrDatabase::class.java,
                 "zephyr_music.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
 

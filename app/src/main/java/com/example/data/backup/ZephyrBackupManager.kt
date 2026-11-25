@@ -540,7 +540,7 @@ class ZephyrBackupManager(
             animationsEnabled = obj.optBoolean("animationsEnabled", true),
             playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
             cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
-            visibleTabs = tabs.distinct().ifEmpty { LibraryTab.entries },
+            visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },
             crossfadeSeconds = obj.optInt("crossfadeSeconds", 0).coerceIn(0, 12),
             gaplessEnabled = obj.optBoolean("gaplessEnabled", true),
             autoScanOnLaunch = obj.optBoolean("autoScanOnLaunch", true),
