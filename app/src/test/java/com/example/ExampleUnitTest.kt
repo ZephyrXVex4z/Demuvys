@@ -552,9 +552,216 @@ class ExampleUnitTest {
         assertTrue(unsafeReport.unknownCommands.isNotEmpty())
     }
 
+    @Test
+    fun equalizerProcessor_cascadesBandsBasicAndBassBoostRegardlessOfEqMode() {
+        // Parte 1: Aunque EqMode sea BASIC, deben aplicarse en cascada bandas paramétricas + básicos + bass boost
+        val bands = EqBandGenerator.createBands(10, listOf(0f, 0f, 0f, 0f, 0f, 9f, 0f, 0f, 0f, 0f))
+        val basicModeWithPreset = EqState(
+            enabled = true,
+            mode = EqMode.BASIC,
+            bandCount = 10,
+            bands = bands,
+            basicBassDb = -8f,
+            basicMidDb = 0f,
+            basicTrebleDb = 0f,
+            bassBoostPercent = 0,
+            preampDb = 0f,
+            limiterEnabled = false
+        )
+        val curve = ZephyrEqualizerAudioProcessor.computeFrequencyResponseDb(
+            state = basicModeWithPreset,
+            frequenciesHz = floatArrayOf(60f, 1000f),
+            sampleRate = 96_000
+        )
+        assertTrue("Expected basicBassDb attenuation at 60Hz, got ${curve[0]}", curve[0] < -5.0f)
+        assertTrue("Expected parametric 1kHz band boost in BASIC mode, got ${curve[1]}", curve[1] > 7.0f)
+
+        val proc = ZephyrEqualizerAudioProcessor()
+        proc.updateEqState(basicModeWithPreset)
+        val outFormat = proc.configure(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT))
+        assertEquals(96_000, outFormat.sampleRate)
+        assertEquals(C.ENCODING_PCM_FLOAT, outFormat.encoding)
+        proc.flush()
+
+        // Señal de 1 kHz a -18 dBFS (amplitud 0.125) en 24-bit / 96 kHz
+        val tone1k = FloatArray(4096 * 2) { idx ->
+            val n = idx / 2
+            (0.125 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * n / 96_000.0)).toFloat()
+        }
+        val out = processStereo24Bit(proc, tone1k)
+        val peakTail = out.drop(out.size / 2).maxOf { abs(it) }
+        // +9 dB ≈ 2.818x -> 0.125 * 2.818 ≈ 0.352
+        assertTrue("Expected 1kHz parametric boost (>0.28) even in BASIC mode, got $peakTail", peakTail > 0.28f)
+    }
+
+    @Test
+    fun equalizerProcessor_acceptsUpdateBeforeConfigureAndReportsLiveDiagnostics() {
+        val proc = ZephyrEqualizerAudioProcessor()
+        val preState = EqState(
+            enabled = true,
+            mode = EqMode.BASIC,
+            bands = EqBandGenerator.createBands(10, listOf(4f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 3f)),
+            basicBassDb = 2f,
+            bassBoostPercent = 25
+        )
+        // Llamar ANTES de onConfigure
+        proc.updateEqState(preState)
+        assertFalse(proc.liveDiagnostics.value.processorActive)
+
+        proc.configure(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT))
+        proc.flush()
+
+        val diag = proc.liveDiagnostics.value
+        assertTrue(diag.processorActive)
+        assertTrue(diag.eqEnabled)
+        assertEquals(96_000, diag.sampleRateHz)
+        assertEquals("PCM 24-bit", diag.inputEncodingLabel)
+        // 2 bandas paramétricas + basicBass + bassBoost = 4 filtros activos
+        assertEquals(4, diag.userFilterCount)
+        assertEquals(4, diag.activeFilterCount)
+    }
+
+    @Test
+    fun equalizerProcessor_smoothsGainChangesWithoutClicks() {
+        val proc = ZephyrEqualizerAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_FLOAT))
+        proc.flush()
+
+        val flat = EqState(enabled = true, mode = EqMode.ADVANCED, preampDb = 0f, limiterEnabled = false)
+        proc.updateEqState(flat)
+
+        val freq = 1000.0
+        val amp = 0.2
+        val chunk1 = FloatArray(1024 * 2) { idx ->
+            val n = idx / 2
+            (amp * kotlin.math.sin(2.0 * Math.PI * freq * n / 96_000.0)).toFloat()
+        }
+        val out1 = processStereoFloats(proc, chunk1)
+
+        // Salto brusco de +12 dB en 1 kHz mid-stream
+        val boostedBands = EqBandGenerator.createBands(10, listOf(0f, 0f, 0f, 0f, 0f, 12f, 0f, 0f, 0f, 0f))
+        proc.updateEqState(flat.copy(bands = boostedBands))
+
+        val chunk2 = FloatArray(2048 * 2) { idx ->
+            val n = 1024 + (idx / 2)
+            (amp * kotlin.math.sin(2.0 * Math.PI * freq * n / 96_000.0)).toFloat()
+        }
+        val out2 = processStereoFloats(proc, chunk2)
+
+        val boundaryDiff = abs(out2[0] - out1[out1.size - 2])
+        assertTrue("Expected smooth transition across gain change without click, diff=$boundaryDiff", boundaryDiff < 0.08f)
+        val tailPeak = out2.drop(out2.size - 512).maxOf { abs(it) }
+        assertTrue("Expected smoothed transition to reach boosted gain, tailPeak=$tailPeak", tailPeak > 0.6f)
+    }
+
+    @Test
+    fun adaptiveEq_analyzesFiveBandsClamps6DbCompensatesAndFreezesAt24Bit96kHz() {
+        assertEquals(com.example.model.AdaptiveGenreProfile.ROCK, com.example.model.AdaptiveGenreProfile.fromMetadataGenre("Progressive Rock"))
+        assertEquals(com.example.model.AdaptiveGenreProfile.ELECTRONIC, com.example.model.AdaptiveGenreProfile.fromMetadataGenre("Melodic Techno"))
+        assertEquals(com.example.model.AdaptiveGenreProfile.HIP_HOP, com.example.model.AdaptiveGenreProfile.fromMetadataGenre("Boom Bap Rap"))
+        assertEquals(com.example.model.AdaptiveGenreProfile.NEUTRAL, com.example.model.AdaptiveGenreProfile.fromMetadataGenre("Experimental Avant"))
+
+        val proc = ZephyrEqualizerAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT))
+        proc.flush()
+        proc.setAdaptiveCapabilityEnabled(true)
+        proc.setTrackGenre("Rock")
+
+        val adaptiveState = EqState(
+            enabled = true,
+            mode = EqMode.ADVANCED,
+            limiterEnabled = true,
+            adaptive = com.example.model.AdaptiveEqSettings(
+                enabled = true,
+                intensityPercent = 100,
+                speed = com.example.model.AdaptiveEqSpeed.FAST,
+                mode = com.example.model.AdaptiveEqMode.BOTH,
+                frozen = false
+            )
+        )
+        proc.updateEqState(adaptiveState)
+
+        // Simular ~2.2 s a 96 kHz con señal cargada en 80 Hz y 1 kHz para activar integración larga sin bombeo
+        val framesPerChunk = 4096
+        val chunk = FloatArray(framesPerChunk * 2)
+        var sampleCounter = 0
+        repeat(52) {
+            for (f in 0 until framesPerChunk) {
+                val t = sampleCounter.toDouble() / 96_000.0
+                val s = (0.45 * kotlin.math.sin(2.0 * Math.PI * 80.0 * t) +
+                    0.25 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * t)).toFloat()
+                chunk[f * 2] = s
+                chunk[f * 2 + 1] = s
+                sampleCounter++
+            }
+            val out = processStereo24Bit(proc, chunk)
+            assertEquals(chunk.size, out.size)
+            assertTrue(out.all { !it.isNaN() && abs(it) <= 1.0f })
+        }
+
+        val diag = proc.liveDiagnostics.value
+        assertTrue(diag.adaptiveEnabled)
+        assertEquals("Rock", diag.adaptiveProfileName)
+        assertEquals(5, diag.adaptiveBandOffsetsDb.size)
+        assertTrue(
+            "Expected adaptive band offsets within ±6 dB, got ${diag.adaptiveBandOffsetsDb}",
+            diag.adaptiveBandOffsetsDb.all { it in -6.0f..6.0f }
+        )
+        assertTrue(
+            "Expected non-zero adaptive correction after >2s integration, got ${diag.adaptiveBandOffsetsDb}",
+            diag.adaptiveBandOffsetsDb.any { abs(it) > 0.2f }
+        )
+
+        val response = ZephyrEqualizerAudioProcessor.computeAdaptiveResponseDb(
+            bandOffsetsDb = diag.adaptiveBandOffsetsDb,
+            compensationDb = diag.adaptiveCompensationDb,
+            frequenciesHz = floatArrayOf(80f, 1000f, 12000f),
+            sampleRate = 96_000
+        )
+        assertEquals(3, response.size)
+        assertTrue(response.all { !it.isNaN() && it in -18f..18f })
+
+        // Congelar y verificar que las bandas congeladas permanecen estables aunque cambie el género
+        val frozenSnapshot = proc.getCurrentAdaptiveOffsetsList()
+        proc.updateEqState(
+            adaptiveState.copy(
+                adaptive = adaptiveState.adaptive.copy(
+                    frozen = true,
+                    frozenOffsetsDb = frozenSnapshot
+                )
+            )
+        )
+        proc.setTrackGenre("Vocal")
+        repeat(6) {
+            processStereo24Bit(proc, chunk)
+        }
+        val afterFreeze = proc.getCurrentAdaptiveOffsetsList()
+        for (i in 0 until 5) {
+            assertEquals(frozenSnapshot[i], afterFreeze[i], 0.15f)
+        }
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }
+        input.flip()
+        processor.queueInput(input)
+        val outBuf = processor.output.order(ByteOrder.LITTLE_ENDIAN)
+        val result = FloatArray(outBuf.remaining() / 4)
+        for (i in result.indices) {
+            result[i] = outBuf.float
+        }
+        return result
+    }
+
+    private fun processStereo24Bit(processor: AudioProcessor, samples: FloatArray): FloatArray {
+        val input = ByteBuffer.allocateDirect(samples.size * 3).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in samples) {
+            val q = (s.coerceIn(-1f, 0.999999f) * 8388607f).toInt()
+            input.put((q and 0xFF).toByte())
+            input.put(((q ushr 8) and 0xFF).toByte())
+            input.put(((q ushr 16) and 0xFF).toByte())
+        }
         input.flip()
         processor.queueInput(input)
         val outBuf = processor.output.order(ByteOrder.LITTLE_ENDIAN)

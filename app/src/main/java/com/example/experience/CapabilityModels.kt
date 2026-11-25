@@ -71,6 +71,7 @@ object CapabilityIds {
 
     // Avanzado (Simple + todo lo avanzado)
     const val EQ_PARAMETRIC = "eq_parametric"
+    const val EQ_ADAPTIVE = "eq_adaptive"
     const val AUDIO_DSP_PRO = "audio_dsp_pro"
     const val AUDIO_TECHNICAL_INFO = "audio_technical_info"
     const val METADATA_EDITOR = "metadata_editor"

@@ -7,10 +7,15 @@ import com.example.data.db.EqPresetDao
 import com.example.data.db.EqPresetEntity
 import com.example.data.db.ZephyrDatabase
 import com.example.data.preferences.SettingsRepository
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqPreset
 import com.example.model.EqState
+import com.example.model.EqualizerLiveDiagnostics
 import com.example.model.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,12 +35,15 @@ import kotlinx.coroutines.launch
 class EqRepository(
     private val eqPresetDao: EqPresetDao,
     private val settingsRepository: SettingsRepository,
-    private val processor: ZephyrEqualizerAudioProcessor
+    private val processor: ZephyrEqualizerAudioProcessor,
+    private val capabilityManager: CapabilityManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _eqState = MutableStateFlow(EqState())
     val eqState: StateFlow<EqState> = _eqState.asStateFlow()
+
+    val liveDiagnostics: StateFlow<EqualizerLiveDiagnostics> = processor.liveDiagnostics
 
     val presetsFlow: Flow<List<EqPreset>> = eqPresetDao.observePresets()
         .map { list -> list.map { it.toDomain() } }
@@ -46,6 +54,13 @@ class EqRepository(
             val saved = settingsRepository.getCurrentEqState()
             _eqState.value = saved
             processor.updateEqState(saved)
+        }
+        if (capabilityManager != null) {
+            scope.launch {
+                capabilityManager.capabilitiesFlow.collect { caps ->
+                    processor.setAdaptiveCapabilityEnabled(caps.isEnabled(CapabilityIds.EQ_ADAPTIVE))
+                }
+            }
         }
     }
 
@@ -125,6 +140,47 @@ class EqRepository(
 
     suspend fun setAutoEqPerTrack(enabled: Boolean) {
         commitState(_eqState.value.copy(autoEqPerTrack = enabled))
+    }
+
+    suspend fun setAdaptiveEnabled(enabled: Boolean) {
+        val cur = _eqState.value
+        commitState(cur.copy(adaptive = cur.adaptive.copy(enabled = enabled)))
+    }
+
+    suspend fun setAdaptiveIntensity(percent: Int) {
+        val cur = _eqState.value
+        commitState(cur.copy(adaptive = cur.adaptive.copy(intensityPercent = percent.coerceIn(0, 100))))
+    }
+
+    suspend fun setAdaptiveSpeed(speed: AdaptiveEqSpeed) {
+        val cur = _eqState.value
+        commitState(cur.copy(adaptive = cur.adaptive.copy(speed = speed)))
+    }
+
+    suspend fun setAdaptiveMode(mode: AdaptiveEqMode) {
+        val cur = _eqState.value
+        commitState(cur.copy(adaptive = cur.adaptive.copy(mode = mode)))
+    }
+
+    suspend fun setAdaptiveFrozen(frozen: Boolean) {
+        val cur = _eqState.value
+        val frozenOffsets = if (frozen) {
+            processor.getCurrentAdaptiveOffsetsList()
+        } else {
+            cur.adaptive.frozenOffsetsDb
+        }
+        commitState(
+            cur.copy(
+                adaptive = cur.adaptive.copy(
+                    frozen = frozen,
+                    frozenOffsetsDb = frozenOffsets
+                )
+            )
+        )
+    }
+
+    suspend fun applyRestoredState(restored: EqState) {
+        commitState(restored)
     }
 
     suspend fun applyPreset(preset: EqPreset) {

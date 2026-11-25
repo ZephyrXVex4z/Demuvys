@@ -31,6 +31,130 @@ data class EqBandConfig(
 )
 
 /**
+ * Modo de funcionamiento del ecualizador adaptativo dinámico.
+ */
+enum class AdaptiveEqMode(val key: String, val label: String) {
+    GENRE("genre", "Por género"),
+    ANALYSIS("analysis", "Por análisis"),
+    BOTH("both", "Ambos");
+
+    companion object {
+        fun fromKey(raw: String?): AdaptiveEqMode? = when (raw?.trim()?.lowercase()) {
+            "genre", "genero", "género" -> GENRE
+            "analysis", "analisis", "análisis" -> ANALYSIS
+            "both", "ambos" -> BOTH
+            else -> null
+        }
+    }
+}
+
+/**
+ * Velocidad de ataque/liberación e integración del ecualizador adaptativo.
+ */
+enum class AdaptiveEqSpeed(
+    val key: String,
+    val label: String,
+    val integrationSec: Double,
+    val attackSec: Double,
+    val releaseSec: Double
+) {
+    SLOW("slow", "Lenta", 5.0, 3.8, 5.5),
+    MEDIUM("medium", "Media", 3.5, 2.2, 3.5),
+    FAST("fast", "Rápida", 2.0, 1.0, 1.8);
+
+    companion object {
+        fun fromKey(raw: String?): AdaptiveEqSpeed? = when (raw?.trim()?.lowercase()) {
+            "slow", "lenta", "lento" -> SLOW
+            "medium", "media", "medio" -> MEDIUM
+            "fast", "rapida", "rápida", "rapido", "rápido" -> FAST
+            else -> null
+        }
+    }
+}
+
+/**
+ * Curvas espectrales objetivo de 5 bandas (80 Hz, 250 Hz, 1 kHz, 4 kHz, 12 kHz) por género.
+ */
+enum class AdaptiveGenreProfile(
+    val key: String,
+    val label: String,
+    val targetCurveDb: FloatArray
+) {
+    ROCK("rock", "Rock", floatArrayOf(2.5f, 0.5f, -1.0f, 1.5f, 2.0f)),
+    POP("pop", "Pop", floatArrayOf(1.5f, 0.5f, 0.5f, 1.5f, 1.5f)),
+    ELECTRONIC("electronic", "Electrónica", floatArrayOf(3.5f, -0.5f, -1.5f, 1.5f, 2.5f)),
+    HIP_HOP("hiphop", "Hip-Hop", floatArrayOf(4.0f, 1.0f, -1.0f, 0.5f, 1.0f)),
+    JAZZ("jazz", "Jazz", floatArrayOf(1.0f, 1.0f, 0.0f, 0.5f, 1.5f)),
+    CLASSICAL("classical", "Clásica", floatArrayOf(1.0f, 0.0f, 0.0f, 1.0f, 2.0f)),
+    ACOUSTIC("acoustic", "Acústica", floatArrayOf(0.5f, 0.5f, 1.0f, 1.5f, 1.0f)),
+    VOCAL("vocal", "Vocal", floatArrayOf(-1.5f, -0.5f, 2.5f, 2.0f, 0.5f)),
+    NEUTRAL("neutral", "Neutral", floatArrayOf(0f, 0f, 0f, 0f, 0f));
+
+    companion object {
+        fun fromMetadataGenre(rawGenre: String?): AdaptiveGenreProfile {
+            val g = rawGenre?.trim()?.lowercase().orEmpty()
+            if (g.isEmpty()) return NEUTRAL
+            return when {
+                "rock" in g || "metal" in g || "punk" in g || "indie" in g || "grunge" in g || "alt" in g -> ROCK
+                "electr" in g || "edm" in g || "house" in g || "techno" in g || "trance" in g ||
+                    "dubstep" in g || "dnb" in g || "synth" in g || "ambient" in g -> ELECTRONIC
+                "hip" in g || "rap" in g || "trap" in g || "r&b" in g || "urban" in g || "reggaeton" in g -> HIP_HOP
+                "jazz" in g || "blues" in g || "swing" in g || "bossa" in g || "soul" in g || "funk" in g -> JAZZ
+                "clas" in g || "classic" in g || "orchestr" in g || "symphon" in g || "opera" in g || "baroq" in g -> CLASSICAL
+                "acúst" in g || "acoust" in g || "folk" in g || "country" in g || "unplugged" in g -> ACOUSTIC
+                "vocal" in g || "capella" in g || "choral" in g || "ballad" in g || "cantautor" in g -> VOCAL
+                "pop" in g || "dance" in g || "disco" in g || "latin" in g -> POP
+                else -> NEUTRAL
+            }
+        }
+    }
+}
+
+object AdaptiveEqBands {
+    val BAND_FREQUENCIES_HZ = floatArrayOf(80f, 250f, 1000f, 4000f, 12000f)
+    val BAND_Q_FACTORS = floatArrayOf(0.707f, 1.0f, 1.0f, 1.0f, 0.707f)
+    val BAND_FILTER_TYPES = arrayOf(
+        BiquadFilterType.LOW_SHELF,
+        BiquadFilterType.PEAKING,
+        BiquadFilterType.PEAKING,
+        BiquadFilterType.PEAKING,
+        BiquadFilterType.HIGH_SHELF
+    )
+    val BAND_LABELS = listOf("Graves", "Med-Graves", "Medios", "Agudos", "Brillo")
+    const val MAX_CORRECTION_DB = 6.0f
+}
+
+/**
+ * Configuración del modo "EQ adaptativo" que se aplica como capa adicional sobre el EQ del usuario.
+ */
+data class AdaptiveEqSettings(
+    val enabled: Boolean = false,
+    val intensityPercent: Int = 60,
+    val speed: AdaptiveEqSpeed = AdaptiveEqSpeed.MEDIUM,
+    val mode: AdaptiveEqMode = AdaptiveEqMode.BOTH,
+    val frozen: Boolean = false,
+    val frozenOffsetsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f)
+)
+
+/**
+ * Estado en vivo del procesador de ecualización para diagnóstico y visualización.
+ */
+data class EqualizerLiveDiagnostics(
+    val processorActive: Boolean = false,
+    val eqEnabled: Boolean = true,
+    val sampleRateHz: Int = 0,
+    val inputEncodingLabel: String = "Sin configurar",
+    val activeFilterCount: Int = 0,
+    val userFilterCount: Int = 0,
+    val adaptiveFilterCount: Int = 0,
+    val adaptiveEnabled: Boolean = false,
+    val adaptiveFrozen: Boolean = false,
+    val adaptiveProfileName: String = AdaptiveGenreProfile.NEUTRAL.label,
+    val adaptiveBandOffsetsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val adaptiveCompensationDb: Float = 0f
+)
+
+/**
  * Estado completo del procesador DSP de ecualización en 32-bit float.
  */
 data class EqState(
@@ -50,7 +174,9 @@ data class EqState(
     val limiterEnabled: Boolean = true,
     val limiterThresholdDb: Float = -0.3f,
     val balanceLr: Float = 0f, // -1.0f izquierda .. 0.0f centro .. +1.0f derecha
-    val autoEqPerTrack: Boolean = false
+    val autoEqPerTrack: Boolean = false,
+    // Capa adicional adaptativa en tiempo real (no sobrescribe las bandas del usuario)
+    val adaptive: AdaptiveEqSettings = AdaptiveEqSettings()
 )
 
 /**

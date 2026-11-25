@@ -193,6 +193,7 @@ class PlaybackController(
             controller.playWhenReady = false
 
             resetPlayTracking(validSongs[resolvedIndex].id)
+            equalizerProcessor.setTrackGenre(validSongs[resolvedIndex].genre)
             syncReplayGainForSong(validSongs[resolvedIndex])
             syncFromPlayer(controller)
             onTrackChangedCallback?.invoke(validSongs[resolvedIndex])
@@ -222,6 +223,7 @@ class PlaybackController(
                 val idx = player.currentMediaItemIndex
                 val song = currentQueue.getOrNull(idx)
                 resetPlayTracking(song?.id)
+                equalizerProcessor.setTrackGenre(song?.genre)
                 syncReplayGainForSong(song)
                 syncFromPlayer(player)
                 persistSessionSnapshot()
@@ -481,6 +483,7 @@ class PlaybackController(
             controller.prepare()
             controller.play()
             resetPlayTracking(target.id)
+            equalizerProcessor.setTrackGenre(target.genre)
             syncReplayGainForSong(target)
             syncFromPlayer(controller)
             persistSessionSnapshot()
@@ -658,6 +661,9 @@ class PlaybackController(
                 )
             }
             refreshWidgets(force = true)
+            if (_uiState.value.currentSong?.id == updated.id) {
+                equalizerProcessor.setTrackGenre(updated.genre)
+            }
         }
     }
 
@@ -666,7 +672,8 @@ class PlaybackController(
         audioDeviceMonitor.refreshDevices(applyProfileOnChange = false)
         return audioDeviceMonitor.buildDiagnosticsReport(
             song = state.currentSong,
-            sinkSampleRateHz = state.outputSampleRateHz
+            sinkSampleRateHz = state.outputSampleRateHz,
+            eqDiagnostics = equalizerProcessor.liveDiagnostics.value
         )
     }
 

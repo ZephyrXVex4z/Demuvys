@@ -293,6 +293,15 @@ class CapabilityManager(
                     canBeDisabledIndividually = true
                 ),
                 CapabilityDescriptor(
+                    id = CapabilityIds.EQ_ADAPTIVE,
+                    title = "EQ adaptativo dinámico",
+                    description = "Capa correctiva en tiempo real sobre el ecualizador según análisis espectral y género (máx. ±6 dB).",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "El EQ adaptativo está en BETA: analiza 5 bandas en tiempo real y aplica hasta ±6 dB de corrección sobre tu curva actual.",
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
                     id = CapabilityIds.AUDIO_DSP_PRO,
                     title = "Cadena DSP 32-bit y Perfiles de Dispositivo",
                     description = "ReplayGain, normalización, crossfeed, compresor, dither y perfiles USB DAC / Bluetooth.",

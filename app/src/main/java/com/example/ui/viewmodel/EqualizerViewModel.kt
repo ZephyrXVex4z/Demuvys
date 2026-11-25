@@ -10,6 +10,10 @@ import com.example.audio.PlaybackController
 import com.example.audio.ZephyrEqualizerAudioProcessor
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.DetectedAudioDeviceInfo
@@ -17,6 +21,7 @@ import com.example.model.DeviceAudioProfile
 import com.example.model.EqMode
 import com.example.model.EqPreset
 import com.example.model.EqState
+import com.example.model.EqualizerLiveDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,10 +42,12 @@ class EqualizerViewModel(
     private val eqRepository: EqRepository,
     private val playbackController: PlaybackController,
     private val settingsRepository: SettingsRepository,
-    private val audioDeviceMonitor: AudioDeviceMonitor
+    private val audioDeviceMonitor: AudioDeviceMonitor,
+    private val capabilityManager: CapabilityManager? = null
 ) : ViewModel() {
 
     val eqState: StateFlow<EqState> = eqRepository.eqState
+    val eqLiveDiagnostics: StateFlow<EqualizerLiveDiagnostics> = eqRepository.liveDiagnostics
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
@@ -68,6 +75,22 @@ class EqualizerViewModel(
 
     fun computeResponseDb(state: EqState): FloatArray =
         ZephyrEqualizerAudioProcessor.computeFrequencyResponseDb(state, curveSampleFrequencies)
+
+    fun computeAdaptiveResponseDb(state: EqState, liveDiag: EqualizerLiveDiagnostics): FloatArray {
+        if (!state.enabled || !state.adaptive.enabled) {
+            return FloatArray(curveSampleFrequencies.size) { 0f }
+        }
+        val offsets = if (state.adaptive.frozen) {
+            state.adaptive.frozenOffsetsDb
+        } else {
+            liveDiag.adaptiveBandOffsetsDb
+        }
+        return ZephyrEqualizerAudioProcessor.computeAdaptiveResponseDb(
+            bandOffsetsDb = offsets,
+            compensationDb = liveDiag.adaptiveCompensationDb,
+            frequenciesHz = curveSampleFrequencies
+        )
+    }
 
     fun setEnabled(enabled: Boolean) {
         viewModelScope.launch { eqRepository.setEnabled(enabled) }
@@ -111,6 +134,32 @@ class EqualizerViewModel(
 
     fun setAutoEqPerTrack(enabled: Boolean) {
         viewModelScope.launch { eqRepository.setAutoEqPerTrack(enabled) }
+    }
+
+    fun setAdaptiveEnabled(enabled: Boolean) {
+        viewModelScope.launch { eqRepository.setAdaptiveEnabled(enabled) }
+    }
+
+    fun setAdaptiveIntensity(percent: Int) {
+        viewModelScope.launch { eqRepository.setAdaptiveIntensity(percent) }
+    }
+
+    fun setAdaptiveSpeed(speed: AdaptiveEqSpeed) {
+        viewModelScope.launch { eqRepository.setAdaptiveSpeed(speed) }
+    }
+
+    fun setAdaptiveMode(mode: AdaptiveEqMode) {
+        viewModelScope.launch { eqRepository.setAdaptiveMode(mode) }
+    }
+
+    fun setAdaptiveFrozen(frozen: Boolean) {
+        viewModelScope.launch { eqRepository.setAdaptiveFrozen(frozen) }
+    }
+
+    fun acknowledgeAdaptiveBetaWarning() {
+        viewModelScope.launch {
+            capabilityManager?.acknowledgeWarning(CapabilityIds.EQ_ADAPTIVE)
+        }
     }
 
     fun applyPreset(preset: EqPreset) {

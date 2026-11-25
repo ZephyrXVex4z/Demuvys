@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,9 +25,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Upload
@@ -62,16 +66,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
+import com.example.model.AdaptiveEqBands
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
+import com.example.model.EqualizerLiveDiagnostics
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
@@ -97,10 +107,12 @@ fun EqualizerScreen(
 ) {
     val caps = LocalCapabilities.current
     val canParametric = caps.isEnabled(CapabilityIds.EQ_PARAMETRIC)
+    val canAdaptive = caps.isEnabled(CapabilityIds.EQ_ADAPTIVE)
     val canDsp = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
 
     val eqState by equalizerViewModel.eqState.collectAsStateWithLifecycle()
+    val eqLiveDiag by equalizerViewModel.eqLiveDiagnostics.collectAsStateWithLifecycle()
     val presets by equalizerViewModel.presets.collectAsStateWithLifecycle()
     val statusMessage by equalizerViewModel.statusMessage.collectAsStateWithLifecycle()
     val dspSettings by equalizerViewModel.dspSettings.collectAsStateWithLifecycle()
@@ -128,6 +140,7 @@ fun EqualizerScreen(
     var showSaveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<EqPreset?>(null) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
+    var pendingBetaDialogDesc by remember { mutableStateOf<CapabilityDescriptor?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -222,20 +235,32 @@ fun EqualizerScreen(
                     onResetProfile = { equalizerViewModel.resetProfileForDevice(it) }
                 )
             } else {
-            if (canParametric) {
-                // Gráfica de curva de respuesta en tiempo real
+            if (canParametric || canAdaptive) {
+                // Gráfica de curva de respuesta en tiempo real: EQ del usuario + capa adaptativa
                 val curveDb = remember(eqState) { equalizerViewModel.computeResponseDb(eqState) }
+                val adaptiveCurveDb = remember(eqState, eqLiveDiag, canAdaptive) {
+                    if (canAdaptive && eqState.adaptive.enabled) {
+                        equalizerViewModel.computeAdaptiveResponseDb(eqState, eqLiveDiag)
+                    } else {
+                        FloatArray(0)
+                    }
+                }
                 EqResponseCurveCanvas(
                     curveDb = curveDb,
+                    adaptiveCurveDb = adaptiveCurveDb,
                     enabled = eqState.enabled,
+                    showAdaptiveCurve = canAdaptive && eqState.adaptive.enabled,
+                    adaptiveProfileLabel = eqLiveDiag.adaptiveProfileName,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(156.dp)
+                        .height(172.dp)
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
+            }
 
-                // Selector de modo Básico / Avanzado
+            if (canParametric) {
+                // Selector de modo Básico / Avanzado (solo decide qué controles muestra la UI)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     EqMode.entries.forEachIndexed { index, mode ->
                         SegmentedButton(
@@ -532,6 +557,31 @@ fun EqualizerScreen(
                 }
             }
 
+            if (canAdaptive) {
+                Spacer(modifier = Modifier.height(12.dp))
+                AdaptiveEqCard(
+                    adaptive = eqState.adaptive,
+                    eqEnabled = eqState.enabled,
+                    liveDiag = eqLiveDiag,
+                    onToggleEnabled = { targetEnabled ->
+                        if (targetEnabled && caps.requiresWarning(CapabilityIds.EQ_ADAPTIVE)) {
+                            val desc = caps.descriptor(CapabilityIds.EQ_ADAPTIVE)
+                            if (desc != null) {
+                                pendingBetaDialogDesc = desc
+                            } else {
+                                equalizerViewModel.setAdaptiveEnabled(true)
+                            }
+                        } else {
+                            equalizerViewModel.setAdaptiveEnabled(targetEnabled)
+                        }
+                    },
+                    onModeChange = { equalizerViewModel.setAdaptiveMode(it) },
+                    onIntensityChange = { equalizerViewModel.setAdaptiveIntensity(it) },
+                    onSpeedChange = { equalizerViewModel.setAdaptiveSpeed(it) },
+                    onFrozenChange = { equalizerViewModel.setAdaptiveFrozen(it) }
+                )
+            }
+
             if (canParametric) {
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -632,15 +682,225 @@ fun EqualizerScreen(
             }
         )
     }
+    pendingBetaDialogDesc?.let { desc ->
+        AlertDialog(
+            onDismissRequest = { pendingBetaDialogDesc = null },
+            title = { Text("${desc.title} (${desc.stability.badgeLabel ?: "BETA"})") },
+            text = {
+                Text(
+                    desc.warningMessage
+                        ?: "Esta función está en fase BETA. Se aplica sobre tu ecualizador sin sobrescribir tus bandas."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    equalizerViewModel.acknowledgeAdaptiveBetaWarning()
+                    equalizerViewModel.setAdaptiveEnabled(true)
+                    pendingBetaDialogDesc = null
+                }) {
+                    Text("Activar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBetaDialogDesc = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdaptiveEqCard(
+    adaptive: com.example.model.AdaptiveEqSettings,
+    eqEnabled: Boolean,
+    liveDiag: EqualizerLiveDiagnostics,
+    onToggleEnabled: (Boolean) -> Unit,
+    onModeChange: (AdaptiveEqMode) -> Unit,
+    onIntensityChange: (Int) -> Unit,
+    onSpeedChange: (AdaptiveEqSpeed) -> Unit,
+    onFrozenChange: (Boolean) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_adaptive_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "EQ adaptativo",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "BETA",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Capa dinámica (máx. ±6 dB) sobre tu curva • Perfil: ${liveDiag.adaptiveProfileName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = adaptive.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.testTag("eq_adaptive_switch")
+                )
+            }
+
+            if (adaptive.enabled) {
+                if (!eqEnabled) {
+                    Text(
+                        text = "El interruptor maestro del EQ está apagado; actívalo para escuchar la capa adaptativa.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Text(
+                    text = "Modo de adaptación",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AdaptiveEqMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = adaptive.mode == mode,
+                            onClick = { onModeChange(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index, AdaptiveEqMode.entries.size),
+                            modifier = Modifier.testTag("eq_adaptive_mode_${mode.key}")
+                        ) {
+                            Text(mode.label)
+                        }
+                    }
+                }
+
+                LabeledSlider(
+                    label = "Intensidad adaptativa",
+                    valueText = "${adaptive.intensityPercent}%",
+                    value = adaptive.intensityPercent.toFloat(),
+                    range = 0f..100f,
+                    onValueChange = { onIntensityChange(it.roundToInt()) },
+                    sliderTestTag = "eq_adaptive_intensity_slider"
+                )
+
+                Text(
+                    text = "Velocidad de respuesta",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AdaptiveEqSpeed.entries.forEachIndexed { index, speed ->
+                        SegmentedButton(
+                            selected = adaptive.speed == speed,
+                            onClick = { onSpeedChange(speed) },
+                            shape = SegmentedButtonDefaults.itemShape(index, AdaptiveEqSpeed.entries.size),
+                            modifier = Modifier.testTag("eq_adaptive_speed_${speed.key}")
+                        ) {
+                            Text(speed.label)
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = if (adaptive.frozen) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Congelar corrección actual", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Fija las 5 bandas adaptativas actuales sin volver a ajustar",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = adaptive.frozen,
+                        onCheckedChange = onFrozenChange,
+                        modifier = Modifier.testTag("eq_adaptive_freeze_switch")
+                    )
+                }
+
+                // Lectura en vivo de las 5 bandas adaptativas + compensación de sonoridad
+                val shownOffsets = if (adaptive.frozen) adaptive.frozenOffsetsDb else liveDiag.adaptiveBandOffsetsDb
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AdaptiveEqBands.BAND_LABELS.forEachIndexed { idx, label ->
+                        val db = shownOffsets.getOrElse(idx) { 0f }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "$label ${formatSignedDb(db)} dB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            text = "Comp. ${formatSignedDb(liveDiag.adaptiveCompensationDb)} dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun EqResponseCurveCanvas(
     curveDb: FloatArray,
+    adaptiveCurveDb: FloatArray,
     enabled: Boolean,
+    showAdaptiveCurve: Boolean,
+    adaptiveProfileLabel: String,
     modifier: Modifier = Modifier
 ) {
     val lineColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val adaptiveColor = if (enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
     val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     val bgColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -648,63 +908,111 @@ private fun EqResponseCurveCanvas(
     Surface(
         color = bgColor,
         shape = MaterialTheme.shapes.large,
-        modifier = modifier
+        modifier = modifier.testTag("eq_response_graph")
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-            val w = size.width
-            val h = size.height
-            val midY = h / 2f
-
-            // Rejilla horizontal (dB)
-            listOf(0.15f, 0.5f, 0.85f).forEach { frac ->
-                val y = h * frac
-                drawLine(
-                    color = if (frac == 0.5f) zeroColor else gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = if (frac == 0.5f) 1.5.dp.toPx() else 1.dp.toPx()
-                )
-            }
-            // Rejilla vertical logarítmica aproximada
-            listOf(0.2f, 0.4f, 0.6f, 0.8f).forEach { frac ->
-                val x = w * frac
-                drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-            }
-
-            if (curveDb.isEmpty()) return@Canvas
-
-            val path = Path()
-            val fillPath = Path()
-            val stepX = w / (curveDb.size - 1).coerceAtLeast(1)
-
-            curveDb.forEachIndexed { idx, db ->
-                val x = idx * stepX
-                val norm = (-db / 18f).coerceIn(-1f, 1f)
-                val y = midY + norm * (h * 0.46f)
-                if (idx == 0) {
-                    path.moveTo(x, y)
-                    fillPath.moveTo(x, midY)
-                    fillPath.lineTo(x, y)
-                } else {
-                    path.lineTo(x, y)
-                    fillPath.lineTo(x, y)
+        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                LegendBadge(color = lineColor, label = "Tu EQ")
+                if (showAdaptiveCurve) {
+                    LegendBadge(color = adaptiveColor, label = "Adaptativo ($adaptiveProfileLabel)")
                 }
             }
-            fillPath.lineTo(w, midY)
-            fillPath.close()
+            Spacer(modifier = Modifier.height(6.dp))
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val midY = h / 2f
 
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(lineColor.copy(alpha = 0.35f), Color.Transparent)
-                )
-            )
-            drawPath(
-                path = path,
-                color = lineColor,
-                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-            )
+                // Rejilla horizontal (dB)
+                listOf(0.15f, 0.5f, 0.85f).forEach { frac ->
+                    val y = h * frac
+                    drawLine(
+                        color = if (frac == 0.5f) zeroColor else gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = if (frac == 0.5f) 1.5.dp.toPx() else 1.dp.toPx()
+                    )
+                }
+                // Rejilla vertical logarítmica aproximada
+                listOf(0.2f, 0.4f, 0.6f, 0.8f).forEach { frac ->
+                    val x = w * frac
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
+                }
+
+                if (curveDb.isNotEmpty()) {
+                    val path = Path()
+                    val fillPath = Path()
+                    val stepX = w / (curveDb.size - 1).coerceAtLeast(1)
+
+                    curveDb.forEachIndexed { idx, db ->
+                        val x = idx * stepX
+                        val norm = (-db / 18f).coerceIn(-1f, 1f)
+                        val y = midY + norm * (h * 0.46f)
+                        if (idx == 0) {
+                            path.moveTo(x, y)
+                            fillPath.moveTo(x, midY)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            path.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, midY)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(lineColor.copy(alpha = 0.30f), Color.Transparent)
+                        )
+                    )
+                    drawPath(
+                        path = path,
+                        color = lineColor,
+                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                // Curva adaptativa en segundo color diferenciado
+                if (showAdaptiveCurve && adaptiveCurveDb.isNotEmpty()) {
+                    val adaptPath = Path()
+                    val stepX = w / (adaptiveCurveDb.size - 1).coerceAtLeast(1)
+                    adaptiveCurveDb.forEachIndexed { idx, db ->
+                        val x = idx * stepX
+                        val norm = (-db / 18f).coerceIn(-1f, 1f)
+                        val y = midY + norm * (h * 0.46f)
+                        if (idx == 0) adaptPath.moveTo(x, y) else adaptPath.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = adaptPath,
+                        color = adaptiveColor,
+                        style = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                        )
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun LegendBadge(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Canvas(modifier = Modifier.size(8.dp)) {
+            drawCircle(color = color)
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -765,7 +1073,8 @@ private fun LabeledSlider(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    sliderTestTag: String? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -782,7 +1091,8 @@ private fun LabeledSlider(
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
-            valueRange = range
+            valueRange = range,
+            modifier = if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier
         )
     }
 }

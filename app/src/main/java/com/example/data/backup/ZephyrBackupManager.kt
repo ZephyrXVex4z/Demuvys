@@ -19,6 +19,9 @@ import com.example.experience.ExperienceMode
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSettings
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.AppThemeMode
 import com.example.model.AudioDspSettings
 import com.example.model.ConfigSnapshotSummary
@@ -205,8 +208,7 @@ class ZephyrBackupManager(
         }
         root.optJSONObject("eqState")?.let { eqObj ->
             val restoredEq = decodeEqState(eqObj)
-            settingsRepository.saveEqState(restoredEq)
-            eqRepository.applyPresetByName(restoredEq.presetName)
+            eqRepository.applyRestoredState(restoredEq)
         }
 
         // Índice rápido de canciones locales para emparejar URIs o (título + artista)
@@ -693,11 +695,41 @@ class ZephyrBackupManager(
         put("limiterThresholdDb", eq.limiterThresholdDb.toDouble())
         put("balanceLr", eq.balanceLr.toDouble())
         put("autoEqPerTrack", eq.autoEqPerTrack)
+        put(
+            "adaptive",
+            JSONObject().apply {
+                put("enabled", eq.adaptive.enabled)
+                put("intensityPercent", eq.adaptive.intensityPercent)
+                put("speed", eq.adaptive.speed.key)
+                put("mode", eq.adaptive.mode.key)
+                put("frozen", eq.adaptive.frozen)
+                put("frozenOffsetsDb", JSONArray().apply {
+                    eq.adaptive.frozenOffsetsDb.take(5).forEach { put(it.toDouble()) }
+                })
+            }
+        )
     }
 
     private fun decodeEqState(obj: JSONObject): EqState {
         val bandCount = obj.optInt("bandCount", 10).coerceIn(10, 31)
         val bands = EqPresetCodec.decodeBands(obj.optJSONArray("bands")?.toString() ?: "[]")
+        val adaptiveObj = obj.optJSONObject("adaptive")
+        val adaptive = if (adaptiveObj != null) {
+            val offsetsArr = adaptiveObj.optJSONArray("frozenOffsetsDb")
+            val offsets = List(5) { idx ->
+                (offsetsArr?.optDouble(idx, 0.0) ?: 0.0).toFloat().coerceIn(-6f, 6f)
+            }
+            AdaptiveEqSettings(
+                enabled = adaptiveObj.optBoolean("enabled", false),
+                intensityPercent = adaptiveObj.optInt("intensityPercent", 60).coerceIn(0, 100),
+                speed = AdaptiveEqSpeed.fromKey(adaptiveObj.optString("speed")) ?: AdaptiveEqSpeed.MEDIUM,
+                mode = AdaptiveEqMode.fromKey(adaptiveObj.optString("mode")) ?: AdaptiveEqMode.BOTH,
+                frozen = adaptiveObj.optBoolean("frozen", false),
+                frozenOffsetsDb = offsets
+            )
+        } else {
+            AdaptiveEqSettings()
+        }
         return EqState(
             enabled = obj.optBoolean("enabled", true),
             mode = if (obj.optString("mode") == EqMode.ADVANCED.key) EqMode.ADVANCED else EqMode.BASIC,
@@ -713,7 +745,8 @@ class ZephyrBackupManager(
             limiterEnabled = obj.optBoolean("limiterEnabled", true),
             limiterThresholdDb = obj.optDouble("limiterThresholdDb", -0.3).toFloat().coerceIn(-6f, 0f),
             balanceLr = obj.optDouble("balanceLr", 0.0).toFloat().coerceIn(-1f, 1f),
-            autoEqPerTrack = obj.optBoolean("autoEqPerTrack", false)
+            autoEqPerTrack = obj.optBoolean("autoEqPerTrack", false),
+            adaptive = adaptive
         )
     }
 }

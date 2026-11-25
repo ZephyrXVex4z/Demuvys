@@ -291,5 +291,14 @@ data class AudioDiagnosticsReport(
     val allDevices: List<DetectedAudioDeviceInfo> = emptyList(),
     val isResamplingLikely: Boolean = false,
     val resamplingReason: String = "Sin reproducción activa",
-    val audioPathSteps: List<String> = emptyList()
+    val audioPathSteps: List<String> = emptyList(),
+    // Indicador en vivo del procesador EQ
+    val eqProcessorActive: Boolean = false,
+    val eqEnabled: Boolean = true,
+    val eqSampleRateHz: Int = 0,
+    val eqInputEncodingLabel: String = "Sin configurar",
+    val eqActiveFilterCount: Int = 0,
+    val adaptiveEqActive: Boolean = false,
+    val adaptiveEqProfileLabel: String = "Neutral",
+    val adaptiveEqCompensationDb: Float = 0f
 )

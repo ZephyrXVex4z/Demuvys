@@ -13,6 +13,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.db.EqPresetCodec
 import com.example.model.AccentMode
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSettings
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.AppThemeMode
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
@@ -107,6 +110,12 @@ class SettingsRepository(private val context: Context) {
         val EQ_LIMITER_THRESHOLD = floatPreferencesKey("eq_limiter_threshold")
         val EQ_BALANCE_LR = floatPreferencesKey("eq_balance_lr")
         val EQ_AUTO_PER_TRACK = booleanPreferencesKey("eq_auto_per_track")
+        val EQ_ADAPTIVE_ENABLED = booleanPreferencesKey("eq_adaptive_enabled")
+        val EQ_ADAPTIVE_INTENSITY = intPreferencesKey("eq_adaptive_intensity")
+        val EQ_ADAPTIVE_SPEED = stringPreferencesKey("eq_adaptive_speed")
+        val EQ_ADAPTIVE_MODE = stringPreferencesKey("eq_adaptive_mode")
+        val EQ_ADAPTIVE_FROZEN = booleanPreferencesKey("eq_adaptive_frozen")
+        val EQ_ADAPTIVE_FROZEN_OFFSETS = stringPreferencesKey("eq_adaptive_frozen_offsets")
 
         // Personalización de letras (.lrc)
         val LYRICS_PRESET_NAME = stringPreferencesKey("lyrics_preset_name")
@@ -318,6 +327,7 @@ class SettingsRepository(private val context: Context) {
         } else {
             EqBandGenerator.createBands(bandCount)
         }
+        val frozenOffsets = decodeAdaptiveOffsets(prefs[Keys.EQ_ADAPTIVE_FROZEN_OFFSETS])
         EqState(
             enabled = prefs[Keys.EQ_ENABLED] ?: true,
             mode = if (prefs[Keys.EQ_MODE] == EqMode.ADVANCED.key) EqMode.ADVANCED else EqMode.BASIC,
@@ -333,7 +343,15 @@ class SettingsRepository(private val context: Context) {
             limiterEnabled = prefs[Keys.EQ_LIMITER_ENABLED] ?: true,
             limiterThresholdDb = (prefs[Keys.EQ_LIMITER_THRESHOLD] ?: -0.3f).coerceIn(-6f, 0f),
             balanceLr = (prefs[Keys.EQ_BALANCE_LR] ?: 0f).coerceIn(-1f, 1f),
-            autoEqPerTrack = prefs[Keys.EQ_AUTO_PER_TRACK] ?: false
+            autoEqPerTrack = prefs[Keys.EQ_AUTO_PER_TRACK] ?: false,
+            adaptive = AdaptiveEqSettings(
+                enabled = prefs[Keys.EQ_ADAPTIVE_ENABLED] ?: false,
+                intensityPercent = (prefs[Keys.EQ_ADAPTIVE_INTENSITY] ?: 60).coerceIn(0, 100),
+                speed = AdaptiveEqSpeed.fromKey(prefs[Keys.EQ_ADAPTIVE_SPEED]) ?: AdaptiveEqSpeed.MEDIUM,
+                mode = AdaptiveEqMode.fromKey(prefs[Keys.EQ_ADAPTIVE_MODE]) ?: AdaptiveEqMode.BOTH,
+                frozen = prefs[Keys.EQ_ADAPTIVE_FROZEN] ?: false,
+                frozenOffsetsDb = frozenOffsets
+            )
         )
     }
 
@@ -637,7 +655,31 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EQ_LIMITER_THRESHOLD] = state.limiterThresholdDb
             prefs[Keys.EQ_BALANCE_LR] = state.balanceLr
             prefs[Keys.EQ_AUTO_PER_TRACK] = state.autoEqPerTrack
+            prefs[Keys.EQ_ADAPTIVE_ENABLED] = state.adaptive.enabled
+            prefs[Keys.EQ_ADAPTIVE_INTENSITY] = state.adaptive.intensityPercent.coerceIn(0, 100)
+            prefs[Keys.EQ_ADAPTIVE_SPEED] = state.adaptive.speed.key
+            prefs[Keys.EQ_ADAPTIVE_MODE] = state.adaptive.mode.key
+            prefs[Keys.EQ_ADAPTIVE_FROZEN] = state.adaptive.frozen
+            prefs[Keys.EQ_ADAPTIVE_FROZEN_OFFSETS] = encodeAdaptiveOffsets(state.adaptive.frozenOffsetsDb)
         }
+    }
+
+    private fun encodeAdaptiveOffsets(offsets: List<Float>): String {
+        val arr = JSONArray()
+        for (i in 0 until 5) {
+            arr.put(offsets.getOrElse(i) { 0f }.coerceIn(-6f, 6f).toDouble())
+        }
+        return arr.toString()
+    }
+
+    private fun decodeAdaptiveOffsets(raw: String?): List<Float> {
+        if (raw.isNullOrBlank()) return listOf(0f, 0f, 0f, 0f, 0f)
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(5) { idx ->
+                arr.optDouble(idx, 0.0).toFloat().coerceIn(-6f, 6f)
+            }
+        }.getOrElse { listOf(0f, 0f, 0f, 0f, 0f) }
     }
 
     suspend fun savePlaybackSession(snapshot: PlaybackSessionSnapshot) {

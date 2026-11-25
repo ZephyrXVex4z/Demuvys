@@ -192,6 +192,71 @@ fun AudioDiagnosticsSheet(
                 }
             }
 
+            // Indicador en vivo del procesador Ecualizador (Part 1)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("diag_eq_live_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Ecualizador Biquad (En Vivo)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            color = if (report.eqProcessorActive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = if (report.eqProcessorActive) "ACTIVO" else "INACTIVO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (report.eqProcessorActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("diag_eq_processor_status")
+                            )
+                        }
+                    }
+                    DiagKeyValueRow(
+                        "EQ habilitado",
+                        if (report.eqEnabled) "Sí (en cascada)" else "No (Bypass)"
+                    )
+                    DiagKeyValueRow(
+                        "Sample rate EQ",
+                        if (report.eqSampleRateHz > 0) formatHz(report.eqSampleRateHz) else "Sin configurar"
+                    )
+                    DiagKeyValueRow("Encoding entrada", report.eqInputEncodingLabel)
+                    DiagKeyValueRow("Filtros activos", "${report.eqActiveFilterCount} Biquad IIR")
+                    if (report.adaptiveEqActive) {
+                        DiagKeyValueRow(
+                            "EQ adaptativo",
+                            "${report.adaptiveEqProfileLabel} • Comp. ${String.format("%+.2f", report.adaptiveEqCompensationDb)} dB"
+                        )
+                    }
+                }
+            }
+
             // Dispositivo de salida / DAC
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,

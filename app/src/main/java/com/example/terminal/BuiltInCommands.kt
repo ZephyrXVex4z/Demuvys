@@ -1,6 +1,8 @@
 package com.example.terminal
 
 import com.example.model.AccentMode
+import com.example.model.AdaptiveEqMode
+import com.example.model.AdaptiveEqSpeed
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
@@ -165,19 +167,29 @@ object BuiltInCommands {
 
     private class EqCommand : TerminalCommand {
         override val name = "eq"
-        override val syntax = "eq <preset \"Nombre\" | band <1..31> <dB> [freq] [q] | bands <10..31> | mode <basic|advanced> | preamp <dB> | bass <0..100> | virtualizer <0..100> | balance <-1..1> | limiter <on|off> | enable <on|off>>"
-        override val description = "Controla el procesador DSP del ecualizador en 32-bit float."
+        override val syntax = "eq <preset \"Nombre\" | band <1..31> <dB> [freq] [q] | bands <10..31> | mode <basic|advanced> | preamp <dB> | bass <0..100> | virtualizer <0..100> | balance <-1..1> | limiter <on|off> | enable <on|off> | adaptive <on|off|intensity <0-100>|speed <slow|medium|fast>|mode <genre|analysis|both>|freeze <on|off>|status>>"
+        override val description = "Controla el procesador DSP del ecualizador en 32-bit float y la capa adaptativa dinámica."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("preset", "band", "bands", "mode", "preamp", "bass", "virtualizer", "balance", "limiter", "enable")
+            1 -> listOf("preset", "band", "bands", "mode", "preamp", "bass", "virtualizer", "balance", "limiter", "enable", "adaptive")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "preset" -> DefaultEqPresets.builtInPresets.map { "\"${it.name}\"" }
                 "mode" -> listOf("basic", "advanced")
                 "limiter", "enable" -> listOf("on", "off")
                 "bands" -> listOf("10", "15", "20", "31")
+                "adaptive" -> listOf("on", "off", "intensity", "speed", "mode", "freeze", "status")
                 else -> emptyList()
             }
+            3 -> if (args[0].equals("adaptive", ignoreCase = true)) {
+                when (args[1].lowercase()) {
+                    "intensity" -> listOf("30", "60", "80", "100")
+                    "speed" -> listOf("slow", "medium", "fast")
+                    "mode" -> listOf("genre", "analysis", "both")
+                    "freeze" -> listOf("on", "off")
+                    else -> emptyList()
+                }
+            } else emptyList()
             else -> emptyList()
         }
 
@@ -260,7 +272,57 @@ object BuiltInCommands {
                     ctx.eqRepository.setEnabled(on)
                     CommandResult("Ecualizador ${if (on) "activado" else "desactivado"}.")
                 }
+                "adaptive" -> handleAdaptive(args.drop(1), ctx)
                 else -> CommandResult("Subcomando EQ desconocido '${args[0]}'.", isError = true)
+            }
+        }
+
+        private suspend fun handleAdaptive(subArgs: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val sub = subArgs.firstOrNull()?.lowercase() ?: "status"
+            val valArg = subArgs.getOrNull(1)
+            val toggle = parseOnOff(sub)
+            if (toggle != null) {
+                ctx.eqRepository.setAdaptiveEnabled(toggle)
+                return CommandResult("EQ adaptativo ${if (toggle) "activado" else "desactivado"}.")
+            }
+            return when (sub) {
+                "intensity", "intensidad" -> {
+                    val pct = valArg?.toIntOrNull()
+                        ?: return CommandResult("Indica intensidad 0..100. Ej: eq adaptive intensity 60", isError = true)
+                    val clamped = pct.coerceIn(0, 100)
+                    ctx.eqRepository.setAdaptiveIntensity(clamped)
+                    CommandResult("Intensidad del EQ adaptativo: $clamped%.")
+                }
+                "speed", "velocidad" -> {
+                    val spd = AdaptiveEqSpeed.fromKey(valArg)
+                        ?: return CommandResult("Velocidad inválida. Usa: slow, medium o fast.", isError = true)
+                    ctx.eqRepository.setAdaptiveSpeed(spd)
+                    CommandResult("Velocidad del EQ adaptativo: ${spd.label} (${spd.key}).")
+                }
+                "mode", "modo" -> {
+                    val mode = AdaptiveEqMode.fromKey(valArg)
+                        ?: return CommandResult("Modo inválido. Usa: genre, analysis o both.", isError = true)
+                    ctx.eqRepository.setAdaptiveMode(mode)
+                    CommandResult("Modo del EQ adaptativo: ${mode.label} (${mode.key}).")
+                }
+                "freeze", "congelar" -> {
+                    val on = parseOnOff(valArg)
+                        ?: return CommandResult("Usa: eq adaptive freeze on|off", isError = true)
+                    ctx.eqRepository.setAdaptiveFrozen(on)
+                    CommandResult("Corrección adaptativa ${if (on) "congelada" else "liberada"}.")
+                }
+                "status", "info" -> {
+                    val a = ctx.eqRepository.eqState.value.adaptive
+                    val diag = ctx.eqRepository.liveDiagnostics.value
+                    val bandsStr = diag.adaptiveBandOffsetsDb.joinToString(", ") { String.format("%+.1f dB", it) }
+                    CommandResult(
+                        "EQ Adaptativo: ${if (a.enabled) "ON" else "OFF"} | Modo=${a.mode.label} | Intensidad=${a.intensityPercent}% | Velocidad=${a.speed.label} | Congelado=${if (a.frozen) "Sí" else "No"} | Perfil=${diag.adaptiveProfileName} | Bandas=[$bandsStr] | Comp=${String.format("%+.2f", diag.adaptiveCompensationDb)} dB"
+                    )
+                }
+                else -> CommandResult(
+                    "Uso: eq adaptive <on|off | intensity <0-100> | speed <slow|medium|fast> | mode <genre|analysis|both> | freeze <on|off> | status>",
+                    isError = true
+                )
             }
         }
     }

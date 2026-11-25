@@ -1054,6 +1054,66 @@ class ExampleRobolectricTest {
         libraryRepo.clearScrobbles()
     }
 
+    @Test
+    fun `adaptive eq capability is registered as advanced beta and terminal commands persist settings`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val eqRepo: EqRepository = koin.get()
+        val engine: TerminalEngine = koin.get()
+        capManager.resetForTesting()
+
+        // 1. Oculto en SIMPLE, habilitado con aviso BETA en ADVANCED y desactivable individualmente
+        capManager.completeInitialSelection(com.example.experience.ExperienceMode.SIMPLE)
+        assertFalse(capManager.getCurrentSnapshot().isEnabled(com.example.experience.CapabilityIds.EQ_ADAPTIVE))
+
+        capManager.switchExperience(com.example.experience.ExperienceMode.ADVANCED)
+        val advSnap = capManager.getCurrentSnapshot()
+        assertTrue(advSnap.isEnabled(com.example.experience.CapabilityIds.EQ_ADAPTIVE))
+        assertTrue(advSnap.requiresWarning(com.example.experience.CapabilityIds.EQ_ADAPTIVE))
+        val desc = advSnap.descriptor(com.example.experience.CapabilityIds.EQ_ADAPTIVE)
+        assertEquals(com.example.experience.ExperienceMode.ADVANCED, desc?.minimumMode)
+        assertEquals(com.example.experience.FeatureStability.BETA, desc?.stability)
+
+        capManager.acknowledgeWarning(com.example.experience.CapabilityIds.EQ_ADAPTIVE)
+        assertFalse(capManager.getCurrentSnapshot().requiresWarning(com.example.experience.CapabilityIds.EQ_ADAPTIVE))
+
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.EQ_ADAPTIVE, false).isSuccess)
+        assertFalse(capManager.getCurrentSnapshot().isEnabled(com.example.experience.CapabilityIds.EQ_ADAPTIVE))
+        assertTrue(capManager.getCurrentSnapshot().isEnabled(com.example.experience.CapabilityIds.PLAYBACK_HI_RES))
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.EQ_ADAPTIVE, true).isSuccess)
+
+        // 2. Comandos de terminal eq adaptive y audio diag
+        assertFalse(engine.executeCommand("eq adaptive on").isError)
+        assertFalse(engine.executeCommand("eq adaptive intensity 80").isError)
+        assertFalse(engine.executeCommand("eq adaptive speed fast").isError)
+        assertFalse(engine.executeCommand("eq adaptive mode genre").isError)
+        assertFalse(engine.executeCommand("eq adaptive freeze on").isError)
+
+        val state = eqRepo.eqState.value
+        assertTrue(state.adaptive.enabled)
+        assertEquals(80, state.adaptive.intensityPercent)
+        assertEquals(com.example.model.AdaptiveEqSpeed.FAST, state.adaptive.speed)
+        assertEquals(com.example.model.AdaptiveEqMode.GENRE, state.adaptive.mode)
+        assertTrue(state.adaptive.frozen)
+
+        val statusRes = engine.executeCommand("eq adaptive status")
+        assertFalse(statusRes.isError)
+        assertTrue(statusRes.message.contains("EQ Adaptativo:"))
+
+        val diagRes = engine.executeCommand("audio diag")
+        assertFalse(diagRes.isError)
+        assertTrue(diagRes.message.contains("Procesador EQ:"))
+        assertTrue(diagRes.message.contains("EQ Adaptativo:"))
+
+        assertFalse(engine.executeCommand("eq adaptive freeze off").isError)
+        assertFalse(engine.executeCommand("eq adaptive off").isError)
+        assertFalse(eqRepo.eqState.value.adaptive.enabled)
+    }
+
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(8 + payload.size)
         val total = 8 + payload.size

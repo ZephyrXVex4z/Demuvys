@@ -82,6 +82,10 @@ object AudioDeviceTerminalCommands {
                         appendLine("Ruta:")
                         report.audioPathSteps.forEach { appendLine("  $it") }
                         appendLine("Telemetría DSP: RG=${String.format("%+.2f", report.appliedReplayGainDb)} dB | Norm=${String.format("%+.2f", report.normalizationGainDb)} dB | Comp GR=-${String.format("%.2f", report.compressorGainReductionDb)} dB")
+                        appendLine("Procesador EQ: ${if (report.eqProcessorActive) "ACTIVO" else "INACTIVO"} | EQ=${if (report.eqEnabled) "ON" else "OFF"} | ${report.eqSampleRateHz} Hz | ${report.eqInputEncodingLabel} | Filtros activos=${report.eqActiveFilterCount}")
+                        if (report.adaptiveEqActive) {
+                            appendLine("EQ Adaptativo: ACTIVO (Perfil=${report.adaptiveEqProfileLabel}, Comp=${String.format("%+.2f", report.adaptiveEqCompensationDb)} dB)")
+                        }
                         appendLine("Etiquetas ReplayGain: ${report.replayGainTagSummary}")
                         report.activeDevice?.let { dev ->
                             appendLine("DAC / Salida activa: ${dev.summaryLine()}")

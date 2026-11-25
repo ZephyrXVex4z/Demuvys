@@ -17,6 +17,7 @@ import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioOutputDeviceType
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.DeviceAudioProfile
+import com.example.model.EqualizerLiveDiagnostics
 import com.example.model.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -210,7 +211,11 @@ class AudioDeviceMonitor(
         return true
     }
 
-    fun buildDiagnosticsReport(song: Song?, sinkSampleRateHz: Int): AudioDiagnosticsReport {
+    fun buildDiagnosticsReport(
+        song: Song?,
+        sinkSampleRateHz: Int,
+        eqDiagnostics: EqualizerLiveDiagnostics = EqualizerLiveDiagnostics()
+    ): AudioDiagnosticsReport {
         val dsp = dspCoordinator.dspSettings.value
         val telemetry = dspCoordinator.refreshLiveTelemetry()
         val eqState = eqRepository.eqState.value
@@ -283,7 +288,15 @@ class AudioDeviceMonitor(
             allDevices = all,
             isResamplingLikely = resamplingLikely,
             resamplingReason = resamplingReason,
-            audioPathSteps = pathSteps
+            audioPathSteps = pathSteps,
+            eqProcessorActive = eqDiagnostics.processorActive,
+            eqEnabled = eqDiagnostics.eqEnabled,
+            eqSampleRateHz = eqDiagnostics.sampleRateHz,
+            eqInputEncodingLabel = eqDiagnostics.inputEncodingLabel,
+            eqActiveFilterCount = eqDiagnostics.activeFilterCount,
+            adaptiveEqActive = eqDiagnostics.adaptiveEnabled,
+            adaptiveEqProfileLabel = eqDiagnostics.adaptiveProfileName,
+            adaptiveEqCompensationDb = eqDiagnostics.adaptiveCompensationDb
         )
     }
 

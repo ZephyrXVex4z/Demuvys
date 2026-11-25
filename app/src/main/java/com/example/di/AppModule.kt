@@ -55,7 +55,7 @@ val appModule = module {
 
     single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { FileExplorerRepository(androidContext(), get(), get()) }
-    single { EqRepository(get(), get(), get()) }
+    single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
@@ -70,7 +70,7 @@ val appModule = module {
     viewModel { LibraryViewModel(get(), get(), get(), get()) }
     viewModel { FileExplorerViewModel(get(), get()) }
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get()) }
-    viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get()) }
+    viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
