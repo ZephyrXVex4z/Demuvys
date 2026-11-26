@@ -295,6 +295,21 @@ enum class LyricsBackgroundMode(val key: String, val label: String) {
     }
 }
 
+enum class LyricsScrollSpeed(val key: String, val label: String, val durationMs: Int) {
+    SLOW("slow", "Lento", 560),
+    NORMAL("normal", "Normal", 440),
+    FAST("fast", "Rápido", 320);
+
+    companion object {
+        fun fromKey(key: String): LyricsScrollSpeed? = when (key.trim().lowercase()) {
+            "slow", "lento", "suave" -> SLOW
+            "normal", "medium", "medio" -> NORMAL
+            "fast", "rapido", "rápido" -> FAST
+            else -> null
+        }
+    }
+}
+
 /**
  * Todas las opciones de personalización visual y de comportamiento de las letras .lrc / palabra por palabra.
  */
@@ -327,7 +342,10 @@ data class LyricsSettings(
     val solidBackgroundHex: String = "#111622",
     val autoScroll: Boolean = true,
     val tapToSeek: Boolean = true,
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    val smoothClockEnabled: Boolean = true,
+    val scrollSpeed: LyricsScrollSpeed = LyricsScrollSpeed.NORMAL,
+    val staggerEnabled: Boolean = true
 )
 
 data class LyricsPreset(
@@ -515,6 +533,9 @@ object LyricsPresetCodec {
                 put("autoScroll", s.autoScroll)
                 put("tapToSeek", s.tapToSeek)
                 put("keepScreenOn", s.keepScreenOn)
+                put("smoothClockEnabled", s.smoothClockEnabled)
+                put("scrollSpeed", s.scrollSpeed.key)
+                put("staggerEnabled", s.staggerEnabled)
             }
             arr.put(obj)
         }
@@ -563,7 +584,11 @@ object LyricsPresetCodec {
                     solidBackgroundHex = obj.optString("solidBackgroundHex", "#111622"),
                     autoScroll = obj.optBoolean("autoScroll", true),
                     tapToSeek = obj.optBoolean("tapToSeek", true),
-                    keepScreenOn = obj.optBoolean("keepScreenOn", true)
+                    keepScreenOn = obj.optBoolean("keepScreenOn", true),
+                    smoothClockEnabled = obj.optBoolean("smoothClockEnabled", true),
+                    scrollSpeed = LyricsScrollSpeed.fromKey(obj.optString("scrollSpeed", "normal"))
+                        ?: LyricsScrollSpeed.NORMAL,
+                    staggerEnabled = obj.optBoolean("staggerEnabled", true)
                 )
                 result += LyricsPreset(name = name, isBuiltIn = false, settings = settings)
             }

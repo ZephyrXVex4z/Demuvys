@@ -127,7 +127,8 @@ data class ZephyrLabSettings(
     val convolverIrName: String = "Sin archivo IR",
     val convolverMixPercent: Int = 35,
     val convolverPreampDb: Float = 0f,
-    val experimentalVisualizerStyle: ExperimentalVisualizerStyle = ExperimentalVisualizerStyle.SPECTRUM
+    val experimentalVisualizerStyle: ExperimentalVisualizerStyle = ExperimentalVisualizerStyle.SPECTRUM,
+    val lyricsFpsMeterEnabled: Boolean = false
 )
 
 data class LufsTelemetry(
@@ -243,6 +244,7 @@ object CustomizationAndLabCodec {
         put("convolverMixPercent", l.convolverMixPercent)
         put("convolverPreampDb", l.convolverPreampDb.toDouble())
         put("experimentalVisualizerStyle", l.experimentalVisualizerStyle.key)
+        put("lyricsFpsMeterEnabled", l.lyricsFpsMeterEnabled)
     }
 
     fun decodeLab(obj: JSONObject?): ZephyrLabSettings {
@@ -256,7 +258,8 @@ object CustomizationAndLabCodec {
             convolverPreampDb = obj.optDouble("convolverPreampDb", 0.0).toFloat().coerceIn(-12f, 12f),
             experimentalVisualizerStyle = ExperimentalVisualizerStyle.fromKey(
                 obj.optString("experimentalVisualizerStyle", "spectrum")
-            )
+            ),
+            lyricsFpsMeterEnabled = obj.optBoolean("lyricsFpsMeterEnabled", false)
         )
     }
 

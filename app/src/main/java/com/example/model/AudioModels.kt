@@ -256,5 +256,7 @@ data class PlaybackUiState(
     val sleepAfterCurrentTrack: Boolean = false,
     val audioSessionActive: Boolean = false,
     val outputSampleRateHz: Int = 0,
-    val outputEncodingLabel: String = "32-bit Float PCM"
+    val outputEncodingLabel: String = "32-bit Float PCM",
+    val playbackSpeed: Float = 1.0f,
+    val isBuffering: Boolean = false
 )

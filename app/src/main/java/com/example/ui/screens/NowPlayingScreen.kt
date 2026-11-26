@@ -10,7 +10,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
@@ -102,6 +101,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,13 +119,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -135,13 +133,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -174,15 +168,23 @@ import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.CavaVisualizer
+import com.example.ui.components.InstrumentalPauseDots
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsBackgroundBackdrop
+import com.example.ui.components.LyricsCanvasText
 import com.example.ui.components.LyricsCustomizationSheet
+import com.example.ui.components.LyricsFpsMeterBadge
 import com.example.ui.components.OnlineLyricsSearchSheet
 import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SkeuomorphicPlayerView
+import com.example.ui.components.SmoothLyricsLineContainer
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.findInstrumentalGap
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.rememberLyricsFpsTracker
+import com.example.ui.components.rememberSmoothLyricsPosition
+import com.example.ui.components.rememberSmoothLyricsScrollController
 import com.example.ui.components.resolveLyricsColors
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
@@ -582,6 +584,10 @@ fun NowPlayingScreen(
                         song = song,
                         lyrics = lyrics,
                         positionMsFlow = playerViewModel.playbackPositionMs,
+                        isPlaying = playbackState.isPlaying,
+                        playbackSpeed = playbackState.playbackSpeed,
+                        isBuffering = playbackState.isBuffering,
+                        showFpsMeter = settings.zephyrLab.lyricsFpsMeterEnabled,
                         albumAccentColor = albumAccentColor,
                         lyricsSettings = effectiveLyricsSettings,
                         appFontStyle = effectiveFontStyle,
@@ -1928,6 +1934,10 @@ private fun SyncedLyricsPanel(
     song: Song,
     lyrics: LrcDocument,
     positionMsFlow: StateFlow<Long>,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    isBuffering: Boolean,
+    showFpsMeter: Boolean,
     albumAccentColor: Color?,
     lyricsSettings: LyricsSettings,
     appFontStyle: FontStyle,
@@ -1943,7 +1953,15 @@ private fun SyncedLyricsPanel(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val smoothPositionState = rememberSmoothLyricsPosition(
+        playerPositionFlow = positionMsFlow,
+        isPlaying = isPlaying,
+        playbackSpeed = playbackSpeed,
+        isBuffering = isBuffering,
+        smoothEnabled = lyricsSettings.smoothClockEnabled,
+        trackKey = song.uri
+    )
+    val fpsSample = rememberLyricsFpsTracker(enabled = showFpsMeter)
     val fxLevel = LocalEffectsLevel.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val haptic = LocalHapticFeedback.current
@@ -2111,232 +2129,157 @@ private fun SyncedLyricsPanel(
                         }
                     }
                 } else {
-                    val activeIndex = lyrics.activeLineIndex(positionMs, songOffsetMs)
-                    val effectivePosMs = lyrics.adjustedPositionMs(positionMs, songOffsetMs)
-                    val listState = rememberLazyListState()
-                    val transDuration = lyricsSettings.wordEffectDurationMs.coerceIn(120, 800)
-                    val useMotion = fxLevel != EffectsLevel.OFF && lyricsSettings.animationType != LyricsAnimationType.NONE
-
-                    LaunchedEffect(activeIndex, lyricsSettings.autoScroll, lyricsSettings.animationType) {
-                        if (lyricsSettings.autoScroll && activeIndex >= 0) {
-                            val targetIdx = (activeIndex - 2).coerceAtLeast(0)
-                            if (!useMotion) {
-                                listState.scrollToItem(targetIdx)
-                            } else {
-                                listState.animateScrollToItem(targetIdx)
-                            }
+                    val activeIndex by remember(lyrics, songOffsetMs) {
+                        derivedStateOf {
+                            lyrics.activeLineIndex(smoothPositionState.value, songOffsetMs)
                         }
                     }
+                    val activeGap by remember(lyrics, songOffsetMs) {
+                        derivedStateOf {
+                            if (lyrics.isPlainOnly) null
+                            else findInstrumentalGap(
+                                lines = lyrics.lines,
+                                positionMs = lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
+                            )
+                        }
+                    }
+                    val listState = rememberLazyListState()
+                    val useMotion = fxLevel != EffectsLevel.OFF && lyricsSettings.animationType != LyricsAnimationType.NONE
+                    val cascadeState = rememberSmoothLyricsScrollController(
+                        listState = listState,
+                        activeIndex = activeIndex,
+                        autoScrollEnabled = lyricsSettings.autoScroll,
+                        scrollSpeed = lyricsSettings.scrollSpeed,
+                        useMotion = useMotion,
+                        staggerEnabled = lyricsSettings.staggerEnabled,
+                        lineCount = lyrics.lines.size
+                    )
 
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            horizontal = 18.dp,
-                            vertical = 20.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(lyricsSettings.lineSpacingDp.dp),
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
                     ) {
-                        itemsIndexed(
-                            items = lyrics.lines,
-                            key = { idx, line -> "${line.timestampMs}_$idx" }
-                        ) { idx, line ->
-                            val isHighlighted = if (lyrics.isPlainOnly) true else idx == activeIndex
-                            val isPast = !lyrics.isPlainOnly && activeIndex >= 0 && idx < activeIndex
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = 18.dp,
+                                end = 18.dp,
+                                top = 20.dp,
+                                bottom = 96.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(lyricsSettings.lineSpacingDp.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("synced_lyrics_lazy_column")
+                        ) {
+                            itemsIndexed(
+                                items = lyrics.lines,
+                                key = { idx, line -> "${line.timestampMs}_$idx" }
+                            ) { idx, line ->
+                                val isHighlighted = if (lyrics.isPlainOnly) true else idx == activeIndex
+                                val isPast = !lyrics.isPlainOnly && activeIndex >= 0 && idx < activeIndex
+                                val nextLineTimestampMs = lyrics.lines.getOrNull(idx + 1)?.timestampMs
 
-                            val targetScale = when {
-                                lyrics.isPlainOnly -> 1f
-                                isHighlighted && (lyricsSettings.lineTransition == LyricsLineTransition.ZOOM ||
-                                    lyricsSettings.lineTransition == LyricsLineTransition.APPLE_MUSIC) -> lyricsSettings.activeScale
-                                isHighlighted -> lyricsSettings.activeScale.coerceAtMost(1.06f)
-                                else -> 1f
-                            }
-                            val targetAlpha = if (isHighlighted) 1f else lyricsSettings.inactiveOpacity
-                            val targetBlur = when {
-                                !allowBlur || isHighlighted -> 0f
-                                lyricsSettings.lineTransition == LyricsLineTransition.BLUR ->
-                                    lyricsSettings.inactiveBlurDp.coerceAtLeast(2.5f)
-                                else -> lyricsSettings.inactiveBlurDp
-                            }
-                            val targetSlideX = when {
-                                !useMotion || lyrics.isPlainOnly -> 0f
-                                lyricsSettings.lineTransition == LyricsLineTransition.SLIDE && !isHighlighted -> 10f
-                                else -> 0f
-                            }
-                            val targetColor = when {
-                                isHighlighted -> resolvedColors.active
-                                isPast -> resolvedColors.past
-                                else -> resolvedColors.inactive
-                            }
+                                val clickMod = if (lyricsSettings.tapToSeek && !lyrics.isPlainOnly) {
+                                    Modifier.clickable {
+                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val seekTarget = (line.timestampMs + lyrics.offsetMs + songOffsetMs).coerceAtLeast(0L)
+                                        onSeekTo(seekTarget)
+                                    }
+                                } else Modifier
 
-                            val scale by animateFloatAsState(
-                                targetValue = targetScale,
-                                animationSpec = when {
-                                    !useMotion -> snap()
-                                    lyricsSettings.lineTransition == LyricsLineTransition.APPLE_MUSIC ||
-                                        lyricsSettings.animationType == LyricsAnimationType.SPRING -> spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                    else -> tween(durationMillis = transDuration)
-                                },
-                                label = "lyric_scale"
-                            )
-                            val alphaAnim by animateFloatAsState(
-                                targetValue = targetAlpha,
-                                animationSpec = if (!useMotion) snap() else tween(transDuration),
-                                label = "lyric_alpha"
-                            )
-                            val blurAnim by animateFloatAsState(
-                                targetValue = targetBlur,
-                                animationSpec = if (!useMotion) snap() else tween(transDuration),
-                                label = "lyric_blur"
-                            )
-                            val slideXAnim by animateFloatAsState(
-                                targetValue = targetSlideX,
-                                animationSpec = if (!useMotion) snap() else tween(transDuration),
-                                label = "lyric_slide_x"
-                            )
-                            val colorAnim by animateColorAsState(
-                                targetValue = targetColor,
-                                animationSpec = if (!useMotion) snap() else tween(transDuration),
-                                label = "lyric_color"
-                            )
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (idx == 0 && activeGap?.afterLineIndex == -1) {
+                                        InstrumentalPauseDots(
+                                            gapState = activeGap,
+                                            alignment = lyricsSettings.alignment,
+                                            activeColor = resolvedColors.activeWord,
+                                            secondaryColor = resolvedColors.secondaryGradient,
+                                            effectivePositionProvider = {
+                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
+                                            },
+                                            modifier = Modifier.padding(bottom = 8.dp)
+                                        )
+                                    }
 
-                            val blurMod = if (allowBlur && blurAnim > 0.1f) Modifier.blur(blurAnim.dp) else Modifier
-                            val clickMod = if (lyricsSettings.tapToSeek && !lyrics.isPlainOnly) {
-                                Modifier.clickable {
-                                    if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val seekTarget = (line.timestampMs + lyrics.offsetMs + songOffsetMs).coerceAtLeast(0L)
-                                    onSeekTo(seekTarget)
-                                }
-                            } else Modifier
+                                    SmoothLyricsLineContainer(
+                                        lineIndex = idx,
+                                        activeIndex = activeIndex,
+                                        isHighlighted = isHighlighted,
+                                        isPlainOnly = lyrics.isPlainOnly,
+                                        lyricsSettings = lyricsSettings,
+                                        useMotion = useMotion,
+                                        allowBlur = allowBlur,
+                                        scaleOrigin = scaleOrigin,
+                                        cascadeState = cascadeState,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(clickMod)
+                                            .padding(vertical = 4.dp)
+                                    ) { focusProvider ->
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            LyricsCanvasText(
+                                                line = line,
+                                                nextLineTimestampMs = nextLineTimestampMs,
+                                                isHighlighted = isHighlighted,
+                                                isPast = isPast,
+                                                isPlainOnly = lyrics.isPlainOnly,
+                                                fontFamily = fontFamily,
+                                                baseWeight = baseWeight,
+                                                textAlign = textAlign,
+                                                lyricsSettings = lyricsSettings,
+                                                resolvedColors = resolvedColors,
+                                                effectivePositionProvider = {
+                                                    lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
+                                                },
+                                                focusProvider = focusProvider
+                                            )
 
-                            val lineContainerModifier = Modifier
-                                .fillMaxWidth()
-                                .then(clickMod)
-                                .alpha(alphaAnim)
-                                .then(blurMod)
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationX = slideXAnim
-                                    transformOrigin = scaleOrigin
-                                }
-                                .padding(vertical = 4.dp)
-
-                            Column(modifier = lineContainerModifier) {
-                                if (!lyrics.isPlainOnly && isHighlighted && lyricsSettings.wordByWordHighlight && line.words.isNotEmpty()) {
-                                    val intensity = lyricsSettings.wordEffectIntensity.coerceIn(0f, 1f)
-                                    val annotated = buildAnnotatedString {
-                                        line.words.forEachIndexed { wIdx, word ->
-                                            val prog = word.progressAt(effectivePosMs)
-                                            val isActivelySinging = prog in 0.001f..0.999f
-                                            val isSung = prog >= 1f
-                                            val baseFutureColor = colorAnim.copy(alpha = 0.40f)
-                                            val activeColorTarget = if (lyricsSettings.gradientEnabled) {
-                                                lerp(resolvedColors.activeWord, resolvedColors.secondaryGradient, prog)
-                                            } else {
-                                                resolvedColors.activeWord
-                                            }
-                                            val style = when {
-                                                isSung -> SpanStyle(
-                                                    color = resolvedColors.sungWord,
-                                                    fontWeight = if (baseWeight == FontWeight.Bold) FontWeight.ExtraBold else baseWeight
+                                            if (lyricsSettings.showTranslatedLyrics && !line.secondaryText.isNullOrBlank()) {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                val secondaryColor = when {
+                                                    isHighlighted -> resolvedColors.active
+                                                    isPast -> resolvedColors.past
+                                                    else -> resolvedColors.inactive
+                                                }.copy(alpha = 0.80f)
+                                                Text(
+                                                    text = line.secondaryText,
+                                                    fontFamily = fontFamily,
+                                                    fontWeight = FontWeight.Normal,
+                                                    fontSize = (lyricsSettings.fontSizeSp * 0.72f).coerceAtLeast(12f).sp,
+                                                    lineHeight = (lyricsSettings.fontSizeSp * 0.96f).sp,
+                                                    color = secondaryColor,
+                                                    textAlign = textAlign,
+                                                    modifier = Modifier.fillMaxWidth()
                                                 )
-                                                isActivelySinging -> {
-                                                    val lerped = lerp(baseFutureColor, activeColorTarget, prog)
-                                                    val envelope = sin(prog * PI).toFloat().coerceIn(0f, 1f)
-                                                    when (lyricsSettings.wordEffect) {
-                                                        LyricsWordEffect.PROGRESSIVE_FILL -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold
-                                                        )
-                                                        LyricsWordEffect.GLOW -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            shadow = Shadow(
-                                                                color = resolvedColors.activeWord,
-                                                                blurRadius = (6f + 16f * envelope) * intensity
-                                                            )
-                                                        )
-                                                        LyricsWordEffect.SOFT_AURA -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            background = resolvedColors.activeWord.copy(alpha = 0.24f * intensity * envelope),
-                                                            shadow = Shadow(
-                                                                color = resolvedColors.activeWord.copy(alpha = 0.65f),
-                                                                blurRadius = 10f * intensity
-                                                            )
-                                                        )
-                                                        LyricsWordEffect.LIFT -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            baselineShift = BaselineShift(0.16f * intensity * envelope)
-                                                        )
-                                                        LyricsWordEffect.SCALE -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            fontSize = (lyricsSettings.fontSizeSp * (1f + 0.14f * intensity * envelope)).sp
-                                                        )
-                                                        LyricsWordEffect.SUBTLE_VIBRATION -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            baselineShift = BaselineShift(0.05f * intensity * sin((prog * 14f) + wIdx))
-                                                        )
-                                                        LyricsWordEffect.WAVE -> SpanStyle(
-                                                            color = lerped,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            baselineShift = BaselineShift(0.14f * intensity * sin((prog * PI * 2f) + wIdx * 0.7f).toFloat())
-                                                        )
-                                                    }
-                                                }
-                                                else -> SpanStyle(
-                                                    color = baseFutureColor,
-                                                    fontWeight = baseWeight
-                                                )
-                                            }
-                                            withStyle(style) {
-                                                append(word.text)
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = annotated,
-                                        fontFamily = fontFamily,
-                                        fontWeight = baseWeight,
-                                        fontSize = lyricsSettings.fontSizeSp.sp,
-                                        lineHeight = (lyricsSettings.fontSizeSp * 1.32f).sp,
-                                        textAlign = textAlign,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else {
-                                    Text(
-                                        text = line.text,
-                                        fontFamily = fontFamily,
-                                        fontWeight = baseWeight,
-                                        fontSize = lyricsSettings.fontSizeSp.sp,
-                                        lineHeight = (lyricsSettings.fontSizeSp * 1.32f).sp,
-                                        color = colorAnim,
-                                        textAlign = textAlign,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
 
-                                if (lyricsSettings.showTranslatedLyrics && !line.secondaryText.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = line.secondaryText,
-                                        fontFamily = fontFamily,
-                                        fontWeight = FontWeight.Normal,
-                                        fontSize = (lyricsSettings.fontSizeSp * 0.72f).coerceAtLeast(12f).sp,
-                                        lineHeight = (lyricsSettings.fontSizeSp * 0.96f).sp,
-                                        color = colorAnim.copy(alpha = 0.80f),
-                                        textAlign = textAlign,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    if (activeGap?.afterLineIndex == idx) {
+                                        InstrumentalPauseDots(
+                                            gapState = activeGap,
+                                            alignment = lyricsSettings.alignment,
+                                            activeColor = resolvedColors.activeWord,
+                                            secondaryColor = resolvedColors.secondaryGradient,
+                                            effectivePositionProvider = {
+                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
+                                            },
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
                                 }
                             }
+                        }
+
+                        if (showFpsMeter) {
+                            LyricsFpsMeterBadge(
+                                sample = fpsSample,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            )
                         }
                     }
                 }
@@ -2344,3 +2287,4 @@ private fun SyncedLyricsPanel(
         }
     }
 }
+

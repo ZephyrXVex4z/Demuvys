@@ -19,6 +19,7 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsWordEffect
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
@@ -333,16 +334,16 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo letras palabra por palabra, efectos, transiciones, colores, presets y búsqueda LRCLIB."
+            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, reloj 60fps, scroll suave, cascada, colores, presets y búsqueda LRCLIB."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
-                "offset", "preset", "autoscroll", "font", "weight", "spacing", "inactive",
-                "past", "opacity", "scale", "anim", "transition", "karaoke", "wordeffect",
-                "wordintensity", "wordduration", "translated", "online", "bg", "bgcolor",
-                "tap", "keepon", "reset"
+                "offset", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
+                "spacing", "inactive", "past", "opacity", "scale", "anim", "transition", "karaoke",
+                "wordeffect", "wordintensity", "wordduration", "translated", "online", "bg",
+                "bgcolor", "tap", "keepon", "reset"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "size" -> listOf("18", "22", "25", "28")
@@ -361,7 +362,9 @@ object BuiltInCommands {
                 "wordeffect" -> LyricsWordEffect.entries.map { it.key }
                 "wordintensity" -> listOf("0.4", "0.7", "1.0")
                 "wordduration" -> listOf("180", "260", "400")
-                "karaoke", "wordhighlight", "translated", "online", "autoscroll", "tap", "keepon" -> listOf("on", "off")
+                "karaoke", "wordhighlight", "translated", "online", "autoscroll", "smooth", "stagger", "tap", "keepon" ->
+                    listOf("on", "off")
+                "scroll" -> LyricsScrollSpeed.entries.map { it.key }
                 "bg" -> listOf("blur", "gradient", "solid", "amoled")
                 "bgcolor" -> listOf("#111622", "#0F172A", "#1E1B4B")
                 "offset" -> listOf("+300", "-300", "0", "add", "reset")
@@ -623,6 +626,22 @@ object BuiltInCommands {
                     val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics autoscroll on|off", isError = true)
                     ctx.settingsRepository.setLyricsAutoScroll(on)
                     CommandResult("Desplazamiento automático de letras ${if (on) "activado" else "desactivado"}.")
+                }
+                "smooth" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics smooth on|off", isError = true)
+                    ctx.settingsRepository.setLyricsSmoothClockEnabled(on)
+                    CommandResult("Reloj suave 60 FPS para letras ${if (on) "activado" else "desactivado"}.")
+                }
+                "scroll" -> {
+                    val speed = arg1?.let { LyricsScrollSpeed.fromKey(it) }
+                        ?: return CommandResult("Velocidades válidas: slow, normal, fast.", isError = true)
+                    ctx.settingsRepository.setLyricsScrollSpeed(speed)
+                    CommandResult("Velocidad de desplazamiento de letras: ${speed.label} (${speed.durationMs} ms).")
+                }
+                "stagger" -> {
+                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics stagger on|off", isError = true)
+                    ctx.settingsRepository.setLyricsStaggerEnabled(on)
+                    CommandResult("Cascada escalonada en líneas ${if (on) "activada" else "desactivada"}.")
                 }
                 "tap" -> {
                     val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics tap on|off", isError = true)

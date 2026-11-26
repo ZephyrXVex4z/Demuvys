@@ -361,9 +361,10 @@ internal fun TerminalSettingsSubscreen(
         Text(
             text = "Comandos rápidos útiles:\n" +
                 "• ui effects <max|balanced|min|off> / ui haptics <on|off>\n" +
+                "• lyrics smooth <on|off> / lyrics scroll <slow|normal|fast> / lyrics stagger <on|off>\n" +
                 "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
-                "• lab lufs — telemetría LUFS BS.1770 • scrobble export",
+                "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -649,6 +650,17 @@ internal fun BetaLabSettingsSubscreen(
                         }
                     }
                 }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                SettingSwitchRow(
+                    title = "Medidor FPS en panel de letras",
+                    subtitle = "Muestra cuadros por segundo (FPS) y ms de cuadro en vivo sobre las letras",
+                    checked = lab.lyricsFpsMeterEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsViewModel.updateZephyrLab { it.copy(lyricsFpsMeterEnabled = enabled) }
+                    },
+                    modifier = Modifier.testTag("lab_lyrics_fps_meter_switch")
+                )
             }
         }
     }

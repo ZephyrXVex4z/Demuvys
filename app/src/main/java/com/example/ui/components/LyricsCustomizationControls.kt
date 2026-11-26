@@ -89,6 +89,7 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
 import com.example.model.Song
@@ -914,6 +915,31 @@ fun LyricsCustomizationContent(
                     onCheckedChange = { settingsViewModel.setLyricsAutoScroll(it) }
                 )
                 LyricsSwitchRow(
+                    title = "Reloj suave a 60 FPS",
+                    subtitle = "Interpola cada fotograma entre actualizaciones del reproductor",
+                    checked = lyrics.smoothClockEnabled,
+                    onCheckedChange = { settingsViewModel.setLyricsSmoothClockEnabled(it) },
+                    modifier = Modifier.testTag("lyrics_smooth_clock_switch")
+                )
+                Text("Velocidad de desplazamiento", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LyricsScrollSpeed.entries.forEach { speed ->
+                        FilterChip(
+                            selected = lyrics.scrollSpeed == speed,
+                            onClick = { settingsViewModel.setLyricsScrollSpeed(speed) },
+                            label = { Text(speed.label) },
+                            modifier = Modifier.testTag("lyrics_scroll_speed_${speed.key}")
+                        )
+                    }
+                }
+                LyricsSwitchRow(
+                    title = "Cascada escalonada de líneas",
+                    subtitle = "Efecto elástico escalonado al cambiar de verso",
+                    checked = lyrics.staggerEnabled,
+                    onCheckedChange = { settingsViewModel.setLyricsStaggerEnabled(it) },
+                    modifier = Modifier.testTag("lyrics_stagger_switch")
+                )
+                LyricsSwitchRow(
                     title = "Tocar línea para saltar",
                     subtitle = "Permite pulsar cualquier línea de letra para ir a ese instante",
                     checked = lyrics.tapToSeek,
@@ -1048,11 +1074,12 @@ private fun LyricsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)

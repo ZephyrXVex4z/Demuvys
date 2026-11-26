@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -263,6 +264,12 @@ class PlaybackController(
                 refreshWidgets(force = true)
             }
 
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                _uiState.update {
+                    it.copy(playbackSpeed = playbackParameters.speed.coerceAtLeast(0.1f))
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val failingIdx = player.currentMediaItemIndex
                 val failingSong = currentQueue.getOrNull(failingIdx)
@@ -446,7 +453,9 @@ class PlaybackController(
                 durationMs = player.duration.takeIf { d -> d > 0 } ?: currentSong?.durationMs ?: 0L,
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = mapRepeatMode(player.repeatMode),
-                audioSessionActive = currentSong != null
+                audioSessionActive = currentSong != null,
+                playbackSpeed = player.playbackParameters.speed.coerceAtLeast(0.1f),
+                isBuffering = player.playbackState == Player.STATE_BUFFERING
             )
         }
     }

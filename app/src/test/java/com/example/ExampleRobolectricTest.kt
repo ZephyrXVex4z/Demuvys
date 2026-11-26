@@ -1586,6 +1586,70 @@ class ExampleRobolectricTest {
         assertEquals(listOf("Alpha", "Beta"), sortedAlbumOrder.map { it.title })
     }
 
+    @Test
+    fun `lyrics smooth scroll stagger codec and lab fps persist via terminal repository and backup`(): Unit = runBlocking {
+        assertEquals(com.example.model.LyricsScrollSpeed.SLOW, com.example.model.LyricsScrollSpeed.fromKey("lento"))
+        assertEquals(com.example.model.LyricsScrollSpeed.FAST, com.example.model.LyricsScrollSpeed.fromKey("fast"))
+
+        val preset = LyricsPreset(
+            name = "CustomFluid",
+            isBuiltIn = false,
+            settings = LyricsSettings(
+                presetName = "CustomFluid",
+                smoothClockEnabled = false,
+                scrollSpeed = com.example.model.LyricsScrollSpeed.FAST,
+                staggerEnabled = false
+            )
+        )
+        val decodedPreset = LyricsPresetCodec.decodePresets(LyricsPresetCodec.encodePresets(listOf(preset)))
+        assertEquals(1, decodedPreset.size)
+        assertFalse(decodedPreset[0].settings.smoothClockEnabled)
+        assertEquals(com.example.model.LyricsScrollSpeed.FAST, decodedPreset[0].settings.scrollSpeed)
+        assertFalse(decodedPreset[0].settings.staggerEnabled)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+
+        assertFalse(engine.executeCommand("lyrics smooth off").isError)
+        assertFalse(engine.executeCommand("lyrics scroll fast").isError)
+        assertFalse(engine.executeCommand("lyrics stagger off").isError)
+        assertFalse(engine.executeCommand("lab fps on").isError)
+
+        val current = settingsRepo.getCurrentSettings()
+        assertFalse(current.lyrics.smoothClockEnabled)
+        assertEquals(com.example.model.LyricsScrollSpeed.FAST, current.lyrics.scrollSpeed)
+        assertFalse(current.lyrics.staggerEnabled)
+        assertTrue(current.zephyrLab.lyricsFpsMeterEnabled)
+
+        val backupJson = backupManager.exportBackupJson()
+
+        assertFalse(engine.executeCommand("lyrics smooth on").isError)
+        assertFalse(engine.executeCommand("lyrics scroll slow").isError)
+        assertFalse(engine.executeCommand("lyrics stagger on").isError)
+        assertFalse(engine.executeCommand("lab fps off").isError)
+
+        val afterReset = settingsRepo.getCurrentSettings()
+        assertTrue(afterReset.lyrics.smoothClockEnabled)
+        assertEquals(com.example.model.LyricsScrollSpeed.SLOW, afterReset.lyrics.scrollSpeed)
+        assertTrue(afterReset.lyrics.staggerEnabled)
+        assertFalse(afterReset.zephyrLab.lyricsFpsMeterEnabled)
+
+        val restoreReport = backupManager.importBackupJson(backupJson)
+        assertTrue(restoreReport.success)
+
+        val restored = settingsRepo.getCurrentSettings()
+        assertFalse(restored.lyrics.smoothClockEnabled)
+        assertEquals(com.example.model.LyricsScrollSpeed.FAST, restored.lyrics.scrollSpeed)
+        assertFalse(restored.lyrics.staggerEnabled)
+        assertTrue(restored.zephyrLab.lyricsFpsMeterEnabled)
+    }
+
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(8 + payload.size)
         val total = 8 + payload.size

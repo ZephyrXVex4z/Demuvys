@@ -49,6 +49,7 @@ import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPreset
+import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsWordEffect
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.PersonalizationSettings
@@ -398,6 +399,9 @@ class SettingsViewModel(
     fun setLyricsAutoScroll(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsAutoScroll(enabled) }
     fun setLyricsTapToSeek(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsTapToSeek(enabled) }
     fun setLyricsKeepScreenOn(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsKeepScreenOn(enabled) }
+    fun setLyricsSmoothClockEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsSmoothClockEnabled(enabled) }
+    fun setLyricsScrollSpeed(speed: LyricsScrollSpeed) = viewModelScope.launch { settingsRepository.setLyricsScrollSpeed(speed) }
+    fun setLyricsStaggerEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsStaggerEnabled(enabled) }
     fun applyLyricsPreset(preset: LyricsPreset) = viewModelScope.launch { settingsRepository.applyLyricsPreset(preset) }
     fun saveCustomLyricsPreset(name: String) = viewModelScope.launch { settingsRepository.saveCustomLyricsPreset(name) }
     fun deleteCustomLyricsPreset(name: String) = viewModelScope.launch { settingsRepository.deleteCustomLyricsPreset(name) }

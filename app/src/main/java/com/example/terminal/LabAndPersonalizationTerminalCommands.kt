@@ -18,14 +18,14 @@ object LabAndPersonalizationTerminalCommands {
 
     private class LabCommand : TerminalCommand {
         override val name = "lab"
-        override val syntax = "lab <status | lufs <on|off> | convolver <on|off|preset <room|hall|warm>|mix <0..100>|preamp <-12..12>|clear> | visualizer <spectrum|cava|oscilloscope|radial|dual_mirror|vu_lufs>>"
-        override val description = "Configura Zephyr Lab: análisis LUFS BS.1770, convolver IR y visualizadores."
+        override val syntax = "lab <status | lufs <on|off> | convolver <on|off|preset <room|hall|warm>|mix <0..100>|preamp <-12..12>|clear> | visualizer <spectrum|cava|oscilloscope|radial|dual_mirror|vu_lufs> | fps <on|off>>"
+        override val description = "Configura Zephyr Lab: análisis LUFS BS.1770, convolver IR, visualizadores y medidor FPS de letras."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("status", "lufs", "convolver", "visualizer")
+            1 -> listOf("status", "lufs", "convolver", "visualizer", "fps")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
-                "lufs" -> listOf("on", "off")
+                "lufs", "fps" -> listOf("on", "off")
                 "convolver" -> listOf("on", "off", "preset", "mix", "preamp", "clear")
                 "visualizer" -> ExperimentalVisualizerStyle.entries.map { it.key }
                 else -> emptyList()
@@ -50,7 +50,8 @@ object LabAndPersonalizationTerminalCommands {
                         appendLine("  Integrado: ${String.format("%.1f", t.integratedLufs)} LUFS | True Peak: ${String.format("%.1f", t.truePeakDbTp)} dBTP")
                         appendLine("Convolver IR: ${if (current.convolverEnabled) "ON" else "OFF"} (${current.convolverIrName})")
                         appendLine("  Mix: ${current.convolverMixPercent}% | Preamp: ${String.format("%.1f", current.convolverPreampDb)} dB")
-                        append("Visualizador: ${current.experimentalVisualizerStyle.label} (${current.experimentalVisualizerStyle.key})")
+                        appendLine("Visualizador: ${current.experimentalVisualizerStyle.label} (${current.experimentalVisualizerStyle.key})")
+                        append("Medidor FPS letras: ${if (current.lyricsFpsMeterEnabled) "ON" else "OFF"}")
                     }
                 )
             }
@@ -139,6 +140,13 @@ object LabAndPersonalizationTerminalCommands {
                         )
                     ctx.settingsRepository.updateZephyrLab { it.copy(experimentalVisualizerStyle = matched) }
                     CommandResult("Visualizador seleccionado: ${matched.label}")
+                }
+
+                "fps" -> {
+                    val on = parseOnOff(args.getOrNull(1))
+                        ?: return CommandResult("Uso: lab fps on|off", isError = true)
+                    ctx.settingsRepository.updateZephyrLab { it.copy(lyricsFpsMeterEnabled = on) }
+                    CommandResult("Medidor FPS del panel de letras ${if (on) "activado" else "desactivado"}.")
                 }
 
                 else -> CommandResult("Uso: $syntax", isError = true)

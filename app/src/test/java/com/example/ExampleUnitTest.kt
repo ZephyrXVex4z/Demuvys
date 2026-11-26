@@ -806,6 +806,93 @@ class ExampleUnitTest {
         assertEquals(com.example.model.LyricsLineTransition.APPLE_MUSIC, com.example.model.LyricsLineTransition.fromKey("apple"))
     }
 
+    @Test
+    fun smoothLyricsClock_extrapolates60FpsMonotonicallyRespectsSpeedPauseAndSeekSnap() {
+        val timeSource = kotlin.time.TestTimeSource()
+        val clock = com.example.ui.components.SmoothLyricsClock(timeSource)
+        clock.reset(10_000L)
+
+        // Simular 12 cuadros a 60 FPS (16.67 ms por cuadro) entre actualizaciones de 200 ms del reproductor
+        val samples = mutableListOf<Long>()
+        clock.onPlayerSample(10_000L, isPlaying = true, playbackSpeed = 1.0f, isBuffering = false)
+        repeat(12) {
+            timeSource += kotlin.time.Duration.parse("16.666667ms")
+            samples += clock.stepFrame(
+                isPlaying = true,
+                playbackSpeed = 1.0f,
+                isBuffering = false,
+                smoothEnabled = true
+            )
+        }
+
+        // Debe haber progresado suave y monotónicamente (~200 ms en 12 frames) sin saltos hacia atrás
+        for (i in 1 until samples.size) {
+            assertTrue("Clock must not move backward: ${samples[i - 1]} -> ${samples[i]}", samples[i] >= samples[i - 1])
+        }
+        assertTrue("Expected extrapolated pos ~10200ms, got ${samples.last()}", samples.last() in 10_190L..10_210L)
+
+        // Deriva leve del ticker (ej. reporta 10_175 cuando el reloj ya va en ~10_200): NO retrocede
+        val afterSmallDrift = clock.onPlayerSample(10_175L, isPlaying = true, playbackSpeed = 1.0f, isBuffering = false)
+        assertTrue("Must not jump backwards on <=500ms drift", afterSmallDrift >= samples.last())
+
+        // Velocidad 1.5x debe avanzar ~150 ms en 100 ms reales
+        clock.reset(20_000L)
+        clock.onPlayerSample(20_000L, isPlaying = true, playbackSpeed = 1.5f, isBuffering = false)
+        timeSource += kotlin.time.Duration.parse("100ms")
+        val fastPos = clock.stepFrame(isPlaying = true, playbackSpeed = 1.5f, isBuffering = false, smoothEnabled = true)
+        assertTrue("Expected ~20150ms at 1.5x, got $fastPos", fastPos in 20_140L..20_160L)
+
+        // Pausa y buffering congelan el reloj
+        timeSource += kotlin.time.Duration.parse("100ms")
+        val pausedPos = clock.stepFrame(isPlaying = false, playbackSpeed = 1.5f, isBuffering = false, smoothEnabled = true)
+        assertEquals(fastPos, pausedPos)
+        val bufferingPos = clock.stepFrame(isPlaying = true, playbackSpeed = 1.5f, isBuffering = true, smoothEnabled = true)
+        assertEquals(fastPos, bufferingPos)
+
+        // Seek > 500 ms hace snap exacto
+        val snappedForward = clock.onPlayerSample(45_000L, isPlaying = true, playbackSpeed = 1.0f, isBuffering = false)
+        assertEquals(45_000L, snappedForward)
+        val snappedBackward = clock.onPlayerSample(5_000L, isPlaying = true, playbackSpeed = 1.0f, isBuffering = false)
+        assertEquals(5_000L, snappedBackward)
+    }
+
+    @Test
+    fun findInstrumentalGap_detectsLongPausesWithFadeEnvelope() {
+        val lines = listOf(
+            com.example.model.LrcLine(
+                timestampMs = 8_000L,
+                text = "Inicio vocal",
+                words = listOf(com.example.model.LrcWordSpan(8_000L, 10_000L, "Inicio vocal"))
+            ),
+            com.example.model.LrcLine(
+                timestampMs = 19_000L,
+                text = "Despues del puente",
+                words = listOf(com.example.model.LrcWordSpan(19_000L, 21_000L, "Despues del puente"))
+            ),
+            com.example.model.LrcLine(
+                timestampMs = 23_000L,
+                text = "Cierre rapido"
+            )
+        )
+
+        // Pausa introductoria (>= 5 s antes de 8_000 ms)
+        val introGap = com.example.ui.components.findInstrumentalGap(lines, positionMs = 3_500L)
+        assertNotNull(introGap)
+        assertEquals(-1, introGap!!.afterLineIndex)
+        assertTrue(introGap.opacityAt(3_500L) > 0.9f)
+        assertTrue(introGap.opacityAt(7_900L) < 0.4f)
+
+        // Pausa instrumental entre 10_000 ms y 19_000 ms (9 s)
+        val midGap = com.example.ui.components.findInstrumentalGap(lines, positionMs = 14_000L)
+        assertNotNull(midGap)
+        assertEquals(0, midGap!!.afterLineIndex)
+        assertTrue(midGap.progressAt(14_000L) in 0.3f..0.7f)
+
+        // Pausa corta entre 21_000 ms y 23_000 ms (2 s < 5 s) no muestra puntos
+        val shortGap = com.example.ui.components.findInstrumentalGap(lines, positionMs = 21_800L)
+        assertEquals(null, shortGap)
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

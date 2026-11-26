@@ -45,6 +45,7 @@ import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
 import com.example.model.MacroAndCommandCodec
@@ -703,6 +704,9 @@ class ZephyrBackupManager(
         put("autoScroll", l.autoScroll)
         put("tapToSeek", l.tapToSeek)
         put("keepScreenOn", l.keepScreenOn)
+        put("smoothClockEnabled", l.smoothClockEnabled)
+        put("scrollSpeed", l.scrollSpeed.key)
+        put("staggerEnabled", l.staggerEnabled)
     }
 
     private fun decodeLyrics(obj: JSONObject): LyricsSettings = LyricsSettings(
@@ -734,7 +738,10 @@ class ZephyrBackupManager(
         solidBackgroundHex = obj.optString("solidBackgroundHex", "#111622"),
         autoScroll = obj.optBoolean("autoScroll", true),
         tapToSeek = obj.optBoolean("tapToSeek", true),
-        keepScreenOn = obj.optBoolean("keepScreenOn", true)
+        keepScreenOn = obj.optBoolean("keepScreenOn", true),
+        smoothClockEnabled = obj.optBoolean("smoothClockEnabled", true),
+        scrollSpeed = LyricsScrollSpeed.fromKey(obj.optString("scrollSpeed", "normal")) ?: LyricsScrollSpeed.NORMAL,
+        staggerEnabled = obj.optBoolean("staggerEnabled", true)
     )
 
     private fun encodeEqState(eq: EqState): JSONObject = JSONObject().apply {
