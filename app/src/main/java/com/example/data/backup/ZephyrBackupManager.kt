@@ -30,6 +30,7 @@ import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
 import com.example.model.CustomizationAndLabCodec
+import com.example.model.DetailCoverStyle
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EffectsLevel
 import com.example.model.EqMode
@@ -132,6 +133,7 @@ class ZephyrBackupManager(
                     val plSongs = playlistDao.getPlaylistSongsSnapshot(pl.id)
                     val plObj = JSONObject().apply {
                         put("name", pl.name)
+                        put("description", pl.description)
                         put("createdAt", pl.createdAt)
                         put("tracks", JSONArray().apply {
                             plSongs.forEach { s ->
@@ -228,10 +230,22 @@ class ZephyrBackupManager(
                 val plObj = arr.optJSONObject(i) ?: continue
                 val plName = plObj.optString("name").trim()
                 if (plName.isEmpty()) continue
+                val plDesc = plObj.optString("description", "")
                 val existingPl = playlistDao.getPlaylistByName(plName)
-                val plId = existingPl?.id ?: playlistDao.createPlaylist(
-                    PlaylistEntity(name = plName, createdAt = plObj.optLong("createdAt", System.currentTimeMillis()))
-                )
+                val plId = if (existingPl != null) {
+                    if (plDesc.isNotBlank()) {
+                        playlistDao.updatePlaylistDetails(existingPl.id, plName, plDesc)
+                    }
+                    existingPl.id
+                } else {
+                    playlistDao.createPlaylist(
+                        PlaylistEntity(
+                            name = plName,
+                            description = plDesc,
+                            createdAt = plObj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
                 playlistDao.clearPlaylistSongs(plId)
 
                 val tracks = plObj.optJSONArray("tracks") ?: JSONArray()
@@ -484,6 +498,8 @@ class ZephyrBackupManager(
         put("accentMode", s.accentMode.key)
         put("customAccentHex", s.customAccentHex)
         put("coverSize", s.coverSize.key)
+        put("detailCoverStyle", s.detailCoverStyle.key)
+        put("showQualityBadges", s.showQualityBadges)
         put("viewMode", s.viewMode.key)
         put("gridColumns", s.gridColumns)
         put("uiDensity", s.uiDensity.key)
@@ -553,6 +569,8 @@ class ZephyrBackupManager(
             accentMode = AccentMode.fromKey(obj.optString("accentMode", AccentMode.ALBUM.key)),
             customAccentHex = obj.optString("customAccentHex", "#00E5FF"),
             coverSize = CoverSize.fromKey(obj.optString("coverSize", CoverSize.MEDIUM.key)),
+            detailCoverStyle = DetailCoverStyle.fromKey(obj.optString("detailCoverStyle", DetailCoverStyle.LARGE.key)),
+            showQualityBadges = obj.optBoolean("showQualityBadges", true),
             viewMode = ViewMode.fromKey(obj.optString("viewMode", ViewMode.LIST.key)),
             gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),

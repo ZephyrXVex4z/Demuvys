@@ -10,6 +10,7 @@ import com.example.model.BiquadFilterType
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
+import com.example.model.GenreSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
 import com.example.model.PlaylistSummary
@@ -132,7 +133,9 @@ data class FolderEntity(
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val description: String = "",
+    val coverImagePath: String = ""
 )
 
 @Entity(
@@ -264,17 +267,33 @@ data class ArtistProjection(
     )
 }
 
+data class GenreProjection(
+    val genreName: String,
+    val trackCount: Int,
+    val representativeUri: String
+) {
+    fun toDomain(): GenreSummary = GenreSummary(
+        genreName = genreName,
+        trackCount = trackCount,
+        representativeUri = representativeUri
+    )
+}
+
 data class PlaylistWithCountProjection(
     val id: Long,
     val name: String,
     val songCount: Int,
-    val createdAt: Long
+    val createdAt: Long,
+    val description: String = "",
+    val coverImagePath: String = ""
 ) {
     fun toDomain(): PlaylistSummary = PlaylistSummary(
         id = id,
         name = name,
         songCount = songCount,
-        createdAt = createdAt
+        createdAt = createdAt,
+        description = description,
+        coverImagePath = coverImagePath
     )
 }
 

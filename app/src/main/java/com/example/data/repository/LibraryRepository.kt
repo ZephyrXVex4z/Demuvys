@@ -34,6 +34,7 @@ import com.example.data.scanner.ScanProgressState
 import com.example.data.scanner.TagEditOutcome
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
+import com.example.model.GenreSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
@@ -125,6 +126,12 @@ class LibraryRepository(
     fun observeArtistSongs(artistName: String): Flow<List<Song>> =
         songDao.observeArtistSongs(artistName).map { list -> list.map { it.toDomain() } }
 
+    fun observeGenres(): Flow<List<GenreSummary>> =
+        songDao.observeGenres().map { list -> list.map { it.toDomain() } }
+
+    fun observeSongsByGenre(genreName: String): Flow<List<Song>> =
+        songDao.observeSongsByGenre(genreName).map { list -> list.map { it.toDomain() } }
+
     fun observeSingles(searchQuery: String): Flow<List<Song>> =
         songDao.observeSingles(searchQuery).map { list -> list.map { it.toDomain() } }
 
@@ -142,6 +149,9 @@ class LibraryRepository(
 
     fun observePlaylists(): Flow<List<PlaylistSummary>> =
         playlistDao.observePlaylists().map { list -> list.map { it.toDomain() } }
+
+    fun observePlaylistSummary(playlistId: Long): Flow<PlaylistSummary?> =
+        playlistDao.observePlaylistById(playlistId).map { it?.toDomain() }
 
     fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
         playlistDao.observePlaylistSongs(playlistId).map { list -> list.map { it.toDomain() } }
@@ -453,9 +463,16 @@ class LibraryRepository(
         return songDao.getSongById(songId)?.toDomain()
     }
 
-    suspend fun createPlaylist(name: String): Long {
+    suspend fun setSongsFavoriteStatus(songIds: List<Long>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        if (songIds.isEmpty()) return@withContext
+        songIds.chunked(400).forEach { chunk ->
+            songDao.setFavoriteStatusForIds(chunk, isFavorite)
+        }
+    }
+
+    suspend fun createPlaylist(name: String, description: String = ""): Long {
         val clean = name.trim().ifBlank { "Nueva playlist" }
-        return playlistDao.createPlaylist(PlaylistEntity(name = clean))
+        return playlistDao.createPlaylist(PlaylistEntity(name = clean, description = description.trim()))
     }
 
     suspend fun renamePlaylist(playlistId: Long, newName: String) {
@@ -463,14 +480,59 @@ class LibraryRepository(
         if (clean.isNotEmpty()) playlistDao.renamePlaylist(playlistId, clean)
     }
 
-    suspend fun deletePlaylist(playlistId: Long) {
+    suspend fun updatePlaylistDetails(playlistId: Long, newName: String, newDescription: String) =
+        withContext(Dispatchers.IO) {
+            val cleanName = newName.trim().ifBlank { return@withContext }
+            playlistDao.updatePlaylistDetails(playlistId, cleanName, newDescription.trim())
+        }
+
+    suspend fun savePlaylistCustomCoverBitmap(playlistId: Long, bitmap: android.graphics.Bitmap): String? =
+        withContext(Dispatchers.IO) {
+            val coversDir = java.io.File(context.filesDir, "playlist_covers").apply { if (!exists()) mkdirs() }
+            val existing = playlistDao.getPlaylistById(playlistId)?.coverImagePath
+            if (!existing.isNullOrBlank()) {
+                runCatching { java.io.File(existing).delete() }
+            }
+            val target = java.io.File(coversDir, "pl_${playlistId}_${System.currentTimeMillis()}.jpg")
+            val ok = runCatching {
+                target.outputStream().use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+                    out.flush()
+                }
+                true
+            }.getOrDefault(false)
+            if (!ok || !target.exists() || target.length() == 0L) return@withContext null
+            playlistDao.updatePlaylistCover(playlistId, target.absolutePath)
+            target.absolutePath
+        }
+
+    suspend fun clearPlaylistCustomCover(playlistId: Long) = withContext(Dispatchers.IO) {
+        val existing = playlistDao.getPlaylistById(playlistId)?.coverImagePath
+        if (!existing.isNullOrBlank()) {
+            runCatching { java.io.File(existing).delete() }
+        }
+        playlistDao.updatePlaylistCover(playlistId, "")
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
+        val existing = playlistDao.getPlaylistById(playlistId)?.coverImagePath
+        if (!existing.isNullOrBlank()) {
+            runCatching { java.io.File(existing).delete() }
+        }
         playlistDao.deletePlaylist(playlistId)
     }
 
     suspend fun getPlaylistByName(name: String): PlaylistSummary? = withContext(Dispatchers.IO) {
         val pl = playlistDao.getPlaylistByName(name.trim()) ?: return@withContext null
         val count = playlistDao.getPlaylistSongsSnapshot(pl.id).size
-        PlaylistSummary(id = pl.id, name = pl.name, songCount = count, createdAt = pl.createdAt)
+        PlaylistSummary(
+            id = pl.id,
+            name = pl.name,
+            songCount = count,
+            createdAt = pl.createdAt,
+            description = pl.description,
+            coverImagePath = pl.coverImagePath
+        )
     }
 
     suspend fun getPlaylistSongsSnapshot(playlistId: Long): List<Song> = withContext(Dispatchers.IO) {
@@ -484,6 +546,59 @@ class LibraryRepository(
 
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         playlistDao.removeSongFromPlaylist(playlistId, songId)
+    }
+
+    suspend fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<Long>) = withContext(Dispatchers.IO) {
+        playlistDao.replacePlaylistOrder(playlistId, orderedSongIds)
+    }
+
+    suspend fun insertSongInPlaylistAt(playlistId: Long, songId: Long, targetIndex: Int) = withContext(Dispatchers.IO) {
+        val currentIds = playlistDao.getPlaylistSongsSnapshot(playlistId).map { it.id }.filter { it != songId }.toMutableList()
+        val safeIdx = targetIndex.coerceIn(0, currentIds.size)
+        currentIds.add(safeIdx, songId)
+        playlistDao.replacePlaylistOrder(playlistId, currentIds)
+    }
+
+    suspend fun duplicatePlaylist(playlistId: Long): PlaylistSummary? = withContext(Dispatchers.IO) {
+        val source = playlistDao.getPlaylistById(playlistId) ?: return@withContext null
+        val sourceSongs = playlistDao.getPlaylistSongsSnapshot(playlistId)
+        val baseName = "${source.name} (Copia)"
+        var candidateName = baseName
+        var counter = 2
+        while (playlistDao.getPlaylistByName(candidateName) != null) {
+            candidateName = "${source.name} (Copia $counter)"
+            counter++
+        }
+        val newId = playlistDao.createPlaylist(
+            PlaylistEntity(
+                name = candidateName,
+                description = source.description,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        var copiedCoverPath = ""
+        if (source.coverImagePath.isNotBlank()) {
+            val srcFile = java.io.File(source.coverImagePath)
+            if (srcFile.exists()) {
+                val coversDir = java.io.File(context.filesDir, "playlist_covers").apply { if (!exists()) mkdirs() }
+                val dstFile = java.io.File(coversDir, "pl_${newId}_${System.currentTimeMillis()}.jpg")
+                if (runCatching { srcFile.copyTo(dstFile, overwrite = true); true }.getOrDefault(false)) {
+                    copiedCoverPath = dstFile.absolutePath
+                    playlistDao.updatePlaylistCover(newId, copiedCoverPath)
+                }
+            }
+        }
+        if (sourceSongs.isNotEmpty()) {
+            playlistDao.replacePlaylistOrder(newId, sourceSongs.map { it.id })
+        }
+        PlaylistSummary(
+            id = newId,
+            name = candidateName,
+            songCount = sourceSongs.size,
+            createdAt = System.currentTimeMillis(),
+            description = source.description,
+            coverImagePath = copiedCoverPath
+        )
     }
 
     suspend fun getRandomSongs(limit: Int = 100): List<Song> =

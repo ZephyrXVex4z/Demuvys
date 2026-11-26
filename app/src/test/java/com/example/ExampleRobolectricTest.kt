@@ -165,7 +165,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_1_2,
                 ZephyrDatabase.MIGRATION_2_3,
                 ZephyrDatabase.MIGRATION_3_4,
-                ZephyrDatabase.MIGRATION_4_5
+                ZephyrDatabase.MIGRATION_4_5,
+                ZephyrDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -1334,6 +1335,255 @@ class ExampleRobolectricTest {
         assertEquals("#FFD54F", restored.lyrics.activeWordColorHex)
         assertEquals("#80DEEA", restored.lyrics.sungWordColorHex)
         assertFalse(restored.lyrics.showTranslatedLyrics)
+    }
+
+    @Test
+    fun `room migration 5 to 6 preserves playlists and adds description and coverImagePath`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("migration_test_v5_v6.db")
+        if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL,
+                `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL,
+                `year` INTEGER NOT NULL, `genre` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `composer` TEXT NOT NULL DEFAULT '',
+                `fileHash` TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scrobbles` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `title` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `playedAtEpochSec` INTEGER NOT NULL, `rating` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL("INSERT INTO playlists (name, createdAt) VALUES ('Roadtrip', 123456)")
+        sqlite.version = 5
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_5_6)
+            .allowMainThreadQueries()
+            .build()
+
+        val existing = roomDb.playlistDao().getPlaylistByName("Roadtrip")
+        org.junit.Assert.assertNotNull(existing)
+        assertEquals("", existing!!.description)
+        assertEquals("", existing.coverImagePath)
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `playlist repository supports details edit, custom cover, reorder, undo insert, and duplicate`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val scanner = com.example.data.scanner.LibraryScanner(context, db.songDao(), db.folderDao())
+        val tagEditor = AudioTagEditor(context)
+        val repo = com.example.data.repository.LibraryRepository(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            playlistDao = db.playlistDao(),
+            playbackHistoryDao = db.playbackHistoryDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            scanner = scanner,
+            tagEditor = tagEditor,
+            scrobbleDao = db.scrobbleDao(),
+            savedLyricsDao = db.savedLyricsDao()
+        )
+
+        db.songDao().insertSongsIgnore(
+            listOf(
+                SongEntity(
+                    uri = "content://pl/1", fileName = "a.flac", folderPath = "/music", folderUri = "tree://m",
+                    title = "Track A", artist = "Artist 1", album = "Album 1", albumArtist = "Artist 1",
+                    year = 2022, genre = "Electronic", trackNumber = 1, discNumber = 1,
+                    durationMs = 180_000L, sizeBytes = 10_000_000L, format = "FLAC", bitDepth = 24, sampleRate = 96_000,
+                    bitrateKbps = 2400, channels = 2, isSingle = false, isFavorite = false, dateAdded = 10L, dateModified = 10L
+                ),
+                SongEntity(
+                    uri = "content://pl/2", fileName = "b.flac", folderPath = "/music", folderUri = "tree://m",
+                    title = "Track B", artist = "Artist 2", album = "Album 2", albumArtist = "Artist 2",
+                    year = 2023, genre = "Jazz", trackNumber = 2, discNumber = 1,
+                    durationMs = 210_000L, sizeBytes = 12_000_000L, format = "FLAC", bitDepth = 16, sampleRate = 44_100,
+                    bitrateKbps = 900, channels = 2, isSingle = false, isFavorite = false, dateAdded = 20L, dateModified = 20L
+                ),
+                SongEntity(
+                    uri = "content://pl/3", fileName = "c.mp3", folderPath = "/music", folderUri = "tree://m",
+                    title = "Track C", artist = "Artist 3", album = "Album 3", albumArtist = "Artist 3",
+                    year = 2024, genre = "Rock", trackNumber = 3, discNumber = 1,
+                    durationMs = 150_000L, sizeBytes = 5_000_000L, format = "MP3", bitDepth = 0, sampleRate = 44_100,
+                    bitrateKbps = 320, channels = 2, isSingle = false, isFavorite = false, dateAdded = 30L, dateModified = 30L
+                )
+            )
+        )
+        val songs = db.songDao().getAllSongsSnapshot()
+        val plId = repo.createPlaylist("Focus Mix", "Inicial")
+        songs.forEach { repo.addSongToPlaylist(plId, it.id) }
+
+        repo.updatePlaylistDetails(plId, "Late Night Hi-Res", "Sesión nocturna FLAC")
+        val updated = repo.getPlaylistByName("Late Night Hi-Res")
+        org.junit.Assert.assertNotNull(updated)
+        assertEquals("Sesión nocturna FLAC", updated!!.description)
+
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        val savedCoverPath = repo.savePlaylistCustomCoverBitmap(plId, bmp)
+        bmp.recycle()
+        org.junit.Assert.assertNotNull(savedCoverPath)
+        assertTrue(File(savedCoverPath!!).exists())
+
+        // Reordenar [C, A, B]
+        repo.reorderPlaylistSongs(plId, listOf(songs[2].id, songs[0].id, songs[1].id))
+        var ordered = repo.getPlaylistSongsSnapshot(plId)
+        assertEquals(listOf("Track C", "Track A", "Track B"), ordered.map { it.title })
+
+        // Quitar Track A y deshacer insertándola de nuevo en índice 1
+        repo.removeSongFromPlaylist(plId, songs[0].id)
+        assertEquals(listOf("Track C", "Track B"), repo.getPlaylistSongsSnapshot(plId).map { it.title })
+        repo.insertSongInPlaylistAt(plId, songs[0].id, 1)
+        ordered = repo.getPlaylistSongsSnapshot(plId)
+        assertEquals(listOf("Track C", "Track A", "Track B"), ordered.map { it.title })
+
+        // Duplicar playlist (copia nombre, descripción, canciones y archivo de portada)
+        val copy = repo.duplicatePlaylist(plId)
+        org.junit.Assert.assertNotNull(copy)
+        assertEquals("Late Night Hi-Res (Copia)", copy!!.name)
+        assertEquals("Sesión nocturna FLAC", copy.description)
+        assertEquals(3, copy.songCount)
+        assertTrue(copy.coverImagePath.isNotBlank() && File(copy.coverImagePath).exists())
+        assertEquals(listOf("Track C", "Track A", "Track B"), repo.getPlaylistSongsSnapshot(copy.id).map { it.title })
+
+        repo.clearPlaylistCustomCover(plId)
+        assertFalse(File(savedCoverPath).exists())
+        assertEquals("", repo.getPlaylistByName("Late Night Hi-Res")!!.coverImagePath)
+
+        repo.deletePlaylist(copy.id)
+        db.close()
+    }
+
+    @Test
+    fun `detail cover style, quality badges, terminal ui detail, and backup round-trip work`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+
+        assertFalse(engine.executeCommand("ui detail cover compact").isError)
+        assertFalse(engine.executeCommand("ui detail badges off").isError)
+
+        val configured = settingsRepo.getCurrentSettings()
+        assertEquals(com.example.model.DetailCoverStyle.COMPACT, configured.detailCoverStyle)
+        assertFalse(configured.showQualityBadges)
+
+        val backupJson = backupManager.exportBackupJson()
+        val parsedSettings = org.json.JSONObject(backupJson).getJSONObject("settings")
+        assertEquals("compact", parsedSettings.getString("detailCoverStyle"))
+        assertFalse(parsedSettings.getBoolean("showQualityBadges"))
+
+        assertFalse(engine.executeCommand("ui detail cover large").isError)
+        assertFalse(engine.executeCommand("ui detail badges on").isError)
+        assertEquals(com.example.model.DetailCoverStyle.LARGE, settingsRepo.getCurrentSettings().detailCoverStyle)
+        assertTrue(settingsRepo.getCurrentSettings().showQualityBadges)
+
+        val report = backupManager.importBackupJson(backupJson)
+        assertTrue(report.success)
+        assertEquals(com.example.model.DetailCoverStyle.COMPACT, settingsRepo.getCurrentSettings().detailCoverStyle)
+        assertFalse(settingsRepo.getCurrentSettings().showQualityBadges)
+    }
+
+    @Test
+    fun `detail formatting, quality badges, multi-disc grouping, and sorting helpers work accurately`() {
+        assertEquals("1 h 21 min", com.example.ui.components.formatCollectionDuration(4_860_000L))
+        assertEquals("42 min", com.example.ui.components.formatCollectionDuration(2_520_000L))
+        assertEquals("< 1 min", com.example.ui.components.formatCollectionDuration(45_000L))
+        assertEquals(
+            "2012 • 13 canciones • 1 h 21 min",
+            com.example.ui.components.buildDetailStatsLine(year = 2012, songCount = 13, totalDurationMs = 4_860_000L)
+        )
+
+        val hiRes = Song(
+            id = 1L, uri = "content://1", fileName = "01.flac", folderPath = "/m", folderUri = "tree://m",
+            title = "Alpha", artist = "Muse", album = "Origin", albumArtist = "Muse",
+            year = 2012, genre = "Rock", trackNumber = 1, discNumber = 1,
+            durationMs = 240_000L, sizeBytes = 100L, format = "flac", bitDepth = 24, sampleRate = 96_000,
+            bitrateKbps = 2900, channels = 2, lrcUri = null, isSingle = false, isFavorite = false,
+            dateAdded = 100L, dateModified = 100L
+        )
+        val disc2 = hiRes.copy(id = 2L, title = "Beta", discNumber = 2, trackNumber = 1, format = "mp3", bitDepth = 0, sampleRate = 44_100, bitrateKbps = 320, durationMs = 180_000L, dateAdded = 200L)
+
+        assertEquals("FLAC 24/96", com.example.ui.components.formatCompactTrackBadge(hiRes))
+        assertEquals("MP3 320", com.example.ui.components.formatCompactTrackBadge(disc2))
+
+        val singleDiscGroups = com.example.ui.components.groupAlbumTracksByDisc(listOf(hiRes))
+        assertEquals(1, singleDiscGroups.size)
+        assertEquals("", singleDiscGroups[0].label)
+
+        val multiDiscGroups = com.example.ui.components.groupAlbumTracksByDisc(listOf(disc2, hiRes))
+        assertEquals(2, multiDiscGroups.size)
+        assertEquals("Disco 1", multiDiscGroups[0].label)
+        assertEquals("Disco 2", multiDiscGroups[1].label)
+
+        val sortedByDuration = com.example.ui.components.sortDetailSongs(listOf(disc2, hiRes), com.example.model.DetailSortOption.DURATION, preserveDefaultOrder = false)
+        assertEquals(listOf("Alpha", "Beta"), sortedByDuration.map { it.title })
+
+        val sortedAlbumOrder = com.example.ui.components.sortDetailSongs(listOf(disc2, hiRes), com.example.model.DetailSortOption.ALBUM_ORDER, preserveDefaultOrder = false)
+        assertEquals(listOf("Alpha", "Beta"), sortedAlbumOrder.map { it.title })
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

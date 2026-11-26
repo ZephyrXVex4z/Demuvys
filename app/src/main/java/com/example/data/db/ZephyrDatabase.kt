@@ -25,7 +25,7 @@ import com.example.model.DefaultSmartPlaylists
         ScrobbleEntity::class,
         SavedLyricsEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -157,13 +157,23 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v5 a v6: agrega descripción y ruta de portada personalizada a playlists.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlists ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE playlists ADD COLUMN coverImagePath TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZephyrDatabase::class.java,
                 "zephyr_music.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
 

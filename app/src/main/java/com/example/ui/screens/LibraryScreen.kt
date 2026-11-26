@@ -16,8 +16,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -46,10 +48,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
@@ -66,8 +66,10 @@ import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -90,7 +92,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,7 +101,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +121,7 @@ import com.example.experience.CapabilityManager
 import com.example.model.AlbumSummary
 import com.example.model.AnimationLevel
 import com.example.model.ArtistSummary
+import com.example.model.GenreSummary
 import com.example.model.LibraryTab
 import com.example.model.PlaylistSummary
 import com.example.model.SmartPlaylist
@@ -132,6 +134,7 @@ import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.LibraryToolsSheet
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.PlaylistCardThumbnail
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
@@ -143,8 +146,13 @@ import com.example.ui.theme.LocalUserSettings
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private sealed interface CrossDetailTarget {
+    data class Album(val summary: AlbumSummary) : CrossDetailTarget
+    data class Artist(val artistName: String) : CrossDetailTarget
+    data class Genre(val genreName: String) : CrossDetailTarget
+}
 
 /**
  * Pantalla principal de la biblioteca musical estilo Poweramp:
@@ -187,6 +195,7 @@ fun LibraryScreen(
     val allSongsSnapshot by libraryViewModel.allSongsForQueue.collectAsStateWithLifecycle()
     val albums by libraryViewModel.albums.collectAsStateWithLifecycle()
     val artists by libraryViewModel.artists.collectAsStateWithLifecycle()
+    val genres by libraryViewModel.genres.collectAsStateWithLifecycle()
     val singles by libraryViewModel.singles.collectAsStateWithLifecycle()
     val favorites by libraryViewModel.favorites.collectAsStateWithLifecycle()
     val folders by libraryViewModel.folders.collectAsStateWithLifecycle()
@@ -213,12 +222,22 @@ fun LibraryScreen(
         onActiveTabChanged(activeTab)
     }
 
-    // Sub-navegación interna dentro de Álbumes, Artistas, Carpetas o Playlists
-    var selectedAlbum by rememberSaveable { mutableStateOf<AlbumSummary?>(null) }
+    // Sub-navegación interna dentro de Álbumes, Artistas, Carpetas o Playlists + pila cruzada (Artista/Género/Álbum)
+    var selectedAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
     var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPlaylist by remember { mutableStateOf<PlaylistSummary?>(null) }
     var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
+    val crossDetailStack = remember { mutableStateListOf<CrossDetailTarget>() }
+
+    val isTabDetailOpen = when (activeTab) {
+        LibraryTab.ALBUMS -> selectedAlbum != null
+        LibraryTab.ARTISTS -> selectedArtist != null
+        LibraryTab.FOLDERS -> selectedFolderPath != null
+        LibraryTab.PLAYLISTS -> selectedPlaylist != null || selectedSmartPlaylist != null
+        else -> false
+    }
+    val isDetailOpen = isTabDetailOpen || crossDetailStack.isNotEmpty()
 
     LaunchedEffect(requestedTabTrigger, requestedTab, tabs) {
         if (requestedTabTrigger > 0 && requestedTab != null) {
@@ -229,6 +248,7 @@ fun LibraryScreen(
                 selectedFolderPath = null
                 selectedPlaylist = null
                 selectedSmartPlaylist = null
+                crossDetailStack.clear()
                 pagerState.scrollToPage(targetIdx)
             }
             onRequestedTabConsumed()
@@ -267,23 +287,29 @@ fun LibraryScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Cabecera compacta estilo Poweramp
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+        // Cabecera compacta estilo Poweramp (oculta cuando hay una pantalla de detalle Metrolist abierta)
+        AnimatedVisibility(
+            visible = !isDetailOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            if (onOpenDrawer != null) {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag("open_drawer_button")
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Icon(Icons.Filled.Menu, contentDescription = "Menú lateral")
-                }
-            } else {
-                Spacer(modifier = Modifier.width(8.dp))
-            }
+                    if (onOpenDrawer != null) {
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.testTag("open_drawer_button")
+                        ) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Menú lateral")
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -381,6 +407,8 @@ fun LibraryScreen(
                 }
             }
         }
+        }
+        }
 
         // Barra contextual de selección múltiple (edición de metadatos por lotes)
         AnimatedVisibility(visible = selectionMode) {
@@ -416,8 +444,8 @@ fun LibraryScreen(
             }
         }
 
-        // Barra de búsqueda expandible
-        AnimatedVisibility(visible = showSearchBar) {
+        // Barra de búsqueda expandible (en modo biblioteca)
+        AnimatedVisibility(visible = !isDetailOpen && showSearchBar) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { libraryViewModel.setSearchQuery(it) },
@@ -469,38 +497,45 @@ fun LibraryScreen(
             }
         }
 
-        // Pestañas dinámicas deslizables
-        ScrollableTabRow(
-            selectedTabIndex = safeTabIndex,
-            edgePadding = 12.dp,
-            divider = {}
+        // Pestañas dinámicas deslizables (se ocultan al entrar en un detalle para no duplicar barras)
+        AnimatedVisibility(
+            visible = !isDetailOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            tabs.forEachIndexed { index, tab ->
-                Tab(
-                    selected = index == safeTabIndex,
-                    onClick = {
-                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedAlbum = null
-                        selectedArtist = null
-                        selectedFolderPath = null
-                        selectedPlaylist = null
-                        selectedSmartPlaylist = null
-                        coroutineScope.launch {
-                            if (animLevel == AnimationLevel.OFF) {
-                                pagerState.scrollToPage(index)
-                            } else {
-                                pagerState.animateScrollToPage(index)
+            ScrollableTabRow(
+                selectedTabIndex = safeTabIndex,
+                edgePadding = 12.dp,
+                divider = {}
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    Tab(
+                        selected = index == safeTabIndex,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedAlbum = null
+                            selectedArtist = null
+                            selectedFolderPath = null
+                            selectedPlaylist = null
+                            selectedSmartPlaylist = null
+                            crossDetailStack.clear()
+                            coroutineScope.launch {
+                                if (animLevel == AnimationLevel.OFF) {
+                                    pagerState.scrollToPage(index)
+                                } else {
+                                    pagerState.animateScrollToPage(index)
+                                }
                             }
-                        }
-                    },
-                    text = {
-                        Text(
-                            text = tab.label,
-                            fontWeight = if (index == safeTabIndex) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    modifier = Modifier.testTag("tab_${tab.key}")
-                )
+                        },
+                        text = {
+                            Text(
+                                text = tab.label,
+                                fontWeight = if (index == safeTabIndex) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_${tab.key}")
+                    )
+                }
             }
         }
 
@@ -510,301 +545,343 @@ fun LibraryScreen(
                 onAddFolder = { folderPickerLauncher.launch(null) }
             )
         } else {
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = 0,
-                key = { page -> tabs.getOrNull(page)?.key ?: page.toString() },
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            ) { page ->
-                when (tabs.getOrElse(page) { LibraryTab.SONGS }) {
-                    LibraryTab.NOW_PLAYING -> NowPlayingScreen(
-                        playerViewModel = playerViewModel,
-                        settingsViewModel = settingsViewModel,
-                        onClose = {
-                            val fallbackIdx = tabs.indexOfFirst { it != LibraryTab.NOW_PLAYING }.coerceAtLeast(0)
-                            coroutineScope.launch { pagerState.animateScrollToPage(fallbackIdx) }
-                        },
-                        onOpenEqualizer = onOpenEqualizer,
-                        isEmbeddedTab = true,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("embedded_now_playing_tab")
-                    )
-
-                    LibraryTab.SONGS -> SongsTabContent(
-                        pagedSongs = pagedSongs,
-                        allSongsSnapshot = allSongsSnapshot,
-                        recentlyPlayed = if (searchQuery.isBlank()) recentlyPlayed else emptyList(),
-                        currentSongId = playbackState.currentSong?.id,
-                        viewMode = effectiveViewMode,
-                        gridColumns = effectiveGridColumns,
-                        canTechInfo = canTechInfo,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedSongIds,
-                        onShuffleAll = { libraryViewModel.shuffleAll() },
-                        onRescan = { libraryViewModel.rescanAll() },
-                        onPlayRecentAt = { idx -> libraryViewModel.playSongFromList(recentlyPlayed, idx) },
-                        onPlayPagedSong = { clickedSong ->
-                            if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
-                            else libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
-                        },
-                        onLongClickSong = { song -> if (canEditMeta) libraryViewModel.toggleSongSelection(song.id) },
-                        onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                        onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                        onPlayNext = { libraryViewModel.playNext(it) },
-                        onAddToQueue = { libraryViewModel.addToQueue(it) },
-                        onAddToPlaylist = { songForPlaylistDialog = it },
-                        onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                    )
-
-                    LibraryTab.ALBUMS -> SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = selectedAlbum,
-                            transitionSpec = {
-                                if (animLevel == AnimationLevel.OFF) {
-                                    fadeIn(snap()) togetherWith fadeOut(snap())
-                                } else {
-                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                                }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 0,
+                    userScrollEnabled = !isDetailOpen,
+                    key = { page -> tabs.getOrNull(page)?.key ?: page.toString() },
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    when (tabs.getOrElse(page) { LibraryTab.SONGS }) {
+                        LibraryTab.NOW_PLAYING -> NowPlayingScreen(
+                            playerViewModel = playerViewModel,
+                            settingsViewModel = settingsViewModel,
+                            onClose = {
+                                val fallbackIdx = tabs.indexOfFirst { it != LibraryTab.NOW_PLAYING }.coerceAtLeast(0)
+                                coroutineScope.launch { pagerState.animateScrollToPage(fallbackIdx) }
                             },
-                            label = "albums_detail_transition"
-                        ) { albumSummary ->
-                            if (albumSummary != null) {
-                                val albumSongs by libraryViewModel.observeAlbumSongs(albumSummary.albumName)
-                                    .collectAsStateWithLifecycle(initialValue = emptyList())
-                                DetailSongsView(
-                                    title = albumSummary.albumName,
-                                    subtitle = if (canSinglesSmart) "${albumSongs.size} pistas (sin sencillos)" else "${albumSongs.size} pistas",
-                                    songs = albumSongs,
-                                    currentSongId = playbackState.currentSong?.id,
-                                    selectionMode = selectionMode,
-                                    selectedIds = selectedSongIds,
-                                    coverUri = albumSummary.representativeUri,
-                                    sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
-                                    animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
-                                    sharedArtKey = "album_art_${albumSummary.albumName}",
-                                    onBack = { selectedAlbum = null },
-                                    onPlayAll = { libraryViewModel.playSongFromList(albumSongs, 0) },
-                                    onPlayIndex = { idx ->
-                                        val s = albumSongs[idx]
-                                        if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                                        else libraryViewModel.playSongFromList(albumSongs, idx)
+                            onOpenEqualizer = onOpenEqualizer,
+                            isEmbeddedTab = true,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("embedded_now_playing_tab")
+                        )
+
+                        LibraryTab.SONGS -> SongsTabContent(
+                            pagedSongs = pagedSongs,
+                            allSongsSnapshot = allSongsSnapshot,
+                            recentlyPlayed = if (searchQuery.isBlank()) recentlyPlayed else emptyList(),
+                            genres = if (searchQuery.isBlank()) genres else emptyList(),
+                            currentSongId = playbackState.currentSong?.id,
+                            viewMode = effectiveViewMode,
+                            gridColumns = effectiveGridColumns,
+                            canTechInfo = canTechInfo && settings.showQualityBadges,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
+                            onShuffleAll = { libraryViewModel.shuffleAll() },
+                            onRescan = { libraryViewModel.rescanAll() },
+                            onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                            onPlayRecentAt = { idx -> libraryViewModel.playSongFromList(recentlyPlayed, idx) },
+                            onPlayPagedSong = { clickedSong ->
+                                if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
+                                else libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
+                            },
+                            onLongClickSong = { song -> if (canEditMeta) libraryViewModel.toggleSongSelection(song.id) },
+                            onToggleSingle = { libraryViewModel.toggleSingle(it) },
+                            onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                            onPlayNext = { libraryViewModel.playNext(it) },
+                            onAddToQueue = { libraryViewModel.addToQueue(it) },
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                        )
+
+                        LibraryTab.ALBUMS -> SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                            AnimatedContent(
+                                targetState = selectedAlbum,
+                                transitionSpec = {
+                                    if (animLevel == AnimationLevel.OFF) {
+                                        fadeIn(snap()) togetherWith fadeOut(snap())
+                                    } else {
+                                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                    }
+                                },
+                                label = "albums_detail_transition"
+                            ) { albumSummary ->
+                                if (albumSummary != null) {
+                                    AlbumDetailScreen(
+                                        albumSummary = albumSummary,
+                                        libraryViewModel = libraryViewModel,
+                                        currentSongId = playbackState.currentSong?.id,
+                                        selectionMode = selectionMode,
+                                        selectedIds = selectedSongIds,
+                                        playlists = playlists,
+                                        sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
+                                        animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
+                                        sharedArtKey = "album_art_${albumSummary.albumName}",
+                                        onBack = { selectedAlbum = null },
+                                        onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
+                                        onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                    )
+                                } else {
+                                    AlbumsGridOrList(
+                                        albums = albums,
+                                        gridColumns = effectiveGridColumns,
+                                        sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
+                                        animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
+                                        onAlbumClick = { selectedAlbum = it }
+                                    )
+                                }
+                            }
+                        }
+
+                        LibraryTab.ARTISTS -> {
+                            AnimatedContent(
+                                targetState = selectedArtist,
+                                transitionSpec = {
+                                    if (animLevel == AnimationLevel.OFF) {
+                                        fadeIn(snap()) togetherWith fadeOut(snap())
+                                    } else {
+                                        fadeIn(tween(190)) togetherWith fadeOut(tween(140))
+                                    }
+                                },
+                                label = "artists_detail_transition"
+                            ) { artistName ->
+                                if (artistName != null) {
+                                    ArtistDetailScreen(
+                                        artistName = artistName,
+                                        libraryViewModel = libraryViewModel,
+                                        currentSongId = playbackState.currentSong?.id,
+                                        selectionMode = selectionMode,
+                                        selectedIds = selectedSongIds,
+                                        playlists = playlists,
+                                        onBack = { selectedArtist = null },
+                                        onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
+                                        onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                    )
+                                } else {
+                                    ArtistsList(
+                                        artists = artists,
+                                        onArtistClick = { selectedArtist = it.artistName }
+                                    )
+                                }
+                            }
+                        }
+
+                        LibraryTab.SINGLES -> SimpleSongsList(
+                            emptyMessage = "No hay canciones marcadas como Sencillo.\nUsa el menú (⋮) de cualquier canción para marcarla como Sencillo y excluirla de Álbumes.",
+                            songs = singles,
+                            currentSongId = playbackState.currentSong?.id,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
+                            onPlayIndex = { idx ->
+                                val s = singles[idx]
+                                if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                else libraryViewModel.playSongFromList(singles, idx)
+                            },
+                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
+                            onToggleSingle = { libraryViewModel.toggleSingle(it) },
+                            onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                            onPlayNext = { libraryViewModel.playNext(it) },
+                            onAddToQueue = { libraryViewModel.addToQueue(it) },
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                        )
+
+                        LibraryTab.FOLDERS -> {
+                            AnimatedContent(
+                                targetState = selectedFolderPath,
+                                transitionSpec = {
+                                    if (animLevel == AnimationLevel.OFF) {
+                                        fadeIn(snap()) togetherWith fadeOut(snap())
+                                    } else {
+                                        fadeIn(tween(190)) togetherWith fadeOut(tween(140))
+                                    }
+                                },
+                                label = "folders_detail_transition"
+                            ) { folderPath ->
+                                if (folderPath != null) {
+                                    FolderDetailScreen(
+                                        folderPath = folderPath,
+                                        libraryViewModel = libraryViewModel,
+                                        currentSongId = playbackState.currentSong?.id,
+                                        selectionMode = selectionMode,
+                                        selectedIds = selectedSongIds,
+                                        playlists = playlists,
+                                        onBack = { selectedFolderPath = null },
+                                        onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                    )
+                                } else {
+                                    FoldersTabContent(
+                                        safFolders = folders,
+                                        folderPaths = folderPaths,
+                                        canManageFolders = canManageFolders,
+                                        onAddFolder = { folderPickerLauncher.launch(null) },
+                                        onRescan = { libraryViewModel.rescanAll() },
+                                        onRemoveFolder = { libraryViewModel.removeFolder(it) },
+                                        onOpenFolderPath = { selectedFolderPath = it }
+                                    )
+                                }
+                            }
+                        }
+
+                        LibraryTab.PLAYLISTS -> {
+                            val smartPl = if (canSinglesSmart) selectedSmartPlaylist else null
+                            val playlist = selectedPlaylist
+                            SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                                val detailKey: Any = smartPl ?: playlist ?: "playlists_list"
+                                AnimatedContent(
+                                    targetState = detailKey,
+                                    transitionSpec = {
+                                        if (animLevel == AnimationLevel.OFF) {
+                                            fadeIn(snap()) togetherWith fadeOut(snap())
+                                        } else {
+                                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                        }
                                     },
-                                    onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                                    onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                                    onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                    onPlayNext = { libraryViewModel.playNext(it) },
-                                    onAddToQueue = { libraryViewModel.addToQueue(it) },
-                                    onAddToPlaylist = { songForPlaylistDialog = it },
-                                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                                )
+                                    label = "playlists_detail_transition"
+                                ) { target ->
+                                    when (target) {
+                                        is SmartPlaylist -> SmartPlaylistDetailScreen(
+                                            smartPlaylist = target,
+                                            libraryViewModel = libraryViewModel,
+                                            currentSongId = playbackState.currentSong?.id,
+                                            selectionMode = selectionMode,
+                                            selectedIds = selectedSongIds,
+                                            playlists = playlists,
+                                            onBack = { selectedSmartPlaylist = null },
+                                            onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                            onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                        )
+                                        is PlaylistSummary -> PlaylistDetailScreen(
+                                            initialPlaylist = target,
+                                            libraryViewModel = libraryViewModel,
+                                            currentSongId = playbackState.currentSong?.id,
+                                            selectionMode = selectionMode,
+                                            selectedIds = selectedSongIds,
+                                            playlists = playlists,
+                                            sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
+                                            animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
+                                            sharedArtKey = "playlist_art_${target.id}",
+                                            onBack = { selectedPlaylist = null },
+                                            onDuplicatedPlaylist = { duplicated -> selectedPlaylist = duplicated },
+                                            onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                            onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                        )
+                                        else -> PlaylistsTabContent(
+                                            allowSmartPlaylists = canSinglesSmart,
+                                            smartPlaylists = smartPlaylists,
+                                            smartCounts = smartCounts,
+                                            playlists = playlists,
+                                            libraryViewModel = libraryViewModel,
+                                            sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
+                                            animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
+                                            onCreatePlaylist = { showCreatePlaylistDialog = true },
+                                            onCreateSmartPlaylist = {
+                                                smartBuilderTarget = null
+                                                showSmartBuilder = true
+                                            },
+                                            onOpenSmartPlaylist = { selectedSmartPlaylist = it },
+                                            onPlaySmartPlaylist = { libraryViewModel.playSmartPlaylist(it) },
+                                            onEditSmartPlaylist = {
+                                                smartBuilderTarget = it
+                                                showSmartBuilder = true
+                                            },
+                                            onDeleteSmartPlaylist = { libraryViewModel.deleteSmartPlaylist(it.id) },
+                                            onOpenPlaylist = { selectedPlaylist = it },
+                                            onRenamePlaylist = { pl, name -> libraryViewModel.renamePlaylist(pl.id, name) },
+                                            onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.FAVORITES -> SimpleSongsList(
+                            emptyMessage = "Aún no tienes canciones favoritas.\nToca el corazón en cualquier canción.",
+                            songs = favorites,
+                            currentSongId = playbackState.currentSong?.id,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedSongIds,
+                            onPlayIndex = { idx ->
+                                val s = favorites[idx]
+                                if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
+                                else libraryViewModel.playSongFromList(favorites, idx)
+                            },
+                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
+                            onToggleSingle = { libraryViewModel.toggleSingle(it) },
+                            onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                            onPlayNext = { libraryViewModel.playNext(it) },
+                            onAddToQueue = { libraryViewModel.addToQueue(it) },
+                            onAddToPlaylist = { songForPlaylistDialog = it },
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                        )
+                    }
+                }
+
+                // Capa de navegación cruzada (ej. Álbum -> Artista -> Álbum / Género)
+                val topCrossTarget = crossDetailStack.lastOrNull()
+                if (topCrossTarget != null) {
+                    AnimatedContent(
+                        targetState = topCrossTarget,
+                        transitionSpec = {
+                            if (animLevel == AnimationLevel.OFF) {
+                                fadeIn(snap()) togetherWith fadeOut(snap())
                             } else {
-                                AlbumsGridOrList(
-                                    albums = albums,
-                                    gridColumns = effectiveGridColumns,
-                                    sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
-                                    animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
-                                    onAlbumClick = { selectedAlbum = it }
-                                )
+                                fadeIn(tween(190)) togetherWith fadeOut(tween(140))
                             }
-                        }
-                    }
-
-                    LibraryTab.ARTISTS -> {
-                        val artistName = selectedArtist
-                        if (artistName != null) {
-                            val artistSongs by libraryViewModel.observeArtistSongs(artistName)
-                                .collectAsStateWithLifecycle(initialValue = emptyList())
-                            DetailSongsView(
-                                title = artistName,
-                                subtitle = "${artistSongs.size} pistas",
-                                songs = artistSongs,
-                                currentSongId = playbackState.currentSong?.id,
-                                selectionMode = selectionMode,
-                                selectedIds = selectedSongIds,
-                                coverUri = artistSongs.firstOrNull()?.uri,
-                                onBack = { selectedArtist = null },
-                                onPlayAll = { libraryViewModel.playSongFromList(artistSongs, 0) },
-                                onPlayIndex = { idx ->
-                                    val s = artistSongs[idx]
-                                    if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                                    else libraryViewModel.playSongFromList(artistSongs, idx)
-                                },
-                                onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                                onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                                onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                onPlayNext = { libraryViewModel.playNext(it) },
-                                onAddToQueue = { libraryViewModel.addToQueue(it) },
-                                onAddToPlaylist = { songForPlaylistDialog = it },
-                                onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                            )
-                        } else {
-                            ArtistsList(
-                                artists = artists,
-                                onArtistClick = { selectedArtist = it.artistName }
-                            )
-                        }
-                    }
-
-                    LibraryTab.SINGLES -> SimpleSongsList(
-                        emptyMessage = "No hay canciones marcadas como Sencillo.\nUsa el menú (⋮) de cualquier canción para marcarla como Sencillo y excluirla de Álbumes.",
-                        songs = singles,
-                        currentSongId = playbackState.currentSong?.id,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedSongIds,
-                        onPlayIndex = { idx ->
-                            val s = singles[idx]
-                            if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                            else libraryViewModel.playSongFromList(singles, idx)
                         },
-                        onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                        onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                        onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                        onPlayNext = { libraryViewModel.playNext(it) },
-                        onAddToQueue = { libraryViewModel.addToQueue(it) },
-                        onAddToPlaylist = { songForPlaylistDialog = it },
-                        onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                    )
-
-                    LibraryTab.FOLDERS -> {
-                        val folderPath = selectedFolderPath
-                        if (folderPath != null) {
-                            val folderSongs by libraryViewModel.observeFolderSongs(folderPath)
-                                .collectAsStateWithLifecycle(initialValue = emptyList())
-                            DetailSongsView(
-                                title = folderPath.substringAfterLast('/'),
-                                subtitle = folderPath,
-                                songs = folderSongs,
+                        label = "cross_detail_overlay",
+                        modifier = Modifier.fillMaxSize()
+                    ) { cross ->
+                        when (cross) {
+                            is CrossDetailTarget.Album -> AlbumDetailScreen(
+                                albumSummary = cross.summary,
+                                libraryViewModel = libraryViewModel,
                                 currentSongId = playbackState.currentSong?.id,
                                 selectionMode = selectionMode,
                                 selectedIds = selectedSongIds,
-                                onBack = { selectedFolderPath = null },
-                                onPlayAll = { libraryViewModel.playSongFromList(folderSongs, 0) },
-                                onPlayIndex = { idx ->
-                                    val s = folderSongs[idx]
-                                    if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                                    else libraryViewModel.playSongFromList(folderSongs, idx)
-                                },
-                                onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                                onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                                onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                onPlayNext = { libraryViewModel.playNext(it) },
-                                onAddToQueue = { libraryViewModel.addToQueue(it) },
-                                onAddToPlaylist = { songForPlaylistDialog = it },
-                                onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                            )
-                        } else {
-                            FoldersTabContent(
-                                safFolders = folders,
-                                folderPaths = folderPaths,
-                                canManageFolders = canManageFolders,
-                                onAddFolder = { folderPickerLauncher.launch(null) },
-                                onRescan = { libraryViewModel.rescanAll() },
-                                onRemoveFolder = { libraryViewModel.removeFolder(it) },
-                                onOpenFolderPath = { selectedFolderPath = it }
-                            )
-                        }
-                    }
-
-                    LibraryTab.PLAYLISTS -> {
-                        val smartPl = if (canSinglesSmart) selectedSmartPlaylist else null
-                        val playlist = selectedPlaylist
-                        when {
-                            smartPl != null -> {
-                                val spSongs by libraryViewModel.observeSmartPlaylistSongs(smartPl)
-                                    .collectAsStateWithLifecycle(initialValue = emptyList())
-                                DetailSongsView(
-                                    title = smartPl.name,
-                                    subtitle = "${spSongs.size} pistas • ${smartPl.rulesSummary()}",
-                                    songs = spSongs,
-                                    currentSongId = playbackState.currentSong?.id,
-                                    selectionMode = selectionMode,
-                                    selectedIds = selectedSongIds,
-                                    onBack = { selectedSmartPlaylist = null },
-                                    onPlayAll = { libraryViewModel.playSongFromList(spSongs, 0) },
-                                    onPlayIndex = { idx ->
-                                        val s = spSongs[idx]
-                                        if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                                        else libraryViewModel.playSongFromList(spSongs, idx)
-                                    },
-                                    onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                                    onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                                    onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                    onPlayNext = { libraryViewModel.playNext(it) },
-                                    onAddToQueue = { libraryViewModel.addToQueue(it) },
-                                    onAddToPlaylist = { songForPlaylistDialog = it },
-                                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                                )
-                            }
-                            playlist != null -> {
-                                val plSongs by libraryViewModel.observePlaylistSongs(playlist.id)
-                                    .collectAsStateWithLifecycle(initialValue = emptyList())
-                                DetailSongsView(
-                                    title = playlist.name,
-                                    subtitle = "${plSongs.size} canciones",
-                                    songs = plSongs,
-                                    currentSongId = playbackState.currentSong?.id,
-                                    selectionMode = selectionMode,
-                                    selectedIds = selectedSongIds,
-                                    onBack = { selectedPlaylist = null },
-                                    onPlayAll = { libraryViewModel.playSongFromList(plSongs, 0) },
-                                    onPlayIndex = { idx ->
-                                        val s = plSongs[idx]
-                                        if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                                        else libraryViewModel.playSongFromList(plSongs, idx)
-                                    },
-                                    onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                                    onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                                    onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                    onPlayNext = { libraryViewModel.playNext(it) },
-                                    onAddToQueue = { libraryViewModel.addToQueue(it) },
-                                    onAddToPlaylist = { songForPlaylistDialog = it },
-                                    onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                                )
-                            }
-                            else -> PlaylistsTabContent(
-                                allowSmartPlaylists = canSinglesSmart,
-                                smartPlaylists = smartPlaylists,
-                                smartCounts = smartCounts,
                                 playlists = playlists,
-                                onCreatePlaylist = { showCreatePlaylistDialog = true },
-                                onCreateSmartPlaylist = {
-                                    smartBuilderTarget = null
-                                    showSmartBuilder = true
-                                },
-                                onOpenSmartPlaylist = { selectedSmartPlaylist = it },
-                                onPlaySmartPlaylist = { libraryViewModel.playSmartPlaylist(it) },
-                                onEditSmartPlaylist = {
-                                    smartBuilderTarget = it
-                                    showSmartBuilder = true
-                                },
-                                onDeleteSmartPlaylist = { libraryViewModel.deleteSmartPlaylist(it.id) },
-                                onOpenPlaylist = { selectedPlaylist = it },
-                                onRenamePlaylist = { pl, name -> libraryViewModel.renamePlaylist(pl.id, name) },
-                                onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) }
+                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
+                                onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
+                                onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                            )
+                            is CrossDetailTarget.Artist -> ArtistDetailScreen(
+                                artistName = cross.artistName,
+                                libraryViewModel = libraryViewModel,
+                                currentSongId = playbackState.currentSong?.id,
+                                selectionMode = selectionMode,
+                                selectedIds = selectedSongIds,
+                                playlists = playlists,
+                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
+                                onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
+                                onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                            )
+                            is CrossDetailTarget.Genre -> GenreDetailScreen(
+                                genreName = cross.genreName,
+                                libraryViewModel = libraryViewModel,
+                                currentSongId = playbackState.currentSong?.id,
+                                selectionMode = selectionMode,
+                                selectedIds = selectedSongIds,
+                                playlists = playlists,
+                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
+                                onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
                             )
                         }
                     }
-
-                    LibraryTab.FAVORITES -> SimpleSongsList(
-                        emptyMessage = "Aún no tienes canciones favoritas.\nToca el corazón en cualquier canción.",
-                        songs = favorites,
-                        currentSongId = playbackState.currentSong?.id,
-                        selectionMode = selectionMode,
-                        selectedIds = selectedSongIds,
-                        onPlayIndex = { idx ->
-                            val s = favorites[idx]
-                            if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
-                            else libraryViewModel.playSongFromList(favorites, idx)
-                        },
-                        onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
-                        onToggleSingle = { libraryViewModel.toggleSingle(it) },
-                        onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                        onPlayNext = { libraryViewModel.playNext(it) },
-                        onAddToQueue = { libraryViewModel.addToQueue(it) },
-                        onAddToPlaylist = { songForPlaylistDialog = it },
-                        onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
-                    )
                 }
             }
         }
@@ -1009,6 +1086,7 @@ private fun SongsTabContent(
     pagedSongs: LazyPagingItems<Song>,
     allSongsSnapshot: List<Song>,
     recentlyPlayed: List<Song>,
+    genres: List<GenreSummary>,
     currentSongId: Long?,
     viewMode: ViewMode,
     gridColumns: Int,
@@ -1017,6 +1095,7 @@ private fun SongsTabContent(
     selectedIds: Set<Long>,
     onShuffleAll: () -> Unit,
     onRescan: () -> Unit,
+    onOpenGenre: (String) -> Unit,
     onPlayRecentAt: (Int) -> Unit,
     onPlayPagedSong: (Song) -> Unit,
     onLongClickSong: (Song) -> Unit,
@@ -1035,6 +1114,7 @@ private fun SongsTabContent(
         buildAlphaIndex(allSongsSnapshot.map { it.title })
     }
     val hasRecentStrip = recentlyPlayed.isNotEmpty() && !selectionMode
+    val hasGenresStrip = genres.isNotEmpty() && !selectionMode
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1073,6 +1153,14 @@ private fun SongsTabContent(
                             RecentlyPlayedStrip(
                                 songs = recentlyPlayed.take(12),
                                 onPlayIndex = onPlayRecentAt
+                            )
+                        }
+                    }
+                    if (hasGenresStrip) {
+                        item(key = "genres_strip", contentType = "genres_strip") {
+                            GenresQuickStrip(
+                                genres = genres,
+                                onOpenGenre = onOpenGenre
                             )
                         }
                     }
@@ -1231,6 +1319,44 @@ private fun RecentlyPlayedStrip(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenresQuickStrip(
+    genres: List<GenreSummary>,
+    onOpenGenre: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Text(
+            text = "Géneros",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(
+                items = genres,
+                key = { "genre_${it.genreName}" },
+                contentType = { "genre_chip" }
+            ) { genre ->
+                AssistChip(
+                    onClick = { onOpenGenre(genre.genreName) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Tag,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("${genre.genreName} (${genre.trackCount})") },
+                    modifier = Modifier.testTag("genre_chip_${genre.genreName}")
+                )
             }
         }
     }
@@ -1584,6 +1710,9 @@ private fun PlaylistsTabContent(
     smartPlaylists: List<SmartPlaylist>,
     smartCounts: Map<Long, Int>,
     playlists: List<PlaylistSummary>,
+    libraryViewModel: LibraryViewModel,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onCreatePlaylist: () -> Unit,
     onCreateSmartPlaylist: () -> Unit,
     onOpenSmartPlaylist: (SmartPlaylist) -> Unit,
@@ -1697,6 +1826,24 @@ private fun PlaylistsTabContent(
             }
         } else {
             items(playlists, key = { it.id }, contentType = { "manual_playlist_card" }) { pl ->
+                val plSongs by libraryViewModel.observePlaylistSongs(pl.id)
+                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                val mosaicUris = remember(plSongs) {
+                    val byAlbum = plSongs.distinctBy { it.album.ifBlank { it.uri } }.map { it.uri }
+                    if (byAlbum.size >= 4) byAlbum.take(4) else plSongs.map { it.uri }.distinct().take(4)
+                }
+                val sharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                    with(sharedTransitionScope) {
+                        Modifier.sharedElement(
+                            state = rememberSharedContentState(key = "playlist_art_${pl.id}"),
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            boundsTransform = { _, _ ->
+                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                            }
+                        )
+                    }
+                } else Modifier
+
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
@@ -1708,14 +1855,28 @@ private fun PlaylistsTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(12.dp)
                     ) {
-                        Icon(Icons.Filled.Album, null, tint = MaterialTheme.colorScheme.primary)
+                        PlaylistCardThumbnail(
+                            customCoverFilePath = pl.coverImagePath,
+                            artworkUris = mosaicUris,
+                            contentDescription = pl.name,
+                            size = 54.dp,
+                            modifier = sharedMod
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(pl.name, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "${pl.songCount} canciones",
+                                text = pl.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (pl.description.isNotBlank()) "${pl.songCount} canciones • ${pl.description}" else "${pl.songCount} canciones",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         IconButton(onClick = { renamingTarget = pl }) {
@@ -1748,138 +1909,5 @@ private fun PlaylistsTabContent(
                 TextButton(onClick = { renamingTarget = null }) { Text("Cancelar") }
             }
         )
-    }
-}
-
-@Composable
-private fun DetailSongsView(
-    title: String,
-    subtitle: String,
-    songs: List<Song>,
-    currentSongId: Long?,
-    selectionMode: Boolean,
-    selectedIds: Set<Long>,
-    coverUri: String? = null,
-    sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    sharedArtKey: String? = null,
-    onBack: () -> Unit,
-    onPlayAll: () -> Unit,
-    onPlayIndex: (Int) -> Unit,
-    onLongClickSong: (Song) -> Unit,
-    onToggleSingle: (Song) -> Unit,
-    onToggleFavorite: (Song) -> Unit,
-    onPlayNext: (Song) -> Unit,
-    onAddToQueue: (Song) -> Unit,
-    onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: ((Song) -> Unit)?
-) {
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    PredictiveBackHandler(enabled = true) { progress ->
-        try {
-            progress.collect { backEvent ->
-                backProgress = backEvent.progress
-            }
-            backProgress = 0f
-            onBack()
-        } catch (e: CancellationException) {
-            backProgress = 0f
-            throw e
-        }
-    }
-
-    val scale = (1f - backProgress * 0.06f).coerceIn(0.92f, 1f)
-    val sharedArtMod = if (
-        sharedTransitionScope != null &&
-        animatedVisibilityScope != null &&
-        sharedArtKey != null
-    ) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                state = rememberSharedContentState(key = sharedArtKey),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ ->
-                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                }
-            )
-        }
-    } else Modifier
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = backProgress * 28f
-            }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-            }
-            if (!coverUri.isNullOrBlank()) {
-                SongArtwork(
-                    audioUri = coverUri,
-                    contentDescription = title,
-                    size = 56.dp,
-                    modifier = sharedArtMod
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (songs.isNotEmpty()) {
-                FilledTonalButton(onClick = onPlayAll) {
-                    Icon(Icons.Filled.PlayArrow, null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Reproducir")
-                }
-            }
-        }
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 120.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            itemsIndexed(
-                items = songs,
-                key = { _, song -> song.id },
-                contentType = { _, _ -> "detail_song_row" }
-            ) { idx, song ->
-                SongListRow(
-                    song = song,
-                    isPlayingNow = song.id == currentSongId,
-                    selectionMode = selectionMode,
-                    isSelected = song.id in selectedIds,
-                    onClick = { onPlayIndex(idx) },
-                    onLongClick = { onLongClickSong(song) },
-                    onToggleSingle = { onToggleSingle(song) },
-                    onToggleFavorite = { onToggleFavorite(song) },
-                    onPlayNext = { onPlayNext(song) },
-                    onAddToQueue = { onAddToQueue(song) },
-                    onAddToPlaylist = { onAddToPlaylist(song) },
-                    onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
-                )
-            }
-        }
     }
 }

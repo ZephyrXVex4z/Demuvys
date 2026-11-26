@@ -680,16 +680,17 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
-        override val description = "Personaliza el diseño, tipografía, densidad, nivel de efectos, háptica y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
+        override val description = "Personaliza el diseño, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "density", "font", "corners", "anim", "effects", "haptics", "player", "visualizer")
+            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "anim", "effects", "haptics", "player", "visualizer")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
                 "view" -> listOf("grid", "list")
                 "cover" -> listOf("small", "medium", "large")
+                "detail" -> listOf("cover", "badges")
                 "density" -> listOf("compact", "comfortable", "spacious")
                 "font" -> listOf("default", "geometric", "editorial", "mono")
                 "corners" -> listOf("sharp", "rounded", "pill")
@@ -699,6 +700,13 @@ object BuiltInCommands {
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 else -> emptyList()
             }
+            3 -> if (args[0].equals("detail", ignoreCase = true)) {
+                when (args[1].lowercase()) {
+                    "cover" -> listOf("large", "compact")
+                    "badges" -> listOf("on", "off")
+                    else -> emptyList()
+                }
+            } else emptyList()
             else -> emptyList()
         }
 
@@ -729,6 +737,27 @@ object BuiltInCommands {
                         ?: return CommandResult("Tamaños válidos: small, medium, large.", isError = true)
                     ctx.settingsRepository.setCoverSize(size)
                     CommandResult("Tamaño de portadas: ${size.label}.")
+                }
+                "detail" -> {
+                    val target = args.getOrNull(2)?.lowercase()
+                    when (valStr) {
+                        "cover" -> {
+                            val style = when (target) {
+                                "large", "grande" -> com.example.model.DetailCoverStyle.LARGE
+                                "compact", "compacta" -> com.example.model.DetailCoverStyle.COMPACT
+                                else -> return CommandResult("Uso: ui detail cover <large|compact>", isError = true)
+                            }
+                            ctx.settingsRepository.setDetailCoverStyle(style)
+                            CommandResult("Portada del detalle configurada en '${style.label}'.")
+                        }
+                        "badges" -> {
+                            val on = target?.let { parseOnOff(it) }
+                                ?: return CommandResult("Uso: ui detail badges <on|off>", isError = true)
+                            ctx.settingsRepository.setShowQualityBadges(on)
+                            CommandResult("Badges de calidad ${if (on) "visibles" else "ocultos"}.")
+                        }
+                        else -> CommandResult("Subcomando detail inválido. Usa: ui detail cover <large|compact> | ui detail badges <on|off>", isError = true)
+                    }
                 }
                 "density" -> {
                     val density = UiDensity.entries.find { it.key == valStr }

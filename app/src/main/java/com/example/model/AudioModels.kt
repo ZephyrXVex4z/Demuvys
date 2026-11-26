@@ -158,6 +158,15 @@ data class ArtistSummary(
 )
 
 /**
+ * Agrupación por género local.
+ */
+data class GenreSummary(
+    val genreName: String,
+    val trackCount: Int,
+    val representativeUri: String
+)
+
+/**
  * Carpeta persistida mediante Storage Access Framework.
  */
 data class MusicFolder(
@@ -174,8 +183,21 @@ data class PlaylistSummary(
     val id: Long,
     val name: String,
     val songCount: Int,
-    val createdAt: Long
+    val createdAt: Long,
+    val description: String = "",
+    val coverImagePath: String = ""
 )
+
+/**
+ * Opciones de ordenamiento dentro de pantallas de detalle (Álbum, Playlist, Artista, Género, Carpeta).
+ */
+enum class DetailSortOption(val key: String, val label: String) {
+    ALBUM_ORDER("album_order", "Orden del álbum"),
+    TITLE("title", "Título"),
+    ARTIST("artist", "Artista"),
+    DURATION("duration", "Duración"),
+    DATE_ADDED("date_added", "Fecha de agregado")
+}
 
 /**
  * Pestañas disponibles en la biblioteca.

@@ -35,6 +35,7 @@ import com.example.model.CavaVisualizerConfig
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
@@ -225,6 +226,8 @@ class SettingsViewModel(
     fun setAccentMode(mode: AccentMode) = viewModelScope.launch { settingsRepository.setAccentMode(mode) }
     fun setCustomAccentHex(hex: String) = viewModelScope.launch { settingsRepository.setCustomAccentHex(hex) }
     fun setCoverSize(size: CoverSize) = viewModelScope.launch { settingsRepository.setCoverSize(size) }
+    fun setDetailCoverStyle(style: DetailCoverStyle) = viewModelScope.launch { settingsRepository.setDetailCoverStyle(style) }
+    fun setShowQualityBadges(show: Boolean) = viewModelScope.launch { settingsRepository.setShowQualityBadges(show) }
     fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsRepository.setViewMode(mode) }
     fun setGridColumns(cols: Int) = viewModelScope.launch { settingsRepository.setGridColumns(cols) }
     fun setUiDensity(density: UiDensity) = viewModelScope.launch { settingsRepository.setUiDensity(density) }

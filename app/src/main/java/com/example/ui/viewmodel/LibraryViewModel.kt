@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.data.scanner.ScanProgressState
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
+import com.example.model.GenreSummary
 import com.example.model.LibraryHealthSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
@@ -99,6 +101,9 @@ class LibraryViewModel(
 
     val artists: StateFlow<List<ArtistSummary>> = _searchQuery
         .flatMapLatest { libraryRepository.observeArtists(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val genres: StateFlow<List<GenreSummary>> = libraryRepository.observeGenres()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val singles: StateFlow<List<Song>> = _searchQuery
@@ -219,6 +224,32 @@ class LibraryViewModel(
 
     fun addToQueue(song: Song) = playbackController.addToQueue(song)
 
+    fun shufflePlaySongs(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        playbackController.setShuffle(true)
+        playbackController.playQueue(songs.shuffled(), 0)
+    }
+
+    fun playSongsNext(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (playbackController.uiState.value.queue.isEmpty()) {
+            playbackController.playQueue(songs, 0)
+        } else {
+            songs.asReversed().forEach { playbackController.playNextInQueue(it) }
+        }
+        _statusMessages.tryEmit("${songs.size} pistas añadidas a continuación.")
+    }
+
+    fun addSongsToQueue(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (playbackController.uiState.value.queue.isEmpty()) {
+            playbackController.playQueue(songs, 0)
+        } else {
+            songs.forEach { playbackController.addToQueue(it) }
+        }
+        _statusMessages.tryEmit("${songs.size} pistas añadidas a la cola.")
+    }
+
     fun toggleSingle(song: Song) {
         viewModelScope.launch {
             val updated = libraryRepository.setSingleStatus(song.id, !song.isSingle)
@@ -233,14 +264,35 @@ class LibraryViewModel(
         }
     }
 
+    fun toggleCollectionFavorite(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val makeFavorite = songs.any { !it.isFavorite }
+        viewModelScope.launch {
+            libraryRepository.setSongsFavoriteStatus(songs.map { it.id }, makeFavorite)
+            songs.forEach { song ->
+                playbackController.updateSongInQueue(song.copy(isFavorite = makeFavorite))
+            }
+            _statusMessages.tryEmit(
+                if (makeFavorite) "${songs.size} pistas marcadas como favoritas."
+                else "${songs.size} pistas quitadas de favoritos."
+            )
+        }
+    }
+
     fun observeAlbumSongs(albumName: String): Flow<List<Song>> =
         libraryRepository.observeAlbumSongs(albumName)
 
     fun observeArtistSongs(artistName: String): Flow<List<Song>> =
         libraryRepository.observeArtistSongs(artistName)
 
+    fun observeGenreSongs(genreName: String): Flow<List<Song>> =
+        libraryRepository.observeSongsByGenre(genreName)
+
     fun observeFolderSongs(folderPath: String): Flow<List<Song>> =
         libraryRepository.observeSongsByFolderPath(folderPath)
+
+    fun observePlaylistSummary(playlistId: Long): Flow<PlaylistSummary?> =
+        libraryRepository.observePlaylistSummary(playlistId)
 
     fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
         libraryRepository.observePlaylistSongs(playlistId)
@@ -248,24 +300,74 @@ class LibraryViewModel(
     fun observeSmartPlaylistSongs(smartPlaylist: SmartPlaylist): Flow<List<Song>> =
         libraryRepository.observeSmartPlaylistSongs(smartPlaylist)
 
-    fun createPlaylist(name: String) {
-        viewModelScope.launch { libraryRepository.createPlaylist(name) }
+    fun createPlaylist(name: String, description: String = "") {
+        viewModelScope.launch { libraryRepository.createPlaylist(name, description) }
     }
 
     fun renamePlaylist(playlistId: Long, newName: String) {
         viewModelScope.launch { libraryRepository.renamePlaylist(playlistId, newName) }
     }
 
+    fun updatePlaylistDetails(playlistId: Long, newName: String, newDescription: String) {
+        viewModelScope.launch {
+            libraryRepository.updatePlaylistDetails(playlistId, newName, newDescription)
+            _statusMessages.tryEmit("Playlist actualizada.")
+        }
+    }
+
+    fun setPlaylistCustomCoverBitmap(playlistId: Long, bitmap: Bitmap) {
+        viewModelScope.launch {
+            val savedPath = libraryRepository.savePlaylistCustomCoverBitmap(playlistId, bitmap)
+            _statusMessages.tryEmit(
+                if (savedPath != null) "Portada de playlist actualizada."
+                else "No se pudo guardar la imagen seleccionada."
+            )
+        }
+    }
+
+    fun clearPlaylistCustomCover(playlistId: Long) {
+        viewModelScope.launch {
+            libraryRepository.clearPlaylistCustomCover(playlistId)
+            _statusMessages.tryEmit("Portada personalizada eliminada (usando mosaico automático).")
+        }
+    }
+
     fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch { libraryRepository.deletePlaylist(playlistId) }
+    }
+
+    fun duplicatePlaylist(playlistId: Long, onDuplicated: (PlaylistSummary) -> Unit = {}) {
+        viewModelScope.launch {
+            val created = libraryRepository.duplicatePlaylist(playlistId)
+            if (created != null) {
+                _statusMessages.tryEmit("Playlist duplicada: '${created.name}'.")
+                onDuplicated(created)
+            }
+        }
     }
 
     fun addSongToPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch { libraryRepository.addSongToPlaylist(playlistId, songId) }
     }
 
+    fun addSongsToPlaylist(playlistId: Long, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            songs.forEach { libraryRepository.addSongToPlaylist(playlistId, it.id) }
+            _statusMessages.tryEmit("${songs.size} pistas añadidas a la playlist.")
+        }
+    }
+
     fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch { libraryRepository.removeSongFromPlaylist(playlistId, songId) }
+    }
+
+    fun restoreSongToPlaylist(playlistId: Long, songId: Long, index: Int) {
+        viewModelScope.launch { libraryRepository.insertSongInPlaylistAt(playlistId, songId, index) }
+    }
+
+    fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<Long>) {
+        viewModelScope.launch { libraryRepository.reorderPlaylistSongs(playlistId, orderedSongIds) }
     }
 
     fun saveSmartPlaylist(playlist: SmartPlaylist) {

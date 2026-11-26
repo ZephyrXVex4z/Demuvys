@@ -43,6 +43,16 @@ enum class CoverSize(val key: String, val label: String, val listDp: Int) {
     }
 }
 
+enum class DetailCoverStyle(val key: String, val label: String) {
+    LARGE("large", "Grande"),
+    COMPACT("compact", "Compacta");
+
+    companion object {
+        fun fromKey(key: String): DetailCoverStyle =
+            entries.find { it.key.equals(key.trim(), ignoreCase = true) } ?: LARGE
+    }
+}
+
 enum class ViewMode(val key: String, val label: String) {
     LIST("list", "Lista"),
     GRID("grid", "Cuadrícula");
@@ -595,6 +605,8 @@ data class UserSettings(
     val accentMode: AccentMode = AccentMode.ALBUM,
     val customAccentHex: String = "#00E5FF",
     val coverSize: CoverSize = CoverSize.MEDIUM,
+    val detailCoverStyle: DetailCoverStyle = DetailCoverStyle.LARGE,
+    val showQualityBadges: Boolean = true,
     val viewMode: ViewMode = ViewMode.LIST,
     val gridColumns: Int = 2,
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,

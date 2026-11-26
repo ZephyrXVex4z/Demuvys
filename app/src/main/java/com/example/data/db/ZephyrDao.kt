@@ -85,6 +85,28 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE artist = :artistName ORDER BY album COLLATE NOCASE ASC, trackNumber ASC")
     fun observeArtistSongs(artistName: String): Flow<List<SongEntity>>
 
+    @Query(
+        """
+        SELECT TRIM(genre) AS genreName,
+               COUNT(*) AS trackCount,
+               MIN(uri) AS representativeUri
+        FROM songs
+        WHERE TRIM(genre) != ''
+        GROUP BY LOWER(TRIM(genre))
+        ORDER BY genreName COLLATE NOCASE ASC
+        """
+    )
+    fun observeGenres(): Flow<List<GenreProjection>>
+
+    @Query(
+        """
+        SELECT * FROM songs
+        WHERE LOWER(TRIM(genre)) = LOWER(TRIM(:genreName))
+        ORDER BY album COLLATE NOCASE ASC, discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsByGenre(genreName: String): Flow<List<SongEntity>>
+
     /**
      * Sencillos: únicamente las canciones marcadas como isSingle = 1.
      */
@@ -143,6 +165,9 @@ interface SongDao {
 
     @Query("UPDATE songs SET isFavorite = :isFavorite WHERE id = :songId")
     suspend fun setFavoriteStatus(songId: Long, isFavorite: Boolean)
+
+    @Query("UPDATE songs SET isFavorite = :isFavorite WHERE id IN (:songIds)")
+    suspend fun setFavoriteStatusForIds(songIds: List<Long>, isFavorite: Boolean)
 
     @Query("SELECT COUNT(*) FROM songs WHERE folderUri = :folderUri")
     suspend fun countSongsInFolder(folderUri: String): Int
@@ -374,7 +399,7 @@ interface FolderDao {
 interface PlaylistDao {
     @Query(
         """
-        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt
+        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath
         FROM playlists p
         LEFT JOIN playlist_songs ps ON p.id = ps.playlistId
         GROUP BY p.id
@@ -382,6 +407,20 @@ interface PlaylistDao {
         """
     )
     fun observePlaylists(): Flow<List<PlaylistWithCountProjection>>
+
+    @Query(
+        """
+        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath
+        FROM playlists p
+        LEFT JOIN playlist_songs ps ON p.id = ps.playlistId
+        WHERE p.id = :playlistId
+        GROUP BY p.id
+        """
+    )
+    fun observePlaylistById(playlistId: Long): Flow<PlaylistWithCountProjection?>
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
 
     @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
     suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity>
@@ -394,6 +433,12 @@ interface PlaylistDao {
 
     @Query("UPDATE playlists SET name = :newName WHERE id = :playlistId")
     suspend fun renamePlaylist(playlistId: Long, newName: String)
+
+    @Query("UPDATE playlists SET name = :name, description = :description WHERE id = :playlistId")
+    suspend fun updatePlaylistDetails(playlistId: Long, name: String, description: String)
+
+    @Query("UPDATE playlists SET coverImagePath = :coverImagePath WHERE id = :playlistId")
+    suspend fun updatePlaylistCover(playlistId: Long, coverImagePath: String)
 
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: Long)
@@ -424,11 +469,22 @@ interface PlaylistDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addSongToPlaylist(crossRef: PlaylistSongCrossRef)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistCrossRef(crossRef: PlaylistSongCrossRef)
+
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long)
 
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun clearPlaylistSongs(playlistId: Long)
+
+    @Transaction
+    suspend fun replacePlaylistOrder(playlistId: Long, orderedSongIds: List<Long>) {
+        clearPlaylistSongs(playlistId)
+        orderedSongIds.distinct().forEachIndexed { index, songId ->
+            upsertPlaylistCrossRef(PlaylistSongCrossRef(playlistId = playlistId, songId = songId, position = index))
+        }
+    }
 }
 
 @Dao

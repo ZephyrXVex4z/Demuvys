@@ -57,6 +57,7 @@ import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.FeatureStability
 import com.example.model.ConfigSnapshotSummary
+import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LufsTelemetry
@@ -243,6 +244,37 @@ internal fun LibrarySettingsSubscreen(
             text = "Para agregar o eliminar carpetas musicales y usar herramientas de diagnóstico (duplicados por hash, metadatos faltantes o archivos dañados), abre Biblioteca → Carpetas o Herramientas.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    SettingsSectionCard(title = "Vista de Detalle y Etiquetas") {
+        Text(
+            text = "Portada del detalle (Álbumes, Playlists, Artistas)",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "Elige entre portada hero grande estilo Metrolist o cabecera compacta.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetailCoverStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = settings.detailCoverStyle == style,
+                    onClick = { settingsViewModel.setDetailCoverStyle(style) },
+                    label = { Text(style.label) },
+                    modifier = Modifier.testTag("detail_cover_${style.key}_chip")
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingSwitchRow(
+            title = "Mostrar badge de calidad",
+            subtitle = "Muestra etiquetas como FLAC 24/96 en filas de biblioteca y pantallas de detalle",
+            checked = settings.showQualityBadges,
+            onCheckedChange = { settingsViewModel.setShowQualityBadges(it) },
+            modifier = Modifier.testTag("show_quality_badges_switch")
         )
     }
 

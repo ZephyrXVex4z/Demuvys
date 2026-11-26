@@ -26,6 +26,7 @@ import com.example.model.CrossfeedPreset
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.CustomizationAndLabCodec
 import com.example.model.DefaultLyricsPresets
+import com.example.model.DetailCoverStyle
 import com.example.model.DeviceAudioProfile
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EffectsLevel
@@ -84,6 +85,8 @@ class SettingsRepository(private val context: Context) {
         val ACCENT_MODE = stringPreferencesKey("accent_mode")
         val CUSTOM_ACCENT_HEX = stringPreferencesKey("custom_accent_hex")
         val COVER_SIZE = stringPreferencesKey("cover_size")
+        val DETAIL_COVER_STYLE = stringPreferencesKey("detail_cover_style")
+        val SHOW_QUALITY_BADGES = booleanPreferencesKey("show_quality_badges")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -325,6 +328,8 @@ class SettingsRepository(private val context: Context) {
             accentMode = AccentMode.fromKey(prefs[Keys.ACCENT_MODE] ?: AccentMode.ALBUM.key),
             customAccentHex = prefs[Keys.CUSTOM_ACCENT_HEX] ?: "#00E5FF",
             coverSize = CoverSize.fromKey(prefs[Keys.COVER_SIZE] ?: CoverSize.MEDIUM.key),
+            detailCoverStyle = DetailCoverStyle.fromKey(prefs[Keys.DETAIL_COVER_STYLE] ?: DetailCoverStyle.LARGE.key),
+            showQualityBadges = prefs[Keys.SHOW_QUALITY_BADGES] ?: true,
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
@@ -417,6 +422,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCoverSize(size: CoverSize) {
         context.zephyrDataStore.edit { it[Keys.COVER_SIZE] = size.key }
+    }
+
+    suspend fun setDetailCoverStyle(style: DetailCoverStyle) {
+        context.zephyrDataStore.edit { it[Keys.DETAIL_COVER_STYLE] = style.key }
+    }
+
+    suspend fun setShowQualityBadges(show: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.SHOW_QUALITY_BADGES] = show }
     }
 
     suspend fun setViewMode(mode: ViewMode) {
@@ -858,6 +871,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ACCENT_MODE] = s.accentMode.key
             prefs[Keys.CUSTOM_ACCENT_HEX] = normalizeHex(s.customAccentHex)
             prefs[Keys.COVER_SIZE] = s.coverSize.key
+            prefs[Keys.DETAIL_COVER_STYLE] = s.detailCoverStyle.key
+            prefs[Keys.SHOW_QUALITY_BADGES] = s.showQualityBadges
             prefs[Keys.VIEW_MODE] = s.viewMode.key
             prefs[Keys.GRID_COLUMNS] = s.gridColumns.coerceIn(2, 4)
             prefs[Keys.UI_DENSITY] = s.uiDensity.key

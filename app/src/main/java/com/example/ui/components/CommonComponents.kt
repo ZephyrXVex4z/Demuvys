@@ -417,7 +417,7 @@ fun SongListRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (canTechInfo) {
+                    if (canTechInfo && settings.showQualityBadges) {
                         val info = song.formatInfo()
                         AudioQualityBadge(
                             text = "${info.format} ${info.sampleRateHz / 1000}kHz",
