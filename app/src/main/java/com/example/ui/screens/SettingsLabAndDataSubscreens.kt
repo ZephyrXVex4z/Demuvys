@@ -11,27 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,12 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.audio.OfflineLufsReport
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.FeatureStability
+import com.example.model.AppIcon
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
@@ -66,6 +50,7 @@ import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.components.CapabilityDeveloperInspectorCard
 import com.example.ui.components.StabilityBadge
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -119,7 +104,7 @@ internal fun AudioEqSettingsSubscreen(
                             .weight(1f)
                             .testTag("settings_open_diagnostics")
                     ) {
-                        Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.GRAPHIC_EQ, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Diagnóstico")
                     }
@@ -131,7 +116,7 @@ internal fun AudioEqSettingsSubscreen(
                             .weight(1f)
                             .testTag("settings_open_dsp")
                     ) {
-                        Icon(Icons.Filled.Tune, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.TUNE, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("DSP 32-bit")
                     }
@@ -144,7 +129,7 @@ internal fun AudioEqSettingsSubscreen(
                         .fillMaxWidth()
                         .testTag("settings_open_devices")
                 ) {
-                    Icon(Icons.Filled.Headphones, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.HEADPHONES, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Dispositivos y Perfiles EQ/DSP ($connectedDeviceCount)")
                 }
@@ -200,7 +185,7 @@ internal fun AudioEqSettingsSubscreen(
                         .weight(1f)
                         .testTag("pin_compact_widget_button")
                 ) {
-                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.WIDGETS, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Widget 4×1")
                 }
@@ -210,13 +195,13 @@ internal fun AudioEqSettingsSubscreen(
                         .weight(1f)
                         .testTag("pin_expanded_widget_button")
                 ) {
-                    Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.WIDGETS, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Widget 4×2")
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.DirectionsCar, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                AppVectorIcon(AppIcon.DIRECTIONS_CAR, null, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Android Auto activo vía MediaLibraryService (Recientes, Favoritos, Álbumes, Artistas, Playlists y Búsqueda offline).",
@@ -296,7 +281,7 @@ internal fun LibrarySettingsSubscreen(
                 onClick = { settingsViewModel.clearArtworkCache() },
                 modifier = Modifier.testTag("clear_artwork_cache_button")
             ) {
-                Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.CLEANING_SERVICES, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Limpiar caché")
             }
@@ -352,7 +337,7 @@ internal fun TerminalSettingsSubscreen(
 
     SettingsSectionCard(title = "Estado de la Terminal") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.TERMINAL, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
                 text = "Alias: ${settings.terminalAliases.size} • Macros: ${settings.macros.size} • Comandos personalizados: ${settings.customCommands.size}",
                 style = MaterialTheme.typography.bodyMedium,
@@ -362,6 +347,7 @@ internal fun TerminalSettingsSubscreen(
         Text(
             text = "Comandos rápidos útiles:\n" +
                 "• ui effects <max|balanced|min|off> / ui haptics <on|off>\n" +
+                "• icons style <minimal|modern|bold|sharp|custom> / icons color|stroke|fill|pack\n" +
                 "• lyrics smooth <on|off> / lyrics scroll <slow|normal|fast> / lyrics stagger <on|off>\n" +
                 "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
@@ -410,7 +396,7 @@ internal fun BetaLabSettingsSubscreen(
                 modifier = Modifier.padding(16.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    AppVectorIcon(AppIcon.SCIENCE, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -560,7 +546,7 @@ internal fun BetaLabSettingsSubscreen(
                                 .weight(1f)
                                 .testTag("lab_load_ir_wav_button")
                         ) {
-                            Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.UPLOAD_FILE, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Cargar .wav IR")
                         }
@@ -736,7 +722,7 @@ internal fun BackupAndDataSettingsSubscreen(
                         .weight(1f)
                         .testTag("export_backup_button")
                 ) {
-                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.DOWNLOAD, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Exportar JSON")
                 }
@@ -746,7 +732,7 @@ internal fun BackupAndDataSettingsSubscreen(
                         .weight(1f)
                         .testTag("import_backup_button")
                 ) {
-                    Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.UPLOAD_FILE, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Importar JSON")
                 }
@@ -758,7 +744,7 @@ internal fun BackupAndDataSettingsSubscreen(
                     .fillMaxWidth()
                     .testTag("quick_local_backup_button")
             ) {
-                Icon(Icons.Filled.Backup, null, modifier = Modifier.size(18.dp))
+                AppVectorIcon(AppIcon.BACKUP, null, size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Crear copia rápida interna")
             }
@@ -776,7 +762,7 @@ internal fun BackupAndDataSettingsSubscreen(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = { settingsViewModel.restoreLocalBackup(fileName) }) {
-                            Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.RESTORE, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Restaurar")
                         }
@@ -802,7 +788,7 @@ internal fun BackupAndDataSettingsSubscreen(
                     onClick = { settingsViewModel.clearArtworkCache() },
                     modifier = Modifier.testTag("clear_artwork_cache_button")
                 ) {
-                    Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.CLEANING_SERVICES, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Limpiar caché")
                 }
@@ -829,7 +815,7 @@ internal fun BackupAndDataSettingsSubscreen(
                     .weight(1f)
                     .testTag("settings_export_scrobble_button")
             ) {
-                Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.DOWNLOAD, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Exportar .scrobbler.log")
             }
@@ -839,7 +825,7 @@ internal fun BackupAndDataSettingsSubscreen(
                     .weight(1f)
                     .testTag("settings_export_scrobble_internal_button")
             ) {
-                Icon(Icons.Filled.Backup, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.BACKUP, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Copia interna")
             }
@@ -853,7 +839,7 @@ internal fun AboutSettingsSubscreen(
 ) {
     SettingsSectionCard(title = "Acerca de / Créditos") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.INFO, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
@@ -882,7 +868,7 @@ internal fun AboutSettingsSubscreen(
             onClick = onOpenLicenseDialog,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+            AppVectorIcon(AppIcon.GAVEL, contentDescription = null, size = 18.dp)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Licencia Open Source (GNU GPL-3.0)")
         }

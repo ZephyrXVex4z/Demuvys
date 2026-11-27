@@ -21,7 +21,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,27 +46,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueryStats
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -78,7 +56,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -102,11 +79,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,11 +90,11 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
-import com.example.R
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilityManager
 import com.example.model.AlbumSummary
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab
@@ -135,11 +110,13 @@ import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.LibraryToolsSheet
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.PlaylistCardThumbnail
+import com.example.ui.components.ProceduralEmptyLibraryArtwork
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongListRow
 import com.example.ui.components.StatsAndHistorySheet
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalUserSettings
@@ -305,7 +282,7 @@ fun LibraryScreen(
                             onClick = onOpenDrawer,
                             modifier = Modifier.testTag("open_drawer_button")
                         ) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Menú lateral")
+                            AppVectorIcon(AppIcon.MENU, contentDescription = "Menú lateral")
                         }
                     } else {
                         Spacer(modifier = Modifier.width(8.dp))
@@ -331,7 +308,7 @@ fun LibraryScreen(
                 onClick = { showStatsSheet = true },
                 modifier = Modifier.testTag("open_stats_button")
             ) {
-                Icon(Icons.Filled.QueryStats, contentDescription = "Historial y estadísticas")
+                AppVectorIcon(AppIcon.QUERY_STATS, contentDescription = "Historial y estadísticas")
             }
 
             if (canEditMeta) {
@@ -339,7 +316,7 @@ fun LibraryScreen(
                     onClick = { showToolsSheet = true },
                     modifier = Modifier.testTag("open_tools_button")
                 ) {
-                    Icon(Icons.Filled.Build, contentDescription = "Herramientas offline")
+                    AppVectorIcon(AppIcon.BUILD, contentDescription = "Herramientas offline")
                 }
             }
 
@@ -347,8 +324,8 @@ fun LibraryScreen(
                 onClick = { showSearchBar = !showSearchBar },
                 modifier = Modifier.testTag("toggle_search_button")
             ) {
-                Icon(
-                    imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
+                AppVectorIcon(
+                    icon = if (showSearchBar) AppIcon.CLOSE else AppIcon.SEARCH,
                     contentDescription = "Buscar"
                 )
             }
@@ -361,8 +338,8 @@ fun LibraryScreen(
                     },
                     modifier = Modifier.testTag("toggle_view_mode_button")
                 ) {
-                    Icon(
-                        imageVector = if (settings.viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList,
+                    AppVectorIcon(
+                        icon = if (settings.viewMode == ViewMode.LIST) AppIcon.GRID_VIEW else AppIcon.VIEW_LIST,
                         contentDescription = "Cambiar vista lista/cuadrícula"
                     )
                 }
@@ -373,7 +350,7 @@ fun LibraryScreen(
                     onClick = { showSortMenu = true },
                     modifier = Modifier.testTag("sort_menu_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Ordenar")
+                    AppVectorIcon(AppIcon.SORT, contentDescription = "Ordenar")
                 }
                 DropdownMenu(
                     expanded = showSortMenu,
@@ -403,7 +380,7 @@ fun LibraryScreen(
                     onClick = { folderPickerLauncher.launch(null) },
                     modifier = Modifier.testTag("add_folder_button")
                 ) {
-                    Icon(Icons.Filled.CreateNewFolder, contentDescription = "Añadir carpeta de música")
+                    AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = "Añadir carpeta de música")
                 }
             }
         }
@@ -432,13 +409,13 @@ fun LibraryScreen(
                         onClick = { showBatchMetadataSheet = true },
                         modifier = Modifier.testTag("batch_edit_button")
                     ) {
-                        Icon(Icons.Filled.Edit, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.EDIT, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Editar lote")
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     IconButton(onClick = { libraryViewModel.clearSelection() }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cancelar selección")
+                        AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cancelar selección")
                     }
                 }
             }
@@ -450,11 +427,11 @@ fun LibraryScreen(
                 value = searchQuery,
                 onValueChange = { libraryViewModel.setSearchQuery(it) },
                 placeholder = { Text("Buscar canción, artista o álbum...") },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                leadingIcon = { AppVectorIcon(AppIcon.SEARCH, null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { libraryViewModel.setSearchQuery("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Limpiar búsqueda")
+                            AppVectorIcon(AppIcon.CLOSE, contentDescription = "Limpiar búsqueda")
                         }
                     }
                 },
@@ -1048,14 +1025,10 @@ private fun EmptyLibraryState(onAddFolder: () -> Unit) {
             .fillMaxSize()
             .padding(32.dp)
     ) {
-        Image(
-            painter = painterResource(R.drawable.img_empty_library_1795414586107),
-            contentDescription = "Biblioteca vacía",
-            contentScale = ContentScale.Crop,
+        ProceduralEmptyLibraryArtwork(
             modifier = Modifier
                 .fillMaxWidth(0.75f)
                 .aspectRatio(4f / 3f)
-                .clip(MaterialTheme.shapes.large)
         )
         Spacer(modifier = Modifier.height(20.dp))
         Text(
@@ -1074,7 +1047,7 @@ private fun EmptyLibraryState(onAddFolder: () -> Unit) {
             onClick = onAddFolder,
             modifier = Modifier.testTag("empty_add_folder_button")
         ) {
-            Icon(Icons.Filled.CreateNewFolder, contentDescription = null)
+            AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = null, size = 18.dp)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Elegir carpeta de música")
         }
@@ -1127,7 +1100,7 @@ private fun SongsTabContent(
                 onClick = onShuffleAll,
                 modifier = Modifier.weight(1f).testTag("shuffle_all_button")
             ) {
-                Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                AppVectorIcon(AppIcon.SHUFFLE, contentDescription = null, size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Aleatorio")
             }
@@ -1135,7 +1108,7 @@ private fun SongsTabContent(
                 onClick = onRescan,
                 modifier = Modifier.weight(1f).testTag("rescan_button")
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                AppVectorIcon(AppIcon.REFRESH, contentDescription = null, size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Reescanear")
             }
@@ -1212,6 +1185,8 @@ private fun SongsTabContent(
                                     audioUri = song.uri,
                                     contentDescription = song.title,
                                     targetDecodePx = 360,
+                                    seed = song.album.ifBlank { song.title },
+                                    fallbackIcon = AppIcon.MUSIC_NOTE,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
@@ -1298,6 +1273,8 @@ private fun RecentlyPlayedStrip(
                             audioUri = song.uri,
                             contentDescription = song.title,
                             targetDecodePx = 280,
+                            seed = song.album.ifBlank { song.title },
+                            fallbackIcon = AppIcon.MUSIC_NOTE,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
@@ -1348,10 +1325,10 @@ private fun GenresQuickStrip(
                 AssistChip(
                     onClick = { onOpenGenre(genre.genreName) },
                     leadingIcon = {
-                        Icon(
-                            Icons.Filled.Tag,
+                        AppVectorIcon(
+                            AppIcon.TAG,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            size = 16.dp
                         )
                     },
                     label = { Text("${genre.genreName} (${genre.trackCount})") },
@@ -1424,6 +1401,8 @@ private fun AlbumsGridOrList(
                             audioUri = album.representativeUri,
                             contentDescription = album.albumName,
                             targetDecodePx = 380,
+                            seed = album.albumName,
+                            fallbackIcon = AppIcon.ALBUM,
                             modifier = sharedMod
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
@@ -1504,7 +1483,9 @@ private fun ArtistsList(
                         SongArtwork(
                             audioUri = artist.representativeUri,
                             contentDescription = artist.artistName,
-                            size = 52.dp
+                            size = 52.dp,
+                            seed = artist.artistName,
+                            fallbackIcon = AppIcon.ARTIST
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -1520,7 +1501,7 @@ private fun ArtistsList(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        AppVectorIcon(AppIcon.ARTIST, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -1612,13 +1593,13 @@ private fun FoldersTabContent(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (canManageFolders || safFolders.isEmpty()) {
                     Button(onClick = onAddFolder, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.CreateNewFolder, null)
+                        AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Añadir carpeta")
                     }
                 }
                 OutlinedButton(onClick = onRescan, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.Refresh, null)
+                    AppVectorIcon(AppIcon.REFRESH, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Reescanear")
                 }
@@ -1644,7 +1625,7 @@ private fun FoldersTabContent(
                             .fillMaxWidth()
                             .padding(12.dp)
                     ) {
-                        Icon(Icons.Filled.FolderOpen, null, tint = MaterialTheme.colorScheme.primary)
+                        AppVectorIcon(AppIcon.FOLDER_OPEN, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(folder.displayName, style = MaterialTheme.typography.titleSmall)
@@ -1656,7 +1637,7 @@ private fun FoldersTabContent(
                         }
                         if (canManageFolders) {
                             IconButton(onClick = { onRemoveFolder(folder.treeUri) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Quitar carpeta")
+                                AppVectorIcon(AppIcon.DELETE, contentDescription = "Quitar carpeta")
                             }
                         }
                     }
@@ -1685,7 +1666,7 @@ private fun FoldersTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(14.dp)
                     ) {
-                        Icon(Icons.Filled.Folder, null, tint = MaterialTheme.colorScheme.secondary)
+                        AppVectorIcon(AppIcon.FOLDER, null, tint = MaterialTheme.colorScheme.secondary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall)
@@ -1737,7 +1718,7 @@ private fun PlaylistsTabContent(
                         onClick = onCreateSmartPlaylist,
                         modifier = Modifier.weight(1f).testTag("create_smart_playlist_button")
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.AUTO_AWESOME, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Inteligente")
                     }
@@ -1746,7 +1727,7 @@ private fun PlaylistsTabContent(
                     onClick = onCreatePlaylist,
                     modifier = Modifier.weight(1f).testTag("create_playlist_button")
                 ) {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.ADD, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (allowSmartPlaylists) "Manual" else "Nueva playlist")
                 }
@@ -1778,7 +1759,7 @@ private fun PlaylistsTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(12.dp)
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                        AppVectorIcon(AppIcon.AUTO_AWESOME, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(sp.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -1791,14 +1772,14 @@ private fun PlaylistsTabContent(
                             )
                         }
                         IconButton(onClick = { onPlaySmartPlaylist(sp) }) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir")
+                            AppVectorIcon(AppIcon.PLAY, contentDescription = "Reproducir")
                         }
                         if (!sp.isBuiltIn) {
                             IconButton(onClick = { onEditSmartPlaylist(sp) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Editar")
+                                AppVectorIcon(AppIcon.EDIT, contentDescription = "Editar")
                             }
                             IconButton(onClick = { onDeleteSmartPlaylist(sp) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Eliminar")
+                                AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar")
                             }
                         }
                     }
@@ -1860,6 +1841,8 @@ private fun PlaylistsTabContent(
                             artworkUris = mosaicUris,
                             contentDescription = pl.name,
                             size = 54.dp,
+                            seed = pl.name,
+                            fallbackIcon = AppIcon.PLAYLIST,
                             modifier = sharedMod
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -1880,10 +1863,10 @@ private fun PlaylistsTabContent(
                             )
                         }
                         IconButton(onClick = { renamingTarget = pl }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Renombrar playlist")
+                            AppVectorIcon(AppIcon.EDIT, contentDescription = "Renombrar playlist")
                         }
                         IconButton(onClick = { onDeletePlaylist(pl) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Eliminar playlist")
+                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar playlist")
                         }
                     }
                 }

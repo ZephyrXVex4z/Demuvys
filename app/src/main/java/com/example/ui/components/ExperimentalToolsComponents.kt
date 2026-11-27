@@ -21,21 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -44,7 +29,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,12 +53,14 @@ import androidx.compose.ui.unit.sp
 import com.example.logging.LogCategory
 import com.example.logging.LogLevel
 import com.example.logging.ZephyrLogEntry
+import com.example.model.AppIcon
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.ZephyrMacro
 import com.example.terminal.CommandResult
 import com.example.terminal.SensitiveOpRisk
 import com.example.terminal.ZxSandboxReport
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
@@ -95,8 +81,8 @@ fun SensitiveOperationPermissionDialog(
     AlertDialog(
         onDismissRequest = onDeny,
         icon = {
-            Icon(
-                imageVector = Icons.Filled.Security,
+            AppVectorIcon(
+                icon = AppIcon.SECURITY,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error
             )
@@ -257,10 +243,10 @@ fun RealTimeLogViewerPanel(
                 selected = autoScroll,
                 onClick = { autoScroll = !autoScroll },
                 leadingIcon = {
-                    Icon(
-                        if (autoScroll) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    AppVectorIcon(
+                        if (autoScroll) AppIcon.PLAY else AppIcon.PAUSE,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        size = 16.dp
                     )
                 },
                 label = { Text(if (autoScroll) "Auto" else "Pausa") }
@@ -410,7 +396,7 @@ fun RealTimeLogViewerPanel(
                     .weight(1f)
                     .testTag("logs_export_button")
             ) {
-                Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.DOWNLOAD, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Exportar")
             }
@@ -420,7 +406,7 @@ fun RealTimeLogViewerPanel(
                     .weight(1f)
                     .testTag("logs_clear_button")
             ) {
-                Icon(Icons.Filled.Delete, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.DELETE, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(if (onlyPersistedErrors) "Borrar errores" else "Limpiar vista")
             }
@@ -471,14 +457,14 @@ fun ZxScriptEditorPanel(
                     selected = scriptName == editingScriptName,
                     onClick = { onSelectScript(scriptName) },
                     leadingIcon = if (scriptName == startupScriptName) {
-                        { Icon(Icons.Filled.Star, contentDescription = "Inicio", modifier = Modifier.size(14.dp)) }
+                        { AppVectorIcon(AppIcon.STAR, contentDescription = "Inicio", size = 14.dp) }
                     } else null,
                     label = { Text(scriptName, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp) }
                 )
             }
             AssistChip(
                 onClick = { showNewDialog = true },
-                leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                leadingIcon = { AppVectorIcon(AppIcon.ADD, contentDescription = null, size = 16.dp) },
                 label = { Text("Nuevo .zx") },
                 modifier = Modifier.testTag("zx_editor_new_button")
             )
@@ -500,12 +486,12 @@ fun ZxScriptEditorPanel(
             FilterChip(
                 selected = isStartup,
                 onClick = { onSetStartup(if (isStartup) "none" else editingScriptName) },
-                leadingIcon = { Icon(Icons.Filled.Star, null, modifier = Modifier.size(14.dp)) },
+                leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 14.dp) },
                 label = { Text(if (isStartup) "Auto-inicio ON" else "Fijar inicio") }
             )
             if (editingScriptName != "startup.zx") {
                 IconButton(onClick = { onDeleteScript(editingScriptName) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Eliminar script")
+                    AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar script")
                 }
             }
         }
@@ -579,11 +565,11 @@ fun ZxScriptEditorPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = if (hasBlockErrors || hasSensitive) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+                        AppVectorIcon(
+                            icon = if (hasBlockErrors || hasSensitive) AppIcon.WARNING else AppIcon.CHECK_CIRCLE,
                             contentDescription = null,
                             tint = contentColor,
-                            modifier = Modifier.size(18.dp)
+                            size = 18.dp
                         )
                         Text(
                             text = when {
@@ -629,7 +615,7 @@ fun ZxScriptEditorPanel(
                     .weight(1f)
                     .testTag("zx_editor_save_button")
             ) {
-                Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.SAVE, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Guardar")
             }
@@ -640,7 +626,7 @@ fun ZxScriptEditorPanel(
                     .weight(1f)
                     .testTag("zx_editor_run_button")
             ) {
-                Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.PLAY, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Ejecutar .zx")
             }
@@ -653,7 +639,7 @@ fun ZxScriptEditorPanel(
                     .fillMaxWidth()
                     .testTag("zx_editor_restore_snapshot_button")
             ) {
-                Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.RESTORE, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Restaurar configuración anterior")
             }
@@ -769,7 +755,7 @@ fun MacrosAndCustomCommandsPanel(
                 },
                 modifier = Modifier.testTag("create_macro_button")
             ) {
-                Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.ADD, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Macro")
             }
@@ -797,7 +783,7 @@ fun MacrosAndCustomCommandsPanel(
                             .fillMaxWidth()
                             .padding(12.dp)
                     ) {
-                        Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        AppVectorIcon(AppIcon.BOLT, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(macro.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             if (macro.description.isNotBlank()) {
@@ -812,16 +798,16 @@ fun MacrosAndCustomCommandsPanel(
                             )
                         }
                         IconButton(onClick = { onRunMacro(macro) }) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "Ejecutar macro")
+                            AppVectorIcon(AppIcon.PLAY, contentDescription = "Ejecutar macro")
                         }
                         IconButton(onClick = {
                             editingMacro = macro
                             showMacroDialog = true
                         }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Editar macro")
+                            AppVectorIcon(AppIcon.EDIT, contentDescription = "Editar macro")
                         }
                         IconButton(onClick = { onDeleteMacro(macro) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Eliminar macro")
+                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar macro")
                         }
                     }
                 }
@@ -852,7 +838,7 @@ fun MacrosAndCustomCommandsPanel(
                 onClick = { showCmdDialog = true },
                 modifier = Modifier.testTag("create_custom_cmd_button")
             ) {
-                Icon(Icons.Filled.Code, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.CODE, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Comando")
             }
@@ -901,7 +887,7 @@ fun MacrosAndCustomCommandsPanel(
                             onCheckedChange = { onToggleCustomCommand(cmd.name, it) }
                         )
                         IconButton(onClick = { onDeleteCustomCommand(cmd.name) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Eliminar comando")
+                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar comando")
                         }
                     }
                 }
@@ -914,7 +900,7 @@ fun MacrosAndCustomCommandsPanel(
                 onClick = { onRestoreSnapshot("latest") },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.RESTORE, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Restaurar configuración anterior (${configSnapshots.first().formattedTime()})")
             }

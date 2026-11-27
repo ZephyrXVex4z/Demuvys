@@ -14,6 +14,8 @@ import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.db.SavedLyricsEntity
+import com.example.data.icons.IconPackData
+import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.BulkLyricsProgress
@@ -39,6 +41,8 @@ import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
+import com.example.model.AppIconStyle
+import com.example.model.IconCustomizationSettings
 import com.example.model.LibraryTab
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
@@ -90,7 +94,8 @@ class SettingsViewModel(
     private val logManager: ZephyrLogManager,
     private val libraryRepository: LibraryRepository,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
-    private val lastFmRepository: LastFmRepository? = null
+    private val lastFmRepository: LastFmRepository? = null,
+    private val iconPackManager: IconPackManager? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -141,6 +146,12 @@ class SettingsViewModel(
     val lastFmIsSyncing: StateFlow<Boolean> =
         lastFmRepository?.isSyncing ?: MutableStateFlow(false)
 
+    val activeIconPack: StateFlow<IconPackData?> =
+        iconPackManager?.activePack ?: MutableStateFlow(null)
+
+    val installedIconPacks: StateFlow<List<String>> =
+        iconPackManager?.installedPacks ?: MutableStateFlow(emptyList())
+
     private val _lastFmFeedback = MutableStateFlow<String?>(null)
     val lastFmFeedback: StateFlow<String?> = _lastFmFeedback.asStateFlow()
 
@@ -170,6 +181,9 @@ class SettingsViewModel(
 
     init {
         refreshBackupAndCacheInfo()
+        viewModelScope.launch {
+            iconPackManager?.loadActivePackFromSettings()
+        }
     }
 
     fun refreshBackupAndCacheInfo() {
@@ -286,6 +300,71 @@ class SettingsViewModel(
     // Personalización avanzada (forma de onda, gestos, swipe en filas, fondo, tema por portada)
     fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {
         viewModelScope.launch { settingsRepository.updatePersonalization(transform) }
+    }
+
+    // Sistema de iconos vectoriales (AppIcons + paquetes SVG/JSON)
+    fun updateIconSettings(transform: (IconCustomizationSettings) -> IconCustomizationSettings) {
+        viewModelScope.launch { settingsRepository.updateIconSettings(transform) }
+    }
+
+    fun setIconStyle(style: AppIconStyle) {
+        viewModelScope.launch {
+            settingsRepository.updateIconSettings { it.copy(style = style) }
+        }
+    }
+
+    fun resetIconSettings() {
+        viewModelScope.launch {
+            settingsRepository.resetIconSettings()
+            iconPackManager?.activatePack(IconCustomizationSettings.PACK_BUILTIN)
+            _backupStatus.value = "Iconos restablecidos al estilo integrado."
+        }
+    }
+
+    fun activateIconPack(packName: String) {
+        val mgr = iconPackManager ?: return
+        viewModelScope.launch {
+            mgr.activatePack(packName).fold(
+                onSuccess = { _backupStatus.value = it },
+                onFailure = { _backupStatus.value = it.message ?: "No se pudo activar el paquete." }
+            )
+        }
+    }
+
+    fun deleteIconPack(packName: String) {
+        val mgr = iconPackManager ?: return
+        viewModelScope.launch {
+            val ok = mgr.deletePack(packName)
+            _backupStatus.value = if (ok) "Paquete '$packName' eliminado." else "No se encontró '$packName'."
+        }
+    }
+
+    fun importIconPackFromJson(uri: Uri) {
+        val mgr = iconPackManager ?: return
+        viewModelScope.launch {
+            val report = mgr.importFromJsonUri(uri)
+            _backupStatus.value = report.message
+        }
+    }
+
+    fun importIconPackFromSvgFolder(treeUri: Uri) {
+        val mgr = iconPackManager ?: return
+        viewModelScope.launch {
+            val report = mgr.importFromSvgFolder(treeUri)
+            _backupStatus.value = report.message
+        }
+    }
+
+    fun exportActiveIconPackToUri(uri: Uri) {
+        val mgr = iconPackManager ?: return
+        viewModelScope.launch {
+            val ok = mgr.exportActivePackToUri(uri)
+            _backupStatus.value = if (ok) {
+                "Paquete de iconos exportado en JSON."
+            } else {
+                "No se pudo exportar el paquete de iconos."
+            }
+        }
     }
 
     fun resetCavaConfig() {

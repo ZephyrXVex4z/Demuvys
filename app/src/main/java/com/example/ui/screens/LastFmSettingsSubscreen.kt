@@ -13,21 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,12 +44,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AppIcon
 import com.example.model.DEFAULT_LASTFM_API_URL
 import com.example.model.DEFAULT_LASTFM_AUTH_URL
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LastFmScrobbleSource
 import com.example.model.LastFmServerPreset
 import com.example.model.UserSettings
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -131,7 +121,7 @@ internal fun LastFmSettingsSubscreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(14.dp)
         ) {
-            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.LOCK, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
                 text = LASTFM_PRIVACY_DISCLOSURE,
                 style = MaterialTheme.typography.bodySmall,
@@ -192,8 +182,8 @@ internal fun LastFmSettingsSubscreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                imageVector = if (credStatus.isConnected) Icons.Filled.Link else Icons.Filled.LinkOff,
+            AppVectorIcon(
+                icon = if (credStatus.isConnected) AppIcon.LINK else AppIcon.LINK_OFF,
                 contentDescription = null,
                 tint = if (credStatus.isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -256,7 +246,7 @@ internal fun LastFmSettingsSubscreen(
                             .weight(1f)
                             .testTag("lastfm_open_activity_button")
                     ) {
-                        Icon(Icons.Filled.BarChart, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.BAR_CHART, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Tu actividad")
                     }
@@ -268,7 +258,7 @@ internal fun LastFmSettingsSubscreen(
                             .weight(1f)
                             .testTag("lastfm_open_discover_button")
                     ) {
-                        Icon(Icons.Filled.Explore, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.EXPLORE, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Descubrir")
                     }
@@ -280,7 +270,7 @@ internal fun LastFmSettingsSubscreen(
                     .fillMaxWidth()
                     .testTag("lastfm_logout_button")
             ) {
-                Icon(Icons.Filled.LinkOff, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.LINK_OFF, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Cerrar sesión de Last.fm")
             }
@@ -290,7 +280,7 @@ internal fun LastFmSettingsSubscreen(
     // 3. Credenciales propias de la app (prioridad sobre BuildConfig)
     SettingsSectionCard(title = "Credenciales API (cifradas con Keystore)") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            AppVectorIcon(AppIcon.KEY, contentDescription = null, tint = MaterialTheme.colorScheme.primary, size = 16.dp)
             val sourceLabel = when {
                 credStatus.usingUserOverride -> "Usando credenciales propias guardadas por el usuario"
                 credStatus.hasBuildConfigApiKey && credStatus.hasBuildConfigApiSecret ->
@@ -359,7 +349,7 @@ internal fun LastFmSettingsSubscreen(
     // 4. Cola y sincronización offline
     SettingsSectionCard(title = "Cola de Scrobbles y Likes offline") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.CloudQueue, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.CLOUD_QUEUE, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
                 text = "Pendientes: ${queueSummary.pendingScrobbles} • Reintentar: ${queueSummary.failedScrobbles} • Likes: ${queueSummary.pendingActions} • Sincronizados: ${queueSummary.syncedScrobbles}",
                 style = MaterialTheme.typography.bodySmall,
@@ -385,7 +375,7 @@ internal fun LastFmSettingsSubscreen(
                 .fillMaxWidth()
                 .testTag("lastfm_sync_now_button")
         ) {
-            Icon(Icons.Filled.CloudSync, null, modifier = Modifier.size(18.dp))
+            AppVectorIcon(AppIcon.CLOUD_SYNC, null, size = 18.dp)
             Spacer(modifier = Modifier.width(6.dp))
             Text(if (isSyncing) "Sincronizando..." else "Sincronizar cola ahora")
         }
@@ -481,7 +471,7 @@ internal fun LastFmSettingsSubscreen(
                     }
                 }
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Añadir artista excluido")
+                AppVectorIcon(AppIcon.ADD, contentDescription = "Añadir artista excluido")
             }
         }
 
@@ -521,7 +511,7 @@ internal fun LastFmSettingsSubscreen(
                     }
                 }
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Añadir carpeta excluida")
+                AppVectorIcon(AppIcon.ADD, contentDescription = "Añadir carpeta excluida")
             }
         }
     }
@@ -530,7 +520,7 @@ internal fun LastFmSettingsSubscreen(
     SettingsSectionCard(title = "Servidor compatible (URL configurable)") {
         val detectedPreset = LastFmServerPreset.detect(lfm.apiBaseUrl, lfm.authBaseUrl)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            AppVectorIcon(AppIcon.PUBLIC, contentDescription = null, tint = MaterialTheme.colorScheme.primary, size = 16.dp)
             Text("Preset de servidor", style = MaterialTheme.typography.labelLarge)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

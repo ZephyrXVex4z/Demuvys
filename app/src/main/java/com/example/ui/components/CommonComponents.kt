@@ -30,25 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +54,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -80,16 +62,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
-import com.example.R
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.EffectsLevel
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
@@ -116,7 +98,7 @@ fun formatDurationMs(ms: Long): String {
 }
 
 /**
- * Carátula cacheada vía Coil con fallback elegante al vinilo predeterminado de Zephyr.
+ * Carátula cacheada vía Coil con fallback procedural vectorial (sin imágenes raster predeterminadas).
  */
 @Composable
 fun SongArtwork(
@@ -124,7 +106,9 @@ fun SongArtwork(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp? = null,
-    targetDecodePx: Int? = null
+    targetDecodePx: Int? = null,
+    seed: String = audioUri.orEmpty(),
+    fallbackIcon: AppIcon = AppIcon.MUSIC_NOTE
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -137,6 +121,7 @@ fun SongArtwork(
     }
     val useCrossfade = animLevel != AnimationLevel.OFF
     var isLoading by remember(audioUri) { mutableStateOf(!audioUri.isNullOrBlank()) }
+    var loadFailed by remember(audioUri) { mutableStateOf(false) }
 
     Box(
         modifier = sizedMod
@@ -144,7 +129,7 @@ fun SongArtwork(
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        if (!audioUri.isNullOrBlank()) {
+        if (!audioUri.isNullOrBlank() && !loadFailed) {
             val request = remember(context, audioUri, decodePx, useCrossfade) {
                 ImageRequest.Builder(context)
                     .data(AudioArtRequest(audioUri))
@@ -155,15 +140,26 @@ fun SongArtwork(
             AsyncImage(
                 model = request,
                 contentDescription = contentDescription,
-                placeholder = painterResource(R.drawable.img_default_album_1795414585198),
-                error = painterResource(R.drawable.img_default_album_1795414585198),
                 onLoading = { isLoading = true },
-                onSuccess = { isLoading = false },
-                onError = { isLoading = false },
+                onSuccess = {
+                    isLoading = false
+                    loadFailed = false
+                },
+                onError = {
+                    isLoading = false
+                    loadFailed = true
+                },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
             if (isLoading && fxLevel != EffectsLevel.OFF) {
+                ProceduralCover(
+                    seed = seed,
+                    categoryIcon = fallbackIcon,
+                    contentDescription = null,
+                    showInitial = false,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -171,10 +167,10 @@ fun SongArtwork(
                 )
             }
         } else {
-            AsyncImage(
-                model = R.drawable.img_default_album_1795414585198,
+            ProceduralCover(
+                seed = seed,
+                categoryIcon = fallbackIcon,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -332,11 +328,11 @@ fun SongListRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = swipeActionIcon(activeAction, song),
+                    AppVectorIcon(
+                        icon = swipeActionIcon(activeAction, song),
                         contentDescription = activeAction.label,
                         tint = fgTint,
-                        modifier = Modifier.size(20.dp)
+                        size = 20.dp
                     )
                     Text(
                         text = activeAction.label,
@@ -366,20 +362,20 @@ fun SongListRow(
                 modifier = Modifier.fillMaxWidth()
             ) {
             if (selectionMode) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                AppVectorIcon(
+                    icon = if (isSelected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
                     contentDescription = if (isSelected) "Seleccionada" else "Sin seleccionar",
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .size(22.dp)
+                    size = 22.dp,
+                    modifier = Modifier.padding(end = 10.dp)
                 )
             }
 
             SongArtwork(
                 audioUri = song.uri,
                 contentDescription = "Portada de ${song.title}",
-                size = coverDp
+                size = coverDp,
+                seed = "${song.album}|${song.artist}|${song.title}"
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -444,11 +440,11 @@ fun SongListRow(
                     onClick = onToggleFavorite,
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    AppVectorIcon(
+                        icon = if (song.isFavorite) AppIcon.FAVORITE else AppIcon.FAVORITE_BORDER,
                         contentDescription = "Favorito",
                         tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        size = 20.dp
                     )
                 }
 
@@ -457,8 +453,8 @@ fun SongListRow(
                         onClick = { menuExpanded = true },
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
+                        AppVectorIcon(
+                            icon = AppIcon.MORE_VERT,
                             contentDescription = "Opciones de ${song.title}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -470,7 +466,7 @@ fun SongListRow(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Reproducir siguiente") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.QUEUE, null, size = 20.dp) },
                             onClick = {
                                 menuExpanded = false
                                 onPlayNext()
@@ -478,7 +474,7 @@ fun SongListRow(
                         )
                         DropdownMenuItem(
                             text = { Text("Añadir a la cola") },
-                            leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.MUSIC_NOTE, null, size = 20.dp) },
                             onClick = {
                                 menuExpanded = false
                                 onAddToQueue()
@@ -486,7 +482,7 @@ fun SongListRow(
                         )
                         DropdownMenuItem(
                             text = { Text("Añadir a playlist") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.PLAYLIST_ADD, null, size = 20.dp) },
                             onClick = {
                                 menuExpanded = false
                                 onAddToPlaylist()
@@ -497,12 +493,7 @@ fun SongListRow(
                                 text = {
                                     Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
                                 },
-                                leadingIcon = {
-                                    Icon(
-                                        if (song.isSingle) Icons.Outlined.Album else Icons.Filled.Album,
-                                        null
-                                    )
-                                },
+                                leadingIcon = { AppVectorIcon(AppIcon.ALBUM, null, size = 20.dp) },
                                 onClick = {
                                     menuExpanded = false
                                     onToggleSingle()
@@ -512,7 +503,7 @@ fun SongListRow(
                         if (canEditMeta && onEditMetadata != null) {
                             DropdownMenuItem(
                                 text = { Text("Editar metadatos") },
-                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.EDIT, null, size = 20.dp) },
                                 onClick = {
                                     menuExpanded = false
                                     onEditMetadata()
@@ -527,13 +518,13 @@ fun SongListRow(
 }
 }
 
-private fun swipeActionIcon(action: SongSwipeAction, song: Song) = when (action) {
-    SongSwipeAction.FAVORITE -> if (song.isFavorite) Icons.Filled.FavoriteBorder else Icons.Filled.Favorite
-    SongSwipeAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.QueueMusic
-    SongSwipeAction.ADD_TO_QUEUE -> Icons.Filled.MusicNote
-    SongSwipeAction.ADD_TO_PLAYLIST -> Icons.AutoMirrored.Filled.PlaylistAdd
-    SongSwipeAction.TOGGLE_SINGLE -> Icons.Filled.Album
-    SongSwipeAction.NONE -> Icons.Filled.MusicNote
+private fun swipeActionIcon(action: SongSwipeAction, song: Song): AppIcon = when (action) {
+    SongSwipeAction.FAVORITE -> if (song.isFavorite) AppIcon.FAVORITE_BORDER else AppIcon.FAVORITE
+    SongSwipeAction.PLAY_NEXT -> AppIcon.QUEUE
+    SongSwipeAction.ADD_TO_QUEUE -> AppIcon.MUSIC_NOTE
+    SongSwipeAction.ADD_TO_PLAYLIST -> AppIcon.PLAYLIST_ADD
+    SongSwipeAction.TOGGLE_SINGLE -> AppIcon.ALBUM
+    SongSwipeAction.NONE -> AppIcon.MUSIC_NOTE
 }
 
 /**
@@ -589,6 +580,7 @@ fun PersistentMiniPlayer(
                     audioUri = song.uri,
                     contentDescription = "Portada actual",
                     size = 48.dp,
+                    seed = "${song.album}|${song.artist}|${song.title}",
                     modifier = artworkModifier
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -615,7 +607,7 @@ fun PersistentMiniPlayer(
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior")
+                    AppVectorIcon(AppIcon.SKIP_PREVIOUS, contentDescription = "Anterior")
                 }
                 Surface(
                     shape = RoundedCornerShape(playCorner),
@@ -629,8 +621,8 @@ fun PersistentMiniPlayer(
                         },
                         modifier = Modifier.testTag("mini_play_pause")
                     ) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        AppVectorIcon(
+                            icon = if (playbackState.isPlaying) AppIcon.PAUSE else AppIcon.PLAY,
                             contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
                             tint = MaterialTheme.colorScheme.onPrimary
                         )
@@ -643,7 +635,7 @@ fun PersistentMiniPlayer(
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente")
+                    AppVectorIcon(AppIcon.SKIP_NEXT, contentDescription = "Siguiente")
                 }
             }
             MiniPlayerProgressLine(

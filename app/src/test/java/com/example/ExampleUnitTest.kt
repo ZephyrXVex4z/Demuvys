@@ -1012,6 +1012,107 @@ class ExampleUnitTest {
         assertTrue(rateLimitEx.isRetryable)
     }
 
+    @Test
+    fun appIcon_allBuiltInPathsParseWithoutErrorAndResolveAliases() {
+        assertTrue(com.example.model.AppIcon.entries.size >= 60)
+        val parser = androidx.compose.ui.graphics.vector.PathParser()
+        for (icon in com.example.model.AppIcon.entries) {
+            val outlineNodes = parser.parsePathString(icon.outlinePath).toNodes()
+            assertTrue("outlinePath empty for ${icon.key}", outlineNodes.isNotEmpty())
+            val filledNodes = parser.parsePathString(icon.filledPath).toNodes()
+            assertTrue("filledPath empty for ${icon.key}", filledNodes.isNotEmpty())
+            if (icon.accentPath.isNotBlank()) {
+                val accentNodes = parser.parsePathString(icon.accentPath).toNodes()
+                assertTrue("accentPath empty for ${icon.key}", accentNodes.isNotEmpty())
+            }
+        }
+        assertEquals(com.example.model.AppIcon.ARROW_BACK, com.example.model.AppIcon.fromKey("ic_back"))
+        assertEquals(com.example.model.AppIcon.EQUALIZER, com.example.model.AppIcon.fromKey("eq"))
+        assertEquals(com.example.model.AppIcon.FAVORITE, com.example.model.AppIcon.fromKey("heart"))
+        assertEquals(com.example.model.AppIcon.PLAY, com.example.model.AppIcon.fromKey("icon_play"))
+    }
+
+    @Test
+    fun iconCustomizationSettings_presetsComputeEffectiveValuesAndNormalizeHex() {
+        val minimal = com.example.model.IconCustomizationSettings(style = com.example.model.AppIconStyle.MINIMAL)
+        assertEquals(com.example.model.AppIconFillMode.OUTLINE, minimal.effectiveFillMode())
+        assertEquals(0f, minimal.effectiveFillAlpha(), 0.001f)
+
+        val modern = com.example.model.IconCustomizationSettings(style = com.example.model.AppIconStyle.MODERN)
+        assertEquals(com.example.model.AppIconFillMode.DUOTONE, modern.effectiveFillMode())
+        assertEquals(0.24f, modern.effectiveFillAlpha(), 0.001f)
+
+        val bold = com.example.model.IconCustomizationSettings(style = com.example.model.AppIconStyle.BOLD)
+        assertEquals(com.example.model.AppIconFillMode.FILLED, bold.effectiveFillMode())
+        assertEquals(1f, bold.effectiveFillAlpha(), 0.001f)
+
+        val sharp = com.example.model.IconCustomizationSettings(style = com.example.model.AppIconStyle.SHARP)
+        assertEquals(0, sharp.effectiveRoundnessPercent())
+
+        val custom = com.example.model.IconCustomizationSettings(
+            style = com.example.model.AppIconStyle.CUSTOM,
+            strokeWidthDp = 5.0f,
+            cornerRoundnessPercent = 120,
+            fillMode = com.example.model.AppIconFillMode.DUOTONE,
+            fillOpacityPercent = 42,
+            colorMode = com.example.model.AppIconColorMode.CUSTOM,
+            customColorHex = "#aa44ff",
+            activePackName = "StudioPack"
+        )
+        assertEquals(3.2f, custom.effectiveStrokeWidthDp(), 0.001f)
+        assertEquals(100, custom.effectiveRoundnessPercent())
+        assertEquals(0.42f, custom.effectiveFillAlpha(), 0.001f)
+        assertEquals("#AA44FF", com.example.model.IconSettingsCodec.normalizeHexColor("#aa44ff"))
+        assertEquals("#00E5FF", com.example.model.IconSettingsCodec.normalizeHexColor("invalid"))
+    }
+
+    @Test
+    fun svgSanitizer_acceptsValidGeometryAndRejectsMaliciousPayloads() {
+        val validSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+                <circle cx="24" cy="24" r="10"/>
+                <rect x="4" y="4" width="12" height="8"/>
+                <line x1="2" y1="2" x2="40" y2="40"/>
+                <path d="M6,6 L42,6"/>
+            </svg>
+        """.trimIndent()
+        val parsed = com.example.data.icons.SvgSanitizer.sanitizeSvgDocument(validSvg)
+        assertNotNull(parsed)
+        assertEquals(48f, parsed!!.viewportWidth, 0.01f)
+        assertEquals(48f, parsed.viewportHeight, 0.01f)
+
+        assertEquals(null, com.example.data.icons.SvgSanitizer.sanitizeSvgDocument("<svg><script>alert(1)</script><path d=\"M0,0 L10,10\"/></svg>"))
+        assertEquals(null, com.example.data.icons.SvgSanitizer.sanitizeSvgDocument("<svg onload=\"evil()\"><path d=\"M0,0 L10,10\"/></svg>"))
+        assertEquals(null, com.example.data.icons.SvgSanitizer.sanitizeSvgDocument("<svg><foreignObject/><path d=\"M0,0 L10,10\"/></svg>"))
+        assertEquals(null, com.example.data.icons.SvgSanitizer.sanitizePathOnly("javascript:alert(1)"))
+        assertEquals(null, com.example.data.icons.SvgSanitizer.sanitizePathOnly("M0,0 L10,10 !invalid"))
+    }
+
+    @Test
+    fun appIconsEngine_buildsAndCachesVectorsAndAppliesCustomPackOverrides() {
+        com.example.ui.icons.AppIcons.clearCache()
+        val settings = com.example.model.IconCustomizationSettings(style = com.example.model.AppIconStyle.MODERN)
+        val v1 = com.example.ui.icons.AppIcons.vectorFor(com.example.model.AppIcon.PLAY, settings = settings)
+        val v2 = com.example.ui.icons.AppIcons.vectorFor(com.example.model.AppIcon.PLAY, settings = settings)
+        assertTrue(v1 === v2)
+        assertEquals(1, com.example.ui.icons.AppIcons.cacheSize())
+
+        val pack = com.example.data.icons.IconPackData(
+            name = "TestPack",
+            revision = 99L,
+            glyphs = mapOf(
+                com.example.model.AppIcon.PLAY.key to com.example.data.icons.IconPackGlyph("M4,4 L20,12 L4,20 Z", 24f, 24f)
+            )
+        )
+        val customVector = com.example.ui.icons.AppIcons.vectorFor(
+            icon = com.example.model.AppIcon.PLAY,
+            settings = settings,
+            activePack = pack
+        )
+        assertFalse(customVector === v1)
+        assertEquals(2, com.example.ui.icons.AppIcons.cacheSize())
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

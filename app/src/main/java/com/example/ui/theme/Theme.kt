@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.coil.AlbumThemePalette
+import com.example.data.icons.IconPackData
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.model.AccentMode
@@ -31,8 +32,11 @@ import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
+import com.example.model.IconCustomizationSettings
 import com.example.model.UserSettings
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.icons.LocalIconPack
+import com.example.ui.icons.LocalIconSettings
 
 val LocalUserSettings = staticCompositionLocalOf { UserSettings() }
 
@@ -46,9 +50,11 @@ fun ZephyrTheme(
     albumAccentColor: Color? = null,
     albumPalette: AlbumThemePalette? = null,
     capabilities: CapabilitySnapshot? = null,
+    activeIconPack: IconPackData? = null,
     content: @Composable () -> Unit
 ) {
     val fullCustomization = capabilities?.isEnabled(CapabilityIds.CUSTOMIZATION_FULL) ?: true
+    val customIconsAdvanced = capabilities?.isEnabled(CapabilityIds.CUSTOM_ICONS_ADVANCED) ?: true
     val effectiveThemeMode = if (fullCustomization) {
         settings.themeMode
     } else if (settings.themeMode == AppThemeMode.AMOLED) {
@@ -132,12 +138,21 @@ fun ZephyrTheme(
     }
     val effectiveHaptics = settings.hapticsEnabled && effectiveEffectsLevel != EffectsLevel.OFF
 
+    val effectiveIconSettings = if (fullCustomization && customIconsAdvanced) {
+        settings.icons
+    } else {
+        IconCustomizationSettings()
+    }
+    val effectiveIconPack = if (fullCustomization && customIconsAdvanced) activeIconPack else null
+
     CompositionLocalProvider(
         LocalUserSettings provides settings,
         LocalCapabilities provides (capabilities ?: CapabilitySnapshot()),
         LocalAnimationLevel provides effectiveAnimLevel,
         LocalEffectsLevel provides effectiveEffectsLevel,
-        LocalHapticsEnabled provides effectiveHaptics
+        LocalHapticsEnabled provides effectiveHaptics,
+        LocalIconSettings provides effectiveIconSettings,
+        LocalIconPack provides effectiveIconPack
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -14,7 +14,7 @@
         android:layout_height="52dp"
         android:contentDescription="Portada del álbum"
         android:scaleType="centerCrop"
-        android:src="@drawable/img_default_album_1795414585198" />
+        android:src="@drawable/ic_zephyr_cover_vector" />
 
     <LinearLayout
         android:id="@+id/widget_text_container"

@@ -22,23 +22,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -78,6 +66,7 @@ import com.example.experience.CapabilityIds
 import com.example.model.AdaptiveEqBands
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSpeed
+import com.example.model.AppIcon
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
@@ -86,6 +75,7 @@ import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.EqualizerViewModel
 import kotlin.math.roundToInt
 
@@ -290,13 +280,13 @@ fun EqualizerScreen(
                 )
                 if (canParametric) {
                     IconButton(onClick = { showSaveDialog = true }) {
-                        Icon(Icons.Filled.Save, contentDescription = "Guardar preset")
+                        AppVectorIcon(AppIcon.SAVE, contentDescription = "Guardar preset")
                     }
                     IconButton(onClick = { exportLauncher.launch("${eqState.presetName}.zephyreq.json") }) {
-                        Icon(Icons.Filled.Upload, contentDescription = "Exportar preset JSON")
+                        AppVectorIcon(AppIcon.UPLOAD, contentDescription = "Exportar preset JSON")
                     }
                     IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
-                        Icon(Icons.Filled.Download, contentDescription = "Importar preset JSON")
+                        AppVectorIcon(AppIcon.DOWNLOAD, contentDescription = "Importar preset JSON")
                     }
                 }
             }
@@ -318,13 +308,13 @@ fun EqualizerScreen(
                                         onClick = { renameTarget = preset },
                                         modifier = Modifier.size(22.dp)
                                     ) {
-                                        Icon(Icons.Filled.Edit, contentDescription = "Renombrar", modifier = Modifier.size(14.dp))
+                                        AppVectorIcon(AppIcon.EDIT, contentDescription = "Renombrar", size = 14.dp)
                                     }
                                     IconButton(
                                         onClick = { equalizerViewModel.deletePreset(preset.id) },
                                         modifier = Modifier.size(22.dp)
                                     ) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Borrar", modifier = Modifier.size(14.dp))
+                                        AppVectorIcon(AppIcon.DELETE, contentDescription = "Borrar", size = 14.dp)
                                     }
                                 }
                             }
@@ -613,7 +603,7 @@ fun EqualizerScreen(
                                 onClick = { equalizerViewModel.assignCurrentPresetToCurrentSong() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.MusicNote, null, modifier = Modifier.size(16.dp))
+                                AppVectorIcon(AppIcon.MUSIC_NOTE, null, size = 16.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Fijar a canción")
                             }
@@ -621,7 +611,7 @@ fun EqualizerScreen(
                                 onClick = { equalizerViewModel.assignCurrentPresetToCurrentAlbum() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.Album, null, modifier = Modifier.size(16.dp))
+                                AppVectorIcon(AppIcon.ALBUM, null, size = 16.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Fijar a álbum")
                             }
@@ -734,11 +724,11 @@ private fun AdaptiveEqCard(
             modifier = Modifier.padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(
-                    Icons.Filled.AutoAwesome,
+                AppVectorIcon(
+                    AppIcon.AUTO_AWESOME,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(22.dp)
+                    size = 22.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -829,11 +819,11 @@ private fun AdaptiveEqCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Icon(
-                        Icons.Filled.Lock,
+                    AppVectorIcon(
+                        AppIcon.LOCK,
                         contentDescription = null,
                         tint = if (adaptive.frozen) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        size = 18.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {

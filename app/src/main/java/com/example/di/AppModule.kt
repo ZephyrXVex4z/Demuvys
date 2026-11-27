@@ -9,6 +9,7 @@ import com.example.audio.ZephyrEqualizerAudioProcessor
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
 import com.example.data.explorer.FileExplorerRepository
+import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.remote.LastFmApiClient
@@ -57,6 +58,7 @@ val appModule = module {
     single { LastFmCredentialStore(androidContext()) }
     single { LastFmApiClient() }
     single { LastFmRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { IconPackManager(androidContext(), get(), get()) }
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
@@ -93,6 +95,7 @@ val appModule = module {
             capabilityManager = get(),
             logManager = get(),
             lastFmRepository = get(),
+            iconPackManager = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -109,5 +112,5 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

@@ -20,21 +20,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.CapabilityIds
 import com.example.experience.FeatureStability
+import com.example.model.AppIcon
 import com.example.terminal.TerminalOutputType
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.MacrosAndCustomCommandsPanel
@@ -66,6 +58,7 @@ import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SensitiveOperationPermissionDialog
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.ZxScriptEditorPanel
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
@@ -152,8 +145,8 @@ fun TerminalScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                Icons.Filled.Terminal,
+            AppVectorIcon(
+                AppIcon.TERMINAL,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -182,7 +175,7 @@ fun TerminalScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("terminal_quick_restore_button")
                 ) {
-                    Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.RESTORE, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Restaurar")
                 }
@@ -192,7 +185,7 @@ fun TerminalScreen(
                 onClick = { showHistorySheet = true },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Filled.History, null, modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.HISTORY, null, size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Historial")
             }
@@ -216,10 +209,10 @@ fun TerminalScreen(
                     selected = activeTab == tab,
                     onClick = { activeTab = tab },
                     leadingIcon = when (tab) {
-                        ExperimentalWorkspaceTab.CONSOLE -> ({ Icon(Icons.Filled.Terminal, null, Modifier.size(15.dp)) })
-                        ExperimentalWorkspaceTab.EDITOR -> ({ Icon(Icons.Filled.Code, null, Modifier.size(15.dp)) })
-                        ExperimentalWorkspaceTab.MACROS -> ({ Icon(Icons.Filled.Bolt, null, Modifier.size(15.dp)) })
-                        ExperimentalWorkspaceTab.LOGS -> ({ Icon(Icons.Filled.BugReport, null, Modifier.size(15.dp)) })
+                        ExperimentalWorkspaceTab.CONSOLE -> ({ AppVectorIcon(AppIcon.TERMINAL, null, size = 15.dp) })
+                        ExperimentalWorkspaceTab.EDITOR -> ({ AppVectorIcon(AppIcon.CODE, null, size = 15.dp) })
+                        ExperimentalWorkspaceTab.MACROS -> ({ AppVectorIcon(AppIcon.BOLT, null, size = 15.dp) })
+                        ExperimentalWorkspaceTab.LOGS -> ({ AppVectorIcon(AppIcon.BUG_REPORT, null, size = 15.dp) })
                     },
                     label = { Text(badgeText) },
                     modifier = Modifier.testTag("terminal_tab_${tab.name.lowercase()}")
@@ -290,7 +283,7 @@ fun TerminalScreen(
                             AssistChip(
                                 onClick = { terminalViewModel.requestRunMacro(macro) },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    AppVectorIcon(AppIcon.BOLT, contentDescription = null, size = 14.dp)
                                 },
                                 label = { Text(macro.name, fontSize = 11.5.sp) }
                             )
@@ -390,7 +383,7 @@ fun TerminalScreen(
                             .size(52.dp)
                             .testTag("terminal_send_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ejecutar comando")
+                        AppVectorIcon(AppIcon.SEND, contentDescription = "Ejecutar comando")
                     }
                 }
             }

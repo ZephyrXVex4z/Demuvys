@@ -24,13 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AlbumSummary
+import com.example.model.AppIcon
 import com.example.model.LastFmAlbumInfo
 import com.example.model.LastFmArtistInfo
 import com.example.model.PlaylistSummary
@@ -132,7 +126,7 @@ fun AlbumDetailScreen(
             genreTags = genres,
             artworkUris = listOfNotNull(coverUri.takeIf { it.isNotBlank() }),
             paletteSeedUri = coverUri,
-            fallbackIcon = Icons.Filled.Album,
+            fallbackIcon = AppIcon.ALBUM,
             sharedArtModifier = sharedMod,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = false,
@@ -308,7 +302,7 @@ fun PlaylistDetailScreen(
             artworkUris = mosaicUris,
             customCoverFilePath = playlist.coverImagePath,
             paletteSeedUri = mosaicUris.firstOrNull(),
-            fallbackIcon = Icons.AutoMirrored.Filled.QueueMusic,
+            fallbackIcon = AppIcon.PLAYLIST,
             sharedArtModifier = sharedMod,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = true,
@@ -445,7 +439,7 @@ fun SmartPlaylistDetailScreen(
             genreTags = genres,
             artworkUris = mosaicUris,
             paletteSeedUri = mosaicUris.firstOrNull(),
-            fallbackIcon = Icons.Filled.AutoAwesome,
+            fallbackIcon = AppIcon.AUTO_AWESOME,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = true,
             alwaysShowArtistInRows = true,
@@ -553,7 +547,7 @@ fun ArtistDetailScreen(
             genreTags = genres,
             artworkUris = mosaicUris,
             paletteSeedUri = mosaicUris.firstOrNull(),
-            fallbackIcon = Icons.Filled.Person,
+            fallbackIcon = AppIcon.ARTIST,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = true,
             alwaysShowArtistInRows = false,
@@ -649,6 +643,8 @@ fun ArtistDetailScreen(
                                                 audioUri = album.representativeUri,
                                                 contentDescription = album.albumName,
                                                 targetDecodePx = 280,
+                                                seed = album.albumName,
+                                                fallbackIcon = AppIcon.ALBUM,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .aspectRatio(1f)
@@ -724,7 +720,7 @@ fun GenreDetailScreen(
             ),
             artworkUris = mosaicUris,
             paletteSeedUri = mosaicUris.firstOrNull(),
-            fallbackIcon = Icons.Filled.Tag,
+            fallbackIcon = AppIcon.TAG,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = true,
             alwaysShowArtistInRows = true,
@@ -814,7 +810,7 @@ fun FolderDetailScreen(
             genreTags = genres,
             artworkUris = mosaicUris,
             paletteSeedUri = mosaicUris.firstOrNull(),
-            fallbackIcon = Icons.Filled.Folder,
+            fallbackIcon = AppIcon.FOLDER,
             showTrackNumberOrThumbToggle = true,
             defaultShowThumbnails = true,
             alwaysShowArtistInRows = true,

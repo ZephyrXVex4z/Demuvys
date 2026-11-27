@@ -13,24 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Speaker
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -43,10 +31,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AppIcon
+import com.example.ui.icons.AppVectorIcon
 import com.example.audio.DspLiveTelemetry
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
@@ -83,7 +72,7 @@ fun AudioDiagnosticsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                AppVectorIcon(AppIcon.GRAPHIC_EQ, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Diagnóstico de Audio",
@@ -95,7 +84,7 @@ fun AudioDiagnosticsSheet(
                     onClick = onRefresh,
                     modifier = Modifier.testTag("diag_refresh_button")
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar diagnóstico")
+                    AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar diagnóstico")
                 }
             }
 
@@ -139,8 +128,8 @@ fun AudioDiagnosticsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (report.isResamplingLikely) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+                    AppVectorIcon(
+                        icon = if (report.isResamplingLikely) AppIcon.WARNING else AppIcon.CHECK_CIRCLE,
                         contentDescription = null,
                         tint = if (report.isResamplingLikely) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
@@ -278,7 +267,7 @@ fun AudioDiagnosticsSheet(
                         Text("No se detectó endpoint activo.", style = MaterialTheme.typography.bodySmall)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(deviceTypeIcon(dev.deviceType), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            AppVectorIcon(deviceTypeIcon(dev.deviceType), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(dev.productName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -304,7 +293,7 @@ fun AudioDiagnosticsSheet(
                         },
                         modifier = Modifier.weight(1f).testTag("diag_open_dsp_button")
                     ) {
-                        Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.TUNE, contentDescription = null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("DSP & Dispositivos")
                     }
@@ -618,7 +607,7 @@ fun DeviceProfilesPanel(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = onRefreshDevices, modifier = Modifier.testTag("device_refresh_button")) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Actualizar dispositivos")
+                        AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar dispositivos")
                     }
                 }
 
@@ -644,7 +633,7 @@ fun DeviceProfilesPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(10.dp)
                         ) {
-                            Icon(deviceTypeIcon(dev.deviceType), contentDescription = null)
+                            AppVectorIcon(deviceTypeIcon(dev.deviceType), contentDescription = null)
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -690,7 +679,7 @@ fun DeviceProfilesPanel(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(deviceTypeIcon(type), contentDescription = null, modifier = Modifier.size(18.dp))
+                                AppVectorIcon(deviceTypeIcon(type), contentDescription = null, size = 18.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (isCurrent) "${type.label} (Actual)" else type.label,
@@ -708,7 +697,7 @@ fun DeviceProfilesPanel(
                                     onClick = { onSaveProfile(type) },
                                     modifier = Modifier.weight(1f).testTag("device_save_${type.key}")
                                 ) {
-                                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(15.dp))
+                                    AppVectorIcon(AppIcon.SAVE, null, size = 15.dp)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Guardar")
                                 }
@@ -784,11 +773,11 @@ private fun DspSliderRow(
     }
 }
 
-private fun deviceTypeIcon(type: AudioOutputDeviceType): ImageVector = when (type) {
-    AudioOutputDeviceType.SPEAKER -> Icons.Filled.Speaker
-    AudioOutputDeviceType.WIRED_HEADSET -> Icons.Filled.Headphones
-    AudioOutputDeviceType.BLUETOOTH -> Icons.Filled.BluetoothAudio
-    AudioOutputDeviceType.USB_DAC -> Icons.Filled.Usb
+private fun deviceTypeIcon(type: AudioOutputDeviceType): AppIcon = when (type) {
+    AudioOutputDeviceType.SPEAKER -> AppIcon.SPEAKER
+    AudioOutputDeviceType.WIRED_HEADSET -> AppIcon.HEADPHONES
+    AudioOutputDeviceType.BLUETOOTH -> AppIcon.BLUETOOTH_AUDIO
+    AudioOutputDeviceType.USB_DAC -> AppIcon.USB
 }
 
 private fun flagLabel(v: Boolean?): String = when (v) {

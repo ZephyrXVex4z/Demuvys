@@ -45,26 +45,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.Equalizer
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -91,7 +73,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -104,11 +85,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.LibraryTab
 import com.example.model.PlaybackUiState
 import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExperienceOnboardingScreen
 import com.example.ui.screens.FileExplorerScreen
@@ -163,15 +146,14 @@ class MainActivity : ComponentActivity() {
 private enum class RootDestination(
     val route: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val icon: AppIcon,
     val requiredCapabilityId: String? = null
 ) {
-    LIBRARY("library", "Biblioteca", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-    EXPLORER("explorer", "Archivos", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen, CapabilityIds.FILE_EXPLORER),
-    EQUALIZER("equalizer", "EQ", Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
-    TERMINAL("terminal", "Terminal", Icons.Filled.Terminal, Icons.Outlined.Terminal, CapabilityIds.TERMINAL_SHELL),
-    SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
+    LIBRARY("library", "Biblioteca", AppIcon.LIBRARY_MUSIC),
+    EXPLORER("explorer", "Archivos", AppIcon.FOLDER_OPEN, CapabilityIds.FILE_EXPLORER),
+    EQUALIZER("equalizer", "EQ", AppIcon.EQUALIZER),
+    TERMINAL("terminal", "Terminal", AppIcon.TERMINAL, CapabilityIds.TERMINAL_SHELL),
+    SETTINGS("settings", "Ajustes", AppIcon.SETTINGS)
 }
 
 @Composable
@@ -187,6 +169,7 @@ private fun ZephyrRootApp(
     val terminalViewModel: TerminalViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
     val capabilities by settingsViewModel.capabilities.collectAsStateWithLifecycle()
     val experienceSwitchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
@@ -303,7 +286,8 @@ private fun ZephyrRootApp(
         settings = settings,
         albumAccentColor = albumAccentColor,
         albumPalette = albumPalette,
-        capabilities = capabilities
+        capabilities = capabilities,
+        activeIconPack = activeIconPack
     ) {
         val resolvedCaps = capabilities
         val animLevel = LocalAnimationLevel.current
@@ -427,8 +411,8 @@ private fun ZephyrRootApp(
                                                                 selectedTextColor = MaterialTheme.colorScheme.onSurface
                                                             ),
                                                             icon = {
-                                                                Icon(
-                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                AppVectorIcon(
+                                                                    icon = dest.icon,
                                                                     contentDescription = dest.label
                                                                 )
                                                             },
@@ -465,8 +449,8 @@ private fun ZephyrRootApp(
                                                         currentDest = dest
                                                     },
                                                     icon = {
-                                                        Icon(
-                                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        AppVectorIcon(
+                                                            icon = dest.icon,
                                                             contentDescription = dest.label
                                                         )
                                                     },
@@ -697,7 +681,8 @@ private fun ZephyrNavigationDrawerSheet(
                     SongArtwork(
                         audioUri = currentSong.uri,
                         contentDescription = "Portada en menú",
-                        size = 54.dp
+                        size = 54.dp,
+                        seed = "${currentSong.album}|${currentSong.artist}|${currentSong.title}"
                     )
                 } else {
                     Surface(
@@ -706,8 +691,8 @@ private fun ZephyrNavigationDrawerSheet(
                         modifier = Modifier.size(54.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.MusicNote,
+                            AppVectorIcon(
+                                icon = AppIcon.MUSIC_NOTE,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -740,7 +725,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Biblioteca") },
                 selected = currentDest == RootDestination.LIBRARY,
                 onClick = { onSelectDestination(RootDestination.LIBRARY) },
-                icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.LIBRARY_MUSIC, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_library")
@@ -749,7 +734,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Cola (${playbackMeta.queue.size})") },
                 selected = false,
                 onClick = { onOpenNowPlaying(NowPlayingLaunchMode.QUEUE) },
-                icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.QUEUE, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_queue")
@@ -758,7 +743,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Playlists") },
                 selected = false,
                 onClick = onOpenPlaylists,
-                icon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.PLAYLIST_PLAY, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_playlists")
@@ -767,7 +752,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Ecualizador") },
                 selected = currentDest == RootDestination.EQUALIZER,
                 onClick = { onSelectDestination(RootDestination.EQUALIZER) },
-                icon = { Icon(Icons.Filled.Equalizer, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.EQUALIZER, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_equalizer")
@@ -776,7 +761,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Letras") },
                 selected = false,
                 onClick = { onOpenNowPlaying(NowPlayingLaunchMode.LYRICS) },
-                icon = { Icon(Icons.Filled.Lyrics, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.LYRICS, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_lyrics")
@@ -787,7 +772,7 @@ private fun ZephyrNavigationDrawerSheet(
                     label = { Text("Archivos") },
                     selected = currentDest == RootDestination.EXPLORER,
                     onClick = { onSelectDestination(RootDestination.EXPLORER) },
-                    icon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                    icon = { AppVectorIcon(AppIcon.FOLDER_OPEN, contentDescription = null) },
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_explorer")
@@ -799,7 +784,7 @@ private fun ZephyrNavigationDrawerSheet(
                     label = { Text("Terminal") },
                     selected = currentDest == RootDestination.TERMINAL,
                     onClick = { onSelectDestination(RootDestination.TERMINAL) },
-                    icon = { Icon(Icons.Filled.Terminal, contentDescription = null) },
+                    icon = { AppVectorIcon(AppIcon.TERMINAL, contentDescription = null) },
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_terminal")
@@ -811,7 +796,7 @@ private fun ZephyrNavigationDrawerSheet(
                     label = { Text("Tu actividad Last.fm") },
                     selected = false,
                     onClick = onOpenLastFmActivity,
-                    icon = { Icon(Icons.Filled.BarChart, contentDescription = null) },
+                    icon = { AppVectorIcon(AppIcon.BAR_CHART, contentDescription = null) },
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_lastfm_activity")
@@ -820,7 +805,7 @@ private fun ZephyrNavigationDrawerSheet(
                     label = { Text("Descubrir similares") },
                     selected = false,
                     onClick = onOpenLastFmDiscover,
-                    icon = { Icon(Icons.Filled.Explore, contentDescription = null) },
+                    icon = { AppVectorIcon(AppIcon.EXPLORE, contentDescription = null) },
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_lastfm_discover")
@@ -833,7 +818,7 @@ private fun ZephyrNavigationDrawerSheet(
                 label = { Text("Ajustes") },
                 selected = currentDest == RootDestination.SETTINGS,
                 onClick = { onSelectDestination(RootDestination.SETTINGS) },
-                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                icon = { AppVectorIcon(AppIcon.SETTINGS, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_settings")

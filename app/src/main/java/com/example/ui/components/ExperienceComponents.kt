@@ -15,25 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeveloperMode
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,15 +39,16 @@ import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.ExperienceSwitchResult
 import com.example.experience.FeatureStability
+import com.example.model.AppIcon
 import com.example.model.ConfigSnapshotSummary
+import com.example.ui.icons.AppVectorIcon
 
 val LocalCapabilities = staticCompositionLocalOf { CapabilitySnapshot() }
 
-@Composable
-fun experienceModeIcon(mode: ExperienceMode): ImageVector = when (mode) {
-    ExperienceMode.SIMPLE -> Icons.Filled.MusicNote
-    ExperienceMode.ADVANCED -> Icons.Filled.Tune
-    ExperienceMode.EXPERIMENTAL -> Icons.Filled.Science
+fun experienceModeIcon(mode: ExperienceMode): AppIcon = when (mode) {
+    ExperienceMode.SIMPLE -> AppIcon.MUSIC_NOTE
+    ExperienceMode.ADVANCED -> AppIcon.TUNE
+    ExperienceMode.EXPERIMENTAL -> AppIcon.SCIENCE
 }
 
 @Composable
@@ -101,8 +88,8 @@ fun BetaFeatureWarningDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
-            Icon(
-                imageVector = Icons.Filled.WarningAmber,
+            AppVectorIcon(
+                icon = AppIcon.WARNING,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error
             )
@@ -221,7 +208,7 @@ fun ExperienceSwitcherSection(
                                     onClick = onRestartApp,
                                     modifier = Modifier.testTag("experience_restart_button")
                                 ) {
-                                    Icon(Icons.Filled.RestartAlt, null, modifier = Modifier.size(16.dp))
+                                    AppVectorIcon(AppIcon.RESTART, null, size = 16.dp)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Reiniciar ahora")
                                 }
@@ -260,11 +247,11 @@ fun ExperienceSwitcherSection(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(12.dp)
                     ) {
-                        Icon(
-                            imageVector = experienceModeIcon(mode),
+                        AppVectorIcon(
+                            icon = experienceModeIcon(mode),
                             contentDescription = null,
                             tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
+                            size = 22.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
@@ -286,11 +273,11 @@ fun ExperienceSwitcherSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        AppVectorIcon(
+                            icon = if (isSelected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
                             contentDescription = if (isSelected) "Seleccionado" else "Seleccionar",
                             tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
+                            size = 22.dp
                         )
                     }
                 }
@@ -329,7 +316,7 @@ fun CapabilityDeveloperInspectorCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.DeveloperMode, null, tint = MaterialTheme.colorScheme.error)
+                AppVectorIcon(AppIcon.DEVELOPER_MODE, null, tint = MaterialTheme.colorScheme.error)
                 Text(
                     text = "Plugins Beta, Logs y Restauración",
                     style = MaterialTheme.typography.titleMedium,
@@ -446,7 +433,7 @@ fun CapabilityDeveloperInspectorCard(
                         onClick = onOpenLogsViewer,
                         modifier = Modifier.testTag("open_logs_from_dev_card")
                     ) {
-                        Icon(Icons.Filled.BugReport, null, modifier = Modifier.size(16.dp))
+                        AppVectorIcon(AppIcon.BUG_REPORT, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Logs / Errores ($persistedErrorCount)")
                     }
@@ -463,7 +450,7 @@ fun CapabilityDeveloperInspectorCard(
                         .weight(1f)
                         .testTag("save_snapshot_button")
                 ) {
-                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.SAVE, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Guardar punto")
                 }
@@ -474,7 +461,7 @@ fun CapabilityDeveloperInspectorCard(
                         .weight(1f)
                         .testTag("restore_previous_snapshot_button")
                 ) {
-                    Icon(Icons.Filled.Restore, null, modifier = Modifier.size(16.dp))
+                    AppVectorIcon(AppIcon.RESTORE, null, size = 16.dp)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Restaurar anterior")
                 }

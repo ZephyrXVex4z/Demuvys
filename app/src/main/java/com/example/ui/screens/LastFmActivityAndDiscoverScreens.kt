@@ -20,24 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -62,7 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AppIcon
 import com.example.model.LastFmPeriod
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -100,7 +89,7 @@ fun LastFmActivityScreen(
             title = { Text("Tu actividad Last.fm", fontWeight = FontWeight.Bold) },
             navigationIcon = {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_activity_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
                 }
             },
             actions = {
@@ -108,7 +97,7 @@ fun LastFmActivityScreen(
                     onClick = { settingsViewModel.loadLastFmActivity(selectedPeriod, forceRefresh = true) },
                     modifier = Modifier.testTag("lastfm_activity_refresh")
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar actividad")
+                    AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar actividad")
                 }
             },
             windowInsets = WindowInsets(0),
@@ -200,7 +189,7 @@ fun LastFmActivityScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         ) {
-                                            Icon(Icons.Filled.CloudOff, null, modifier = Modifier.size(12.dp))
+                                            AppVectorIcon(AppIcon.CLOUD_OFF, null, size = 12.dp)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Caché", style = MaterialTheme.typography.labelSmall)
                                         }
@@ -224,7 +213,7 @@ fun LastFmActivityScreen(
 
                 if (data.recentTracks.isNotEmpty()) {
                     item {
-                        SectionHeaderRow(icon = Icons.Filled.History, title = "Escuchado recientemente")
+                        SectionHeaderRow(icon = AppIcon.HISTORY, title = "Escuchado recientemente")
                     }
                     items(data.recentTracks.take(10)) { track ->
                         ActivityRankRow(
@@ -237,7 +226,7 @@ fun LastFmActivityScreen(
 
                 if (data.topArtists.isNotEmpty()) {
                     item {
-                        SectionHeaderRow(icon = Icons.Filled.Person, title = "Top artistas (${selectedPeriod.label})")
+                        SectionHeaderRow(icon = AppIcon.ARTIST, title = "Top artistas (${selectedPeriod.label})")
                     }
                     items(data.topArtists.take(10)) { artist ->
                         ActivityRankRow(
@@ -250,7 +239,7 @@ fun LastFmActivityScreen(
 
                 if (data.topAlbums.isNotEmpty()) {
                     item {
-                        SectionHeaderRow(icon = Icons.Filled.Album, title = "Top álbumes (${selectedPeriod.label})")
+                        SectionHeaderRow(icon = AppIcon.ALBUM, title = "Top álbumes (${selectedPeriod.label})")
                     }
                     items(data.topAlbums.take(10)) { album ->
                         ActivityRankRow(
@@ -263,7 +252,7 @@ fun LastFmActivityScreen(
 
                 if (data.topTracks.isNotEmpty()) {
                     item {
-                        SectionHeaderRow(icon = Icons.Filled.MusicNote, title = "Top canciones (${selectedPeriod.label})")
+                        SectionHeaderRow(icon = AppIcon.MUSIC_NOTE, title = "Top canciones (${selectedPeriod.label})")
                     }
                     items(data.topTracks.take(10)) { track ->
                         ActivityRankRow(
@@ -321,7 +310,7 @@ fun LastFmDiscoverScreen(
             title = { Text("Descubrir similares", fontWeight = FontWeight.Bold) },
             navigationIcon = {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_discover_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
                 }
             },
             windowInsets = WindowInsets(0),
@@ -374,7 +363,7 @@ fun LastFmDiscoverScreen(
                                     .weight(1f)
                                     .testTag("lastfm_discover_search_button")
                             ) {
-                                Icon(Icons.Filled.Explore, null, modifier = Modifier.size(16.dp))
+                                AppVectorIcon(AppIcon.EXPLORE, null, size = 16.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Buscar similares")
                             }
@@ -387,7 +376,7 @@ fun LastFmDiscoverScreen(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Filled.GraphicEq, null, modifier = Modifier.size(16.dp))
+                                    AppVectorIcon(AppIcon.GRAPHIC_EQ, null, size = 16.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Pista actual")
                                 }
@@ -418,7 +407,7 @@ fun LastFmDiscoverScreen(
             if (data != null) {
                 if (data.similarTracks.isNotEmpty()) {
                     item {
-                        SectionHeaderRow(icon = Icons.Filled.MusicNote, title = "Canciones similares")
+                        SectionHeaderRow(icon = AppIcon.MUSIC_NOTE, title = "Canciones similares")
                     }
                     items(data.similarTracks) { item ->
                         Card(
@@ -454,15 +443,15 @@ fun LastFmDiscoverScreen(
                                         onClick = { libraryViewModel.playLocalSongById(item.localSongId) },
                                         modifier = Modifier.testTag("discover_play_local_${item.localSongId}")
                                     ) {
-                                        Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir en biblioteca")
+                                        AppVectorIcon(AppIcon.PLAY, contentDescription = "Reproducir en biblioteca")
                                     }
                                 }
                                 IconButton(
                                     onClick = { openOnlineSearch("${item.artist} ${item.title}") },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.OpenInBrowser,
+                                    AppVectorIcon(
+                                        icon = AppIcon.OPEN_IN_BROWSER,
                                         contentDescription = "Buscar en fuentes online"
                                     )
                                 }
@@ -474,7 +463,7 @@ fun LastFmDiscoverScreen(
                 if (data.similarArtists.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(4.dp))
-                        SectionHeaderRow(icon = Icons.Filled.Person, title = "Artistas similares")
+                        SectionHeaderRow(icon = AppIcon.ARTIST, title = "Artistas similares")
                     }
                     items(data.similarArtists) { artist ->
                         Card(
@@ -517,8 +506,8 @@ fun LastFmDiscoverScreen(
                                     onClick = { openOnlineSearch(artist.name) },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.OpenInBrowser,
+                                    AppVectorIcon(
+                                        icon = AppIcon.OPEN_IN_BROWSER,
                                         contentDescription = "Buscar artista online"
                                     )
                                 }
@@ -533,7 +522,7 @@ fun LastFmDiscoverScreen(
 
 @Composable
 private fun SectionHeaderRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: AppIcon,
     title: String
 ) {
     Row(
@@ -541,7 +530,7 @@ private fun SectionHeaderRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(top = 6.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        AppVectorIcon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,

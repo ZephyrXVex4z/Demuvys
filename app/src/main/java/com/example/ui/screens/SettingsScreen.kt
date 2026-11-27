@@ -33,17 +33,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumTopAppBar
@@ -77,6 +70,7 @@ import com.example.BuildConfig
 import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LastFmCredentialStatus
 import com.example.model.LastFmQueueSummary
@@ -88,6 +82,7 @@ import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SavedLyricsManagerSheet
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -113,6 +108,7 @@ fun SettingsScreen(
     val animLevel = LocalAnimationLevel.current
 
     val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
+    val canCustomIconsAdvanced = canFullCustom && caps.isEnabled(CapabilityIds.CUSTOM_ICONS_ADVANCED)
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canDspPro = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
     val canBackup = caps.isEnabled(CapabilityIds.BACKUP_RESTORE)
@@ -128,6 +124,8 @@ fun SettingsScreen(
     val canLastFm = caps.isEnabled(CapabilityIds.LASTFM_SERVICES)
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
+    val installedIconPacks by settingsViewModel.installedIconPacks.collectAsStateWithLifecycle()
     val lastFmCred by settingsViewModel.lastFmCredentialStatus.collectAsStateWithLifecycle()
     val lastFmQueue by settingsViewModel.lastFmQueueSummary.collectAsStateWithLifecycle()
     val switchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
@@ -251,6 +249,24 @@ fun SettingsScreen(
         if (uri != null) settingsViewModel.exportScrobblerLogToUri(uri)
     }
 
+    val importIconSvgFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) settingsViewModel.importIconPackFromSvgFolder(uri)
+    }
+
+    val importIconJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) settingsViewModel.importIconPackFromJson(uri)
+    }
+
+    val exportIconJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) settingsViewModel.exportActiveIconPackToUri(uri)
+    }
+
     AnimatedContent(
         targetState = activeCategory,
         transitionSpec = {
@@ -306,7 +322,7 @@ fun SettingsScreen(
                                 onClick = onOpenDrawer,
                                 modifier = Modifier.testTag("settings_open_drawer_button")
                             ) {
-                                Icon(Icons.Filled.Menu, contentDescription = "Abrir menú")
+                                AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
                             }
                         }
                     },
@@ -337,12 +353,12 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar ajuste, tema, DSP, letras...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    placeholder = { Text("Buscar ajuste, tema, iconos, DSP, letras...") },
+                    leadingIcon = { AppVectorIcon(AppIcon.SEARCH, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Limpiar búsqueda")
+                                AppVectorIcon(AppIcon.CLOSE, contentDescription = "Limpiar búsqueda")
                             }
                         }
                     },
@@ -425,8 +441,8 @@ fun SettingsScreen(
                             onClick = { activeCategoryId = null },
                             modifier = Modifier.testTag("settings_back_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            AppVectorIcon(
+                                icon = AppIcon.ARROW_BACK,
                                 contentDescription = "Volver a Ajustes"
                             )
                         }
@@ -455,8 +471,18 @@ fun SettingsScreen(
                         SettingsCategory.APPEARANCE -> AppearanceSettingsSubscreen(
                             settings = settings,
                             canFullCustom = canFullCustom,
+                            canCustomIconsAdvanced = canCustomIconsAdvanced,
+                            activeIconPack = activeIconPack,
+                            installedIconPacks = installedIconPacks,
                             currentSong = playbackMeta.currentSong,
-                            settingsViewModel = settingsViewModel
+                            settingsViewModel = settingsViewModel,
+                            onImportSvgFolder = { importIconSvgFolderLauncher.launch(null) },
+                            onImportIconJsonPack = {
+                                importIconJsonLauncher.launch(arrayOf("application/json", "text/plain"))
+                            },
+                            onExportIconJsonPack = {
+                                exportIconJsonLauncher.launch("muzicbit_icons.json")
+                            }
                         )
 
                         SettingsCategory.PLAYER_ANIM -> PlayerAndAnimationsSettingsSubscreen(
@@ -717,11 +743,11 @@ private fun SettingsCategoryCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer)
             ) {
-                Icon(
-                    imageVector = category.icon,
+                AppVectorIcon(
+                    icon = category.icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
+                    size = 22.dp
                 )
             }
             Spacer(modifier = Modifier.width(14.dp))
@@ -742,8 +768,8 @@ private fun SettingsCategoryCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            AppVectorIcon(
+                icon = AppIcon.CHEVRON_RIGHT,
                 contentDescription = "Abrir ${category.title}",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )

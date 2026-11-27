@@ -662,5 +662,6 @@ data class UserSettings(
     val terminalAliases: Map<String, String> = emptyMap(),
     val macros: List<ZephyrMacro> = emptyList(),
     val customCommands: List<CustomTerminalCommandDef> = emptyList(),
-    val lastFm: LastFmSettings = LastFmSettings()
+    val lastFm: LastFmSettings = LastFmSettings(),
+    val icons: IconCustomizationSettings = IconCustomizationSettings()
 )

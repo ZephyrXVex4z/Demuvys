@@ -41,32 +41,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -76,7 +50,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -105,7 +78,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -120,11 +92,13 @@ import androidx.compose.ui.unit.dp
 import com.example.data.coil.AlbumThemePalette
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.AppThemeMode
 import com.example.model.DetailCoverStyle
 import com.example.model.DetailSortOption
 import com.example.model.EffectsLevel
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
@@ -266,7 +240,7 @@ data class MediaDetailHeaderConfig(
     val artworkUris: List<String>,
     val customCoverFilePath: String? = null,
     val paletteSeedUri: String? = null,
-    val fallbackIcon: ImageVector = Icons.Filled.Album,
+    val fallbackIcon: AppIcon = AppIcon.ALBUM,
     val sharedArtModifier: Modifier = Modifier,
     val showTrackNumberOrThumbToggle: Boolean = true,
     val defaultShowThumbnails: Boolean = false,
@@ -649,10 +623,10 @@ fun MediaDetailScaffold(
                                 AssistChip(
                                     onClick = { onGenreClick(genre) },
                                     leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.Tag,
+                                        AppVectorIcon(
+                                            AppIcon.TAG,
                                             contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
+                                            size = 14.dp
                                         )
                                     },
                                     label = { Text(genre, style = MaterialTheme.typography.labelSmall) },
@@ -682,7 +656,7 @@ fun MediaDetailScaffold(
                                 .height(48.dp)
                                 .testTag("detail_play_button")
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            AppVectorIcon(AppIcon.PLAY, contentDescription = null, size = 20.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Reproducir", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -699,7 +673,7 @@ fun MediaDetailScaffold(
                                 .height(48.dp)
                                 .testTag("detail_shuffle_button")
                         ) {
-                            Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(19.dp))
+                            AppVectorIcon(AppIcon.SHUFFLE, contentDescription = null, size = 19.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Aleatorio", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -711,8 +685,8 @@ fun MediaDetailScaffold(
                                 .size(48.dp)
                                 .testTag("detail_queue_button")
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.QueueMusic,
+                            AppVectorIcon(
+                                AppIcon.QUEUE,
                                 contentDescription = "Añadir a la cola"
                             )
                         }
@@ -724,8 +698,8 @@ fun MediaDetailScaffold(
                                 .size(48.dp)
                                 .testTag("detail_favorite_button")
                         ) {
-                            Icon(
-                                imageVector = if (allFavorites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            AppVectorIcon(
+                                icon = if (allFavorites) AppIcon.FAVORITE else AppIcon.FAVORITE_BORDER,
                                 contentDescription = if (allFavorites) "Quitar de favoritos" else "Marcar como favorito",
                                 tint = if (allFavorites) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -747,13 +721,13 @@ fun MediaDetailScaffold(
                             value = searchFilter,
                             onValueChange = { searchFilter = it },
                             placeholder = { Text("Filtrar canciones aquí...") },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.SEARCH, contentDescription = null) },
                             trailingIcon = {
                                 IconButton(onClick = {
                                     if (searchFilter.isNotEmpty()) searchFilter = ""
                                     else showSearchField = false
                                 }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Limpiar filtro")
+                                    AppVectorIcon(AppIcon.CLOSE, contentDescription = "Limpiar filtro")
                                 }
                             },
                             singleLine = true,
@@ -779,11 +753,11 @@ fun MediaDetailScaffold(
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 42.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.MusicNote,
+                        AppVectorIcon(
+                            icon = AppIcon.MUSIC_NOTE,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(44.dp)
+                            size = 44.dp
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -979,8 +953,8 @@ fun MediaDetailScaffold(
                         .size(48.dp)
                         .testTag("detail_back_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    AppVectorIcon(
+                        icon = AppIcon.ARROW_BACK,
                         contentDescription = "Volver"
                     )
                 }
@@ -1016,7 +990,7 @@ fun MediaDetailScaffold(
                             .size(48.dp)
                             .testTag("detail_top_menu_button")
                     ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Opciones")
+                        AppVectorIcon(AppIcon.MORE_VERT, contentDescription = "Opciones")
                     }
 
                     DropdownMenu(
@@ -1025,7 +999,7 @@ fun MediaDetailScaffold(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Reproducir siguiente") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.QUEUE, null) },
                             enabled = displayedSongs.isNotEmpty(),
                             onClick = {
                                 showTopMenu = false
@@ -1034,7 +1008,7 @@ fun MediaDetailScaffold(
                         )
                         DropdownMenuItem(
                             text = { Text("Añadir a la cola") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.QUEUE, null) },
                             enabled = displayedSongs.isNotEmpty(),
                             onClick = {
                                 showTopMenu = false
@@ -1043,7 +1017,7 @@ fun MediaDetailScaffold(
                         )
                         DropdownMenuItem(
                             text = { Text("Añadir a playlist") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.PLAYLIST_ADD, null) },
                             enabled = displayedSongs.isNotEmpty(),
                             onClick = {
                                 showTopMenu = false
@@ -1053,7 +1027,7 @@ fun MediaDetailScaffold(
                         if (config.showTrackNumberOrThumbToggle) {
                             DropdownMenuItem(
                                 text = { Text(if (showTrackThumbnails) "Mostrar números de pista" else "Mostrar miniaturas") },
-                                leadingIcon = { Icon(Icons.Filled.FormatListNumbered, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.FORMAT_LIST_NUMBERED, null) },
                                 onClick = {
                                     showTrackThumbnails = !showTrackThumbnails
                                     showTopMenu = false
@@ -1063,7 +1037,7 @@ fun MediaDetailScaffold(
                         if (canEditMeta && onBatchEditCollectionMetadata != null && songs.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text("Editar metadatos") },
-                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.EDIT, null) },
                                 onClick = {
                                     showTopMenu = false
                                     onBatchEditCollectionMetadata()
@@ -1075,7 +1049,7 @@ fun MediaDetailScaffold(
                             if (onEditPlaylistDetails != null) {
                                 DropdownMenuItem(
                                     text = { Text("Editar nombre y descripción") },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.EDIT, null) },
                                     onClick = {
                                         showTopMenu = false
                                         onEditPlaylistDetails()
@@ -1085,7 +1059,7 @@ fun MediaDetailScaffold(
                             if (onChangePlaylistCover != null) {
                                 DropdownMenuItem(
                                     text = { Text("Cambiar imagen") },
-                                    leadingIcon = { Icon(Icons.Filled.Image, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.IMAGE, null) },
                                     onClick = {
                                         showTopMenu = false
                                         onChangePlaylistCover()
@@ -1095,7 +1069,7 @@ fun MediaDetailScaffold(
                             if (onClearPlaylistCover != null && !config.customCoverFilePath.isNullOrBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Quitar imagen") },
-                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.DELETE, null) },
                                     onClick = {
                                         showTopMenu = false
                                         onClearPlaylistCover()
@@ -1105,7 +1079,7 @@ fun MediaDetailScaffold(
                             if (onDuplicatePlaylist != null) {
                                 DropdownMenuItem(
                                     text = { Text("Duplicar playlist") },
-                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.COPY, null) },
                                     onClick = {
                                         showTopMenu = false
                                         onDuplicatePlaylist()
@@ -1116,7 +1090,7 @@ fun MediaDetailScaffold(
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Información") },
-                            leadingIcon = { Icon(Icons.Filled.Info, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.INFO, null) },
                             onClick = {
                                 showTopMenu = false
                                 showInfoDialog = true
@@ -1146,10 +1120,10 @@ fun MediaDetailScaffold(
                     selected = sortOption != DetailSortOption.ALBUM_ORDER,
                     onClick = { showSortMenu = true },
                     leadingIcon = {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Sort,
+                        AppVectorIcon(
+                            AppIcon.SORT,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            size = 18.dp
                         )
                     },
                     label = { Text(activeSortLabel) },
@@ -1190,8 +1164,8 @@ fun MediaDetailScaffold(
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                 modifier = Modifier.testTag("detail_search_fab")
             ) {
-                Icon(
-                    imageVector = if (showSearchField) Icons.Filled.Close else Icons.Filled.Search,
+                AppVectorIcon(
+                    icon = if (showSearchField) AppIcon.CLOSE else AppIcon.SEARCH,
                     contentDescription = if (showSearchField) "Cerrar búsqueda" else "Buscar en la lista"
                 )
             }
@@ -1231,6 +1205,7 @@ private fun HeroArtworkFrame(
             cornerRadius = 24.dp,
             targetDecodePx = 760,
             fallbackIcon = config.fallbackIcon,
+            seed = config.title,
             modifier = Modifier.fillMaxSize()
         )
         if (config.isPlaylistEditable && onChangePlaylistCover != null) {
@@ -1246,11 +1221,11 @@ private fun HeroArtworkFrame(
                     .testTag("playlist_change_cover_badge")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.CameraAlt,
+                    AppVectorIcon(
+                        icon = AppIcon.CAMERA,
                         contentDescription = "Cambiar imagen",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        size = 20.dp
                     )
                 }
             }
@@ -1403,11 +1378,11 @@ private fun DetailTrackRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
+                    AppVectorIcon(
+                        icon = AppIcon.DELETE,
                         contentDescription = "Quitar de la playlist",
                         tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(20.dp)
+                        size = 20.dp
                     )
                     Text(
                         text = "Quitar",
@@ -1438,13 +1413,12 @@ private fun DetailTrackRow(
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 if (selectionMode) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                    AppVectorIcon(
+                        icon = if (isSelected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
                         contentDescription = if (isSelected) "Seleccionada" else "Sin seleccionar",
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(end = 10.dp)
-                            .size(22.dp)
+                        size = 22.dp,
+                        modifier = Modifier.padding(end = 10.dp)
                     )
                 } else if (showThumbnail) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1452,7 +1426,8 @@ private fun DetailTrackRow(
                             audioUri = song.uri,
                             contentDescription = song.title,
                             size = 46.dp,
-                            targetDecodePx = 180
+                            targetDecodePx = 180,
+                            seed = "${song.album}|${song.artist}|${song.title}"
                         )
                         if (isPlayingNow) {
                             Box(
@@ -1462,11 +1437,11 @@ private fun DetailTrackRow(
                                     .clip(MaterialTheme.shapes.medium)
                                     .background(Color.Black.copy(alpha = 0.45f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.GraphicEq,
+                                AppVectorIcon(
+                                    icon = AppIcon.GRAPHIC_EQ,
                                     contentDescription = "Reproduciendo",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    size = 20.dp
                                 )
                             }
                         }
@@ -1478,11 +1453,11 @@ private fun DetailTrackRow(
                         modifier = Modifier.width(34.dp)
                     ) {
                         if (isPlayingNow) {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
+                            AppVectorIcon(
+                                icon = AppIcon.GRAPHIC_EQ,
                                 contentDescription = "Reproduciendo ahora",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                size = 20.dp
                             )
                         } else {
                             Text(
@@ -1566,11 +1541,11 @@ private fun DetailTrackRow(
                             }
                             .testTag("playlist_drag_handle_${song.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.DragHandle,
+                        AppVectorIcon(
+                            icon = AppIcon.DRAG_HANDLE,
                             contentDescription = "Reordenar pista",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            size = 20.dp
                         )
                     }
                 }
@@ -1583,8 +1558,8 @@ private fun DetailTrackRow(
                                 .size(48.dp)
                                 .testTag("detail_row_menu_${song.id}")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
+                            AppVectorIcon(
+                                icon = AppIcon.MORE_VERT,
                                 contentDescription = "Opciones de canción"
                             )
                         }

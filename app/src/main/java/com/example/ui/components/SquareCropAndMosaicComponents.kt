@@ -29,19 +29,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,7 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -76,7 +68,9 @@ import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtRequest
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -97,7 +91,8 @@ fun DetailArtworkHero(
     customCoverFilePath: String? = null,
     cornerRadius: Dp = 24.dp,
     targetDecodePx: Int = 640,
-    fallbackIcon: ImageVector = Icons.Filled.Album
+    fallbackIcon: AppIcon = AppIcon.ALBUM,
+    seed: String = contentDescription.orEmpty()
 ) {
     val context = LocalContext.current
     val animLevel = LocalAnimationLevel.current
@@ -145,7 +140,12 @@ fun DetailArtworkHero(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    GradientArtworkPlaceholder(icon = fallbackIcon, contentDescription = contentDescription)
+                    GradientArtworkPlaceholder(
+                        icon = fallbackIcon,
+                        contentDescription = contentDescription,
+                        seed = seed,
+                        cornerRadius = cornerRadius
+                    )
                 }
             }
 
@@ -223,12 +223,22 @@ fun DetailArtworkHero(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    GradientArtworkPlaceholder(icon = fallbackIcon, contentDescription = contentDescription)
+                    GradientArtworkPlaceholder(
+                        icon = fallbackIcon,
+                        contentDescription = contentDescription,
+                        seed = seed.ifBlank { singleUri },
+                        cornerRadius = cornerRadius
+                    )
                 }
             }
 
             else -> {
-                GradientArtworkPlaceholder(icon = fallbackIcon, contentDescription = contentDescription)
+                GradientArtworkPlaceholder(
+                    icon = fallbackIcon,
+                    contentDescription = contentDescription,
+                    seed = seed,
+                    cornerRadius = cornerRadius
+                )
             }
         }
     }
@@ -239,7 +249,7 @@ private fun MosaicCell(
     audioUri: String,
     decodePx: Int,
     useCrossfade: Boolean,
-    fallbackIcon: ImageVector,
+    fallbackIcon: AppIcon,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -265,11 +275,13 @@ private fun MosaicCell(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Icon(
-                imageVector = fallbackIcon,
+            ProceduralCover(
+                seed = audioUri,
+                categoryIcon = fallbackIcon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.55f),
-                modifier = Modifier.size(26.dp)
+                cornerRadius = 0.dp,
+                showInitial = false,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
@@ -277,43 +289,23 @@ private fun MosaicCell(
 
 @Composable
 fun GradientArtworkPlaceholder(
-    icon: ImageVector,
+    icon: AppIcon,
     contentDescription: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    seed: String = contentDescription.orEmpty(),
+    cornerRadius: Dp = 18.dp
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    )
-                )
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.28f),
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.size(84.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
-                    modifier = Modifier.size(44.dp)
-                )
-            }
-        }
-    }
+    ProceduralCover(
+        seed = seed,
+        categoryIcon = icon,
+        contentDescription = contentDescription,
+        cornerRadius = cornerRadius,
+        modifier = modifier.fillMaxSize()
+    )
 }
 
 /**
- * Miniatura compacta para tarjetas de Playlists (imagen personalizada, mosaico 2×2 o placeholder).
+ * Miniatura compacta para tarjetas de Playlists (imagen personalizada, mosaico 2×2 o placeholder procedural).
  */
 @Composable
 fun PlaylistCardThumbnail(
@@ -322,7 +314,8 @@ fun PlaylistCardThumbnail(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp = 54.dp,
-    fallbackIcon: ImageVector = Icons.Filled.Album
+    fallbackIcon: AppIcon = AppIcon.ALBUM,
+    seed: String = contentDescription.orEmpty()
 ) {
     DetailArtworkHero(
         artworkUris = artworkUris,
@@ -331,6 +324,7 @@ fun PlaylistCardThumbnail(
         cornerRadius = 12.dp,
         targetDecodePx = 220,
         fallbackIcon = fallbackIcon,
+        seed = seed,
         modifier = modifier.size(size)
     )
 }
@@ -420,7 +414,7 @@ fun SquareImageCropDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Crop, contentDescription = null) },
+        icon = { AppVectorIcon(AppIcon.CROP, contentDescription = null) },
         title = { Text("Recortar portada (1:1)") },
         text = {
             Column(
@@ -653,7 +647,7 @@ fun PlaylistEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+        icon = { AppVectorIcon(AppIcon.EDIT, contentDescription = null) },
         title = { Text("Editar playlist") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -739,7 +733,7 @@ fun MediaCollectionInfoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+        icon = { AppVectorIcon(AppIcon.INFO, contentDescription = null) },
         title = {
             Text(
                 text = title,

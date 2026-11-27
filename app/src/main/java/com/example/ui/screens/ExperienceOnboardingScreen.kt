@@ -27,17 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,7 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
+import com.example.model.AppIcon
 import com.example.ui.components.StabilityBadge
+import com.example.ui.icons.AppVectorIcon
 
 /**
  * Selector inicial mostrado únicamente en el primer inicio de MuZicBit.
@@ -107,8 +101,8 @@ fun ExperienceOnboardingScreen(
                         modifier = Modifier.size(44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
+                            AppVectorIcon(
+                                icon = AppIcon.GRAPHIC_EQ,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -201,15 +195,15 @@ private fun ExperienceOnboardingCard(
     val icon = when (mode) {
         ExperienceMode.SIMPLE -> {
             accentTint = MaterialTheme.colorScheme.primary
-            Icons.Filled.MusicNote
+            AppIcon.MUSIC_NOTE
         }
         ExperienceMode.ADVANCED -> {
             accentTint = MaterialTheme.colorScheme.secondary
-            Icons.Filled.Tune
+            AppIcon.TUNE
         }
         ExperienceMode.EXPERIMENTAL -> {
             accentTint = MaterialTheme.colorScheme.tertiary
-            Icons.Filled.Science
+            AppIcon.SCIENCE
         }
     }
 
@@ -266,11 +260,11 @@ private fun ExperienceOnboardingCard(
                     modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
+                        AppVectorIcon(
+                            icon = icon,
                             contentDescription = mode.title,
                             tint = accentTint,
-                            modifier = Modifier.size(24.dp)
+                            size = 24.dp
                         )
                     }
                 }
@@ -297,11 +291,11 @@ private fun ExperienceOnboardingCard(
                     )
                 }
 
-                Icon(
-                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                AppVectorIcon(
+                    icon = if (selected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
                     contentDescription = if (selected) "${mode.title} seleccionado" else "Seleccionar ${mode.title}",
                     tint = if (selected) accentTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
+                    size = 24.dp
                 )
             }
 

@@ -22,22 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.BrokenImage
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueryStats
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -48,7 +32,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -80,12 +63,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.model.AppIcon
 import com.example.model.SmartField
 import com.example.model.SmartOperator
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRule
 import com.example.model.SmartSortBy
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.LibraryViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -149,7 +134,7 @@ fun StatsAndHistorySheet(
                 .padding(bottom = 24.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.QueryStats, null, tint = MaterialTheme.colorScheme.primary)
+                AppVectorIcon(AppIcon.QUERY_STATS, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Historial y Estadísticas",
@@ -236,7 +221,7 @@ fun StatsAndHistorySheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
-                                        Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.primary)
+                                        AppVectorIcon(AppIcon.ARTIST, null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(artist.artistName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -269,7 +254,7 @@ fun StatsAndHistorySheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
-                                        Icon(Icons.Filled.Album, null, tint = MaterialTheme.colorScheme.secondary)
+                                        AppVectorIcon(AppIcon.ALBUM, null, tint = MaterialTheme.colorScheme.secondary)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(album.albumName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -325,7 +310,7 @@ fun StatsAndHistorySheet(
                             item {
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                     TextButton(onClick = { libraryViewModel.clearHistory() }) {
-                                        Icon(Icons.Filled.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                                        AppVectorIcon(AppIcon.DELETE, null, size = 18.dp)
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Limpiar historial")
                                     }
@@ -365,13 +350,13 @@ fun StatsAndHistorySheet(
                                         .weight(1f)
                                         .testTag("stats_export_scrobble_button")
                                 ) {
-                                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(18.dp))
+                                    AppVectorIcon(AppIcon.DOWNLOAD, null, size = 18.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Exportar .scrobbler.log")
                                 }
                                 if (recentScrobbles.isNotEmpty()) {
                                     TextButton(onClick = { libraryViewModel.clearScrobbles() }) {
-                                        Icon(Icons.Filled.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                                        AppVectorIcon(AppIcon.DELETE, null, size = 18.dp)
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Limpiar")
                                     }
@@ -473,7 +458,7 @@ fun LibraryToolsSheet(
                     if (isAnalyzing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.REFRESH, null, size = 18.dp)
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Analizar")
@@ -544,7 +529,7 @@ fun LibraryToolsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
-                                        Icon(Icons.Filled.Equalizer, null, tint = MaterialTheme.colorScheme.primary)
+                                        AppVectorIcon(AppIcon.EQUALIZER, null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(fmt.format, style = MaterialTheme.typography.titleSmall)
@@ -574,7 +559,7 @@ fun LibraryToolsSheet(
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Filled.ContentCopy, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                                            AppVectorIcon(AppIcon.COPY, null, tint = MaterialTheme.colorScheme.tertiary, size = 18.dp)
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
                                                 text = "${grp.songs.size} copias exactas (${formatFileBytes(grp.sizeBytes)} c/u)",
@@ -646,7 +631,7 @@ fun LibraryToolsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
-                                        Icon(Icons.Filled.WarningAmber, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+                                        AppVectorIcon(AppIcon.WARNING, null, tint = MaterialTheme.colorScheme.tertiary, size = 20.dp)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(rep.song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -657,7 +642,7 @@ fun LibraryToolsSheet(
                                             )
                                         }
                                         IconButton(onClick = { onEditSongMetadata(rep.song) }) {
-                                            Icon(Icons.Filled.Edit, contentDescription = "Editar metadatos")
+                                            AppVectorIcon(AppIcon.EDIT, contentDescription = "Editar metadatos")
                                         }
                                     }
                                 }
@@ -676,7 +661,7 @@ fun LibraryToolsSheet(
                                     onClick = { libraryViewModel.pruneBrokenSongs(summary.brokenFiles.map { it.song.id }) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(18.dp))
+                                    AppVectorIcon(AppIcon.CLEANING_SERVICES, null, size = 18.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Eliminar ${summary.brokenFiles.size} registros rotos de Room")
                                 }
@@ -687,7 +672,7 @@ fun LibraryToolsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(12.dp)
                                     ) {
-                                        Icon(Icons.Filled.BrokenImage, null, tint = MaterialTheme.colorScheme.error)
+                                        AppVectorIcon(AppIcon.BROKEN_IMAGE, null, tint = MaterialTheme.colorScheme.error)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(broken.song.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -826,7 +811,7 @@ fun SmartPlaylistBuilderDialog(
                     onClick = { rules += SmartRule(SmartField.ARTIST, SmartOperator.CONTAINS, "") },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.ADD, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Añadir regla")
                 }
@@ -939,7 +924,7 @@ private fun SmartRuleRowEditor(
 
                 if (canDelete) {
                     IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Quitar regla", modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.DELETE, contentDescription = "Quitar regla", size = 18.dp)
                     }
                 }
             }
@@ -995,7 +980,7 @@ private fun CompactPlayableRow(
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir", tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.PLAY, contentDescription = "Reproducir", tint = MaterialTheme.colorScheme.primary)
         }
     }
 }

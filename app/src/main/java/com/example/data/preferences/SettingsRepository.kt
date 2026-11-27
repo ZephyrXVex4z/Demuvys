@@ -35,6 +35,8 @@ import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.ExplorerRecentEntry
 import com.example.model.FontStyle
+import com.example.model.IconCustomizationSettings
+import com.example.model.IconSettingsCodec
 import com.example.model.LastFmSettings
 import com.example.model.LastFmSettingsCodec
 import com.example.model.LibraryTab
@@ -220,6 +222,7 @@ class SettingsRepository(private val context: Context) {
         val MACROS_JSON = stringPreferencesKey("macros_json")
         val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
         val LASTFM_SETTINGS_JSON = stringPreferencesKey("lastfm_settings_json")
+        val ICONS_JSON = stringPreferencesKey("icons_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -330,6 +333,9 @@ class SettingsRepository(private val context: Context) {
         val lastFm = runCatching {
             prefs[Keys.LASTFM_SETTINGS_JSON]?.let { LastFmSettingsCodec.decode(JSONObject(it)) }
         }.getOrNull() ?: LastFmSettings()
+        val icons = runCatching {
+            prefs[Keys.ICONS_JSON]?.let { IconSettingsCodec.decode(JSONObject(it)) }
+        }.getOrNull() ?: IconCustomizationSettings()
 
         val legacyAnimations = prefs[Keys.ANIMATIONS_ENABLED] ?: true
         val resolvedAnimationLevel = prefs[Keys.ANIMATION_LEVEL]?.let { AnimationLevel.fromKey(it) }
@@ -374,7 +380,8 @@ class SettingsRepository(private val context: Context) {
             terminalAliases = terminalAliases,
             macros = macros,
             customCommands = customCommands,
-            lastFm = lastFm
+            lastFm = lastFm,
+            icons = icons
         )
     }
 
@@ -933,6 +940,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MACROS_JSON] = MacroAndCommandCodec.encodeMacros(s.macros)
             prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(s.customCommands)
             prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(s.lastFm).toString()
+            prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(s.icons).toString()
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
@@ -943,6 +951,19 @@ class SettingsRepository(private val context: Context) {
         val next = transform(getCurrentSettings().lastFm)
         context.zephyrDataStore.edit { prefs ->
             prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(next).toString()
+        }
+    }
+
+    suspend fun updateIconSettings(transform: (IconCustomizationSettings) -> IconCustomizationSettings) {
+        val next = transform(getCurrentSettings().icons)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(next).toString()
+        }
+    }
+
+    suspend fun resetIconSettings() {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(IconCustomizationSettings()).toString()
         }
     }
 

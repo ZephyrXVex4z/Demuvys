@@ -19,6 +19,7 @@ import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.repository.LibraryRepository
 import com.example.model.Song
 import com.example.shortcut.ZephyrShortcutManager
+import com.example.ui.components.ProceduralCoverBitmapRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -160,7 +161,7 @@ object ZephyrWidgetUpdater {
             val expandedIds = mgr.getAppWidgetIds(ComponentName(context, ZephyrExpandedWidgetProvider::class.java))
             if (compactIds.isEmpty() && expandedIds.isEmpty()) return@launch
 
-            val bitmap = loadScaledArtwork(context, snapshot.artworkUri)
+            val bitmap = loadScaledArtwork(context, snapshot.artworkUri, snapshot.title)
             withContext(Dispatchers.Main) {
                 if (compactIds.isNotEmpty()) {
                     val views = buildCompactViews(context, snapshot, bitmap)
@@ -182,7 +183,7 @@ object ZephyrWidgetUpdater {
     ) {
         val snapshot = loadSnapshot(context)
         workerScope.launch {
-            val bitmap = loadScaledArtwork(context, snapshot.artworkUri)
+            val bitmap = loadScaledArtwork(context, snapshot.artworkUri, snapshot.title)
             withContext(Dispatchers.Main) {
                 val views = if (isExpanded) {
                     buildExpandedViews(context, snapshot, bitmap)
@@ -216,7 +217,7 @@ object ZephyrWidgetUpdater {
             if (artwork != null) {
                 setImageViewBitmap(R.id.widget_cover, artwork)
             } else {
-                setImageViewResource(R.id.widget_cover, R.drawable.img_default_album_1795414585198)
+                setImageViewResource(R.id.widget_cover, R.drawable.ic_zephyr_cover_vector)
             }
             setImageViewResource(
                 R.id.widget_btn_play_pause,
@@ -243,7 +244,7 @@ object ZephyrWidgetUpdater {
             if (artwork != null) {
                 setImageViewBitmap(R.id.widget_cover, artwork)
             } else {
-                setImageViewResource(R.id.widget_cover, R.drawable.img_default_album_1795414585198)
+                setImageViewResource(R.id.widget_cover, R.drawable.ic_zephyr_cover_vector)
             }
             setImageViewResource(
                 R.id.widget_btn_play_pause,
@@ -300,36 +301,47 @@ object ZephyrWidgetUpdater {
         )
     }
 
-    private fun loadScaledArtwork(context: Context, audioUri: String): Bitmap? {
-        if (audioUri.isBlank()) {
-            lastArtworkUri = ""
-            lastArtworkBitmap = null
-            return null
-        }
-        if (audioUri == lastArtworkUri && lastArtworkBitmap != null) {
+    private fun loadScaledArtwork(context: Context, audioUri: String, seedTitle: String): Bitmap? {
+        val seedKey = "$audioUri|$seedTitle"
+        if (seedKey == lastArtworkUri && lastArtworkBitmap != null) {
             return lastArtworkBitmap
         }
-        val bytes = AudioArtworkFetcher.extractEmbeddedPicture(context, audioUri) ?: return null
+        val bytes = if (audioUri.isNotBlank()) {
+            AudioArtworkFetcher.extractEmbeddedPicture(context, audioUri)
+        } else {
+            null
+        }
+        if (bytes != null) {
+            val decoded = runCatching {
+                val opts = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                var sample = 1
+                val maxSide = maxOf(opts.outWidth, opts.outHeight)
+                while (maxSide / (sample * 2) >= 180) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            }.getOrNull()
+            if (decoded != null) {
+                lastArtworkUri = seedKey
+                lastArtworkBitmap = decoded
+                return decoded
+            }
+        }
         return runCatching {
-            val opts = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-            var sample = 1
-            val maxSide = maxOf(opts.outWidth, opts.outHeight)
-            while (maxSide / (sample * 2) >= 180) {
-                sample *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
-            if (bmp != null) {
-                lastArtworkUri = audioUri
+            ProceduralCoverBitmapRenderer.render(
+                seed = seedTitle.ifBlank { audioUri }.ifBlank { "MuZicBit" },
+                sizePx = 180
+            ).also { bmp ->
+                lastArtworkUri = seedKey
                 lastArtworkBitmap = bmp
             }
-            bmp
         }.getOrNull()
     }
 

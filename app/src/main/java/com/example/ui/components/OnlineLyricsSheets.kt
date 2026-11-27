@@ -14,21 +14,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.db.SavedLyricsEntity
 import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.LrclibLyricsCandidate
+import com.example.model.AppIcon
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 
 /**
  * Hoja modal para buscar letras manualmente en LRCLIB (`https://lrclib.net/api`),
@@ -110,7 +103,7 @@ fun OnlineLyricsSearchSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cerrar búsqueda de letras")
+                    AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cerrar búsqueda de letras")
                 }
             }
 
@@ -132,8 +125,8 @@ fun OnlineLyricsSearchSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudOff,
+                            AppVectorIcon(
+                                icon = AppIcon.CLOUD_OFF,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -155,7 +148,7 @@ fun OnlineLyricsSearchSheet(
                                 .fillMaxWidth()
                                 .testTag("lrclib_enable_and_search_button")
                         ) {
-                            Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(18.dp))
+                            AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, null, size = 18.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Activar búsqueda y buscar ahora")
                         }
@@ -198,7 +191,7 @@ fun OnlineLyricsSearchSheet(
                         .fillMaxWidth()
                         .testTag("lrclib_search_submit_button")
                 ) {
-                    Icon(Icons.Filled.Search, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.SEARCH, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (isSearching) "Buscando en LRCLIB..." else "Buscar en LRCLIB")
                 }
@@ -311,7 +304,7 @@ fun OnlineLyricsSearchSheet(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                                    AppVectorIcon(AppIcon.SAVE, null, size = 16.dp)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Guardar .lrc")
                                 }
@@ -383,7 +376,7 @@ fun SavedLyricsManagerSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cerrar administrador de letras")
+                    AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cerrar administrador de letras")
                 }
             }
 
@@ -437,7 +430,7 @@ fun SavedLyricsManagerSheet(
                                 enabled = onlineSearchEnabled,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(18.dp))
+                                AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, null, size = 18.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Descargar letras de toda la biblioteca")
                             }
@@ -469,7 +462,7 @@ fun SavedLyricsManagerSheet(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
                 placeholder = { Text("Filtrar letras guardadas...") },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                leadingIcon = { AppVectorIcon(AppIcon.SEARCH, null) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -518,13 +511,13 @@ fun SavedLyricsManagerSheet(
                                         )
                                     }
                                     IconButton(onClick = { editingEntry = entry }) {
-                                        Icon(Icons.Filled.Edit, contentDescription = "Editar letra")
+                                        AppVectorIcon(AppIcon.EDIT, contentDescription = "Editar letra")
                                     }
                                     IconButton(onClick = { onExportBesideSong(entry) }) {
-                                        Icon(Icons.Filled.Save, contentDescription = "Guardar .lrc junto a canción")
+                                        AppVectorIcon(AppIcon.SAVE, contentDescription = "Guardar .lrc junto a canción")
                                     }
                                     IconButton(onClick = { onDeleteLyrics(entry.songUri) }) {
-                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Eliminar letra")
+                                        AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar letra")
                                     }
                                 }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

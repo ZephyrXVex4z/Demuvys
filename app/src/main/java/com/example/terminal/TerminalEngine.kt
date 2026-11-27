@@ -4,6 +4,7 @@ import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
+import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
@@ -69,7 +70,8 @@ data class CommandExecutionContext(
     val macroRunner: (suspend (String) -> List<CommandResult>)? = null,
     val customCommandSync: (suspend () -> Unit)? = null,
     val lastFmRepository: LastFmRepository? = null,
-    val urlOpener: ((String) -> Unit)? = null
+    val urlOpener: ((String) -> Unit)? = null,
+    val iconPackManager: IconPackManager? = null
 )
 
 /**
@@ -182,7 +184,8 @@ class TerminalEngine(
     private val capabilityManager: CapabilityManager? = null,
     private val logManager: ZephyrLogManager? = null,
     private val lastFmRepository: LastFmRepository? = null,
-    private val urlOpener: ((String) -> Unit)? = null
+    private val urlOpener: ((String) -> Unit)? = null,
+    private val iconPackManager: IconPackManager? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -218,7 +221,8 @@ class TerminalEngine(
             macroRunner = { target -> runMacro(target, saveSnapshotFirst = false) },
             customCommandSync = { syncCustomCommandsNow() },
             lastFmRepository = lastFmRepository,
-            urlOpener = urlOpener
+            urlOpener = urlOpener,
+            iconPackManager = iconPackManager
         )
     }
 

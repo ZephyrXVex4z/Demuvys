@@ -25,22 +25,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderSpecial
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +70,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.BulkLyricsProgress
+import com.example.model.AppIcon
 import com.example.model.DefaultLyricsPresets
 import com.example.model.EffectsLevel
 import com.example.model.LyricsAlignment
@@ -94,6 +85,7 @@ import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
 import com.example.model.Song
 import com.example.model.UserSettings
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.AmoledBackground
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.parseHexColorOrDefault
@@ -486,11 +478,11 @@ fun LyricsCustomizationSheet(
                         onDismiss()
                         onOpenOnlineSearch()
                     }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Buscar letra en LRCLIB")
+                        AppVectorIcon(AppIcon.SEARCH, contentDescription = "Buscar letra en LRCLIB")
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cerrar opciones de letras")
+                    AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cerrar opciones de letras")
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -589,7 +581,7 @@ fun LyricsCustomizationContent(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(onClick = { settingsViewModel.deleteCustomLyricsPreset(preset.name) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Eliminar preset ${preset.name}")
+                                    AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar preset ${preset.name}")
                                 }
                             }
                         }
@@ -601,14 +593,14 @@ fun LyricsCustomizationContent(
                         onClick = { showSavePresetDialog = true },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.ADD, contentDescription = null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Guardar estilo")
                     }
                     OutlinedButton(
                         onClick = { settingsViewModel.resetLyricsSettings() }
                     ) {
-                        Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.RESTART, contentDescription = null, size = 18.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Restablecer")
                     }
@@ -857,7 +849,7 @@ fun LyricsCustomizationContent(
                             modifier = Modifier.padding(12.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                AppVectorIcon(AppIcon.SYNC, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = currentSong.title,
@@ -987,7 +979,7 @@ fun LyricsCustomizationContent(
                                 .weight(1f)
                                 .testTag("bulk_lyrics_download_button")
                         ) {
-                            Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Descarga masiva")
                         }
@@ -997,7 +989,7 @@ fun LyricsCustomizationContent(
                                 .weight(1f)
                                 .testTag("open_saved_lyrics_manager_button")
                         ) {
-                            Icon(Icons.Filled.FolderSpecial, null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.FOLDER_SPECIAL, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Guardadas ($savedLyricsCount)")
                         }

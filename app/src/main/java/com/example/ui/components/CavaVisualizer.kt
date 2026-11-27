@@ -18,13 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,8 +46,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AppIcon
 import com.example.model.CavaColorMode
 import com.example.model.CavaVisualizerConfig
+import com.example.ui.icons.AppVectorIcon
 import kotlin.math.roundToInt
 
 /**
@@ -243,7 +241,7 @@ fun CavaCustomizationSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            AppVectorIcon(AppIcon.GRAPHIC_EQ, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Visualizador estilo CAVA",
@@ -255,7 +253,7 @@ fun CavaCustomizationSection(
                 onClick = onReset,
                 modifier = Modifier.testTag("cava_reset_button")
             ) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = "Restablecer CAVA", modifier = Modifier.size(16.dp))
+                AppVectorIcon(AppIcon.RESTART, contentDescription = "Restablecer CAVA", size = 16.dp)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Restablecer")
             }

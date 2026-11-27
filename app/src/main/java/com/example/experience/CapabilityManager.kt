@@ -291,6 +291,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.CUSTOM_ICONS_CORE,
+                    title = "Motor vectorial AppIcons y portadas generadas",
+                    description = "Iconos SVG nativos sin imágenes raster por defecto y carátulas deterministas.",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = false
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(
@@ -364,6 +372,14 @@ class CapabilityManager(
                     description = "Exportar e importar ajustes, playlists y presets offline.",
                     minimumMode = ExperienceMode.ADVANCED,
                     canBeDisabledIndividually = false
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.CUSTOM_ICONS_ADVANCED,
+                    title = "Iconos personalizados y paquetes SVG/JSON",
+                    description = "Estilos Minimal/Moderno/Bold/Sharp/Personalizado, ajustes finos e importación de paquetes SVG.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
                 ),
 
                 // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===

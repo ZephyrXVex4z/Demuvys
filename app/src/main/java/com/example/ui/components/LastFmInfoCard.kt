@@ -12,16 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +31,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.AppIcon
+import com.example.ui.icons.AppVectorIcon
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -88,11 +84,11 @@ fun LastFmInfoCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
+                    AppVectorIcon(
+                        icon = AppIcon.INFO,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        size = 18.dp
                     )
                     Text(
                         text = title,
@@ -112,10 +108,10 @@ fun LastFmInfoCard(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudOff,
+                            AppVectorIcon(
+                                icon = AppIcon.CLOUD_OFF,
                                 contentDescription = "Desde caché local",
-                                modifier = Modifier.size(12.dp),
+                                size = 12.dp,
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -164,10 +160,10 @@ fun LastFmInfoCard(
                             onClick = { expanded = !expanded },
                             modifier = Modifier.testTag("lastfm_info_expand_button")
                         ) {
-                            Icon(
-                                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            AppVectorIcon(
+                                icon = if (expanded) AppIcon.EXPAND_LESS else AppIcon.EXPAND_MORE,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                size = 18.dp
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (expanded) "Mostrar menos" else "Mostrar más")

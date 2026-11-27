@@ -1895,6 +1895,131 @@ class ExampleRobolectricTest {
         )
     }
 
+    @Test
+    fun `iconPackManager imports sanitized packs rejects unsafe entries exports and deletes cleanly`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val packManager: com.example.data.icons.IconPackManager = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+
+        val rawPackJson = """
+            {
+              "name": "Neon Vectors",
+              "icons": {
+                "play": "M6,4 L20,12 L6,20 Z",
+                "pause": "<svg viewBox=\"0 0 24 24\"><rect x=\"6\" y=\"4\" width=\"4\" height=\"16\"/><rect x=\"14\" y=\"4\" width=\"4\" height=\"16\"/></svg>",
+                "album": "<svg><script>alert(1)</script><circle cx=\"12\" cy=\"12\" r=\"9\"/></svg>",
+                "search": "javascript:evil()"
+              }
+            }
+        """.trimIndent()
+
+        val report = packManager.importFromJsonString(rawPackJson, "fallback")
+        assertTrue(report.success)
+        assertEquals(2, report.importedCount)
+        assertEquals(2, report.rejectedCount)
+        assertEquals("Neon_Vectors", packManager.activePack.value?.name)
+        assertEquals("Neon_Vectors", settingsRepo.getCurrentSettings().icons.activePackName)
+
+        val exportedJson = packManager.exportActivePackJson()
+        assertTrue(exportedJson.contains("M6,4 L20,12 L6,20 Z"))
+
+        assertTrue(packManager.activatePack(com.example.model.IconCustomizationSettings.PACK_BUILTIN).isSuccess)
+        assertEquals(null, packManager.activePack.value)
+        assertTrue(packManager.deletePack("Neon_Vectors"))
+    }
+
+    @Test
+    fun `iconsTerminalCommand configures icons and round-trips through json backup`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+
+        assertFalse(engine.executeCommand("icons style custom").isError)
+        assertFalse(engine.executeCommand("icons stroke 2.6").isError)
+        assertFalse(engine.executeCommand("icons roundness 20").isError)
+        assertFalse(engine.executeCommand("icons fill duotone").isError)
+        assertFalse(engine.executeCommand("icons opacity 45").isError)
+        assertFalse(engine.executeCommand("icons color #11AAFF").isError)
+
+        val statusRes = engine.executeCommand("icons status")
+        assertFalse(statusRes.isError)
+        assertTrue(statusRes.message.contains("AppIcons"))
+
+        val backupJson = backupManager.exportBackupJson()
+        assertFalse(engine.executeCommand("icons reset").isError)
+        assertEquals(com.example.model.AppIconStyle.MODERN, settingsRepo.getCurrentSettings().icons.style)
+
+        val restoreReport = backupManager.importBackupJson(backupJson)
+        assertTrue(restoreReport.success)
+        val restored = settingsRepo.getCurrentSettings().icons
+        assertEquals(com.example.model.AppIconStyle.CUSTOM, restored.style)
+        assertEquals(2.6f, restored.strokeWidthDp, 0.05f)
+        assertEquals(20, restored.cornerRoundnessPercent)
+        assertEquals(com.example.model.AppIconFillMode.DUOTONE, restored.fillMode)
+        assertEquals(45, restored.fillOpacityPercent)
+        assertEquals(com.example.model.AppIconColorMode.CUSTOM, restored.colorMode)
+        assertEquals("#11AAFF", restored.customColorHex)
+    }
+
+    @Test
+    fun `iconSettingsCodec and proceduralCoverBitmapRenderer behave deterministically without raster assets`() {
+        val custom = com.example.model.IconCustomizationSettings(
+            style = com.example.model.AppIconStyle.CUSTOM,
+            strokeWidthDp = 2.75f,
+            cornerRoundnessPercent = 35,
+            fillMode = com.example.model.AppIconFillMode.DUOTONE,
+            fillOpacityPercent = 42,
+            colorMode = com.example.model.AppIconColorMode.CUSTOM,
+            customColorHex = "#aa44ff",
+            activePackName = "StudioPack"
+        )
+        val decoded = com.example.model.IconSettingsCodec.decode(
+            com.example.model.IconSettingsCodec.encode(custom)
+        )
+        assertEquals(com.example.model.AppIconStyle.CUSTOM, decoded.style)
+        assertEquals(2.75f, decoded.strokeWidthDp, 0.01f)
+        assertEquals(35, decoded.cornerRoundnessPercent)
+        assertEquals(42, decoded.fillOpacityPercent)
+        assertEquals("#AA44FF", decoded.customColorHex)
+        assertEquals("StudioPack", decoded.activePackName)
+
+        assertEquals(
+            com.example.ui.components.fnv1aHash("Dark Side Of The Moon"),
+            com.example.ui.components.fnv1aHash("Dark Side Of The Moon")
+        )
+        assertFalse(
+            com.example.ui.components.fnv1aHash("Dark Side Of The Moon") ==
+                com.example.ui.components.fnv1aHash("Random Access Memories")
+        )
+
+        val b1 = com.example.ui.components.ProceduralCoverBitmapRenderer.render(
+            seed = "Dark Side Of The Moon",
+            sizePx = 128,
+            style = com.example.model.AppIconStyle.MODERN
+        )
+        val b2 = com.example.ui.components.ProceduralCoverBitmapRenderer.render(
+            seed = "Random Access Memories",
+            sizePx = 128,
+            style = com.example.model.AppIconStyle.SHARP
+        )
+        assertEquals(128, b1.width)
+        assertEquals(128, b1.height)
+        assertEquals(android.graphics.Bitmap.Config.ARGB_8888, b1.config)
+        assertFalse(b1.isRecycled)
+        assertEquals(128, b2.width)
+        assertEquals(128, b2.height)
+        assertFalse(b2.isRecycled)
+    }
+
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(8 + payload.size)
         val total = 8 + payload.size

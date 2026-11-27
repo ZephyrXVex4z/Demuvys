@@ -24,33 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -72,18 +50,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.icons.IconPackData
 import com.example.data.repository.BulkLyricsProgress
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceSwitchResult
 import com.example.model.AccentMode
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
@@ -100,7 +78,9 @@ import com.example.model.ViewMode
 import com.example.model.WaveformStyle
 import com.example.ui.components.CavaCustomizationSection
 import com.example.ui.components.ExperienceSwitcherSection
+import com.example.ui.components.IconCustomizationSection
 import com.example.ui.components.LyricsCustomizationContent
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.parseHexColorOrDefault
@@ -114,73 +94,73 @@ internal enum class SettingsCategory(
     val id: String,
     val title: String,
     val keywords: String,
-    val icon: ImageVector
+    val icon: AppIcon
 ) {
     EXPERIENCE(
         id = "experience",
         title = "Experiencia y modo",
         keywords = "experiencia modo simple avanzado experimental beta muzicbit",
-        icon = Icons.Filled.AutoAwesome
+        icon = AppIcon.AUTO_AWESOME
     ),
     APPEARANCE(
         id = "appearance",
         title = "Temas y apariencia",
-        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas",
-        icon = Icons.Filled.Palette
+        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack",
+        icon = AppIcon.PALETTE
     ),
     PLAYER_ANIM(
         id = "player_anim",
         title = "Reproductor y animaciones",
         keywords = "reproductor estilo moderno vinilo esqueuomorfico animacion reducida desactivada onda cava gestos deslizar pestañas",
-        icon = Icons.Filled.PlayCircle
+        icon = AppIcon.PLAY_CIRCLE
     ),
     LYRICS(
         id = "lyrics",
         title = "Letras y fuentes",
         keywords = "letras lrc karaoke cine tamaño fuente alineacion color desenfoque blur offset",
-        icon = Icons.Filled.Lyrics
+        icon = AppIcon.LYRICS
     ),
     AUDIO_EQ(
         id = "audio_eq",
         title = "Audio y ecualizador",
         keywords = "audio crossfade gapless diagnostico dac dsp 32bit replaygain crossfeed compresor dispositivos notificacion widgets android auto",
-        icon = Icons.Filled.Equalizer
+        icon = AppIcon.EQUALIZER
     ),
     LIBRARY(
         id = "library",
         title = "Biblioteca y carpetas",
         keywords = "biblioteca carpetas saf reescaneo automatico cache portadas duplicados metadatos",
-        icon = Icons.Filled.FolderOpen
+        icon = AppIcon.FOLDER_OPEN
     ),
     TERMINAL(
         id = "terminal",
         title = "Terminal y scripts",
         keywords = "terminal script startup.zx alias macros comandos personalizados zx",
-        icon = Icons.Filled.Terminal
+        icon = AppIcon.TERMINAL
     ),
     BETA_LAB(
         id = "beta_lab",
         title = "BETA / Experimental",
         keywords = "lab lufs bs1770 convolver ir wav visualizador plugins beta logs errores snapshots",
-        icon = Icons.Filled.Science
+        icon = AppIcon.SCIENCE
     ),
     SERVICES(
         id = "services",
         title = "Servicios → Last.fm",
         keywords = "servicios lastfm last.fm librefm scrobble actividad bio descubrir api key",
-        icon = Icons.Filled.CloudSync
+        icon = AppIcon.CLOUD_SYNC
     ),
     BACKUP_DATA(
         id = "backup_data",
         title = "Respaldo y datos",
         keywords = "respaldo backup restaurar json scrobble .scrobbler.log cache ram",
-        icon = Icons.Filled.Backup
+        icon = AppIcon.BACKUP
     ),
     ABOUT(
         id = "about",
         title = "Acerca de y créditos",
         keywords = "acerca creditos zephyr open source gpl licencia version",
-        icon = Icons.Filled.Info
+        icon = AppIcon.INFO
     )
 }
 
@@ -251,8 +231,14 @@ internal fun ExperienceSettingsSubscreen(
 internal fun AppearanceSettingsSubscreen(
     settings: UserSettings,
     canFullCustom: Boolean,
+    canCustomIconsAdvanced: Boolean,
+    activeIconPack: IconPackData?,
+    installedIconPacks: List<String>,
     currentSong: Song?,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    onImportSvgFolder: () -> Unit,
+    onImportIconJsonPack: () -> Unit,
+    onExportIconJsonPack: () -> Unit
 ) {
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
 
@@ -283,8 +269,8 @@ internal fun AppearanceSettingsSubscreen(
                         .clip(RoundedCornerShape((settings.cornerStyle.cardRadiusDp * 0.65f).dp))
                         .background(MaterialTheme.colorScheme.primary)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.MusicNote,
+                    AppVectorIcon(
+                        icon = AppIcon.MUSIC_NOTE,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
@@ -475,6 +461,21 @@ internal fun AppearanceSettingsSubscreen(
             }
         }
     }
+
+    IconCustomizationSection(
+        iconSettings = settings.icons,
+        activePack = activeIconPack,
+        installedPacks = installedIconPacks,
+        canAdvancedCustomization = canCustomIconsAdvanced,
+        onSelectStyle = { settingsViewModel.setIconStyle(it) },
+        onUpdateSettings = { settingsViewModel.updateIconSettings(it) },
+        onActivatePack = { settingsViewModel.activateIconPack(it) },
+        onDeletePack = { settingsViewModel.deleteIconPack(it) },
+        onImportSvgFolder = onImportSvgFolder,
+        onImportJsonPack = onImportIconJsonPack,
+        onExportJsonPack = onExportIconJsonPack,
+        onReset = { settingsViewModel.resetIconSettings() }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -530,7 +531,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = primaryColor)
+                        AppVectorIcon(AppIcon.GRAPHIC_EQ, contentDescription = null, tint = primaryColor)
                         Text(
                             text = "${settings.playerStyle.label} • ${settings.effectsLevel.label}",
                             style = MaterialTheme.typography.labelLarge,
@@ -668,13 +669,13 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                         onClick = onPickCustomBackgroundPhoto,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.IMAGE, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (p.playerBackgroundImagePath.isBlank()) "Elegir foto" else "Cambiar foto")
                     }
                     if (p.playerBackgroundImagePath.isNotBlank()) {
                         OutlinedButton(onClick = { settingsViewModel.clearCustomBackgroundImage() }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Quitar foto", modifier = Modifier.size(18.dp))
+                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Quitar foto", size = 18.dp)
                         }
                     }
                 }
@@ -862,7 +863,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                             mutable.add(idx - 1, tab)
                             settingsViewModel.setVisibleTabs(mutable)
                         }) {
-                            Icon(Icons.Filled.ArrowUpward, contentDescription = "Subir pestaña", modifier = Modifier.size(18.dp))
+                            AppVectorIcon(AppIcon.ARROW_UP, contentDescription = "Subir pestaña", size = 18.dp)
                         }
                     }
                     if (visible && idx < currentTabs.lastIndex) {
@@ -872,7 +873,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                             mutable.add(idx + 1, tab)
                             settingsViewModel.setVisibleTabs(mutable)
                         }) {
-                            Icon(Icons.Filled.ArrowDownward, contentDescription = "Bajar pestaña", modifier = Modifier.size(18.dp))
+                            AppVectorIcon(AppIcon.ARROW_DOWN, contentDescription = "Bajar pestaña", size = 18.dp)
                         }
                     }
                     IconButton(onClick = {
@@ -882,8 +883,8 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
                             settingsViewModel.setVisibleTabs(currentTabs + tab)
                         }
                     }) {
-                        Icon(
-                            if (visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        AppVectorIcon(
+                            icon = if (visible) AppIcon.VISIBILITY else AppIcon.VISIBILITY_OFF,
                             contentDescription = "Mostrar/Ocultar"
                         )
                     }

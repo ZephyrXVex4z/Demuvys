@@ -54,34 +54,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.CloseFullscreen
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -89,7 +61,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -145,6 +116,7 @@ import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.AppIcon
 import com.example.model.AppThemeMode
 import com.example.model.EffectsLevel
 import com.example.model.ExperimentalVisualizerStyle
@@ -186,6 +158,7 @@ import com.example.ui.components.rememberLyricsFpsTracker
 import com.example.ui.components.rememberSmoothLyricsPosition
 import com.example.ui.components.rememberSmoothLyricsScrollController
 import com.example.ui.components.resolveLyricsColors
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
@@ -453,8 +426,8 @@ fun NowPlayingScreen(
                     .then(swipeToDismissMod)
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.testTag("close_now_playing")) {
-                    Icon(
-                        imageVector = if (isEmbeddedTab) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.KeyboardArrowDown,
+                    AppVectorIcon(
+                        icon = if (isEmbeddedTab) AppIcon.ARROW_BACK else AppIcon.EXPAND_MORE,
                         contentDescription = if (isEmbeddedTab) "Volver a biblioteca" else "Minimizar reproductor"
                     )
                 }
@@ -489,8 +462,8 @@ fun NowPlayingScreen(
                         onClick = { showDiagnosticsSheet = true },
                         modifier = Modifier.testTag("now_playing_diagnostics_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.GraphicEq,
+                        AppVectorIcon(
+                            icon = AppIcon.GRAPHIC_EQ,
                             contentDescription = "Diagnóstico de audio",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -501,8 +474,8 @@ fun NowPlayingScreen(
                         onClick = { showLyricsOptionsSheet = true },
                         modifier = Modifier.testTag("lyrics_topbar_options_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
+                        AppVectorIcon(
+                            icon = AppIcon.TUNE,
                             contentDescription = "Opciones de letras",
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -512,8 +485,8 @@ fun NowPlayingScreen(
                     onClick = { showLyricsMode = !showLyricsMode },
                     modifier = Modifier.testTag("toggle_lyrics_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lyrics,
+                    AppVectorIcon(
+                        icon = AppIcon.LYRICS,
                         contentDescription = "Letras sincronizadas",
                         tint = if (showLyricsMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
@@ -570,7 +543,7 @@ fun NowPlayingScreen(
                             onClick = { showMetadataEditor = true },
                             modifier = Modifier.testTag("now_playing_edit_metadata_button")
                         ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Editar metadatos")
                         }
@@ -705,16 +678,16 @@ fun NowPlayingScreen(
                             onClick = { showMetadataEditor = true },
                             modifier = Modifier.testTag("now_playing_edit_metadata_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
+                            AppVectorIcon(
+                                icon = AppIcon.EDIT,
                                 contentDescription = "Editar metadatos",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     IconButton(onClick = { playerViewModel.toggleFavoriteCurrent() }) {
-                        Icon(
-                            imageVector = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        AppVectorIcon(
+                            icon = if (song.isFavorite) AppIcon.FAVORITE else AppIcon.FAVORITE_BORDER,
                             contentDescription = "Favorito",
                             tint = if (song.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -781,8 +754,8 @@ fun NowPlayingScreen(
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shuffle,
+                        AppVectorIcon(
+                            icon = AppIcon.SHUFFLE,
                             contentDescription = "Aleatorio",
                             tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -795,7 +768,7 @@ fun NowPlayingScreen(
                         },
                         modifier = Modifier.size(56.dp)
                     ) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(38.dp))
+                        AppVectorIcon(AppIcon.SKIP_PREVIOUS, contentDescription = "Anterior", size = 38.dp)
                     }
 
                     FilledIconButton(
@@ -808,10 +781,10 @@ fun NowPlayingScreen(
                             .size(76.dp)
                             .testTag("now_playing_play_pause")
                     ) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        AppVectorIcon(
+                            icon = if (playbackState.isPlaying) AppIcon.PAUSE else AppIcon.PLAY,
                             contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
-                            modifier = Modifier.size(42.dp)
+                            size = 42.dp
                         )
                     }
 
@@ -822,7 +795,7 @@ fun NowPlayingScreen(
                         },
                         modifier = Modifier.size(56.dp)
                     ) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", modifier = Modifier.size(38.dp))
+                        AppVectorIcon(AppIcon.SKIP_NEXT, contentDescription = "Siguiente", size = 38.dp)
                     }
 
                     IconButton(
@@ -832,8 +805,8 @@ fun NowPlayingScreen(
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            imageVector = if (playbackState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        AppVectorIcon(
+                            icon = if (playbackState.repeatMode == RepeatMode.ONE) AppIcon.REPEAT_ONE else AppIcon.REPEAT,
                             contentDescription = "Repetir",
                             tint = if (playbackState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -857,31 +830,31 @@ fun NowPlayingScreen(
                         .padding(vertical = 4.dp, horizontal = 4.dp)
                 ) {
                     TextButton(onClick = { showQueueSheet = true }) {
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.QUEUE, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Cola (${playbackState.queue.size})", maxLines = 1)
                     }
 
                     TextButton(onClick = { showLyricsMode = !showLyricsMode }) {
-                        Icon(
-                            Icons.Filled.Lyrics,
+                        AppVectorIcon(
+                            AppIcon.LYRICS,
                             null,
                             tint = if (showLyricsMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            size = 18.dp
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Letras", maxLines = 1)
                     }
 
                     TextButton(onClick = onOpenEqualizer) {
-                        Icon(Icons.Filled.Equalizer, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.EQUALIZER, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("EQ", maxLines = 1)
                     }
 
                     Box {
                         IconButton(onClick = { showMoreActionsMenu = true }) {
-                            Icon(Icons.Filled.MoreHoriz, contentDescription = "Más opciones")
+                            AppVectorIcon(AppIcon.MORE_HORIZ, contentDescription = "Más opciones")
                         }
                         DropdownMenu(
                             expanded = showMoreActionsMenu,
@@ -897,7 +870,7 @@ fun NowPlayingScreen(
                                     }
                                     Text(timerLabel)
                                 },
-                                leadingIcon = { Icon(Icons.Filled.Bedtime, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.BEDTIME, null, size = 20.dp) },
                                 onClick = {
                                     showMoreActionsMenu = false
                                     showSleepDialog = true
@@ -908,7 +881,7 @@ fun NowPlayingScreen(
                                     text = {
                                         Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.Album, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.ALBUM, null, size = 20.dp) },
                                     onClick = {
                                         showMoreActionsMenu = false
                                         playerViewModel.toggleSingleCurrent()
@@ -918,7 +891,7 @@ fun NowPlayingScreen(
                             if (canEditMeta) {
                                 DropdownMenuItem(
                                     text = { Text("Editar metadatos") },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.EDIT, null, size = 20.dp) },
                                     onClick = {
                                         showMoreActionsMenu = false
                                         showMetadataEditor = true
@@ -928,7 +901,7 @@ fun NowPlayingScreen(
                             if (canTechInfo) {
                                 DropdownMenuItem(
                                     text = { Text("Diagnóstico de audio") },
-                                    leadingIcon = { Icon(Icons.Filled.GraphicEq, null) },
+                                    leadingIcon = { AppVectorIcon(AppIcon.GRAPHIC_EQ, null, size = 20.dp) },
                                     onClick = {
                                         showMoreActionsMenu = false
                                         showDiagnosticsSheet = true
@@ -1075,7 +1048,13 @@ fun NowPlayingScreen(
                                 .clickable { playerViewModel.jumpToQueueIndex(idx) }
                                 .padding(vertical = 6.dp)
                         ) {
-                            SongArtwork(audioUri = qSong.uri, contentDescription = null, size = 40.dp)
+                            SongArtwork(
+                                audioUri = qSong.uri,
+                                contentDescription = null,
+                                size = 40.dp,
+                                seed = qSong.album.ifBlank { qSong.title },
+                                fallbackIcon = AppIcon.MUSIC_NOTE
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -1095,16 +1074,16 @@ fun NowPlayingScreen(
                             }
                             if (idx > 0) {
                                 IconButton(onClick = { playerViewModel.moveQueueItem(idx, idx - 1) }) {
-                                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Subir", modifier = Modifier.size(18.dp))
+                                    AppVectorIcon(AppIcon.ARROW_UP, contentDescription = "Subir", size = 18.dp)
                                 }
                             }
                             if (idx < playbackState.queue.lastIndex) {
                                 IconButton(onClick = { playerViewModel.moveQueueItem(idx, idx + 1) }) {
-                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Bajar", modifier = Modifier.size(18.dp))
+                                    AppVectorIcon(AppIcon.ARROW_DOWN, contentDescription = "Bajar", size = 18.dp)
                                 }
                             }
                             IconButton(onClick = { playerViewModel.removeFromQueue(idx) }) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Quitar", modifier = Modifier.size(18.dp))
+                                AppVectorIcon(AppIcon.DELETE, contentDescription = "Quitar", size = 18.dp)
                             }
                         }
                     }
@@ -1544,6 +1523,8 @@ private fun PlayerArtworkHero(
                                     audioUri = targetUri,
                                     contentDescription = song.title,
                                     targetDecodePx = 760,
+                                    seed = song.album.ifBlank { song.title },
+                                    fallbackIcon = AppIcon.ALBUM,
                                     modifier = artworkSharedModifier
                                         .fillMaxSize(0.68f)
                                         .clip(CircleShape)
@@ -1558,6 +1539,8 @@ private fun PlayerArtworkHero(
                         audioUri = targetUri,
                         contentDescription = song.title,
                         targetDecodePx = 720,
+                        seed = song.album.ifBlank { song.title },
+                        fallbackIcon = AppIcon.ALBUM,
                         modifier = artworkSharedModifier
                             .fillMaxWidth(0.58f)
                             .aspectRatio(1f)
@@ -1586,6 +1569,8 @@ private fun PlayerArtworkHero(
                             audioUri = targetUri,
                             contentDescription = song.title,
                             targetDecodePx = 880,
+                            seed = song.album.ifBlank { song.title },
+                            fallbackIcon = AppIcon.ALBUM,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -2051,11 +2036,11 @@ private fun SyncedLyricsPanel(
                                 .size(38.dp)
                                 .testTag("lyrics_search_online_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
+                            AppVectorIcon(
+                                icon = AppIcon.SEARCH,
                                 contentDescription = "Buscar letra",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                size = 18.dp
                             )
                         }
                         if (hasLyricsToSave) {
@@ -2065,11 +2050,11 @@ private fun SyncedLyricsPanel(
                                     .size(38.dp)
                                     .testTag("lyrics_save_lrc_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Save,
+                                AppVectorIcon(
+                                    icon = AppIcon.SAVE,
                                     contentDescription = "Guardar .lrc junto a la canción",
                                     tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
+                                    size = 18.dp
                                 )
                             }
                         }
@@ -2077,11 +2062,11 @@ private fun SyncedLyricsPanel(
                             onClick = onToggleExpand,
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                            AppVectorIcon(
+                                icon = if (isExpanded) AppIcon.CLOSE_FULLSCREEN else AppIcon.OPEN_IN_FULL,
                                 contentDescription = if (isExpanded) "Contraer letras" else "Expandir letras",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                size = 18.dp
                             )
                         }
                         if (canCustomizeLyrics) {
@@ -2091,11 +2076,11 @@ private fun SyncedLyricsPanel(
                                     .size(38.dp)
                                     .testTag("lyrics_options_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
+                                AppVectorIcon(
+                                    icon = AppIcon.TUNE,
                                     contentDescription = "Opciones de letras",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    size = 20.dp
                                 )
                             }
                         }
@@ -2123,7 +2108,7 @@ private fun SyncedLyricsPanel(
                             onClick = onOpenOnlineSearch,
                             modifier = Modifier.testTag("lyrics_empty_search_button")
                         ) {
-                            Icon(Icons.Filled.Search, null, modifier = Modifier.size(18.dp))
+                            AppVectorIcon(AppIcon.SEARCH, null, size = 18.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Buscar letra")
                         }

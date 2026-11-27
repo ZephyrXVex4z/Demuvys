@@ -23,6 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
+import com.example.R
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
 import com.example.model.NotificationCustomizationSettings
@@ -312,13 +313,13 @@ class PlaybackService : MediaLibraryService() {
             return suspendToLibraryFuture {
                 val items: List<MediaItem> = when {
                     parentId == NODE_ROOT -> listOf(
-                        browsableFolderItem(NODE_RECENT, "Reproducidas recientemente", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
-                        browsableFolderItem(NODE_FAVORITES, "Favoritos", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
-                        browsableFolderItem(NODE_PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
-                        browsableFolderItem(NODE_SMART_PLAYLISTS, "Playlists inteligentes", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
-                        browsableFolderItem(NODE_ALBUMS, "Álbumes", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS),
-                        browsableFolderItem(NODE_ARTISTS, "Artistas", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS),
-                        browsableFolderItem(NODE_SONGS, "Todas las canciones", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                        browsableFolderItem(NODE_RECENT, "Reproducidas recientemente", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, artworkResId = R.drawable.ic_zephyr_history),
+                        browsableFolderItem(NODE_FAVORITES, "Favoritos", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, artworkResId = R.drawable.ic_zephyr_fav_filled),
+                        browsableFolderItem(NODE_PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS, artworkResId = R.drawable.ic_zephyr_playlist),
+                        browsableFolderItem(NODE_SMART_PLAYLISTS, "Playlists inteligentes", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS, artworkResId = R.drawable.ic_zephyr_smart),
+                        browsableFolderItem(NODE_ALBUMS, "Álbumes", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, artworkResId = R.drawable.ic_zephyr_album),
+                        browsableFolderItem(NODE_ARTISTS, "Artistas", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS, artworkResId = R.drawable.ic_zephyr_artist),
+                        browsableFolderItem(NODE_SONGS, "Todas las canciones", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, artworkResId = R.drawable.ic_zephyr_music)
                     )
                     parentId == NODE_RECENT -> libraryRepository.observeRecentlyPlayed(40).first()
                         .map { it.toAutoPlayableMediaItem() }
@@ -331,7 +332,8 @@ class PlaybackService : MediaLibraryService() {
                             "$PREFIX_ALBUM${alb.albumName}",
                             alb.albumName,
                             MediaMetadata.MEDIA_TYPE_ALBUM,
-                            subtitle = "${alb.albumArtist} • ${alb.trackCount} pistas"
+                            subtitle = "${alb.albumArtist} • ${alb.trackCount} pistas",
+                            artworkResId = R.drawable.ic_zephyr_album
                         )
                     }
                     parentId == NODE_ARTISTS -> libraryRepository.observeArtists("").first().map { art ->
@@ -339,7 +341,8 @@ class PlaybackService : MediaLibraryService() {
                             "$PREFIX_ARTIST${art.artistName}",
                             art.artistName,
                             MediaMetadata.MEDIA_TYPE_ARTIST,
-                            subtitle = "${art.albumCount} álbumes • ${art.trackCount} pistas"
+                            subtitle = "${art.albumCount} álbumes • ${art.trackCount} pistas",
+                            artworkResId = R.drawable.ic_zephyr_artist
                         )
                     }
                     parentId == NODE_PLAYLISTS -> libraryRepository.observePlaylists().first().map { pl ->
@@ -347,7 +350,8 @@ class PlaybackService : MediaLibraryService() {
                             "$PREFIX_PLAYLIST${pl.id}",
                             pl.name,
                             MediaMetadata.MEDIA_TYPE_PLAYLIST,
-                            subtitle = "${pl.songCount} canciones"
+                            subtitle = "${pl.songCount} canciones",
+                            artworkResId = R.drawable.ic_zephyr_playlist
                         )
                     }
                     parentId == NODE_SMART_PLAYLISTS -> libraryRepository.observeSmartPlaylists().first().map { sp ->
@@ -355,7 +359,8 @@ class PlaybackService : MediaLibraryService() {
                             "$PREFIX_SMART${sp.id}",
                             sp.name,
                             MediaMetadata.MEDIA_TYPE_PLAYLIST,
-                            subtitle = sp.rulesSummary()
+                            subtitle = sp.rulesSummary(),
+                            artworkResId = R.drawable.ic_zephyr_smart
                         )
                     }
                     parentId.startsWith(PREFIX_ALBUM) -> {
@@ -445,11 +450,14 @@ class PlaybackService : MediaLibraryService() {
         mediaId: String,
         title: String,
         mediaType: Int,
-        subtitle: String? = null
+        subtitle: String? = null,
+        artworkResId: Int = R.drawable.ic_zephyr_folder
     ): MediaItem {
+        val artworkUri = Uri.parse("android.resource://$packageName/$artworkResId")
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
+            .setArtworkUri(artworkUri)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(mediaType)
@@ -467,6 +475,7 @@ class PlaybackService : MediaLibraryService() {
                 formatInfo().toDisplayBadge()
             )
         }
+        val fallbackCoverUri = Uri.parse("android.resource://$packageName/${R.drawable.ic_zephyr_cover_vector}")
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
@@ -476,6 +485,7 @@ class PlaybackService : MediaLibraryService() {
             .setTrackNumber(trackNumber)
             .setDiscNumber(discNumber)
             .setGenre(genre)
+            .setArtworkUri(fallbackCoverUri)
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

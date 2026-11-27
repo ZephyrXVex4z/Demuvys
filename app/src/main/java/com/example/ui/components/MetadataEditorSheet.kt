@@ -17,13 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -51,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.BatchAudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
+import com.example.model.AppIcon
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -168,7 +165,12 @@ fun SingleMetadataEditorSheet(
                         }
                     }
                     CoverArtUpdate.Keep -> {
-                        SongArtwork(audioUri = song.uri, contentDescription = "Portada actual", size = 72.dp)
+                        SongArtwork(
+                            audioUri = song.uri,
+                            contentDescription = "Portada actual",
+                            size = 72.dp,
+                            seed = "${song.album}|${song.artist}|${song.title}"
+                        )
                     }
                 }
 
@@ -181,14 +183,14 @@ fun SingleMetadataEditorSheet(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.IMAGE, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Cambiar portada")
                     }
                     TextButton(
                         onClick = { coverUpdate = CoverArtUpdate.Remove }
                     ) {
-                        Icon(Icons.Filled.DeleteOutline, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.DELETE, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Quitar portada embebida")
                     }
@@ -290,7 +292,7 @@ fun SingleMetadataEditorSheet(
                     },
                     modifier = Modifier.weight(1f).testTag("save_metadata_button")
                 ) {
-                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.SAVE, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Guardar")
                 }
@@ -437,7 +439,7 @@ fun BatchMetadataEditorSheet(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.IMAGE, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (coverUpdate is CoverArtUpdate.Replace) "Portada lista" else "Portada lote")
                 }
@@ -471,7 +473,7 @@ fun BatchMetadataEditorSheet(
                     },
                     modifier = Modifier.weight(1f).testTag("apply_batch_metadata_button")
                 ) {
-                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(18.dp))
+                    AppVectorIcon(AppIcon.SAVE, null, size = 18.dp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Aplicar lote")
                 }

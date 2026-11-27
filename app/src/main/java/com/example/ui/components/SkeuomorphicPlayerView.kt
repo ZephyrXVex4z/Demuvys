@@ -28,18 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -63,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,11 +63,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AppIcon
 import com.example.model.CavaVisualizerConfig
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.PlaybackUiState
 import com.example.model.RepeatMode
 import com.example.model.Song
+import com.example.ui.icons.AppVectorIcon
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -389,6 +378,7 @@ fun SkeuomorphicPlayerView(
                             SongArtwork(
                                 audioUri = song.uri,
                                 contentDescription = song.title,
+                                seed = "${song.album}|${song.artist}|${song.title}",
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -539,7 +529,7 @@ fun SkeuomorphicPlayerView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TactileHardwareButton(
-                    icon = Icons.Filled.SkipPrevious,
+                    icon = AppIcon.SKIP_PREVIOUS,
                     contentDescription = "Anterior",
                     palette = palette,
                     size = 56.dp,
@@ -549,7 +539,7 @@ fun SkeuomorphicPlayerView(
                 )
 
                 TactileHardwareButton(
-                    icon = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    icon = if (playbackState.isPlaying) AppIcon.PAUSE else AppIcon.PLAY,
                     contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
                     palette = palette,
                     size = 74.dp,
@@ -561,7 +551,7 @@ fun SkeuomorphicPlayerView(
                 )
 
                 TactileHardwareButton(
-                    icon = Icons.Filled.SkipNext,
+                    icon = AppIcon.SKIP_NEXT,
                     contentDescription = "Siguiente",
                     palette = palette,
                     size = 56.dp,
@@ -578,7 +568,7 @@ fun SkeuomorphicPlayerView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TactileHardwareButton(
-                    icon = Icons.Filled.Shuffle,
+                    icon = AppIcon.SHUFFLE,
                     contentDescription = "Aleatorio",
                     palette = palette,
                     size = 48.dp,
@@ -590,7 +580,7 @@ fun SkeuomorphicPlayerView(
                 )
 
                 TactileHardwareButton(
-                    icon = if (playbackState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                    icon = if (playbackState.repeatMode == RepeatMode.ONE) AppIcon.REPEAT_ONE else AppIcon.REPEAT,
                     contentDescription = "Repetir",
                     palette = palette,
                     size = 48.dp,
@@ -602,7 +592,7 @@ fun SkeuomorphicPlayerView(
                 )
 
                 TactileHardwareButton(
-                    icon = if (song.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    icon = if (song.isFavorite) AppIcon.FAVORITE else AppIcon.FAVORITE_BORDER,
                     contentDescription = "Favorito",
                     palette = palette,
                     size = 48.dp,
@@ -614,7 +604,7 @@ fun SkeuomorphicPlayerView(
                 )
 
                 TactileHardwareButton(
-                    icon = Icons.Filled.Lyrics,
+                    icon = AppIcon.LYRICS,
                     contentDescription = "Letras sincronizadas",
                     palette = palette,
                     size = 48.dp,
@@ -808,7 +798,7 @@ private fun RotaryHardwareKnob(
 
 @Composable
 private fun TactileHardwareButton(
-    icon: ImageVector,
+    icon: AppIcon,
     contentDescription: String,
     palette: HardwareDeckPalette,
     size: Dp,
@@ -864,11 +854,11 @@ private fun TactileHardwareButton(
                 .fillMaxSize()
                 .offset(y = if (pressed) 1.dp else 0.dp)
         ) {
-            Icon(
-                imageVector = icon,
+            AppVectorIcon(
+                icon = icon,
                 contentDescription = contentDescription,
                 tint = if (ledActive) ledColor else palette.buttonIcon,
-                modifier = Modifier.size(iconSize)
+                size = iconSize
             )
             if (ledActive) {
                 Box(

@@ -24,32 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LibraryAdd
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SdStorage
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -60,7 +34,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -87,8 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.explorer.ExplorerItem
 import com.example.data.explorer.ExplorerRootKind
+import com.example.model.AppIcon
 import com.example.model.ExplorerRecentEntry
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.FileExplorerViewModel
 
 /**
@@ -175,20 +150,20 @@ fun FileExplorerScreen(
                     onClick = { viewModel.refreshRoots(); viewModel.refreshCurrentDirectory() },
                     modifier = Modifier.testTag("explorer_refresh_button")
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar")
+                    AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar")
                 }
                 IconButton(
                     onClick = { showCreateFolderDialog = true },
                     enabled = uiState.currentDirectoryUri != null && !uiState.showRecents,
                     modifier = Modifier.testTag("explorer_new_folder_button")
                 ) {
-                    Icon(Icons.Filled.CreateNewFolder, contentDescription = "Nueva carpeta")
+                    AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = "Nueva carpeta")
                 }
                 IconButton(
                     onClick = { openAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
                     modifier = Modifier.testTag("explorer_open_external_button")
                 ) {
-                    Icon(Icons.Filled.AudioFile, contentDescription = "Abrir audio externo")
+                    AppVectorIcon(AppIcon.AUDIO_FILE, contentDescription = "Abrir audio externo")
                 }
             }
 
@@ -204,29 +179,29 @@ fun FileExplorerScreen(
                     selected = uiState.showRecents,
                     onClick = { viewModel.setShowRecents(!uiState.showRecents) },
                     label = { Text("Recientes (${recents.size})") },
-                    leadingIcon = { Icon(Icons.Filled.History, null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = { AppVectorIcon(AppIcon.HISTORY, null, size = 16.dp) },
                     modifier = Modifier.testTag("explorer_recents_chip")
                 )
 
                 uiState.roots.forEach { root ->
                     val isSelected = !uiState.showRecents && uiState.activeRoot?.uri == root.uri
                     val icon = when (root.kind) {
-                        ExplorerRootKind.INTERNAL, ExplorerRootKind.APP_SANDBOX -> Icons.Filled.Storage
-                        ExplorerRootKind.EXTERNAL_SD -> Icons.Filled.SdStorage
-                        ExplorerRootKind.SAF_FOLDER -> Icons.Filled.FolderOpen
+                        ExplorerRootKind.INTERNAL, ExplorerRootKind.APP_SANDBOX -> AppIcon.STORAGE
+                        ExplorerRootKind.EXTERNAL_SD -> AppIcon.SD_STORAGE
+                        ExplorerRootKind.SAF_FOLDER -> AppIcon.FOLDER_OPEN
                     }
                     FilterChip(
                         selected = isSelected,
                         onClick = { viewModel.selectRoot(root) },
                         label = { Text(root.label) },
-                        leadingIcon = { Icon(icon, null, modifier = Modifier.size(16.dp)) }
+                        leadingIcon = { AppVectorIcon(icon, null, size = 16.dp) }
                     )
                 }
 
                 AssistChip(
                     onClick = { openTreeLauncher.launch(null) },
                     label = { Text("+ Carpeta SAF") },
-                    leadingIcon = { Icon(Icons.Filled.Folder, null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = { AppVectorIcon(AppIcon.FOLDER, null, size = 16.dp) },
                     modifier = Modifier.testTag("explorer_add_saf_chip")
                 )
             }
@@ -246,7 +221,7 @@ fun FileExplorerScreen(
                             onClick = { viewModel.navigateUp() },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Subir carpeta")
+                            AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Subir carpeta")
                         }
                     }
                     uiState.breadcrumbs.forEachIndexed { idx, (_, label) ->
@@ -261,11 +236,11 @@ fun FileExplorerScreen(
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
                         )
                         if (!isLast) {
-                            Icon(
-                                Icons.Filled.ChevronRight,
+                            AppVectorIcon(
+                                AppIcon.CHEVRON_RIGHT,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                size = 16.dp
                             )
                         }
                     }
@@ -280,11 +255,11 @@ fun FileExplorerScreen(
                         value = uiState.searchQuery,
                         onValueChange = { viewModel.updateSearchQuery(it) },
                         placeholder = { Text("Filtrar archivos...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, null) },
+                        leadingIcon = { AppVectorIcon(AppIcon.SEARCH, null) },
                         trailingIcon = {
                             if (uiState.searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                    Icon(Icons.Filled.Clear, contentDescription = "Limpiar filtro")
+                                    AppVectorIcon(AppIcon.CLOSE, contentDescription = "Limpiar filtro")
                                 }
                             }
                         },
@@ -309,9 +284,9 @@ fun FileExplorerScreen(
                         onClick = { viewModel.importRootToLibrary(activeRoot) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.LibraryAdd, null, modifier = Modifier.size(18.dp))
+                        AppVectorIcon(AppIcon.LIBRARY_ADD, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Indexar '${activeRoot.label}' en Biblioteca Zephyr")
+                        Text("Indexar '${activeRoot.label}' en Biblioteca MuZicBit")
                     }
                 }
             }
@@ -339,7 +314,7 @@ fun FileExplorerScreen(
                             onClick = { viewModel.executeTransferToCurrentDirectory() },
                             enabled = !uiState.showRecents && uiState.currentDirectoryUri != null
                         ) {
-                            Icon(Icons.Filled.ContentPaste, null, modifier = Modifier.size(16.dp))
+                            AppVectorIcon(AppIcon.PASTE, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Pegar aquí")
                         }
@@ -369,23 +344,23 @@ fun FileExplorerScreen(
                             modifier = Modifier.padding(horizontal = 6.dp)
                         )
                         IconButton(onClick = { viewModel.selectAllAudioInFolder() }) {
-                            Icon(Icons.Filled.SelectAll, contentDescription = "Seleccionar todo el audio")
+                            AppVectorIcon(AppIcon.SELECT_ALL, contentDescription = "Seleccionar todo el audio")
                         }
                         IconButton(onClick = { viewModel.playSelectedItems() }) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir selección")
+                            AppVectorIcon(AppIcon.PLAY, contentDescription = "Reproducir selección")
                         }
                         IconButton(onClick = { viewModel.addSelectedToQueue() }) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Añadir selección a cola")
+                            AppVectorIcon(AppIcon.QUEUE, contentDescription = "Añadir selección a cola")
                         }
                         IconButton(onClick = { viewModel.stageTransfer(uiState.selectedItems, move = false) }) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copiar")
+                            AppVectorIcon(AppIcon.COPY, contentDescription = "Copiar")
                         }
                         IconButton(onClick = { viewModel.stageTransfer(uiState.selectedItems, move = true) }) {
-                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Mover")
+                            AppVectorIcon(AppIcon.MOVE_FILE, contentDescription = "Mover")
                         }
                         IconButton(onClick = { deleteConfirmTargets = uiState.selectedItems }) {
-                            Icon(
-                                Icons.Filled.Delete,
+                            AppVectorIcon(
+                                AppIcon.DELETE,
                                 contentDescription = "Eliminar selección",
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -423,7 +398,7 @@ fun FileExplorerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(onClick = { openTreeLauncher.launch(null) }) {
-                            Icon(Icons.Filled.FolderOpen, null)
+                            AppVectorIcon(AppIcon.FOLDER_OPEN, null, size = 18.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Autorizar carpeta con SAF")
                         }
@@ -605,19 +580,20 @@ private fun ExplorerItemRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             if (selectionMode) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                AppVectorIcon(
+                    icon = if (isSelected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
                     contentDescription = null,
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 10.dp).size(22.dp)
+                    size = 22.dp,
+                    modifier = Modifier.padding(end = 10.dp)
                 )
             }
 
-            Icon(
-                imageVector = when {
-                    item.isDirectory -> Icons.Filled.Folder
-                    item.isAudio -> Icons.Filled.AudioFile
-                    else -> Icons.Filled.Description
+            AppVectorIcon(
+                icon = when {
+                    item.isDirectory -> AppIcon.FOLDER
+                    item.isAudio -> AppIcon.AUDIO_FILE
+                    else -> AppIcon.DESCRIPTION
                 },
                 contentDescription = null,
                 tint = when {
@@ -625,7 +601,7 @@ private fun ExplorerItemRow(
                     item.isAudio -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier.size(30.dp)
+                size = 30.dp
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -660,12 +636,12 @@ private fun ExplorerItemRow(
             if (!selectionMode) {
                 if (item.isAudio) {
                     IconButton(onClick = onPlay, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Reproducir", tint = MaterialTheme.colorScheme.primary)
+                        AppVectorIcon(AppIcon.PLAY, contentDescription = "Reproducir", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Acciones de archivo")
+                        AppVectorIcon(AppIcon.MORE_VERT, contentDescription = "Acciones de archivo")
                     }
                     DropdownMenu(
                         expanded = menuExpanded,
@@ -674,33 +650,33 @@ private fun ExplorerItemRow(
                         if (item.isAudio) {
                             DropdownMenuItem(
                                 text = { Text("Reproducir") },
-                                leadingIcon = { Icon(Icons.Filled.PlayArrow, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.PLAY, null, size = 20.dp) },
                                 onClick = { menuExpanded = false; onPlay() }
                             )
                             DropdownMenuItem(
                                 text = { Text("Añadir a la cola") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                                leadingIcon = { AppVectorIcon(AppIcon.QUEUE, null, size = 20.dp) },
                                 onClick = { menuExpanded = false; onAddToQueue() }
                             )
                         }
                         DropdownMenuItem(
                             text = { Text("Renombrar") },
-                            leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.RENAME, null, size = 20.dp) },
                             onClick = { menuExpanded = false; onRename() }
                         )
                         DropdownMenuItem(
                             text = { Text("Copiar a...") },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.COPY, null, size = 20.dp) },
                             onClick = { menuExpanded = false; onCopy() }
                         )
                         DropdownMenuItem(
                             text = { Text("Mover a...") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
+                            leadingIcon = { AppVectorIcon(AppIcon.MOVE_FILE, null, size = 20.dp) },
                             onClick = { menuExpanded = false; onMove() }
                         )
                         DropdownMenuItem(
                             text = { Text("Eliminar", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp) },
                             onClick = { menuExpanded = false; onDelete() }
                         )
                     }
@@ -762,8 +738,8 @@ private fun ExplorerRecentsContent(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            Icon(
-                                Icons.Filled.AudioFile,
+                            AppVectorIcon(
+                                AppIcon.AUDIO_FILE,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -783,7 +759,7 @@ private fun ExplorerRecentsContent(
                                 )
                             }
                             IconButton(onClick = { onRemoveRecent(entry) }) {
-                                Icon(Icons.Filled.Clear, contentDescription = "Quitar de recientes")
+                                AppVectorIcon(AppIcon.CLOSE, contentDescription = "Quitar de recientes")
                             }
                         }
                     }
