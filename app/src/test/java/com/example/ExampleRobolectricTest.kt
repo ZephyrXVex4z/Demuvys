@@ -166,7 +166,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_2_3,
                 ZephyrDatabase.MIGRATION_3_4,
                 ZephyrDatabase.MIGRATION_4_5,
-                ZephyrDatabase.MIGRATION_5_6
+                ZephyrDatabase.MIGRATION_5_6,
+                ZephyrDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()
@@ -1648,6 +1649,250 @@ class ExampleRobolectricTest {
         assertEquals(com.example.model.LyricsScrollSpeed.FAST, restored.lyrics.scrollSpeed)
         assertFalse(restored.lyrics.staggerEnabled)
         assertTrue(restored.zephyrLab.lyricsFpsMeterEnabled)
+    }
+
+    @Test
+    fun `room migration 6 to 7 preserves v6 scrobbles as LOCAL_ONLY and creates lastfm tables`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("migration_test_v6_v7.db")
+        if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `scrobbles` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `songId` INTEGER NOT NULL,
+                `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `trackNumber` INTEGER NOT NULL,
+                `durationSeconds` INTEGER NOT NULL,
+                `playedAtEpochSec` INTEGER NOT NULL,
+                `rating` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL(
+            """
+            INSERT INTO scrobbles (songId, artist, album, title, trackNumber, durationSeconds, playedAtEpochSec, rating)
+            VALUES (42, 'Radiohead', 'OK Computer', 'Paranoid Android', 2, 383, 1700000123, 'L')
+            """.trimIndent()
+        )
+        sqlite.version = 6
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+
+        val migratedScrobbles = roomDb.scrobbleDao().getAllScrobblesChronological()
+        assertEquals(1, migratedScrobbles.size)
+        assertEquals("Paranoid Android", migratedScrobbles[0].title)
+        assertEquals(com.example.model.ScrobbleSyncStatus.LOCAL_ONLY, migratedScrobbles[0].syncStatus)
+        assertTrue(roomDb.lastFmDao().getPendingActions(10).isEmpty())
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `lastFmCredentialStore prioritizes user keys encrypts session and excludes secrets from backup`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(com.example.data.security.LastFmCredentialStore.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val store = com.example.data.security.LastFmCredentialStore(
+            context = context,
+            buildConfigApiKeyProvider = { "build_key" },
+            buildConfigApiSecretProvider = { "build_secret" }
+        )
+
+        val defaultCreds = store.getEffectiveCredentials()!!
+        assertEquals("build_key", defaultCreds.apiKey)
+        assertEquals("build_secret", defaultCreds.apiSecret)
+        assertFalse(defaultCreds.fromUser)
+
+        store.saveUserCredentials("user_api_key_abc", "user_secret_xyz_never_leak")
+        val overrideCreds = store.getEffectiveCredentials()!!
+        assertEquals("user_api_key_abc", overrideCreds.apiKey)
+        assertEquals("user_secret_xyz_never_leak", overrideCreds.apiSecret)
+        assertTrue(overrideCreds.fromUser)
+        assertEquals("user_api_key_abc", store.getUserApiKeyForDisplay())
+
+        store.saveSession("zephyr_listener", "session_secret_token_999")
+        assertTrue(store.status.value.isConnected)
+        assertEquals("zephyr_listener", store.getConnectedUsername())
+        assertEquals("session_secret_token_999", store.getSessionKey())
+
+        // Verificar que las preferencias guardadas están cifradas (no en texto plano)
+        val rawPrefs = context.getSharedPreferences(
+            com.example.data.security.LastFmCredentialStore.PREFS_NAME,
+            Context.MODE_PRIVATE
+        ).all.values.joinToString("|")
+        assertFalse(rawPrefs.contains("user_secret_xyz_never_leak"))
+        assertFalse(rawPrefs.contains("session_secret_token_999"))
+
+        // Verificar que el respaldo JSON tampoco contiene secretos ni sessionKey
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val eqRepo = EqRepository(db.eqPresetDao(), settingsRepo, ZephyrEqualizerAudioProcessor())
+        val backupManager = ZephyrBackupManager(
+            context = context,
+            settingsRepository = settingsRepo,
+            eqRepository = eqRepo,
+            eqPresetDao = db.eqPresetDao(),
+            playlistDao = db.playlistDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            songDao = db.songDao()
+        )
+        val backupJson = backupManager.exportBackupJson()
+        assertFalse(backupJson.contains("user_secret_xyz_never_leak"))
+        assertFalse(backupJson.contains("session_secret_token_999"))
+        assertFalse(backupJson.contains("user_api_key_abc"))
+
+        store.clearUserCredentials()
+        assertEquals("build_key", store.getEffectiveCredentials()!!.apiKey)
+        store.clearSession()
+        assertFalse(store.status.value.isConnected)
+        db.close()
+    }
+
+    @Test
+    fun `lastFmRepository enforces strict network gate filters tracks and syncs 50-item batches plus loves`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(com.example.data.security.LastFmCredentialStore.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val credStore = com.example.data.security.LastFmCredentialStore(
+            context = context,
+            buildConfigApiKeyProvider = { "test_api_key" },
+            buildConfigApiSecretProvider = { "test_api_secret" }
+        )
+        credStore.saveSession("listener_one", "valid_sk")
+
+        val requests = java.util.Collections.synchronizedList(mutableListOf<com.example.data.remote.LastFmHttpRequest>())
+        val fakeClient = com.example.data.remote.LastFmApiClient { req ->
+            requests += req
+            val method = req.formBody.orEmpty()
+            val body = when {
+                method.contains("method=track.scrobble") -> """{"scrobbles":{"@attr":{"accepted":50,"ignored":0}}}"""
+                else -> "{}"
+            }
+            com.example.data.remote.LastFmHttpResponse(200, body)
+        }
+        var simulatedOnline = true
+        val repo = com.example.data.repository.LastFmRepository(
+            context = context,
+            settingsRepository = settingsRepo,
+            credentialStore = credStore,
+            scrobbleDao = db.scrobbleDao(),
+            lastFmDao = db.lastFmDao(),
+            songDao = db.songDao(),
+            apiClient = fakeClient,
+            onlineChecker = { simulatedOnline }
+        )
+
+        // 1. Habilitar Last.fm pero con interruptor de red APAGADO (cero peticiones HTTP permitidas)
+        settingsRepo.updateLastFmSettings {
+            com.example.model.LastFmSettings(
+                enabled = true,
+                networkEnabled = false,
+                minTrackDurationSec = 40,
+                cleanFeaturing = true,
+                syncLikesEnabled = true,
+                autoSyncOnReconnect = false,
+                excludedFolders = listOf("/podcasts"),
+                excludedArtists = listOf("Blocked Artist")
+            )
+        }
+
+        val validSong = Song(
+            id = 1L, uri = "content://local/1", fileName = "01.flac", folderPath = "/music/rock", folderUri = "tree://1",
+            title = "Runaway (feat. Pusha T)", artist = "Kanye West", album = "MBDTF", albumArtist = "Kanye West",
+            year = 2010, genre = "Hip-Hop", trackNumber = 1, discNumber = 1,
+            durationMs = 180_000L, sizeBytes = 30_000_000L, format = "FLAC", bitDepth = 24, sampleRate = 96_000,
+            bitrateKbps = 2900, channels = 2, lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L
+        )
+        val shortSong = validSong.copy(id = 2L, title = "Interlude", durationMs = 20_000L)
+        val excludedFolderSong = validSong.copy(id = 3L, title = "Episode 1", folderPath = "/podcasts/daily")
+        val excludedArtistSong = validSong.copy(id = 4L, title = "Skip Me", artist = "Blocked Artist")
+
+        repo.onTrackStarted(validSong)
+        assertEquals(0, requests.size)
+
+        // Las filtradas se guardan localmente (LOCAL_ONLY) pero NO entran a la cola Last.fm
+        repo.recordPlaybackScrobble(shortSong, 1700000001L)
+        repo.recordPlaybackScrobble(excludedFolderSong, 1700000002L)
+        repo.recordPlaybackScrobble(excludedArtistSong, 1700000003L)
+        assertEquals(0, db.scrobbleDao().getPendingOrFailedScrobblesBatch(50).size)
+
+        // 55 reproducciones válidas quedan en cola PENDING mientras red está apagada, con título limpio sin "(feat. ...)"
+        repeat(55) { i ->
+            repo.recordPlaybackScrobble(validSong.copy(id = 100L + i), 1700001000L + i * 200L)
+        }
+        repo.onFavoriteChanged(listOf(validSong), isFavorite = true)
+
+        assertEquals(0, requests.size)
+        val pendingBatch = db.scrobbleDao().getPendingOrFailedScrobblesBatch(50)
+        assertEquals(50, pendingBatch.size)
+        assertEquals("Runaway", pendingBatch[0].title)
+        assertEquals(1, db.lastFmDao().getPendingActions(10).size)
+
+        val blockedSync = repo.syncPendingQueue()
+        assertFalse(blockedSync.success)
+        assertEquals(0, requests.size)
+
+        // 2. Activar interruptor de red y sincronizar: debe enviar lotes de 50 + 5 y 1 track.love
+        settingsRepo.updateLastFmSettings { it.copy(networkEnabled = true) }
+        val syncResult = repo.syncPendingQueue()
+        assertTrue(syncResult.success)
+        assertEquals(55, syncResult.sentScrobbles)
+        assertEquals(1, syncResult.syncedActions)
+        assertEquals(0, syncResult.remainingPending)
+
+        val scrobbleCalls = requests.filter { it.formBody.orEmpty().contains("method=track.scrobble") }
+        val loveCalls = requests.filter { it.formBody.orEmpty().contains("method=track.love") }
+        assertEquals(2, scrobbleCalls.size)
+        assertEquals(1, loveCalls.size)
+        assertTrue(scrobbleCalls[0].formBody.orEmpty().contains("artist%5B49%5D="))
+        assertFalse(scrobbleCalls[1].formBody.orEmpty().contains("artist%5B5%5D="))
+
+        db.close()
+    }
+
+    @Test
+    fun `lastFmTerminalCommand respects experience mode gating and exposes status and privacy notice`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+        capManager.resetForTesting()
+
+        capManager.switchExperience(com.example.experience.ExperienceMode.SIMPLE)
+        val blockedSimple = engine.executeCommand("lastfm status")
+        assertTrue(blockedSimple.isError)
+
+        capManager.switchExperience(com.example.experience.ExperienceMode.ADVANCED)
+        val statusRes = engine.executeCommand("lastfm status")
+        assertFalse(statusRes.isError)
+        assertTrue(statusRes.message.contains("Estado Last.fm"))
+
+        val queueRes = engine.executeCommand("lastfm queue")
+        assertFalse(queueRes.isError)
+        assertTrue(queueRes.message.contains("Cola Offline Last.fm"))
+
+        assertEquals(
+            "Los datos de escucha se envían a Last.fm solo si activas esta función",
+            com.example.model.LASTFM_PRIVACY_DISCLOSURE
+        )
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

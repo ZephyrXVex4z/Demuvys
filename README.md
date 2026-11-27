@@ -41,8 +41,15 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
      - `lyrics preset "Pixel"`
      - `lyrics online off`
      - `eq preset "Rock"`
+     - `lastfm status` / `lastfm sync` / `lastfm queue`
      - `scan`
      - `help`
+
+6. **Integración opcional con Last.fm / Audioscrobbler (Libre.fm y servidores compatibles)**
+   - **Los datos de escucha se envían a Last.fm solo si activas esta función** (requiere activar Last.fm y el interruptor de red; por defecto está apagada).
+   - Autenticación web oficial (`auth.getToken` / `auth.getSession`) y credenciales cifradas mediante `AndroidKeyStore` AES-GCM (con soporte para `BuildConfig.LASTFM_API_KEY` / `LASTFM_API_SECRET` vía `.env` o ingreso propio en **Ajustes → Servicios → Last.fm**).
+   - Cola offline de scrobbles y Likes (`track.love` / `track.unlove`), sincronización por lotes de hasta 50 pistas al reconectar, filtros por fuente/duración/artistas/carpetas y limpieza de `(feat. ...)`.
+   - Paneles de **Tu actividad** (resumen, recientes y tops por periodo), **Descubrir** (artistas/canciones similares con reproducción directa si están en tu biblioteca) y biografías/reseñas expandibles con caché local.
 
 ---
 

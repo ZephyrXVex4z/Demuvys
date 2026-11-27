@@ -35,6 +35,8 @@ import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.ExplorerRecentEntry
 import com.example.model.FontStyle
+import com.example.model.LastFmSettings
+import com.example.model.LastFmSettingsCodec
 import com.example.model.LibraryTab
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
@@ -217,6 +219,7 @@ class SettingsRepository(private val context: Context) {
         val TERMINAL_ALIASES_JSON = stringPreferencesKey("terminal_aliases_json")
         val MACROS_JSON = stringPreferencesKey("macros_json")
         val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
+        val LASTFM_SETTINGS_JSON = stringPreferencesKey("lastfm_settings_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -324,6 +327,9 @@ class SettingsRepository(private val context: Context) {
         val terminalAliases = CustomizationAndLabCodec.decodeAliases(prefs[Keys.TERMINAL_ALIASES_JSON])
         val macros = MacroAndCommandCodec.decodeMacros(prefs[Keys.MACROS_JSON])
         val customCommands = MacroAndCommandCodec.decodeCustomCommands(prefs[Keys.CUSTOM_COMMANDS_JSON])
+        val lastFm = runCatching {
+            prefs[Keys.LASTFM_SETTINGS_JSON]?.let { LastFmSettingsCodec.decode(JSONObject(it)) }
+        }.getOrNull() ?: LastFmSettings()
 
         val legacyAnimations = prefs[Keys.ANIMATIONS_ENABLED] ?: true
         val resolvedAnimationLevel = prefs[Keys.ANIMATION_LEVEL]?.let { AnimationLevel.fromKey(it) }
@@ -367,7 +373,8 @@ class SettingsRepository(private val context: Context) {
             explorerRecents = explorerRecents,
             terminalAliases = terminalAliases,
             macros = macros,
-            customCommands = customCommands
+            customCommands = customCommands,
+            lastFm = lastFm
         )
     }
 
@@ -925,10 +932,18 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.TERMINAL_ALIASES_JSON] = CustomizationAndLabCodec.encodeAliases(s.terminalAliases)
             prefs[Keys.MACROS_JSON] = MacroAndCommandCodec.encodeMacros(s.macros)
             prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(s.customCommands)
+            prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(s.lastFm).toString()
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun updateLastFmSettings(transform: (LastFmSettings) -> LastFmSettings) {
+        val next = transform(getCurrentSettings().lastFm)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(next).toString()
+        }
     }
 
     // ==========================================

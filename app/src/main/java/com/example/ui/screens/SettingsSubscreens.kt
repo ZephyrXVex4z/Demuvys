@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FolderOpen
@@ -162,6 +163,12 @@ internal enum class SettingsCategory(
         title = "BETA / Experimental",
         keywords = "lab lufs bs1770 convolver ir wav visualizador plugins beta logs errores snapshots",
         icon = Icons.Filled.Science
+    ),
+    SERVICES(
+        id = "services",
+        title = "Servicios → Last.fm",
+        keywords = "servicios lastfm last.fm librefm scrobble actividad bio descubrir api key",
+        icon = Icons.Filled.CloudSync
     ),
     BACKUP_DATA(
         id = "backup_data",

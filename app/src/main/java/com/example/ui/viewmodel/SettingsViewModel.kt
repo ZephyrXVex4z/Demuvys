@@ -42,6 +42,13 @@ import com.example.model.FontStyle
 import com.example.model.LibraryTab
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
+import com.example.data.repository.LastFmRepository
+import com.example.model.LastFmActivityData
+import com.example.model.LastFmCredentialStatus
+import com.example.model.LastFmDiscoverData
+import com.example.model.LastFmPeriod
+import com.example.model.LastFmQueueSummary
+import com.example.model.LastFmSettings
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
 import com.example.model.LyricsColorSource
@@ -82,7 +89,8 @@ class SettingsViewModel(
     private val scriptRepository: ScriptRepository,
     private val logManager: ZephyrLogManager,
     private val libraryRepository: LibraryRepository,
-    private val onlineLyricsRepository: OnlineLyricsRepository? = null
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null,
+    private val lastFmRepository: LastFmRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -122,6 +130,34 @@ class SettingsViewModel(
 
     val bulkLyricsProgress: StateFlow<BulkLyricsProgress> =
         onlineLyricsRepository?.bulkProgress ?: MutableStateFlow(BulkLyricsProgress())
+
+    val lastFmCredentialStatus: StateFlow<LastFmCredentialStatus> =
+        lastFmRepository?.credentialStatus ?: MutableStateFlow(LastFmCredentialStatus())
+
+    val lastFmQueueSummary: StateFlow<LastFmQueueSummary> =
+        (lastFmRepository?.queueSummary ?: kotlinx.coroutines.flow.flowOf(LastFmQueueSummary()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LastFmQueueSummary())
+
+    val lastFmIsSyncing: StateFlow<Boolean> =
+        lastFmRepository?.isSyncing ?: MutableStateFlow(false)
+
+    private val _lastFmFeedback = MutableStateFlow<String?>(null)
+    val lastFmFeedback: StateFlow<String?> = _lastFmFeedback.asStateFlow()
+
+    private val _lastFmAuthLaunchUrl = MutableStateFlow<String?>(null)
+    val lastFmAuthLaunchUrl: StateFlow<String?> = _lastFmAuthLaunchUrl.asStateFlow()
+
+    data class LastFmUiContentState<T>(
+        val loading: Boolean = false,
+        val data: T? = null,
+        val error: String? = null
+    )
+
+    private val _lastFmActivityState = MutableStateFlow(LastFmUiContentState<LastFmActivityData>())
+    val lastFmActivityState: StateFlow<LastFmUiContentState<LastFmActivityData>> = _lastFmActivityState.asStateFlow()
+
+    private val _lastFmDiscoverState = MutableStateFlow(LastFmUiContentState<LastFmDiscoverData>())
+    val lastFmDiscoverState: StateFlow<LastFmUiContentState<LastFmDiscoverData>> = _lastFmDiscoverState.asStateFlow()
 
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
@@ -583,6 +619,126 @@ class SettingsViewModel(
             val outFile = java.io.File(dir, ".scrobbler.log")
             outFile.writeText(content, Charsets.UTF_8)
             _backupStatus.value = "Copia interna guardada: exports/${outFile.name} ($count scrobbles)."
+        }
+    }
+
+    // ==========================================
+    // Integración opcional Last.fm / Audioscrobbler
+    // ==========================================
+
+    fun updateLastFmSettings(transform: (LastFmSettings) -> LastFmSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateLastFmSettings(transform)
+            val updated = settingsRepository.getCurrentSettings().lastFm
+            if (updated.enabled && updated.networkEnabled && updated.autoSyncOnReconnect &&
+                lastFmCredentialStatus.value.isConnected
+            ) {
+                lastFmRepository?.syncPendingQueue()
+            }
+        }
+    }
+
+    fun getLastFmUserApiKeyForDisplay(): String =
+        lastFmRepository?.getUserApiKeyForDisplay().orEmpty()
+
+    fun saveLastFmUserCredentials(apiKey: String, apiSecret: String) {
+        lastFmRepository?.saveUserApiCredentials(apiKey, apiSecret)
+        _lastFmFeedback.value = "Credenciales de API guardadas de forma cifrada."
+    }
+
+    fun clearLastFmUserCredentials() {
+        lastFmRepository?.clearUserApiCredentials()
+        _lastFmFeedback.value = "Credenciales personalizadas borradas."
+    }
+
+    fun startLastFmWebAuth() {
+        val repo = lastFmRepository ?: return
+        viewModelScope.launch {
+            _lastFmFeedback.value = "Solicitando token de autorización a Last.fm..."
+            repo.startWebAuth()
+                .onSuccess { auth ->
+                    _lastFmAuthLaunchUrl.value = auth.authUrl
+                    _lastFmFeedback.value = "Autoriza MuZicBit en el navegador y vuelve aquí para completar la sesión."
+                }
+                .onFailure { err ->
+                    _lastFmFeedback.value = err.message ?: "No se pudo iniciar la autorización."
+                }
+        }
+    }
+
+    fun consumeLastFmAuthLaunchUrl() {
+        _lastFmAuthLaunchUrl.value = null
+    }
+
+    fun completeLastFmWebAuth(silentIfNotPending: Boolean = false) {
+        val repo = lastFmRepository ?: return
+        if (silentIfNotPending && !lastFmCredentialStatus.value.hasPendingToken) return
+        viewModelScope.launch {
+            repo.completePendingWebAuth()
+                .onSuccess { username ->
+                    _lastFmFeedback.value = "Conectado a Last.fm como $username."
+                }
+                .onFailure { err ->
+                    if (!silentIfNotPending) {
+                        _lastFmFeedback.value = err.message ?: "No se pudo completar el inicio de sesión."
+                    }
+                }
+        }
+    }
+
+    fun logoutLastFm() {
+        lastFmRepository?.logout()
+        _lastFmActivityState.value = LastFmUiContentState()
+        _lastFmFeedback.value = "Sesión de Last.fm cerrada."
+    }
+
+    fun syncLastFmQueueNow() {
+        val repo = lastFmRepository ?: return
+        viewModelScope.launch {
+            val res = repo.syncPendingQueue()
+            _lastFmFeedback.value = res.message
+        }
+    }
+
+    fun clearLastFmFeedback() {
+        _lastFmFeedback.value = null
+    }
+
+    fun loadLastFmActivity(period: LastFmPeriod, forceRefresh: Boolean = true) {
+        val repo = lastFmRepository ?: return
+        viewModelScope.launch {
+            val previous = _lastFmActivityState.value.data
+            _lastFmActivityState.value = LastFmUiContentState(loading = true, data = previous)
+            repo.loadActivity(period, forceRefresh = forceRefresh)
+                .onSuccess { activity ->
+                    _lastFmActivityState.value = LastFmUiContentState(loading = false, data = activity)
+                }
+                .onFailure { err ->
+                    _lastFmActivityState.value = LastFmUiContentState(
+                        loading = false,
+                        data = previous,
+                        error = err.message ?: "No se pudo cargar Tu actividad."
+                    )
+                }
+        }
+    }
+
+    fun loadLastFmDiscover(seedArtist: String, seedTrack: String) {
+        val repo = lastFmRepository ?: return
+        viewModelScope.launch {
+            val previous = _lastFmDiscoverState.value.data
+            _lastFmDiscoverState.value = LastFmUiContentState(loading = true, data = previous)
+            repo.loadDiscover(seedArtist, seedTrack)
+                .onSuccess { data ->
+                    _lastFmDiscoverState.value = LastFmUiContentState(loading = false, data = data)
+                }
+                .onFailure { err ->
+                    _lastFmDiscoverState.value = LastFmUiContentState(
+                        loading = false,
+                        data = previous,
+                        error = err.message ?: "No se pudieron cargar recomendaciones."
+                    )
+                }
         }
     }
 }

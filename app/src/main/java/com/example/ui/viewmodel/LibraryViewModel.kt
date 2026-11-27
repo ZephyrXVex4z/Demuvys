@@ -22,12 +22,17 @@ import com.example.model.MusicFolder
 import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
 import com.example.model.ScrobbleEntry
+import com.example.data.repository.LastFmRepository
+import com.example.model.LastFmAlbumInfo
+import com.example.model.LastFmArtistInfo
+import com.example.model.LastFmSettings
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -54,7 +59,8 @@ class LibraryViewModel(
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val settingsRepository: SettingsRepository,
-    private val toolsAnalyzer: LibraryToolsAnalyzer
+    private val toolsAnalyzer: LibraryToolsAnalyzer,
+    private val lastFmRepository: LastFmRepository? = null
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -77,6 +83,10 @@ class LibraryViewModel(
 
     private val _isAnalyzingHealth = MutableStateFlow(false)
     val isAnalyzingHealth: StateFlow<Boolean> = _isAnalyzingHealth.asStateFlow()
+
+    val lastFmSettings: StateFlow<LastFmSettings> = settingsRepository.settingsFlow
+        .map { it.lastFm }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LastFmSettings())
 
     val scanState: StateFlow<ScanProgressState> = libraryRepository.scanState
 
@@ -248,6 +258,23 @@ class LibraryViewModel(
             songs.forEach { playbackController.addToQueue(it) }
         }
         _statusMessages.tryEmit("${songs.size} pistas añadidas a la cola.")
+    }
+
+    suspend fun loadLastFmArtistInfo(artistName: String): Result<LastFmArtistInfo>? =
+        lastFmRepository?.loadArtistInfo(artistName)
+
+    suspend fun loadLastFmAlbumInfo(artistName: String, albumName: String): Result<LastFmAlbumInfo>? =
+        lastFmRepository?.loadAlbumInfo(artistName, albumName)
+
+    fun playLocalSongById(songId: Long) {
+        viewModelScope.launch {
+            val song = libraryRepository.getSongById(songId)
+            if (song != null) {
+                playbackController.playQueue(listOf(song), 0)
+            } else {
+                _statusMessages.tryEmit("La canción ya no está en la biblioteca local.")
+            }
+        }
     }
 
     fun toggleSingle(song: Song) {

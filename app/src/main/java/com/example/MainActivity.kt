@@ -48,7 +48,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
@@ -110,6 +112,8 @@ import com.example.ui.components.SongArtwork
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExperienceOnboardingScreen
 import com.example.ui.screens.FileExplorerScreen
+import com.example.ui.screens.LastFmActivityScreen
+import com.example.ui.screens.LastFmDiscoverScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingLaunchMode
 import com.example.ui.screens.NowPlayingScreen
@@ -197,6 +201,7 @@ private fun ZephyrRootApp(
     var libraryRequestedTab by rememberSaveable { mutableStateOf<LibraryTab?>(null) }
     var libraryTabTrigger by rememberSaveable { mutableIntStateOf(0) }
     var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
+    var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -336,13 +341,16 @@ private fun ZephyrRootApp(
                             playbackMeta = playbackMeta,
                             currentDest = currentDest,
                             capabilities = resolvedCaps,
+                            showLastFmLinks = resolvedCaps.isEnabled(CapabilityIds.LASTFM_SERVICES) && settings.lastFm.enabled,
                             onSelectDestination = { dest ->
                                 scope.launch { drawerState.close() }
+                                activeLastFmPage = null
                                 showNowPlaying = false
                                 currentDest = dest
                             },
                             onOpenPlaylists = {
                                 scope.launch { drawerState.close() }
+                                activeLastFmPage = null
                                 showNowPlaying = false
                                 currentDest = RootDestination.LIBRARY
                                 libraryRequestedTab = LibraryTab.PLAYLISTS
@@ -353,6 +361,16 @@ private fun ZephyrRootApp(
                                 nowPlayingLaunchMode = mode
                                 nowPlayingLaunchTrigger++
                                 showNowPlaying = true
+                            },
+                            onOpenLastFmActivity = {
+                                scope.launch { drawerState.close() }
+                                showNowPlaying = false
+                                activeLastFmPage = "activity"
+                            },
+                            onOpenLastFmDiscover = {
+                                scope.launch { drawerState.close() }
+                                showNowPlaying = false
+                                activeLastFmPage = "discover"
                             }
                         )
                     }
@@ -492,7 +510,9 @@ private fun ZephyrRootApp(
                                             RootDestination.SETTINGS -> SettingsScreen(
                                                 settingsViewModel = settingsViewModel,
                                                 playerViewModel = playerViewModel,
-                                                onOpenDrawer = openDrawerAction
+                                                onOpenDrawer = openDrawerAction,
+                                                onOpenLastFmActivity = { activeLastFmPage = "activity" },
+                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" }
                                             )
                                         }
 
@@ -519,6 +539,32 @@ private fun ZephyrRootApp(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = activeLastFmPage != null && !showNowPlaying,
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(150))
+                            ) {
+                                Scaffold(
+                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                                ) { lfmPadding ->
+                                    when (activeLastFmPage) {
+                                        "activity" -> LastFmActivityScreen(
+                                            settingsViewModel = settingsViewModel,
+                                            onBack = { activeLastFmPage = null },
+                                            modifier = Modifier.padding(lfmPadding)
+                                        )
+                                        "discover" -> LastFmDiscoverScreen(
+                                            settingsViewModel = settingsViewModel,
+                                            libraryViewModel = libraryViewModel,
+                                            playerViewModel = playerViewModel,
+                                            onBack = { activeLastFmPage = null },
+                                            modifier = Modifier.padding(lfmPadding)
+                                        )
                                     }
                                 }
                             }
@@ -619,9 +665,12 @@ private fun ZephyrNavigationDrawerSheet(
     playbackMeta: PlaybackUiState,
     currentDest: RootDestination,
     capabilities: CapabilitySnapshot,
+    showLastFmLinks: Boolean,
     onSelectDestination: (RootDestination) -> Unit,
     onOpenPlaylists: () -> Unit,
-    onOpenNowPlaying: (NowPlayingLaunchMode) -> Unit
+    onOpenNowPlaying: (NowPlayingLaunchMode) -> Unit,
+    onOpenLastFmActivity: () -> Unit,
+    onOpenLastFmDiscover: () -> Unit
 ) {
     val currentSong = playbackMeta.currentSong
     ModalDrawerSheet(
@@ -754,6 +803,27 @@ private fun ZephyrNavigationDrawerSheet(
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_terminal")
+                )
+            }
+
+            if (showLastFmLinks) {
+                NavigationDrawerItem(
+                    label = { Text("Tu actividad Last.fm") },
+                    selected = false,
+                    onClick = onOpenLastFmActivity,
+                    icon = { Icon(Icons.Filled.BarChart, contentDescription = null) },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .testTag("drawer_lastfm_activity")
+                )
+                NavigationDrawerItem(
+                    label = { Text("Descubrir similares") },
+                    selected = false,
+                    onClick = onOpenLastFmDiscover,
+                    icon = { Icon(Icons.Filled.Explore, contentDescription = null) },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .testTag("drawer_lastfm_discover")
                 )
             }
 

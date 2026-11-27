@@ -343,11 +343,89 @@ interface ScrobbleDao {
     @Query("SELECT COUNT(*) FROM scrobbles")
     fun observeScrobbleCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM scrobbles WHERE syncStatus = 'PENDING'")
+    fun observePendingSyncCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM scrobbles WHERE syncStatus = 'SYNCED'")
+    fun observeSyncedCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM scrobbles WHERE syncStatus = 'FAILED'")
+    fun observeFailedSyncCount(): Flow<Int>
+
     @Query("SELECT * FROM scrobbles ORDER BY playedAtEpochSec ASC")
     suspend fun getAllScrobblesChronological(): List<ScrobbleEntity>
 
+    @Query(
+        """
+        SELECT * FROM scrobbles
+        WHERE syncStatus IN ('PENDING', 'FAILED')
+        ORDER BY playedAtEpochSec ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getPendingOrFailedScrobblesBatch(limit: Int = 50): List<ScrobbleEntity>
+
+    @Query(
+        """
+        UPDATE scrobbles
+        SET syncStatus = 'SYNCED',
+            syncedAtEpochSec = :syncedAtEpochSec,
+            lastError = ''
+        WHERE id IN (:ids)
+        """
+    )
+    suspend fun markScrobblesSynced(ids: List<Long>, syncedAtEpochSec: Long)
+
+    @Query(
+        """
+        UPDATE scrobbles
+        SET syncStatus = 'FAILED',
+            retryCount = retryCount + 1,
+            lastError = :errorMessage
+        WHERE id IN (:ids)
+        """
+    )
+    suspend fun markScrobblesFailed(ids: List<Long>, errorMessage: String)
+
     @Query("DELETE FROM scrobbles")
     suspend fun clearScrobbles()
+}
+
+@Dao
+interface LastFmDao {
+    @Insert
+    suspend fun enqueueAction(action: PendingLastFmActionEntity): Long
+
+    @Query("SELECT * FROM pending_lastfm_actions ORDER BY createdAtEpochSec ASC LIMIT :limit")
+    suspend fun getPendingActions(limit: Int = 100): List<PendingLastFmActionEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_lastfm_actions")
+    fun observePendingActionCount(): Flow<Int>
+
+    @Query("DELETE FROM pending_lastfm_actions WHERE id = :id")
+    suspend fun deleteAction(id: Long)
+
+    @Query(
+        """
+        UPDATE pending_lastfm_actions
+        SET retryCount = retryCount + 1,
+            lastError = :errorMessage
+        WHERE id = :id
+        """
+    )
+    suspend fun markActionFailed(id: Long, errorMessage: String)
+
+    @Query("DELETE FROM pending_lastfm_actions")
+    suspend fun clearPendingActions()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCache(entry: LastFmCacheEntity)
+
+    @Query("SELECT * FROM lastfm_metadata_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getCache(cacheKey: String): LastFmCacheEntity?
+
+    @Query("DELETE FROM lastfm_metadata_cache")
+    suspend fun clearCache()
 }
 
 @Dao

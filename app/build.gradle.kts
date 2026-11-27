@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,6 +21,28 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    fun readEnvSecret(key: String): String {
+      val envFiles = listOf(rootProject.file(".env"), rootProject.file(".env.example"))
+      val props = Properties()
+      envFiles.reversed().forEach { f ->
+        if (f.exists()) {
+          f.inputStream().use { props.load(it) }
+        }
+      }
+      val raw = (props.getProperty(key) ?: System.getenv(key) ?: "").trim()
+      val unquoted = if (raw.length >= 2 &&
+        ((raw.startsWith("\"") && raw.endsWith("\"")) || (raw.startsWith("'") && raw.endsWith("'")))
+      ) {
+        raw.substring(1, raw.length - 1).trim()
+      } else {
+        raw
+      }
+      return unquoted.replace("\\", "\\\\").replace("\"", "\\\"")
+    }
+
+    buildConfigField("String", "LASTFM_API_KEY", "\"${readEnvSecret("LASTFM_API_KEY")}\"")
+    buildConfigField("String", "LASTFM_API_SECRET", "\"${readEnvSecret("LASTFM_API_SECRET")}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -77,6 +100,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("LASTFM_API_KEY")
+  ignoreList.add("LASTFM_API_SECRET")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

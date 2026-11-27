@@ -80,6 +80,7 @@ object CapabilityIds {
     const val FOLDER_MANAGEMENT = "folder_management"
     const val FILE_EXPLORER = "file_explorer"
     const val BACKUP_RESTORE = "backup_restore"
+    const val LASTFM_SERVICES = "lastfm_services"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

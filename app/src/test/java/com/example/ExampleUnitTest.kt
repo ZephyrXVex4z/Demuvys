@@ -893,6 +893,125 @@ class ExampleUnitTest {
         assertEquals(null, shortGap)
     }
 
+    @Test
+    fun lastFmSigner_computesStandardMd5SignatureAndExcludesFormatAndCallback() {
+        val params = mapOf(
+            "method" to "auth.getSession",
+            "api_key" to "testKey123",
+            "token" to "tokABC",
+            "format" to "json",
+            "callback" to "ignoredCb"
+        )
+        val sig = com.example.data.remote.LastFmSigner.computeSignature(params, "mySecret")
+        // Orden alfabético excluyendo format/callback: api_keytestKey123methodauth.getSessiontokentokABCmySecret
+        val expectedInput = "api_keytestKey123methodauth.getSessiontokentokABCmySecret"
+        val digest = java.security.MessageDigest.getInstance("MD5")
+            .digest(expectedInput.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        assertEquals(32, sig.length)
+        assertEquals(digest, sig)
+    }
+
+    @Test
+    fun lastFmTitleCleaner_stripsFeaturingClausesOnlyWhenEnabled() {
+        assertEquals(
+            "Midnight City",
+            com.example.model.LastFmTitleCleaner.clean("Midnight City (feat. M83 Singers)", enabled = true)
+        )
+        assertEquals(
+            "Starboy",
+            com.example.model.LastFmTitleCleaner.clean("Starboy [Feat. Daft Punk]", enabled = true)
+        )
+        assertEquals(
+            "Daft Punk",
+            com.example.model.LastFmTitleCleaner.clean("Daft Punk ft. Pharrell Williams", enabled = true)
+        )
+        assertEquals(
+            "Midnight City (feat. M83 Singers)",
+            com.example.model.LastFmTitleCleaner.clean("Midnight City (feat. M83 Singers)", enabled = false)
+        )
+    }
+
+    @Test
+    fun lastFmSettingsCodec_roundTripsConfigurationWithoutCredentials() {
+        val original = com.example.model.LastFmSettings(
+            enabled = true,
+            networkEnabled = true,
+            paused = true,
+            apiBaseUrl = "https://libre.fm/2.0/",
+            authBaseUrl = "https://libre.fm/api/auth/",
+            sourceFilter = com.example.model.LastFmScrobbleSource.BOTH,
+            minTrackDurationSec = 45,
+            cleanFeaturing = false,
+            excludedFolders = listOf("/storage/podcasts", "/storage/ringtones"),
+            excludedArtists = listOf("Podcast Host", "White Noise"),
+            autoSyncOnReconnect = false,
+            syncLikesEnabled = false
+        )
+        val encodedJson = com.example.model.LastFmSettingsCodec.encode(original)
+        val decoded = com.example.model.LastFmSettingsCodec.decode(encodedJson)
+        assertEquals(original, decoded)
+        val encodedText = encodedJson.toString()
+        assertFalse(encodedText.contains("apiSecret"))
+        assertFalse(encodedText.contains("sessionKey"))
+    }
+
+    @Test
+    fun lastFmApiClient_scrobbleBatchFormatsIndexedParamsAndMapsErrors() = kotlinx.coroutines.runBlocking {
+        val capturedRequests = mutableListOf<com.example.data.remote.LastFmHttpRequest>()
+        val client = com.example.data.remote.LastFmApiClient { req ->
+            capturedRequests += req
+            when {
+                req.formBody?.contains("method=track.scrobble") == true ->
+                    com.example.data.remote.LastFmHttpResponse(
+                        statusCode = 200,
+                        body = """{"scrobbles":{"@attr":{"accepted":2,"ignored":0}}}"""
+                    )
+                req.formBody?.contains("method=track.love") == true ->
+                    com.example.data.remote.LastFmHttpResponse(
+                        statusCode = 200,
+                        body = """{"error":9,"message":"Invalid session key"}"""
+                    )
+                else ->
+                    com.example.data.remote.LastFmHttpResponse(
+                        statusCode = 200,
+                        body = """{"error":29,"message":"Rate limit exceeded"}"""
+                    )
+            }
+        }
+
+        val batchResp = client.scrobbleBatch(
+            apiBaseUrl = com.example.model.DEFAULT_LASTFM_API_URL,
+            apiKey = "k",
+            apiSecret = "s",
+            sessionKey = "sk1",
+            items = listOf(
+                com.example.data.remote.LastFmScrobbleBatchItem(1L, "Artist A", "Track 1", 1700000001L, album = "Album A"),
+                com.example.data.remote.LastFmScrobbleBatchItem(2L, "Artist B", "Track 2", 1700000300L, durationSeconds = 210)
+            )
+        )
+        assertEquals(2, batchResp.acceptedCount)
+        assertEquals(0, batchResp.ignoredCount)
+        val body = capturedRequests.first().formBody.orEmpty()
+        assertTrue(body.contains("artist%5B0%5D=Artist+A"))
+        assertTrue(body.contains("track%5B1%5D=Track+2"))
+        assertTrue(body.contains("api_sig="))
+
+        val reloginEx = runCatching {
+            client.setTrackLoved(com.example.model.DEFAULT_LASTFM_API_URL, "k", "s", "sk1", "Artist A", "Track 1", true)
+        }.exceptionOrNull() as? com.example.data.remote.LastFmApiException
+        assertNotNull(reloginEx)
+        assertEquals(9, reloginEx!!.errorCode)
+        assertTrue(reloginEx.requiresRelogin)
+
+        val rateLimitEx = runCatching {
+            client.updateNowPlaying(com.example.model.DEFAULT_LASTFM_API_URL, "k", "s", "sk1", "Artist A", "Track 1")
+        }.exceptionOrNull() as? com.example.data.remote.LastFmApiException
+        assertNotNull(rateLimitEx)
+        assertEquals(29, rateLimitEx!!.errorCode)
+        assertTrue(rateLimitEx.isRetryable)
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

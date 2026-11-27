@@ -283,6 +283,14 @@ class CapabilityManager(
                     minimumMode = ExperienceMode.SIMPLE,
                     canBeDisabledIndividually = false
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.LASTFM_SERVICES,
+                    title = "Servicios externos (Last.fm / Libre.fm)",
+                    description = "Scrobbling en la nube opcional, Likes, Actividad, Bios y Descubrir (desactivado por defecto).",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(

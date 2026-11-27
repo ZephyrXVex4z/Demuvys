@@ -1,5 +1,7 @@
 package com.example.di
 
+import android.content.Intent
+import android.net.Uri
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
@@ -9,12 +11,15 @@ import com.example.data.db.ZephyrDatabase
 import com.example.data.explorer.FileExplorerRepository
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.LastFmApiClient
 import com.example.data.repository.EqRepository
+import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.data.security.LastFmCredentialStore
 import com.example.experience.CapabilityManager
 import com.example.logging.ZephyrLogManager
 import com.example.terminal.BuiltInCommands
@@ -31,7 +36,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 /**
- * Módulo de inyección de dependencias Koin para Zephyr.
+ * Módulo de inyección de dependencias Koin para MuZicBit / Zephyr.
  */
 val appModule = module {
     single { ZephyrDatabase.build(androidContext()) }
@@ -43,11 +48,15 @@ val appModule = module {
     single { get<ZephyrDatabase>().smartPlaylistDao() }
     single { get<ZephyrDatabase>().scrobbleDao() }
     single { get<ZephyrDatabase>().savedLyricsDao() }
+    single { get<ZephyrDatabase>().lastFmDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
     single { ScriptRepository(androidContext()) }
     single { CapabilityManager(androidContext(), get()) }
+    single { LastFmCredentialStore(androidContext()) }
+    single { LastFmApiClient() }
+    single { LastFmRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
@@ -56,11 +65,11 @@ val appModule = module {
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
     single { OnlineLyricsRepository(androidContext(), get(), get(), get()) }
-    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
-    single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get()) }
+    single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
 
     single {
@@ -68,12 +77,37 @@ val appModule = module {
             BuiltInCommands.registerAll(registry)
         }
     }
-    single { TerminalEngine(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single {
+        val ctx = androidContext()
+        TerminalEngine(
+            settingsRepository = get(),
+            eqRepository = get(),
+            libraryRepository = get(),
+            playbackController = get(),
+            scriptRepository = get(),
+            registry = get(),
+            libraryToolsAnalyzer = get(),
+            backupManager = get(),
+            dspCoordinator = get(),
+            audioDeviceMonitor = get(),
+            capabilityManager = get(),
+            logManager = get(),
+            lastFmRepository = get(),
+            urlOpener = { url ->
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(intent)
+                }
+            }
+        )
+    }
 
-    viewModel { LibraryViewModel(get(), get(), get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), get(), get()) }
     viewModel { FileExplorerViewModel(get(), get()) }
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

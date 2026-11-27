@@ -320,11 +320,14 @@ data class PlaybackHistoryEntity(
 )
 
 /**
- * Registro local de scrobbles offline exportable en formato .scrobbler.log (Last.fm / Libre.fm).
+ * Registro local de scrobbles offline exportable en formato .scrobbler.log y sincronizable opcionalmente con Last.fm.
  */
 @Entity(
     tableName = "scrobbles",
-    indices = [Index("playedAtEpochSec")]
+    indices = [
+        Index("playedAtEpochSec"),
+        Index("syncStatus")
+    ]
 )
 data class ScrobbleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -335,7 +338,13 @@ data class ScrobbleEntity(
     val trackNumber: Int = 0,
     val durationSeconds: Int,
     val playedAtEpochSec: Long,
-    val rating: String = "L"
+    val rating: String = "L",
+    val albumArtist: String = "",
+    val sourceType: String = com.example.model.ScrobbleSourceType.LOCAL,
+    val syncStatus: String = com.example.model.ScrobbleSyncStatus.LOCAL_ONLY,
+    val retryCount: Int = 0,
+    val lastError: String = "",
+    val syncedAtEpochSec: Long = 0L
 ) {
     fun toDomain(): ScrobbleEntry = ScrobbleEntry(
         id = id,
@@ -346,9 +355,46 @@ data class ScrobbleEntity(
         trackNumber = trackNumber,
         durationSeconds = durationSeconds,
         playedAtEpochSec = playedAtEpochSec,
-        rating = rating
+        rating = rating,
+        albumArtist = albumArtist,
+        sourceType = sourceType,
+        syncStatus = syncStatus,
+        retryCount = retryCount,
+        lastError = lastError,
+        syncedAtEpochSec = syncedAtEpochSec
     )
 }
+
+/**
+ * Cola persistente de acciones track.love / track.unlove pendientes cuando no hay red o permiso de red.
+ */
+@Entity(
+    tableName = "pending_lastfm_actions",
+    indices = [Index("createdAtEpochSec")]
+)
+data class PendingLastFmActionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val actionType: String, // "LOVE" o "UNLOVE"
+    val artist: String,
+    val track: String,
+    val createdAtEpochSec: Long,
+    val retryCount: Int = 0,
+    val lastError: String = ""
+)
+
+/**
+ * Caché local en JSON para Actividad, Info de Artista/Álbum y Descubrir de Last.fm (vista sin conexión).
+ */
+@Entity(
+    tableName = "lastfm_metadata_cache",
+    indices = [Index("kind"), Index("updatedAtMs")]
+)
+data class LastFmCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val kind: String,
+    val payloadJson: String,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
 
 /**
  * Letras guardadas en base de datos local (descargadas opcionalmente desde LRCLIB o editadas por el usuario).

@@ -60,6 +60,7 @@ import com.example.model.ConfigSnapshotSummary
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
+import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LufsTelemetry
 import com.example.model.Song
 import com.example.model.UserSettings
@@ -364,7 +365,8 @@ internal fun TerminalSettingsSubscreen(
                 "• lyrics smooth <on|off> / lyrics scroll <slow|normal|fast> / lyrics stagger <on|off>\n" +
                 "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
-                "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export",
+                "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export\n" +
+                "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -861,9 +863,17 @@ internal fun AboutSettingsSubscreen(
                     modifier = Modifier.testTag("credits_text")
                 )
                 Text(
-                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% offline salvo la búsqueda opcional de letras (LRCLIB)",
+                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% offline salvo funciones opcionales de red (LRCLIB / Last.fm)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = LASTFM_PRIVACY_DISCLOSURE,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("about_lastfm_privacy_notice")
                 )
             }
         }

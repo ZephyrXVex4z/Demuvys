@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,10 +49,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AlbumSummary
+import com.example.model.LastFmAlbumInfo
+import com.example.model.LastFmArtistInfo
 import com.example.model.PlaylistSummary
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.ui.components.BatchMetadataEditorSheet
+import com.example.ui.components.LastFmInfoCard
 import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
 import com.example.ui.components.PlaylistEditDialog
@@ -140,6 +144,18 @@ fun AlbumDetailScreen(
         )
     }
 
+    val lastFmSettings by libraryViewModel.lastFmSettings.collectAsStateWithLifecycle()
+    var lastFmAlbumInfo by remember(albumSummary.albumName, resolvedArtist) { mutableStateOf<LastFmAlbumInfo?>(null) }
+    var lastFmAlbumLoading by remember(albumSummary.albumName, resolvedArtist) { mutableStateOf(false) }
+
+    LaunchedEffect(resolvedArtist, albumSummary.albumName, lastFmSettings.enabled, lastFmSettings.networkEnabled) {
+        if (lastFmSettings.enabled && resolvedArtist.isNotBlank() && albumSummary.albumName.isNotBlank()) {
+            lastFmAlbumLoading = true
+            lastFmAlbumInfo = libraryViewModel.loadLastFmAlbumInfo(resolvedArtist, albumSummary.albumName)?.getOrNull()
+            lastFmAlbumLoading = false
+        }
+    }
+
     MediaDetailScaffold(
         config = config,
         songs = songs,
@@ -171,6 +187,21 @@ fun AlbumDetailScreen(
         onEditSongMetadata = onRequestEditSongMetadata,
         onBatchEditCollectionMetadata = if (onRequestEditSongMetadata != null) {
             { showBatchEditForAlbum = true }
+        } else null,
+        extraHeaderContent = if (lastFmSettings.enabled && (lastFmAlbumLoading || lastFmAlbumInfo != null)) {
+            {
+                val info = lastFmAlbumInfo
+                LastFmInfoCard(
+                    title = "Reseña del álbum (Last.fm)",
+                    summary = info?.summary.orEmpty(),
+                    fullText = info?.fullWiki.orEmpty(),
+                    listeners = info?.listeners ?: 0L,
+                    playCount = info?.playCount ?: 0L,
+                    tags = info?.tags.orEmpty(),
+                    fromCache = info?.fromCache ?: false,
+                    isLoading = lastFmAlbumLoading
+                )
+            }
         } else null
     )
 
@@ -532,6 +563,20 @@ fun ArtistDetailScreen(
         )
     }
 
+    val lastFmSettings by libraryViewModel.lastFmSettings.collectAsStateWithLifecycle()
+    var lastFmArtistInfo by remember(artistName) { mutableStateOf<LastFmArtistInfo?>(null) }
+    var lastFmArtistLoading by remember(artistName) { mutableStateOf(false) }
+
+    LaunchedEffect(artistName, lastFmSettings.enabled, lastFmSettings.networkEnabled) {
+        if (lastFmSettings.enabled && artistName.isNotBlank()) {
+            lastFmArtistLoading = true
+            lastFmArtistInfo = libraryViewModel.loadLastFmArtistInfo(artistName)?.getOrNull()
+            lastFmArtistLoading = false
+        }
+    }
+
+    val showArtistBioCard = lastFmSettings.enabled && (lastFmArtistLoading || lastFmArtistInfo != null)
+
     MediaDetailScaffold(
         config = config,
         songs = songs,
@@ -560,51 +605,71 @@ fun ArtistDetailScreen(
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
         onEditSongMetadata = onRequestEditSongMetadata,
-        extraHeaderContent = if (artistAlbums.isNotEmpty()) {
+        extraHeaderContent = if (artistAlbums.isNotEmpty() || showArtistBioCard) {
             {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Álbumes",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(end = 8.dp)
-                    ) {
-                        items(artistAlbums, key = { it.albumName }) { album ->
-                            ElevatedCard(
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .width(122.dp)
-                                    .clickable { onOpenAlbum(album) }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (showArtistBioCard) {
+                        val info = lastFmArtistInfo
+                        LastFmInfoCard(
+                            title = "Biografía del artista (Last.fm)",
+                            summary = info?.summary.orEmpty(),
+                            fullText = info?.fullBio.orEmpty(),
+                            listeners = info?.listeners ?: 0L,
+                            playCount = info?.playCount ?: 0L,
+                            tags = info?.tags.orEmpty(),
+                            fromCache = info?.fromCache ?: false,
+                            isLoading = lastFmArtistLoading
+                        )
+                    }
+                    if (artistAlbums.isNotEmpty()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Álbumes",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(end = 8.dp)
                             ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    SongArtwork(
-                                        audioUri = album.representativeUri,
-                                        contentDescription = album.albumName,
-                                        targetDecodePx = 280,
+                                items(artistAlbums, key = { it.albumName }) { album ->
+                                    ElevatedCard(
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = album.albumName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                            .width(122.dp)
+                                            .clickable { onOpenAlbum(album) }
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp)) {
+                                            SongArtwork(
+                                                audioUri = album.representativeUri,
+                                                contentDescription = album.albumName,
+                                                targetDecodePx = 280,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1f)
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = album.albumName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

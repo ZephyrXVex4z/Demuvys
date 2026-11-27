@@ -36,6 +36,8 @@ import com.example.model.EffectsLevel
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.FontStyle
+import com.example.model.LastFmSettings
+import com.example.model.LastFmSettingsCodec
 import com.example.model.LibraryTab
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
@@ -530,6 +532,7 @@ class ZephyrBackupManager(
         put("terminalAliases", JSONObject(CustomizationAndLabCodec.encodeAliases(s.terminalAliases)))
         put("macros", JSONArray(MacroAndCommandCodec.encodeMacros(s.macros)))
         put("customCommands", JSONArray(MacroAndCommandCodec.encodeCustomCommands(s.customCommands)))
+        put("lastFm", LastFmSettingsCodec.encode(s.lastFm))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -554,6 +557,7 @@ class ZephyrBackupManager(
         val terminalAliases = CustomizationAndLabCodec.decodeAliases(obj.optJSONObject("terminalAliases")?.toString())
         val macros = MacroAndCommandCodec.decodeMacros(obj.optJSONArray("macros")?.toString())
         val customCommands = MacroAndCommandCodec.decodeCustomCommands(obj.optJSONArray("customCommands")?.toString())
+        val lastFm = obj.optJSONObject("lastFm")?.let { LastFmSettingsCodec.decode(it) } ?: LastFmSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -600,7 +604,8 @@ class ZephyrBackupManager(
             zephyrLab = zephyrLab,
             terminalAliases = terminalAliases,
             macros = macros,
-            customCommands = customCommands
+            customCommands = customCommands,
+            lastFm = lastFm
         )
     }
 

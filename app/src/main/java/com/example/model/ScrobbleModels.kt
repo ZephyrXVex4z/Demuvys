@@ -1,7 +1,26 @@
 package com.example.model
 
 /**
- * Entrada individual del registro local de scrobbles (100% offline).
+ * Estado de sincronización de un scrobble local respecto a Last.fm / Audioscrobbler.
+ */
+object ScrobbleSyncStatus {
+    const val LOCAL_ONLY = "LOCAL_ONLY"
+    const val PENDING = "PENDING"
+    const val SYNCED = "SYNCED"
+    const val FAILED = "FAILED"
+}
+
+/**
+ * Origen de la pista scrobbleada.
+ */
+object ScrobbleSourceType {
+    const val LOCAL = "LOCAL"
+    const val ONLINE = "ONLINE"
+}
+
+/**
+ * Entrada individual del registro local de scrobbles (compatible con .scrobbler.log offline
+ * y sincronización opcional en lotes con Last.fm).
  */
 data class ScrobbleEntry(
     val id: Long = 0L,
@@ -12,20 +31,31 @@ data class ScrobbleEntry(
     val trackNumber: Int,
     val durationSeconds: Int,
     val playedAtEpochSec: Long,
-    val rating: String = "L"
+    val rating: String = "L",
+    val albumArtist: String = "",
+    val sourceType: String = ScrobbleSourceType.LOCAL,
+    val syncStatus: String = ScrobbleSyncStatus.LOCAL_ONLY,
+    val retryCount: Int = 0,
+    val lastError: String = "",
+    val syncedAtEpochSec: Long = 0L
 )
 
 /**
  * Regla estándar de Audioscrobbler / Last.fm / Libre.fm para validar una reproducción como scrobble:
- * - Duración mínima de la pista: 30 segundos.
+ * - Duración mínima de la pista: 30 segundos (o umbral configurado por el usuario >= minTrackDurationSec).
  * - Tiempo escuchado mínimo: 50% de la pista o 4 minutos (240 s), lo que ocurra primero.
  */
 object ScrobbleRecordRule {
     const val MIN_TRACK_DURATION_MS = 30_000L
     const val MAX_REQUIRED_PLAY_MS = 240_000L
 
-    fun isValidScrobble(durationMs: Long, playedMs: Long): Boolean {
-        if (durationMs < MIN_TRACK_DURATION_MS) return false
+    fun isValidScrobble(
+        durationMs: Long,
+        playedMs: Long,
+        minDurationMs: Long = MIN_TRACK_DURATION_MS
+    ): Boolean {
+        val effectiveMin = maxOf(MIN_TRACK_DURATION_MS, minDurationMs)
+        if (durationMs < effectiveMin) return false
         val thresholdMs = minOf(durationMs / 2L, MAX_REQUIRED_PLAY_MS)
         return playedMs >= thresholdMs
     }

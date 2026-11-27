@@ -77,6 +77,9 @@ import com.example.BuildConfig
 import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
+import com.example.model.LASTFM_PRIVACY_DISCLOSURE
+import com.example.model.LastFmCredentialStatus
+import com.example.model.LastFmQueueSummary
 import com.example.model.UserSettings
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.BetaFeatureWarningDialog
@@ -101,7 +104,9 @@ fun SettingsScreen(
     settingsViewModel: SettingsViewModel,
     playerViewModel: PlayerViewModel,
     modifier: Modifier = Modifier,
-    onOpenDrawer: (() -> Unit)? = null
+    onOpenDrawer: (() -> Unit)? = null,
+    onOpenLastFmActivity: (() -> Unit)? = null,
+    onOpenLastFmDiscover: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val caps = LocalCapabilities.current
@@ -120,8 +125,11 @@ fun SettingsScreen(
     val canLab = canLabLufs || canLabConvolver || canLabVis
     val canLogs = caps.isEnabled(CapabilityIds.LOGS_VIEWER)
     val canDevTools = caps.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
+    val canLastFm = caps.isEnabled(CapabilityIds.LASTFM_SERVICES)
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val lastFmCred by settingsViewModel.lastFmCredentialStatus.collectAsStateWithLifecycle()
+    val lastFmQueue by settingsViewModel.lastFmQueueSummary.collectAsStateWithLifecycle()
     val switchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val playbackMeta by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
@@ -154,12 +162,13 @@ fun SettingsScreen(
     var showSavedLyricsManager by remember { mutableStateOf(false) }
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
-    val availableCategories = remember(canFullCustom, canTerminal, canLab, canDevTools, canLogs) {
+    val availableCategories = remember(canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm) {
         SettingsCategory.entries.filter { cat ->
             when (cat) {
                 SettingsCategory.LYRICS -> canFullCustom
                 SettingsCategory.TERMINAL -> canTerminal
                 SettingsCategory.BETA_LAB -> canLab || canDevTools || canLogs
+                SettingsCategory.SERVICES -> canLastFm
                 else -> true
             }
         }
@@ -263,14 +272,14 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize()
     ) { selectedCategory ->
         if (selectedCategory == null) {
-            val filteredCategories = remember(searchQuery, availableCategories, settings, caps.mode, scrobbleCount) {
+            val filteredCategories = remember(searchQuery, availableCategories, settings, caps.mode, scrobbleCount, lastFmCred, lastFmQueue) {
                 val q = searchQuery.trim().lowercase()
                 if (q.isEmpty()) {
                     availableCategories
                 } else {
                     availableCategories.filter { cat ->
                         cat.title.lowercase().contains(q) ||
-                            categorySubtitle(cat, settings, caps.mode.shortLabel, scrobbleCount).lowercase().contains(q) ||
+                            categorySubtitle(cat, settings, caps.mode.shortLabel, scrobbleCount, lastFmCred, lastFmQueue).lowercase().contains(q) ||
                             cat.keywords.lowercase().contains(q)
                     }
                 }
@@ -381,7 +390,9 @@ fun SettingsScreen(
                                     category = category,
                                     settings = settings,
                                     experienceLabel = caps.mode.shortLabel,
-                                    scrobbleCount = scrobbleCount
+                                    scrobbleCount = scrobbleCount,
+                                    lastFmCred = lastFmCred,
+                                    lastFmQueue = lastFmQueue
                                 ),
                                 onClick = { activeCategoryId = category.id }
                             )
@@ -513,6 +524,13 @@ fun SettingsScreen(
                             onOpenLogsSheet = { showLogsSheet = true }
                         )
 
+                        SettingsCategory.SERVICES -> LastFmSettingsSubscreen(
+                            settings = settings,
+                            settingsViewModel = settingsViewModel,
+                            onOpenActivity = onOpenLastFmActivity,
+                            onOpenDiscover = onOpenLastFmDiscover
+                        )
+
                         SettingsCategory.BACKUP_DATA -> BackupAndDataSettingsSubscreen(
                             canBackup = canBackup,
                             backupStatus = backupStatus,
@@ -547,7 +565,8 @@ fun SettingsScreen(
 
                     Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia, o cualquier versión posterior.
 
-                    Este programa se distribuye sin garantía alguna y es 100% offline salvo la búsqueda opcional de letras en LRCLIB (desactivada por defecto y sin telemetría).
+                    Este programa se distribuye sin garantía alguna. Es offline por defecto salvo búsqueda opcional de letras (LRCLIB) o Last.fm.
+                    $LASTFM_PRIVACY_DISCLOSURE.
                     """.trimIndent(),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -736,7 +755,9 @@ private fun categorySubtitle(
     category: SettingsCategory,
     settings: UserSettings,
     experienceLabel: String,
-    scrobbleCount: Int
+    scrobbleCount: Int,
+    lastFmCred: LastFmCredentialStatus,
+    lastFmQueue: LastFmQueueSummary
 ): String = when (category) {
     SettingsCategory.EXPERIENCE -> "Modo actual: $experienceLabel (Simple, Avanzado, Experimental)"
     SettingsCategory.APPEARANCE -> "${settings.themeMode.label} • ${settings.accentMode.label} • ${settings.fontStyle.label}"
@@ -746,6 +767,11 @@ private fun categorySubtitle(
     SettingsCategory.LIBRARY -> if (settings.autoScanOnLaunch) "Reescaneo automático activo • Caché LRU" else "Escaneo manual • Caché LRU"
     SettingsCategory.TERMINAL -> "Inicio: ${settings.startupScriptName} • ${settings.terminalAliases.size} alias"
     SettingsCategory.BETA_LAB -> "Zephyr Lab (LUFS, Convolver IR), plugins y logs"
+    SettingsCategory.SERVICES -> when {
+        !settings.lastFm.enabled -> "Last.fm desactivado • Cola offline: ${lastFmQueue.totalPending}"
+        lastFmCred.isConnected -> "Conectado como ${lastFmCred.connectedUsername} • Cola: ${lastFmQueue.totalPending}"
+        else -> "Last.fm activo (sin sesión) • Red ${if (settings.lastFm.networkEnabled) "ON" else "OFF"}"
+    }
     SettingsCategory.BACKUP_DATA -> "JSON offline • $scrobbleCount scrobbles registrados"
-    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • GNU GPL-3.0 • Offline (LRCLIB opcional)"
+    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • GNU GPL-3.0 • Offline (servicios opcionales)"
 }

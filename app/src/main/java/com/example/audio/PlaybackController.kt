@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioHeaderParser
 import com.example.logging.LogCategory
@@ -56,7 +57,8 @@ class PlaybackController(
     private val libraryRepository: LibraryRepository,
     private val dspCoordinator: ZephyrDspCoordinator,
     private val audioDeviceMonitor: AudioDeviceMonitor,
-    private val logManager: ZephyrLogManager? = null
+    private val logManager: ZephyrLogManager? = null,
+    private val lastFmRepository: LastFmRepository? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -97,6 +99,7 @@ class PlaybackController(
     private var pendingFlushPlayMs: Long = 0L
     private var countedCurrentTrackPlay: Boolean = false
     private var scrobbledCurrentTrack: Boolean = false
+    private var nowPlayingSentForSongId: Long? = null
     private var consecutiveErrors = 0
 
     init {
@@ -331,6 +334,13 @@ class PlaybackController(
                             flushPendingListeningTime()
                             resetPlayTracking(curSong.id)
                         }
+                        if (nowPlayingSentForSongId != curSong.id) {
+                            nowPlayingSentForSongId = curSong.id
+                            val songSnapshot = curSong
+                            scope.launch {
+                                lastFmRepository?.onTrackStarted(songSnapshot)
+                            }
+                        }
                         accumulatedTrackPlayMs += 200L
                         pendingFlushPlayMs += 200L
 
@@ -394,6 +404,7 @@ class PlaybackController(
         pendingFlushPlayMs = 0L
         countedCurrentTrackPlay = false
         scrobbledCurrentTrack = false
+        nowPlayingSentForSongId = null
     }
 
     private fun flushPendingListeningTime() {

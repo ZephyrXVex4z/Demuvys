@@ -72,7 +72,8 @@ class LibraryRepository(
     private val tagEditor: AudioTagEditor,
     private val scrobbleDao: ScrobbleDao? = null,
     private val savedLyricsDao: SavedLyricsDao? = null,
-    private val onlineLyricsRepository: OnlineLyricsRepository? = null
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null,
+    private val lastFmRepository: LastFmRepository? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -223,6 +224,9 @@ class LibraryRepository(
         song: Song,
         playedAtEpochSec: Long = System.currentTimeMillis() / 1000L
     ): Long = withContext(Dispatchers.IO) {
+        if (lastFmRepository != null) {
+            return@withContext lastFmRepository.recordPlaybackScrobble(song, playedAtEpochSec)
+        }
         val dao = scrobbleDao ?: return@withContext -1L
         val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(30)
         dao.insertScrobble(
@@ -460,13 +464,23 @@ class LibraryRepository(
 
     suspend fun setFavoriteStatus(songId: Long, isFavorite: Boolean): Song? {
         songDao.setFavoriteStatus(songId, isFavorite)
-        return songDao.getSongById(songId)?.toDomain()
+        val updated = songDao.getSongById(songId)?.toDomain()
+        if (updated != null && lastFmRepository != null) {
+            lastFmRepository.onFavoriteChanged(listOf(updated), isFavorite)
+        }
+        return updated
     }
 
     suspend fun setSongsFavoriteStatus(songIds: List<Long>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
         if (songIds.isEmpty()) return@withContext
         songIds.chunked(400).forEach { chunk ->
             songDao.setFavoriteStatusForIds(chunk, isFavorite)
+        }
+        if (lastFmRepository != null) {
+            val updatedSongs = songIds.mapNotNull { id -> songDao.getSongById(id)?.toDomain() }
+            if (updatedSongs.isNotEmpty()) {
+                lastFmRepository.onFavoriteChanged(updatedSongs, isFavorite)
+            }
         }
     }
 

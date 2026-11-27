@@ -23,9 +23,11 @@ import com.example.model.DefaultSmartPlaylists
         PlaybackHistoryEntity::class,
         SmartPlaylistEntity::class,
         ScrobbleEntity::class,
-        SavedLyricsEntity::class
+        SavedLyricsEntity::class,
+        PendingLastFmActionEntity::class,
+        LastFmCacheEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -37,6 +39,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun smartPlaylistDao(): SmartPlaylistDao
     abstract fun scrobbleDao(): ScrobbleDao
     abstract fun savedLyricsDao(): SavedLyricsDao
+    abstract fun lastFmDao(): LastFmDao
 
     companion object {
         /**
@@ -167,13 +170,67 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v6 a v7:
+         * - Extiende scrobbles para cola y estado de sincronización Last.fm (conservando filas existentes como LOCAL_ONLY)
+         * - Crea tabla pending_lastfm_actions para Likes/Unlikes pendientes sin conexión
+         * - Crea tabla lastfm_metadata_cache para caché offline de actividad, bio y similares
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN albumArtist TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'LOCAL'")
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'LOCAL_ONLY'")
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN retryCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN lastError TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE scrobbles ADD COLUMN syncedAtEpochSec INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `actionType` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `track` TEXT NOT NULL,
+                        `createdAtEpochSec` INTEGER NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZephyrDatabase::class.java,
                 "zephyr_music.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7
+                )
                 .build()
         }
 
