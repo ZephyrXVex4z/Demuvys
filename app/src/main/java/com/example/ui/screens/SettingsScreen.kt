@@ -101,7 +101,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenDrawer: (() -> Unit)? = null,
     onOpenLastFmActivity: (() -> Unit)? = null,
-    onOpenLastFmDiscover: (() -> Unit)? = null
+    onOpenLastFmDiscover: (() -> Unit)? = null,
+    onOpenDjConsole: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val caps = LocalCapabilities.current
@@ -160,12 +161,13 @@ fun SettingsScreen(
     var showSavedLyricsManager by remember { mutableStateOf(false) }
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
-    val availableCategories = remember(canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm) {
+    val availableCategories = remember(caps.mode, canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm) {
         SettingsCategory.entries.filter { cat ->
             when (cat) {
                 SettingsCategory.LYRICS -> canFullCustom
                 SettingsCategory.TERMINAL -> canTerminal
-                SettingsCategory.BETA_LAB -> canLab || canDevTools || canLogs
+                SettingsCategory.BETA_LAB -> caps.mode.includes(com.example.experience.ExperienceMode.EXPERIMENTAL) ||
+                    canLab || canDevTools || canLogs
                 SettingsCategory.SERVICES -> canLastFm
                 else -> true
             }
@@ -547,7 +549,8 @@ fun SettingsScreen(
                             onPickConvolverIr = {
                                 pickConvolverIrLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*", "*/*"))
                             },
-                            onOpenLogsSheet = { showLogsSheet = true }
+                            onOpenLogsSheet = { showLogsSheet = true },
+                            onOpenDjConsole = onOpenDjConsole
                         )
 
                         SettingsCategory.SERVICES -> LastFmSettingsSubscreen(

@@ -92,6 +92,8 @@ object CapabilityIds {
     const val LAB_LUFS = "lab_lufs"
     const val LAB_CONVOLVER_IR = "lab_convolver_ir"
     const val LAB_VISUALIZERS = "lab_visualizers"
+    const val LAB_DJ_MODE = "lab_dj_mode"
+    const val LAB_DJ_MIX_BUILDER = "lab_dj_mix_builder"
     const val DEVELOPER_TOOLS = "developer_tools"
 
     // Funciones futuras declaradas (no simuladas)
@@ -110,7 +112,8 @@ data class CapabilityDescriptor(
     val stability: FeatureStability = FeatureStability.STABLE,
     val warningMessage: String? = null,
     val requiresRestartOnEnable: Boolean = false,
-    val canBeDisabledIndividually: Boolean = false
+    val canBeDisabledIndividually: Boolean = false,
+    val enabledByDefault: Boolean = true
 ) {
     val isAvailableInCode: Boolean
         get() = stability != FeatureStability.COMING_SOON
@@ -124,6 +127,7 @@ data class ExperienceState(
     val mode: ExperienceMode = ExperienceMode.SIMPLE,
     val acknowledgedWarnings: Set<String> = emptySet(),
     val disabledCapabilities: Set<String> = emptySet(),
+    val enabledOptInCapabilities: Set<String> = emptySet(),
     val lastChangedAtMs: Long = 0L
 )
 
@@ -150,8 +154,14 @@ data class CapabilitySnapshot(
 
     fun isEnabled(capabilityId: String): Boolean = capabilityId in enabledCapabilityIds
 
-    fun isDisabledIndividually(capabilityId: String): Boolean =
-        capabilityId in experienceState.disabledCapabilities
+    fun isDisabledIndividually(capabilityId: String): Boolean {
+        val desc = descriptors[capabilityId] ?: return false
+        return if (desc.enabledByDefault) {
+            capabilityId in experienceState.disabledCapabilities
+        } else {
+            capabilityId !in experienceState.enabledOptInCapabilities
+        }
+    }
 
     fun descriptor(capabilityId: String): CapabilityDescriptor? = descriptors[capabilityId]
 

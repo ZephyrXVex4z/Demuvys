@@ -759,6 +759,29 @@ enum class AppIcon(
         key = "gavel",
         label = "Licencia",
         outlinePath = "M4,20 H14 M11,7 L15,3 L19,7 L15,11 Z M13,9 L7,15"
+    ),
+    RECORD(
+        key = "record",
+        label = "Grabar",
+        outlinePath = "M12,4 A8,8 0 1,0 12,20 A8,8 0 1,0 12,4 Z M12,8.5 A3.5,3.5 0 1,0 12,15.5 A3.5,3.5 0 1,0 12,8.5 Z",
+        filledPath = "M12,4 A8,8 0 1,0 12,20 A8,8 0 1,0 12,4 Z",
+        accentPath = "M12,8.5 A3.5,3.5 0 1,0 12,15.5 A3.5,3.5 0 1,0 12,8.5 Z"
+    ),
+    STOP(
+        key = "stop",
+        label = "Detener",
+        outlinePath = "M6,6 H18 V18 H6 Z",
+        filledPath = "M5.5,5.5 H18.5 V18.5 H5.5 Z"
+    ),
+    LOOP(
+        key = "loop",
+        label = "Bucle",
+        outlinePath = "M16,4 L20,7.5 L16,11 M4,13 V10 A2.5,2.5 0 0,1 6.5,7.5 H19.5 M8,20 L4,16.5 L8,13 M20,11 V14 A2.5,2.5 0 0,1 17.5,16.5 H4.5"
+    ),
+    SPEED(
+        key = "speed",
+        label = "Tempo / Velocidad",
+        outlinePath = "M4,15 A8,8 0 1,1 20,15 M12,14 L16.5,9.5 M10.5,15 A1.5,1.5 0 1,0 13.5,15 A1.5,1.5 0 1,0 10.5,15 Z"
     );
 
     companion object {

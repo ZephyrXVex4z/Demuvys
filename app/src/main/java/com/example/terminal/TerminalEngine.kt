@@ -1,9 +1,11 @@
 package com.example.terminal
 
+import android.content.Context
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
+import com.example.data.db.DjDao
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
@@ -11,6 +13,9 @@ import com.example.data.repository.EqRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.dj.audio.DjAudioEngine
+import com.example.dj.mix.AutoDjPlanner
+import com.example.dj.mix.MixRenderCoordinator
 import com.example.experience.CapabilityManager
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
@@ -71,7 +76,12 @@ data class CommandExecutionContext(
     val customCommandSync: (suspend () -> Unit)? = null,
     val lastFmRepository: LastFmRepository? = null,
     val urlOpener: ((String) -> Unit)? = null,
-    val iconPackManager: IconPackManager? = null
+    val iconPackManager: IconPackManager? = null,
+    val appContext: Context? = null,
+    val djAudioEngine: DjAudioEngine? = null,
+    val autoDjPlanner: AutoDjPlanner? = null,
+    val djDao: DjDao? = null,
+    val mixRenderCoordinator: MixRenderCoordinator? = null
 )
 
 /**
@@ -185,7 +195,12 @@ class TerminalEngine(
     private val logManager: ZephyrLogManager? = null,
     private val lastFmRepository: LastFmRepository? = null,
     private val urlOpener: ((String) -> Unit)? = null,
-    private val iconPackManager: IconPackManager? = null
+    private val iconPackManager: IconPackManager? = null,
+    private val appContext: Context? = null,
+    private val djAudioEngine: DjAudioEngine? = null,
+    private val autoDjPlanner: AutoDjPlanner? = null,
+    private val djDao: DjDao? = null,
+    private val mixRenderCoordinator: MixRenderCoordinator? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -222,7 +237,12 @@ class TerminalEngine(
             customCommandSync = { syncCustomCommandsNow() },
             lastFmRepository = lastFmRepository,
             urlOpener = urlOpener,
-            iconPackManager = iconPackManager
+            iconPackManager = iconPackManager,
+            appContext = appContext,
+            djAudioEngine = djAudioEngine,
+            autoDjPlanner = autoDjPlanner,
+            djDao = djDao,
+            mixRenderCoordinator = mixRenderCoordinator
         )
     }
 

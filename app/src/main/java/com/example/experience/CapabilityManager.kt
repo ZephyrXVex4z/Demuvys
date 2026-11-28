@@ -39,6 +39,7 @@ class CapabilityManager(
         val EXPERIENCE_MODE = stringPreferencesKey("experience_mode")
         val ACKNOWLEDGED_WARNINGS = stringSetPreferencesKey("acknowledged_warnings")
         val DISABLED_CAPABILITIES = stringSetPreferencesKey("disabled_capabilities")
+        val ENABLED_OPT_IN_CAPABILITIES = stringSetPreferencesKey("enabled_optin_capabilities")
         val LAST_CHANGED_AT = longPreferencesKey("last_changed_at")
     }
 
@@ -50,6 +51,7 @@ class CapabilityManager(
             mode = ExperienceMode.fromKey(prefs[Keys.EXPERIENCE_MODE]),
             acknowledgedWarnings = prefs[Keys.ACKNOWLEDGED_WARNINGS] ?: emptySet(),
             disabledCapabilities = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet(),
+            enabledOptInCapabilities = prefs[Keys.ENABLED_OPT_IN_CAPABILITIES] ?: emptySet(),
             lastChangedAtMs = prefs[Keys.LAST_CHANGED_AT] ?: 0L
         )
     }
@@ -60,9 +62,13 @@ class CapabilityManager(
     ) { expState, descriptors ->
         val enabled = descriptors.values
             .filter { desc ->
-                desc.isAvailableInCode &&
-                    expState.mode.includes(desc.minimumMode) &&
-                    (!desc.canBeDisabledIndividually || desc.id !in expState.disabledCapabilities)
+                if (!desc.isAvailableInCode || !expState.mode.includes(desc.minimumMode)) {
+                    false
+                } else if (desc.enabledByDefault) {
+                    !desc.canBeDisabledIndividually || desc.id !in expState.disabledCapabilities
+                } else {
+                    desc.id in expState.enabledOptInCapabilities && desc.id !in expState.disabledCapabilities
+                }
             }
             .mapTo(LinkedHashSet()) { it.id }
 
@@ -161,11 +167,24 @@ class CapabilityManager(
             return Result.failure(IllegalStateException("'${desc.title}' forma parte de la reproducción esencial y no puede desactivarse."))
         }
         context.experienceDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet()
-            prefs[Keys.DISABLED_CAPABILITIES] = if (enabled) {
-                current - capabilityId
+            if (desc.enabledByDefault) {
+                val current = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet()
+                prefs[Keys.DISABLED_CAPABILITIES] = if (enabled) {
+                    current - capabilityId
+                } else {
+                    current + capabilityId
+                }
             } else {
-                current + capabilityId
+                val currentOptIn = prefs[Keys.ENABLED_OPT_IN_CAPABILITIES] ?: emptySet()
+                prefs[Keys.ENABLED_OPT_IN_CAPABILITIES] = if (enabled) {
+                    currentOptIn + capabilityId
+                } else {
+                    currentOptIn - capabilityId
+                }
+                val currentDisabled = prefs[Keys.DISABLED_CAPABILITIES] ?: emptySet()
+                if (enabled && capabilityId in currentDisabled) {
+                    prefs[Keys.DISABLED_CAPABILITIES] = currentDisabled - capabilityId
+                }
             }
             prefs[Keys.LAST_CHANGED_AT] = System.currentTimeMillis()
         }
@@ -180,12 +199,14 @@ class CapabilityManager(
     suspend fun restoreExperienceState(
         mode: ExperienceMode,
         disabledCapabilities: Set<String>,
-        acknowledgedWarnings: Set<String>
+        acknowledgedWarnings: Set<String>,
+        enabledOptInCapabilities: Set<String> = emptySet()
     ) {
         context.experienceDataStore.edit { prefs ->
             prefs[Keys.HAS_SELECTED_EXPERIENCE] = true
             prefs[Keys.EXPERIENCE_MODE] = mode.key
             prefs[Keys.DISABLED_CAPABILITIES] = disabledCapabilities
+            prefs[Keys.ENABLED_OPT_IN_CAPABILITIES] = enabledOptInCapabilities
             prefs[Keys.ACKNOWLEDGED_WARNINGS] = acknowledgedWarnings
             prefs[Keys.LAST_CHANGED_AT] = System.currentTimeMillis()
         }
@@ -445,6 +466,26 @@ class CapabilityManager(
                     stability = FeatureStability.BETA,
                     warningMessage = "Los visualizadores experimentales están en BETA y realizan renderizado continuo de alta frecuencia.",
                     canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.LAB_DJ_MODE,
+                    title = "Zephyr Lab: Modo DJ (Motor separado)",
+                    description = "Mesa doble deck con decodificación PCM 32-bit propia, AudioTrack baja latencia, SYNC/BPM/key-lock, EQ/Kill, FX, 8 hot cues, loops y grabación en vivo (desactivado por defecto).",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "El Modo DJ está en fase BETA: usa un motor de audio independiente en PCM 32-bit con alto uso de CPU/RAM. Nunca altera el reproductor principal ni su ecualizador, pero puede experimentar cortes si el buffer es muy bajo.",
+                    canBeDisabledIndividually = true,
+                    enabledByDefault = false
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.LAB_DJ_MIX_BUILDER,
+                    title = "Zephyr Lab: Constructor de Mezclas + AutoDJ",
+                    description = "Editor timeline de sesiones, transiciones por beats/efectos, AutoDJ por BPM y tonalidad y renderizado offline en servicio (desactivado por defecto).",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.UNSTABLE,
+                    warningMessage = "El Constructor de Mezclas y AutoDJ está en fase INESTABLE/BETA: decodifica y mezcla pistas completas fuera de línea en PCM 32-bit float, consumiendo memoria y batería adicionales durante el render.",
+                    canBeDisabledIndividually = true,
+                    enabledByDefault = false
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.DEVELOPER_TOOLS,

@@ -151,6 +151,9 @@ interface SongDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSongsIgnore(songs: List<SongEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSong(song: SongEntity): Long
+
     @Query("DELETE FROM songs WHERE folderUri = :folderUri AND uri NOT IN (:activeUris)")
     suspend fun deleteRemovedSongsInFolder(folderUri: String, activeUris: List<String>)
 

@@ -21,11 +21,17 @@ import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.data.security.LastFmCredentialStore
+import com.example.dj.audio.DjAudioEngine
+import com.example.dj.audio.DjAudioRecorder
+import com.example.dj.mix.AutoDjPlanner
+import com.example.dj.mix.MixOfflineRenderer
+import com.example.dj.mix.MixRenderCoordinator
 import com.example.experience.CapabilityManager
 import com.example.logging.ZephyrLogManager
 import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
+import com.example.ui.viewmodel.DjViewModel
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.ui.viewmodel.FileExplorerViewModel
 import com.example.ui.viewmodel.LibraryViewModel
@@ -50,6 +56,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().scrobbleDao() }
     single { get<ZephyrDatabase>().savedLyricsDao() }
     single { get<ZephyrDatabase>().lastFmDao() }
+    single { get<ZephyrDatabase>().djDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -74,6 +81,13 @@ val appModule = module {
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
 
+    // Motor DJ BETA completamente aislado del reproductor principal
+    single { DjAudioRecorder(androidContext(), get(), get()) }
+    single { DjAudioEngine(androidContext(), get(), get(), get()) }
+    single { AutoDjPlanner(androidContext(), get()) }
+    single { MixOfflineRenderer(androidContext(), get(), get()) }
+    single { MixRenderCoordinator(get()) }
+
     single {
         CommandRegistry().also { registry ->
             BuiltInCommands.registerAll(registry)
@@ -96,6 +110,11 @@ val appModule = module {
             logManager = get(),
             lastFmRepository = get(),
             iconPackManager = get(),
+            appContext = ctx,
+            djAudioEngine = get(),
+            autoDjPlanner = get(),
+            djDao = get(),
+            mixRenderCoordinator = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -113,4 +132,5 @@ val appModule = module {
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

@@ -25,9 +25,11 @@ import com.example.model.DefaultSmartPlaylists
         ScrobbleEntity::class,
         SavedLyricsEntity::class,
         PendingLastFmActionEntity::class,
-        LastFmCacheEntity::class
+        LastFmCacheEntity::class,
+        DjTrackAnalysisEntity::class,
+        MixProjectEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -40,6 +42,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun scrobbleDao(): ScrobbleDao
     abstract fun savedLyricsDao(): SavedLyricsDao
     abstract fun lastFmDao(): LastFmDao
+    abstract fun djDao(): DjDao
 
     companion object {
         /**
@@ -217,6 +220,52 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v7 a v8:
+         * - Crea tabla `dj_track_analysis` para BPM, beatgrid, tonalidad, peaks y 8 hot cues por canción
+         * - Crea tabla `mix_projects` para proyectos de mezclas pregrabadas y AutoDJ
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dj_track_analysis` (
+                        `songUri` TEXT NOT NULL,
+                        `bpm` REAL NOT NULL,
+                        `firstBeatMs` INTEGER NOT NULL,
+                        `beatGridJson` TEXT NOT NULL,
+                        `musicalKey` TEXT NOT NULL,
+                        `energyScore` REAL NOT NULL,
+                        `waveformPeaksJson` TEXT NOT NULL,
+                        `hotCuesJson` TEXT NOT NULL,
+                        `analyzedSampleRate` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`songUri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_bpm` ON `dj_track_analysis` (`bpm`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_updatedAtMs` ON `dj_track_analysis` (`updatedAtMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mix_projects` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `tracksJson` TEXT NOT NULL,
+                        `targetSampleRateHz` INTEGER NOT NULL,
+                        `exportFormatKey` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mix_projects_updatedAtMs` ON `mix_projects` (`updatedAtMs`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -229,7 +278,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
                 )
                 .build()
         }

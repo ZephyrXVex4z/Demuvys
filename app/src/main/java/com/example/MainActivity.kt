@@ -92,6 +92,7 @@ import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.screens.DjConsoleScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExperienceOnboardingScreen
 import com.example.ui.screens.FileExplorerScreen
@@ -105,6 +106,7 @@ import com.example.ui.screens.TerminalScreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.ZephyrTheme
+import com.example.ui.viewmodel.DjViewModel
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.ui.viewmodel.FileExplorerViewModel
 import com.example.ui.viewmodel.LibraryViewModel
@@ -152,6 +154,7 @@ private enum class RootDestination(
     LIBRARY("library", "Biblioteca", AppIcon.LIBRARY_MUSIC),
     EXPLORER("explorer", "Archivos", AppIcon.FOLDER_OPEN, CapabilityIds.FILE_EXPLORER),
     EQUALIZER("equalizer", "EQ", AppIcon.EQUALIZER),
+    DJ("dj", "DJ", AppIcon.DJ, CapabilityIds.LAB_DJ_MODE),
     TERMINAL("terminal", "Terminal", AppIcon.TERMINAL, CapabilityIds.TERMINAL_SHELL),
     SETTINGS("settings", "Ajustes", AppIcon.SETTINGS)
 }
@@ -167,6 +170,7 @@ private fun ZephyrRootApp(
     val playerViewModel: PlayerViewModel = koinViewModel()
     val equalizerViewModel: EqualizerViewModel = koinViewModel()
     val terminalViewModel: TerminalViewModel = koinViewModel()
+    val djViewModel: DjViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
@@ -276,6 +280,11 @@ private fun ZephyrRootApp(
     }
     LaunchedEffect(Unit) {
         libraryViewModel.statusMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        djViewModel.events.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
@@ -485,6 +494,11 @@ private fun ZephyrRootApp(
                                             RootDestination.EQUALIZER -> EqualizerScreen(
                                                 equalizerViewModel = equalizerViewModel
                                             )
+                                            RootDestination.DJ -> DjConsoleScreen(
+                                                djViewModel = djViewModel,
+                                                settingsViewModel = settingsViewModel,
+                                                onOpenDrawer = openDrawerAction
+                                            )
                                             RootDestination.TERMINAL -> TerminalScreen(
                                                 terminalViewModel = terminalViewModel,
                                                 onAcknowledgeBetaWarning = {
@@ -496,7 +510,8 @@ private fun ZephyrRootApp(
                                                 playerViewModel = playerViewModel,
                                                 onOpenDrawer = openDrawerAction,
                                                 onOpenLastFmActivity = { activeLastFmPage = "activity" },
-                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" }
+                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" },
+                                                onOpenDjConsole = { currentDest = RootDestination.DJ }
                                             )
                                         }
 
@@ -776,6 +791,18 @@ private fun ZephyrNavigationDrawerSheet(
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_explorer")
+                )
+            }
+
+            if (capabilities.isEnabled(CapabilityIds.LAB_DJ_MODE)) {
+                NavigationDrawerItem(
+                    label = { Text("Consola DJ (BETA)") },
+                    selected = currentDest == RootDestination.DJ,
+                    onClick = { onSelectDestination(RootDestination.DJ) },
+                    icon = { AppVectorIcon(AppIcon.DJ, contentDescription = null) },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .testTag("drawer_dj")
                 )
             }
 

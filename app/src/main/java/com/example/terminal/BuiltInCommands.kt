@@ -60,6 +60,7 @@ object BuiltInCommands {
         CavaAndScrobbleTerminalCommands.registerAll(registry)
         LastFmTerminalCommand.register(registry)
         IconsTerminalCommand.register(registry)
+        DjTerminalCommand.register(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -69,7 +70,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "icons", "lastfm", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
+                "dj", "icons", "lastfm", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "personalize", "audio", "device", "library", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"

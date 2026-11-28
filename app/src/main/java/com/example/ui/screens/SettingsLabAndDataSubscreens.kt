@@ -38,6 +38,7 @@ import com.example.BuildConfig
 import com.example.audio.OfflineLufsReport
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
+import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
 import com.example.model.AppIcon
 import com.example.model.ConfigSnapshotSummary
@@ -352,6 +353,7 @@ internal fun TerminalSettingsSubscreen(
                 "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
                 "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export\n" +
+                "• dj status|load|play|sync|rec|auto ... — consola y mezclas DJ BETA\n" +
                 "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -373,7 +375,8 @@ internal fun BetaLabSettingsSubscreen(
     settingsViewModel: SettingsViewModel,
     runWithBetaWarning: (String, () -> Unit) -> Unit,
     onPickConvolverIr: () -> Unit,
-    onOpenLogsSheet: () -> Unit
+    onOpenLogsSheet: () -> Unit,
+    onOpenDjConsole: (() -> Unit)? = null
 ) {
     val canLabLufs = capabilities.isEnabled(CapabilityIds.LAB_LUFS)
     val canLabConvolver = capabilities.isEnabled(CapabilityIds.LAB_CONVOLVER_IR)
@@ -381,6 +384,105 @@ internal fun BetaLabSettingsSubscreen(
     val canLab = canLabLufs || canLabConvolver || canLabVis
     val canLogs = capabilities.isEnabled(CapabilityIds.LOGS_VIEWER)
     val canDevTools = capabilities.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
+    val isExperimentalMode = capabilities.mode.includes(ExperienceMode.EXPERIMENTAL)
+    val isDjEnabled = capabilities.isEnabled(CapabilityIds.LAB_DJ_MODE)
+    val isMixBuilderEnabled = capabilities.isEnabled(CapabilityIds.LAB_DJ_MIX_BUILDER)
+
+    if (isExperimentalMode) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f)),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_dj_lab_section")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppVectorIcon(AppIcon.DJ, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Modo DJ & Constructor de Mezclas",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            StabilityBadge(FeatureStability.BETA)
+                        }
+                        Text(
+                            text = "Motor de audio 32-bit float propio separado del reproductor normal (no altera el EQ actual). Desactivado por defecto.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                SettingSwitchRow(
+                    title = "Activar Consola DJ (BETA)",
+                    subtitle = "Habilita doble deck, tempo/key-lock, beatgrid, SYNC, EQ/Kill, FX, loops y grabación en vivo",
+                    checked = isDjEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.LAB_DJ_MODE) {
+                                settingsViewModel.togglePluginCapability(CapabilityIds.LAB_DJ_MODE, true)
+                            }
+                        } else {
+                            settingsViewModel.togglePluginCapability(CapabilityIds.LAB_DJ_MODE, false)
+                        }
+                    },
+                    modifier = Modifier.testTag("lab_dj_mode_switch")
+                )
+
+                SettingSwitchRow(
+                    title = "Constructor de Mezclas y AutoDJ (INESTABLE)",
+                    subtitle = "Editor de línea temporal, mezclas armónicas automáticas y renderizado offline en servicio",
+                    checked = isMixBuilderEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.LAB_DJ_MIX_BUILDER) {
+                                settingsViewModel.togglePluginCapability(CapabilityIds.LAB_DJ_MIX_BUILDER, true)
+                            }
+                        } else {
+                            settingsViewModel.togglePluginCapability(CapabilityIds.LAB_DJ_MIX_BUILDER, false)
+                        }
+                    },
+                    modifier = Modifier.testTag("lab_dj_mix_builder_switch")
+                )
+
+                if (onOpenDjConsole != null) {
+                    Button(
+                        onClick = {
+                            if (isDjEnabled) {
+                                onOpenDjConsole()
+                            } else {
+                                runWithBetaWarning(CapabilityIds.LAB_DJ_MODE) {
+                                    settingsViewModel.togglePluginCapability(CapabilityIds.LAB_DJ_MODE, true)
+                                    onOpenDjConsole()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lab_open_dj_console_button")
+                    ) {
+                        AppVectorIcon(AppIcon.DJ, null, size = 18.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isDjEnabled) "Abrir Consola DJ" else "Activar y abrir Consola DJ (BETA)")
+                    }
+                }
+            }
+        }
+    }
 
     if (canLab) {
         val lab = settings.zephyrLab

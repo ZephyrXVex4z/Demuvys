@@ -1113,6 +1113,128 @@ class ExampleUnitTest {
         assertEquals(2, com.example.ui.icons.AppIcons.cacheSize())
     }
 
+    @Test
+    fun djTrackAnalyzer_detects128BpmBeatGridKeyAndBarCounter() {
+        val sr = 44_100
+        val seconds = 12
+        val totalFrames = sr * seconds
+        val pcm = FloatArray(totalFrames * 2)
+        val beatSamples = (60.0 / 128.0 * sr).toInt()
+        for (i in 0 until totalFrames) {
+            val posInBeat = i % beatSamples
+            val kick = if (posInBeat < 2200) {
+                val env = kotlin.math.exp(-posInBeat / 650.0).toFloat()
+                kotlin.math.sin(2.0 * Math.PI * 60.0 * posInBeat / sr).toFloat() * env * 0.9f
+            } else 0f
+            val pad = kotlin.math.sin(2.0 * Math.PI * 440.0 * i / sr).toFloat() * 0.12f
+            val sample = (kick + pad).coerceIn(-1f, 1f)
+            pcm[i * 2] = sample
+            pcm[i * 2 + 1] = sample
+        }
+
+        val analysis = com.example.dj.audio.DjTrackAnalyzer.analyzeInterleavedPcm(
+            songUri = "content://dj/kick128",
+            interleavedStereo = pcm,
+            sampleRateHz = sr
+        )
+        assertTrue("Expected BPM near 128 but got ${analysis.bpm}", kotlin.math.abs(analysis.bpm - 128f) <= 2.5f)
+        assertTrue(analysis.beatGridMs.size >= 20)
+        assertTrue(analysis.waveformPeaks.size == 360)
+        assertFalse(analysis.musicalKey == "—")
+
+        val (bar1, beat1) = com.example.dj.audio.DjTrackAnalyzer.computeBarAndBeat(0L, 120f, 0L)
+        assertEquals(1, bar1)
+        assertEquals(1, beat1)
+        val (bar2, beat2) = com.example.dj.audio.DjTrackAnalyzer.computeBarAndBeat(2500L, 120f, 0L)
+        assertEquals(2, bar2)
+        assertEquals(2, beat2)
+        assertTrue(com.example.dj.audio.DjTrackAnalyzer.camelotDistance("8A Am", "9A Em") <= 1)
+    }
+
+    @Test
+    fun djDspUnitsAndResampler_preserveAudioWithoutClippingOrNan() {
+        val sr = 44_100
+        val srcFrames = 4_410
+        val src = FloatArray(srcFrames * 2) { idx ->
+            val f = idx / 2
+            kotlin.math.sin(2.0 * Math.PI * 440.0 * f / sr).toFloat() * 0.6f
+        }
+        val resampled = com.example.dj.audio.DjStereoResampler.resampleInterleaved(src, 44_100, 48_000)
+        assertEquals(4_800 * 2, resampled.size)
+        assertTrue(resampled.all { it.isFinite() })
+
+        val (eqA, eqB) = com.example.dj.audio.CrossfaderMath.computeGains(0.5f, com.example.dj.model.CrossfaderCurve.EQUAL_POWER)
+        assertEquals(0.7071f, eqA, 0.01f)
+        assertEquals(0.7071f, eqB, 0.01f)
+
+        val eqUnit = com.example.dj.audio.DeckEqAndFilterUnit(48_000)
+        eqUnit.updateParams(0f, 0f, 0f, killLow = true, killMid = false, killHigh = false, filterSweep = 0f)
+        val subBass = FloatArray(4096) { idx ->
+            val f = idx / 2
+            kotlin.math.sin(2.0 * Math.PI * 70.0 * f / 48_000.0).toFloat()
+        }
+        eqUnit.processBlock(subBass, 2048, gainLinear = 1f)
+        val tailRms = kotlin.math.sqrt(subBass.drop(2048).map { it * it }.average())
+        assertTrue("Expected Kill Low to attenuate 70Hz heavily, rms=$tailRms", tailRms < 0.12)
+
+        val limiter = com.example.dj.audio.MasterLimiterUnit(48_000)
+        val hotBlock = FloatArray(512) { 1.8f }
+        val reading = limiter.processBlock(hotBlock, 256, masterGainDb = 3f)
+        assertTrue(reading.limitingApplied)
+        assertTrue(hotBlock.all { kotlin.math.abs(it) <= 0.967f && it.isFinite() })
+
+        val reader = com.example.dj.audio.DjPitchAndTempoDeckReader(48_000)
+        val source = com.example.dj.audio.InMemoryStereoPcmSource(48_000, FloatArray(48_000 * 2) { 0.25f })
+        val out = FloatArray(2048 * 2)
+        val nextPos = reader.renderFrames(
+            source = source,
+            destInterleaved = out,
+            outFrames = 2048,
+            tempoRatio = 1.08f,
+            keyLock = true,
+            pitchSemitones = 0f,
+            loopEnabled = false,
+            loopStartFrame = 0L,
+            loopEndFrame = 0L
+        )
+        assertTrue(nextPos > 0.0)
+        assertTrue(out.all { it.isFinite() })
+    }
+
+    @Test
+    fun autoDjPlannerAndOfflineTransitionBlock_orderHarmonicallyAndBlendSmoothly() {
+        val songs = listOf(
+            Song(id = 1L, uri = "content://1", fileName = "1.flac", folderPath = "/m", folderUri = "u", title = "One", artist = "A", album = "Al", albumArtist = "A", year = 2024, genre = "Elec", trackNumber = 1, discNumber = 1, durationMs = 200_000L, sizeBytes = 1000L, format = "FLAC", bitDepth = 24, sampleRate = 48000, bitrateKbps = 1500, channels = 2, lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L),
+            Song(id = 2L, uri = "content://2", fileName = "2.flac", folderPath = "/m", folderUri = "u", title = "Two", artist = "A", album = "Al", albumArtist = "A", year = 2024, genre = "Elec", trackNumber = 2, discNumber = 1, durationMs = 210_000L, sizeBytes = 1000L, format = "FLAC", bitDepth = 24, sampleRate = 48000, bitrateKbps = 1500, channels = 2, lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L),
+            Song(id = 3L, uri = "content://3", fileName = "3.flac", folderPath = "/m", folderUri = "u", title = "Three", artist = "A", album = "Al", albumArtist = "A", year = 2024, genre = "Elec", trackNumber = 3, discNumber = 1, durationMs = 190_000L, sizeBytes = 1000L, format = "FLAC", bitDepth = 24, sampleRate = 48000, bitrateKbps = 1500, channels = 2, lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L)
+        )
+        val analyses = mapOf(
+            "content://1" to com.example.dj.model.DjTrackAnalysis("content://1", 128f, 0L, emptyList(), "8A Am", 0.8f, FloatArray(8), 48000, 200_000L),
+            "content://2" to com.example.dj.model.DjTrackAnalysis("content://2", 116f, 0L, emptyList(), "5A Cm", 0.3f, FloatArray(8), 48000, 210_000L),
+            "content://3" to com.example.dj.model.DjTrackAnalysis("content://3", 126f, 0L, emptyList(), "9A Em", 0.6f, FloatArray(8), 48000, 190_000L)
+        )
+        val bpmOrdered = com.example.dj.mix.AutoDjPlanner.sortSongsForAutoDj(songs, analyses, com.example.dj.model.AutoDjSortMode.BPM_ASC)
+        assertEquals(listOf("content://2", "content://3", "content://1"), bpmOrdered.map { it.uri })
+
+        val harmonicOrdered = com.example.dj.mix.AutoDjPlanner.sortSongsForAutoDj(songs, analyses, com.example.dj.model.AutoDjSortMode.HARMONIC_BPM)
+        assertEquals("content://2", harmonicOrdered.first().uri)
+
+        val outBuf = FloatArray(1024 * 2) { 1f }
+        val inBuf = FloatArray(1024 * 2) { 0f }
+        val blended = com.example.dj.mix.MixOfflineRenderer.applyTransitionMixBlock(
+            outgoing = outBuf,
+            incoming = inBuf,
+            frames = 1024,
+            sampleRateHz = 48_000,
+            type = com.example.dj.model.MixTransitionType.CROSSFADE,
+            curve = com.example.dj.model.MixTransitionCurve.EQUAL_POWER,
+            effectParam = 0.5f
+        )
+        assertEquals(1f, blended[0], 0.01f)
+        assertEquals(0.707f, blended[1024], 0.03f)
+        assertEquals(0f, blended.last(), 0.01f)
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

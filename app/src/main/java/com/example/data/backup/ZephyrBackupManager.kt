@@ -391,6 +391,7 @@ class ZephyrBackupManager(
         val expState = capabilityManager?.getCurrentExperienceState()
         val modeKey = expState?.mode?.key ?: ExperienceMode.EXPERIMENTAL.key
         val disabledList = expState?.disabledCapabilities ?: emptySet()
+        val optInList = expState?.enabledOptInCapabilities ?: emptySet()
         val ackList = expState?.acknowledgedWarnings ?: emptySet()
 
         val root = JSONObject().apply {
@@ -399,6 +400,7 @@ class ZephyrBackupManager(
             put("reason", reason.ifBlank { "Punto de restauración" })
             put("experienceMode", modeKey)
             put("disabledCapabilities", JSONArray().apply { disabledList.forEach { put(it) } })
+            put("enabledOptInCapabilities", JSONArray().apply { optInList.forEach { put(it) } })
             put("acknowledgedWarnings", JSONArray().apply { ackList.forEach { put(it) } })
             put("backupPayload", backupObj)
         }
@@ -483,6 +485,13 @@ class ZephyrBackupManager(
                     if (v.isNotBlank()) disabled += v
                 }
             }
+            val optIns = mutableSetOf<String>()
+            root.optJSONArray("enabledOptInCapabilities")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) optIns += v
+                }
+            }
             val acks = mutableSetOf<String>()
             root.optJSONArray("acknowledgedWarnings")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -490,7 +499,7 @@ class ZephyrBackupManager(
                     if (v.isNotBlank()) acks += v
                 }
             }
-            capabilityManager.restoreExperienceState(mode, disabled, acks)
+            capabilityManager.restoreExperienceState(mode, disabled, acks, optIns)
         }
 
         val msg = "Configuración anterior restaurada (${chosen.reason} • ${chosen.formattedTime()})."

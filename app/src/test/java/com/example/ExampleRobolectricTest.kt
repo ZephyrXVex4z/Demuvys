@@ -167,7 +167,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_3_4,
                 ZephyrDatabase.MIGRATION_4_5,
                 ZephyrDatabase.MIGRATION_5_6,
-                ZephyrDatabase.MIGRATION_6_7
+                ZephyrDatabase.MIGRATION_6_7,
+                ZephyrDatabase.MIGRATION_7_8
             )
             .allowMainThreadQueries()
             .build()
@@ -1412,7 +1413,11 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_5_6)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_5_6,
+                ZephyrDatabase.MIGRATION_6_7,
+                ZephyrDatabase.MIGRATION_7_8
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -1661,6 +1666,58 @@ class ExampleRobolectricTest {
         val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
         sqlite.execSQL(
             """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL,
+                `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL,
+                `year` INTEGER NOT NULL, `genre` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `composer` TEXT NOT NULL DEFAULT '',
+                `fileHash` TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL DEFAULT '', `coverImagePath` TEXT NOT NULL DEFAULT '', `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            """
             CREATE TABLE IF NOT EXISTS `scrobbles` (
                 `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                 `songId` INTEGER NOT NULL,
@@ -1676,6 +1733,11 @@ class ExampleRobolectricTest {
         )
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
         sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
             """
             INSERT INTO scrobbles (songId, artist, album, title, trackNumber, durationSeconds, playedAtEpochSec, rating)
             VALUES (42, 'Radiohead', 'OK Computer', 'Paranoid Android', 2, 383, 1700000123, 'L')
@@ -1685,7 +1747,10 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_6_7)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_6_7,
+                ZephyrDatabase.MIGRATION_7_8
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -2018,6 +2083,206 @@ class ExampleRobolectricTest {
         assertEquals(128, b2.width)
         assertEquals(128, b2.height)
         assertFalse(b2.isRecycled)
+    }
+
+    @Test
+    fun `room migration 7 to 8 creates dj_track_analysis and mix_projects and persists hot cues and json projects`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("zephyr_migration_v7_v8.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val sqlite = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL,
+                `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL,
+                `year` INTEGER NOT NULL, `genre` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `composer` TEXT NOT NULL DEFAULT '',
+                `fileHash` TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL DEFAULT '', `coverImagePath` TEXT NOT NULL DEFAULT '', `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `scrobbles` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `songId` INTEGER NOT NULL,
+                `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `trackNumber` INTEGER NOT NULL,
+                `durationSeconds` INTEGER NOT NULL,
+                `playedAtEpochSec` INTEGER NOT NULL,
+                `rating` TEXT NOT NULL,
+                `albumArtist` TEXT NOT NULL DEFAULT '',
+                `sourceType` TEXT NOT NULL DEFAULT 'LOCAL',
+                `syncStatus` TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+                `retryCount` INTEGER NOT NULL DEFAULT 0,
+                `lastError` TEXT NOT NULL DEFAULT '',
+                `syncedAtEpochSec` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `artist` TEXT NOT NULL, `track` TEXT NOT NULL, `createdAtEpochSec` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (`cacheKey` TEXT NOT NULL PRIMARY KEY, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+        sqlite.version = 7
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_7_8)
+            .allowMainThreadQueries()
+            .build()
+
+        val analysis = com.example.dj.model.DjTrackAnalysis(
+            songUri = "content://song/dj1",
+            bpm = 128.5f,
+            firstBeatMs = 240L,
+            beatGridMs = listOf(240L, 707L, 1174L),
+            musicalKey = "8A Am",
+            energyScore = 0.78f,
+            waveformPeaks = floatArrayOf(0.2f, 0.9f, 0.5f),
+            analyzedSampleRate = 48_000,
+            durationMs = 210_000L,
+            hotCues = listOf(com.example.dj.model.HotCuePoint(0, 12_000L, "Drop"))
+        )
+        roomDb.djDao().upsertTrackAnalysis(com.example.data.db.DjTrackAnalysisEntity.fromDomain(analysis))
+        val restoredAn = roomDb.djDao().getTrackAnalysis("content://song/dj1")?.toDomain()!!
+        assertEquals(128.5f, restoredAn.bpm, 0.01f)
+        assertEquals(1, restoredAn.hotCues.size)
+        assertEquals("Drop", restoredAn.hotCues[0].label)
+
+        val project = com.example.dj.model.MixProject(
+            name = "Club Session",
+            tracks = listOf(
+                com.example.dj.model.MixTimelineTrack(
+                    id = "t1",
+                    songUri = "content://song/dj1",
+                    title = "Intro",
+                    artist = "DJ Test",
+                    durationMs = 180_000L,
+                    bpm = 128.5f,
+                    transitionType = com.example.dj.model.MixTransitionType.FILTER,
+                    transitionCurve = com.example.dj.model.MixTransitionCurve.S_CURVE
+                )
+            )
+        )
+        val projectId = roomDb.djDao().upsertMixProject(com.example.data.db.MixProjectEntity.fromDomain(project))
+        val loadedProject = roomDb.djDao().getMixProjectById(projectId)?.toDomain()!!
+        assertEquals("Club Session", loadedProject.name)
+        assertEquals(com.example.dj.model.MixTransitionType.FILTER, loadedProject.tracks.first().transitionType)
+
+        val json = com.example.dj.model.MixProjectCodec.exportProjectJson(loadedProject)
+        val reimported = com.example.dj.model.MixProjectCodec.importProjectJson(json)!!
+        assertEquals("Club Session", reimported.name)
+        assertEquals(1, reimported.tracks.size)
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `dj capability gating stays off by default even in experimental and dj terminal command respects it`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val engine: TerminalEngine = koin.get()
+        val djEngine: com.example.dj.audio.DjAudioEngine = koin.get()
+
+        try {
+            capManager.resetForTesting()
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.EXPERIMENTAL)
+
+            val snapBefore = capManager.getCurrentSnapshot()
+            assertFalse(snapBefore.isEnabled(com.example.experience.CapabilityIds.LAB_DJ_MODE))
+            assertFalse(snapBefore.isEnabled(com.example.experience.CapabilityIds.LAB_DJ_MIX_BUILDER))
+            assertTrue(snapBefore.requiresWarning(com.example.experience.CapabilityIds.LAB_DJ_MODE))
+
+            val blocked = engine.executeCommand("dj status")
+            assertTrue(blocked.isError)
+            assertTrue(blocked.message.contains("BETA"))
+
+            // Activar solo modo DJ (sigue apagado mix builder)
+            capManager.acknowledgeWarning(com.example.experience.CapabilityIds.LAB_DJ_MODE)
+            capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.LAB_DJ_MODE, true)
+            val allowedStatus = engine.executeCommand("dj crossfader 25")
+            assertFalse(allowedStatus.isError)
+            assertEquals(0.25f, djEngine.mixer.value.crossfader, 0.01f)
+
+            val blockedAuto = engine.executeCommand("dj auto Mix1")
+            assertTrue(blockedAuto.isError)
+            assertTrue(blockedAuto.message.contains("INESTABLE"))
+
+            // Verificación WAV 24-bit y 32-bit float headers
+            val hdr24 = com.example.dj.audio.DjAudioFileWriter.buildWavHeader(1, 48_000, 2, 24, 960L)
+            assertEquals("RIFF", String(hdr24, 0, 4, Charsets.US_ASCII))
+            assertEquals("WAVE", String(hdr24, 8, 4, Charsets.US_ASCII))
+            val scratch = ByteArray(12)
+            val written24 = com.example.dj.audio.DjAudioFileWriter.encodeStereoFloatTo24BitLe(floatArrayOf(0.5f, -0.5f, 0f, 1f), 2, scratch)
+            assertEquals(12, written24)
+        } finally {
+            djEngine.setCrossfader(0.5f)
+            capManager.resetForTesting()
+        }
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

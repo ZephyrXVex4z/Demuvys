@@ -619,6 +619,63 @@ class LibraryRepository(
         songDao.getRandomSongs(limit).map { it.toDomain() }
 
     /**
+     * Registra en Room una grabación en vivo o mezcla renderizada del Modo DJ bajo el género "Mix".
+     */
+    suspend fun registerMixSong(
+        title: String,
+        fileUri: String,
+        fileName: String,
+        folderPath: String,
+        folderUri: String,
+        durationMs: Long,
+        sizeBytes: Long,
+        format: String,
+        bitDepth: Int,
+        sampleRateHz: Int,
+        channels: Int = 2
+    ): Song = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim().ifBlank { fileName.substringBeforeLast('.') }
+        val existing = songDao.getSongByUri(fileUri)
+        val safeDurSec = (durationMs / 1000.0).coerceAtLeast(1.0)
+        val estimatedKbps = ((sizeBytes * 8.0) / safeDurSec / 1000.0).toInt().coerceAtLeast(128)
+        val now = System.currentTimeMillis()
+        val entity = com.example.data.db.SongEntity(
+            id = existing?.id ?: 0L,
+            uri = fileUri,
+            fileName = fileName,
+            folderPath = folderPath,
+            folderUri = folderUri,
+            title = cleanTitle,
+            artist = "MuZicBit DJ",
+            album = "DJ Mixes",
+            albumArtist = "MuZicBit DJ",
+            year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
+            genre = "Mix",
+            composer = "MuZicBit DJ Engine",
+            trackNumber = existing?.trackNumber ?: 1,
+            discNumber = 1,
+            durationMs = durationMs.coerceAtLeast(0L),
+            sizeBytes = sizeBytes.coerceAtLeast(0L),
+            format = format.uppercase(),
+            bitDepth = bitDepth,
+            sampleRate = sampleRateHz,
+            bitrateKbps = estimatedKbps,
+            channels = channels.coerceAtLeast(1),
+            lrcUri = existing?.lrcUri,
+            isSingle = true,
+            isFavorite = existing?.isFavorite ?: false,
+            dateAdded = existing?.dateAdded ?: now,
+            dateModified = now,
+            playCount = existing?.playCount ?: 0,
+            lastPlayedAt = existing?.lastPlayedAt ?: 0L,
+            totalPlayedMs = existing?.totalPlayedMs ?: 0L,
+            fileHash = existing?.fileHash ?: ""
+        )
+        val rowId = songDao.upsertSong(entity)
+        songDao.getSongByUri(fileUri)?.toDomain() ?: entity.copy(id = rowId).toDomain()
+    }
+
+    /**
      * Resolución en 3 niveles:
      * 1) Archivo `.lrc` local junto a la canción (`song.lrcUri`).
      * 2) Letras guardadas en Room (`saved_lyrics`).
