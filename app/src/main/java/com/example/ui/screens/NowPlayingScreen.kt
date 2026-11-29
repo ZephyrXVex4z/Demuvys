@@ -123,12 +123,8 @@ import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.LrcDocument
 import com.example.model.LufsTelemetry
-import com.example.model.LyricsAlignment
-import com.example.model.LyricsAnimationType
-import com.example.model.LyricsFontWeight
-import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsSettings
-import com.example.model.LyricsWordEffect
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerGesturesConfig
@@ -140,31 +136,21 @@ import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.CavaVisualizer
-import com.example.ui.components.InstrumentalPauseDots
 import com.example.ui.components.LocalCapabilities
-import com.example.ui.components.LyricsBackgroundBackdrop
-import com.example.ui.components.LyricsCanvasText
 import com.example.ui.components.LyricsCustomizationSheet
-import com.example.ui.components.LyricsFpsMeterBadge
+import com.example.ui.components.NowPlayingLyricsLayout
 import com.example.ui.components.OnlineLyricsSearchSheet
 import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SkeuomorphicPlayerView
-import com.example.ui.components.SmoothLyricsLineContainer
 import com.example.ui.components.SongArtwork
-import com.example.ui.components.findInstrumentalGap
 import com.example.ui.components.formatDurationMs
-import com.example.ui.components.rememberLyricsFpsTracker
-import com.example.ui.components.rememberSmoothLyricsPosition
-import com.example.ui.components.rememberSmoothLyricsScrollController
-import com.example.ui.components.resolveLyricsColors
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalUserSettings
 import com.example.ui.theme.ZephyrMotion
-import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CancellationException
@@ -212,6 +198,7 @@ fun NowPlayingScreen(
     val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
     val canLabVis = caps.isEnabled(CapabilityIds.LAB_VISUALIZERS)
     val canLabLufs = caps.isEnabled(CapabilityIds.LAB_LUFS)
+    val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
 
     val effectivePersonalization = if (canFullCustom) settings.personalization else PersonalizationSettings()
     val effectivePlayerStyle = if (canFullCustom) settings.playerStyle else PlayerStyle.MODERN
@@ -229,6 +216,7 @@ fun NowPlayingScreen(
     val waveformSamples by playerViewModel.waveformSamples.collectAsStateWithLifecycle()
     val lufsTelemetry by playerViewModel.lufsTelemetry.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
+    val lyricsResolution by playerViewModel.lyricsResolution.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val dspTelemetry by playerViewModel.dspTelemetry.collectAsStateWithLifecycle()
@@ -239,9 +227,12 @@ fun NowPlayingScreen(
     val savedLyrics by settingsViewModel.savedLyrics.collectAsStateWithLifecycle()
     val savedLyricsCount by settingsViewModel.savedLyricsCount.collectAsStateWithLifecycle()
     val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
+    val pendingLyricsJobsCount by settingsViewModel.pendingLyricsJobsCount.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
-    var isLyricsExpanded by remember { mutableStateOf(false) }
+    var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
+        mutableStateOf(effectiveLyricsSettings.panelSize == LyricsPanelSize.FULL)
+    }
     var showLyricsOptionsSheet by remember { mutableStateOf(false) }
     var showOnlineLyricsSearchSheet by remember { mutableStateOf(false) }
     var showSavedLyricsManagerSheet by remember { mutableStateOf(false) }
@@ -394,10 +385,9 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 620.dp)
+                .widthIn(max = if (showLyricsMode) 1100.dp else 620.dp)
                 .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .padding(horizontal = if (showLyricsMode) 14.dp else 20.dp, vertical = 10.dp)
         ) {
             if (!isEmbeddedTab) {
                 // Pill táctil superior para arrastrar y minimizar estilo Poweramp
@@ -505,121 +495,199 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            val useSkeuomorphicDeck = effectivePlayerStyle == PlayerStyle.SKEUOMORPHIC && !showLyricsMode
-            val useCavaInPlayer = effectivePersonalization.cava.enabledInPlayer ||
-                effectiveVisualizerStyle == ExperimentalVisualizerStyle.CAVA
-
-            if (useSkeuomorphicDeck) {
-                SkeuomorphicPlayerView(
+            if (showLyricsMode) {
+                val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
+                NowPlayingLyricsLayout(
                     song = song,
                     playbackState = playbackState,
                     positionMsFlow = playerViewModel.playbackPositionMs,
-                    visualizerBars = visualizerBars,
-                    showVisualizer = effectiveShowVisualizer,
-                    visualizerStyle = effectiveVisualizerStyle,
-                    cavaConfig = effectivePersonalization.cava,
-                    albumAccentColor = albumAccentColor ?: albumPalette?.primary,
-                    isDarkTheme = isDarkTheme,
-                    isAmoledTheme = isAmoledTheme,
+                    lyrics = lyrics,
+                    lyricsResolution = lyricsResolution,
+                    albumAccentColor = albumAccentColor,
+                    lyricsSettings = effectiveLyricsSettings,
+                    appFontStyle = effectiveFontStyle,
+                    songOffsetMs = songOffsetMs,
+                    showFpsMeter = settings.zephyrLab.lyricsFpsMeterEnabled,
+                    isLyricsFullscreen = isLyricsFullscreen,
+                    canCustomizeLyrics = canFullCustom,
+                    canEditMeta = canEditMeta,
                     canTechInfo = canTechInfo,
-                    onSeekTo = { playerViewModel.seekTo(it) },
+                    canSingles = canSingles,
+                    showMoreActionsMenu = showMoreActionsMenu,
+                    onToggleMoreActionsMenu = { showMoreActionsMenu = it },
+                    onSetLyricsFullscreen = { isLyricsFullscreen = it },
+                    onCloseLyrics = { showLyricsMode = false },
+                    onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
                     onTogglePlayPause = { playerViewModel.togglePlayPause() },
                     onNext = { playerViewModel.next() },
                     onPrevious = { playerViewModel.previous() },
                     onToggleShuffle = { playerViewModel.toggleShuffle() },
                     onCycleRepeat = { playerViewModel.cycleRepeat() },
-                    onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
-                    onOpenLyrics = { showLyricsMode = true },
-                    onOpenDiagnostics = { showDiagnosticsSheet = true },
-                    modifier = Modifier.fillMaxWidth()
+                    onSeekTo = { playerViewModel.seekTo(it) },
+                    onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
+                    onOpenOptions = { showLyricsOptionsSheet = true },
+                    onOpenOnlineSearch = { showOnlineLyricsSearchSheet = true },
+                    onSaveLrcBesideSong = { playerViewModel.saveCurrentLyricsBesideSong() },
+                    onSelectVersion = { choice -> playerViewModel.switchLyricsVersion(choice) },
+                    onOpenQueue = { showQueueSheet = true },
+                    onOpenEqualizer = onOpenEqualizer,
+                    waveformSection = { compact ->
+                        NowPlayingWaveformAndTimeSection(
+                            songSeed = song.id,
+                            durationMs = playbackState.durationMs,
+                            positionMsFlow = playerViewModel.playbackPositionMs,
+                            waveformConfig = effectivePersonalization.waveform,
+                            onSeekTo = { playerViewModel.seekTo(it) },
+                            compact = compact
+                        )
+                    },
+                    moreMenuItems = { onDismiss ->
+                        DropdownMenuItem(
+                            text = {
+                                val timerLabel = when {
+                                    playbackState.sleepAfterCurrentTrack -> "Temporizador: Fin pista"
+                                    playbackState.sleepTimerRemainingMs != null ->
+                                        "Temporizador (${formatDurationMs(playbackState.sleepTimerRemainingMs!!)})"
+                                    else -> "Temporizador de apagado"
+                                }
+                                Text(timerLabel)
+                            },
+                            leadingIcon = { AppVectorIcon(AppIcon.BEDTIME, null, size = 20.dp) },
+                            onClick = {
+                                onDismiss()
+                                showSleepDialog = true
+                            }
+                        )
+                        if (canSingles) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (song.isSingle) "Quitar marca de Sencillo" else "Marcar como Sencillo")
+                                },
+                                leadingIcon = { AppVectorIcon(AppIcon.ALBUM, null, size = 20.dp) },
+                                onClick = {
+                                    onDismiss()
+                                    playerViewModel.toggleSingleCurrent()
+                                }
+                            )
+                        }
+                        if (canEditMeta) {
+                            DropdownMenuItem(
+                                text = { Text("Editar metadatos") },
+                                leadingIcon = { AppVectorIcon(AppIcon.EDIT, null, size = 20.dp) },
+                                onClick = {
+                                    onDismiss()
+                                    showMetadataEditor = true
+                                }
+                            )
+                        }
+                        if (canTechInfo) {
+                            DropdownMenuItem(
+                                text = { Text("Diagnóstico de audio") },
+                                leadingIcon = { AppVectorIcon(AppIcon.GRAPHIC_EQ, null, size = 20.dp) },
+                                onClick = {
+                                    onDismiss()
+                                    showDiagnosticsSheet = true
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
-                if (canEditMeta) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.End,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        TextButton(
-                            onClick = { showMetadataEditor = true },
-                            modifier = Modifier.testTag("now_playing_edit_metadata_button")
-                        ) {
-                            AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Editar metadatos")
-                        }
-                    }
-                }
             } else {
-                // Zona central: Letras LRC personalizables o Carátula con pulso rítmico y transición compartida
-                if (showLyricsMode) {
-                    val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
-                    SyncedLyricsPanel(
-                        song = song,
-                        lyrics = lyrics,
-                        positionMsFlow = playerViewModel.playbackPositionMs,
-                        isPlaying = playbackState.isPlaying,
-                        playbackSpeed = playbackState.playbackSpeed,
-                        isBuffering = playbackState.isBuffering,
-                        showFpsMeter = settings.zephyrLab.lyricsFpsMeterEnabled,
-                        albumAccentColor = albumAccentColor,
-                        lyricsSettings = effectiveLyricsSettings,
-                        appFontStyle = effectiveFontStyle,
-                        songOffsetMs = songOffsetMs,
-                        isExpanded = isLyricsExpanded,
-                        canCustomizeLyrics = canFullCustom,
-                        hasLyricsToSave = !lyrics.isEmpty,
-                        onToggleExpand = { isLyricsExpanded = !isLyricsExpanded },
-                        onOpenOptions = { showLyricsOptionsSheet = true },
-                        onOpenOnlineSearch = { showOnlineLyricsSearchSheet = true },
-                        onSaveLrcBesideSong = { playerViewModel.saveCurrentLyricsBesideSong() },
-                        onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
-                        onSeekTo = { playerViewModel.seekTo(it) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (isLyricsExpanded) 480.dp else 340.dp)
-                    )
-                } else {
-                    val bassEnergy = remember(visualizerBars, playbackState.isPlaying, animLevel) {
-                        if (!playbackState.isPlaying || animLevel != AnimationLevel.NORMAL || visualizerBars.isEmpty()) {
-                            0f
-                        } else {
-                            val bands = minOf(6, visualizerBars.size)
-                            var sum = 0f
-                            for (i in 0 until bands) sum += visualizerBars[i]
-                            (sum / bands.toFloat()).coerceIn(0f, 1f)
-                        }
-                    }
-                    val pulseScale by animateFloatAsState(
-                        targetValue = 1f + bassEnergy * 0.030f,
-                        animationSpec = if (animLevel == AnimationLevel.NORMAL) {
-                            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
-                        } else {
-                            snap()
-                        },
-                        label = "artwork_bass_pulse"
-                    )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    val useSkeuomorphicDeck = effectivePlayerStyle == PlayerStyle.SKEUOMORPHIC
+                    val useCavaInPlayer = effectivePersonalization.cava.enabledInPlayer ||
+                        effectiveVisualizerStyle == ExperimentalVisualizerStyle.CAVA
 
-                    PlayerArtworkHero(
-                        song = song,
-                        isPlaying = playbackState.isPlaying,
-                        playerStyle = effectivePlayerStyle,
-                        animLevel = animLevel,
-                        fxLevel = fxLevel,
-                        slideDirection = slideDirection,
-                        pulseScale = pulseScale,
-                        artworkSharedModifier = sharedArtworkModifier,
-                        gestures = effectivePersonalization.gestures,
-                        onSeekDeltaMs = { deltaMs ->
-                            val curPos = playerViewModel.playbackPositionMs.value
-                            val nextPos = (curPos + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
-                            playerViewModel.seekTo(nextPos)
-                        },
-                        onNextTrack = { playerViewModel.next() },
-                        onPrevTrack = { playerViewModel.previous() },
-                        onMinimize = onClose,
-                        onOpenLyrics = { showLyricsMode = true }
-                    )
-                }
+                    if (useSkeuomorphicDeck) {
+                        SkeuomorphicPlayerView(
+                            song = song,
+                            playbackState = playbackState,
+                            positionMsFlow = playerViewModel.playbackPositionMs,
+                            visualizerBars = visualizerBars,
+                            showVisualizer = effectiveShowVisualizer,
+                            visualizerStyle = effectiveVisualizerStyle,
+                            cavaConfig = effectivePersonalization.cava,
+                            albumAccentColor = albumAccentColor ?: albumPalette?.primary,
+                            isDarkTheme = isDarkTheme,
+                            isAmoledTheme = isAmoledTheme,
+                            canTechInfo = canTechInfo,
+                            onSeekTo = { playerViewModel.seekTo(it) },
+                            onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                            onNext = { playerViewModel.next() },
+                            onPrevious = { playerViewModel.previous() },
+                            onToggleShuffle = { playerViewModel.toggleShuffle() },
+                            onCycleRepeat = { playerViewModel.cycleRepeat() },
+                            onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
+                            onOpenLyrics = { showLyricsMode = true },
+                            onOpenDiagnostics = { showDiagnosticsSheet = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (canEditMeta) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.End,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TextButton(
+                                    onClick = { showMetadataEditor = true },
+                                    modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Editar metadatos")
+                                }
+                            }
+                        }
+                    } else {
+                        val bassEnergy = remember(visualizerBars, playbackState.isPlaying, animLevel) {
+                            if (!playbackState.isPlaying || animLevel != AnimationLevel.NORMAL || visualizerBars.isEmpty()) {
+                                0f
+                            } else {
+                                val bands = minOf(6, visualizerBars.size)
+                                var sum = 0f
+                                for (i in 0 until bands) sum += visualizerBars[i]
+                                (sum / bands.toFloat()).coerceIn(0f, 1f)
+                            }
+                        }
+                        val pulseScale by animateFloatAsState(
+                            targetValue = 1f + bassEnergy * 0.030f,
+                            animationSpec = if (animLevel == AnimationLevel.NORMAL) {
+                                spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+                            } else {
+                                snap()
+                            },
+                            label = "artwork_bass_pulse"
+                        )
+
+                        PlayerArtworkHero(
+                            song = song,
+                            isPlaying = playbackState.isPlaying,
+                            playerStyle = effectivePlayerStyle,
+                            animLevel = animLevel,
+                            fxLevel = fxLevel,
+                            slideDirection = slideDirection,
+                            pulseScale = pulseScale,
+                            artworkSharedModifier = sharedArtworkModifier,
+                            gestures = effectivePersonalization.gestures,
+                            onSeekDeltaMs = { deltaMs ->
+                                val curPos = playerViewModel.playbackPositionMs.value
+                                val nextPos = (curPos + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
+                                playerViewModel.seekTo(nextPos)
+                            },
+                            onNextTrack = { playerViewModel.next() },
+                            onPrevTrack = { playerViewModel.previous() },
+                            onMinimize = onClose,
+                            onOpenLyrics = { showLyricsMode = true }
+                        )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -912,6 +980,8 @@ fun NowPlayingScreen(
                     }
                 }
             }
+            }
+            }
         }
     }
 
@@ -937,6 +1007,7 @@ fun NowPlayingScreen(
             onDismiss = { showLyricsOptionsSheet = false },
             savedLyricsCount = savedLyricsCount,
             bulkProgress = bulkLyricsProgress,
+            pendingJobsCount = pendingLyricsJobsCount,
             onOpenSavedLyricsManager = {
                 showLyricsOptionsSheet = false
                 showSavedLyricsManagerSheet = true
@@ -988,7 +1059,18 @@ fun NowPlayingScreen(
                 settingsViewModel.deleteSavedLyrics(uri)
                 playerViewModel.reloadCurrentLyrics()
             },
-            onDismiss = { showSavedLyricsManagerSheet = false }
+            onDismiss = { showSavedLyricsManagerSheet = false },
+            onlineLyricsMode = settings.onlineLyricsMode,
+            wifiOnly = settings.onlineLyricsWifiOnly,
+            autoLyricsAllowed = canAutoLyrics,
+            pendingJobsCount = pendingLyricsJobsCount,
+            onChangeOnlineMode = { settingsViewModel.setOnlineLyricsMode(it) },
+            onToggleWifiOnly = { settingsViewModel.setOnlineLyricsWifiOnly(it) },
+            onStartBulkUpgrade = { settingsViewModel.startBulkLyricsUpgrade() },
+            onRevertToOriginal = { entry ->
+                settingsViewModel.revertSavedLyricsToOriginal(entry)
+                playerViewModel.reloadCurrentLyrics()
+            }
         )
     }
 
@@ -1152,7 +1234,8 @@ private fun NowPlayingWaveformAndTimeSection(
     durationMs: Long,
     positionMsFlow: StateFlow<Long>,
     waveformConfig: WaveformConfig,
-    onSeekTo: (Long) -> Unit
+    onSeekTo: (Long) -> Unit,
+    compact: Boolean = false
 ) {
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val progress = if (durationMs > 0L) {
@@ -1169,10 +1252,10 @@ private fun NowPlayingWaveformAndTimeSection(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(if (compact) 38.dp else 54.dp)
     )
 
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
 
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1908,365 +1991,6 @@ private fun WaveformSeekBar(
                         radius = r,
                         center = Offset(x, centerY + offset)
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SyncedLyricsPanel(
-    song: Song,
-    lyrics: LrcDocument,
-    positionMsFlow: StateFlow<Long>,
-    isPlaying: Boolean,
-    playbackSpeed: Float,
-    isBuffering: Boolean,
-    showFpsMeter: Boolean,
-    albumAccentColor: Color?,
-    lyricsSettings: LyricsSettings,
-    appFontStyle: FontStyle,
-    songOffsetMs: Long,
-    isExpanded: Boolean,
-    canCustomizeLyrics: Boolean,
-    hasLyricsToSave: Boolean = false,
-    onToggleExpand: () -> Unit,
-    onOpenOptions: () -> Unit,
-    onOpenOnlineSearch: () -> Unit = {},
-    onSaveLrcBesideSong: () -> Unit = {},
-    onAdjustOffset: (Long) -> Unit,
-    onSeekTo: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val smoothPositionState = rememberSmoothLyricsPosition(
-        playerPositionFlow = positionMsFlow,
-        isPlaying = isPlaying,
-        playbackSpeed = playbackSpeed,
-        isBuffering = isBuffering,
-        smoothEnabled = lyricsSettings.smoothClockEnabled,
-        trackKey = song.uri
-    )
-    val fpsSample = rememberLyricsFpsTracker(enabled = showFpsMeter)
-    val fxLevel = LocalEffectsLevel.current
-    val hapticsEnabled = LocalHapticsEnabled.current
-    val haptic = LocalHapticFeedback.current
-    val allowBlur = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED
-    val resolvedColors = resolveLyricsColors(
-        lyricsSettings = lyricsSettings,
-        primaryAccent = MaterialTheme.colorScheme.primary,
-        albumAccentColor = albumAccentColor
-    )
-    val fontFamily = resolveLyricsFontFamily(lyricsSettings.fontOption, appFontStyle)
-    val baseWeight = if (lyricsSettings.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
-    val textAlign = when (lyricsSettings.alignment) {
-        LyricsAlignment.LEFT -> TextAlign.Start
-        LyricsAlignment.CENTER -> TextAlign.Center
-        LyricsAlignment.RIGHT -> TextAlign.End
-    }
-    val scaleOrigin = when (lyricsSettings.alignment) {
-        LyricsAlignment.LEFT -> TransformOrigin(0f, 0.5f)
-        LyricsAlignment.CENTER -> TransformOrigin(0.5f, 0.5f)
-        LyricsAlignment.RIGHT -> TransformOrigin(1f, 0.5f)
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        tonalElevation = 4.dp,
-        modifier = modifier
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            LyricsBackgroundBackdrop(
-                songUri = song.uri,
-                albumAccentColor = albumAccentColor,
-                lyricsSettings = lyricsSettings
-            )
-
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.14f),
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.clickable { onAdjustOffset(-100L) }
-                        ) {
-                            Text(
-                                text = "-0.1s",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                        Text(
-                            text = if (songOffsetMs == 0L) lyricsSettings.presetName
-                            else "${if (songOffsetMs > 0) "+" else ""}${songOffsetMs}ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.9f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        Surface(
-                            color = Color.White.copy(alpha = 0.14f),
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.clickable { onAdjustOffset(100L) }
-                        ) {
-                            Text(
-                                text = "+0.1s",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onOpenOnlineSearch,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("lyrics_search_online_button")
-                        ) {
-                            AppVectorIcon(
-                                icon = AppIcon.SEARCH,
-                                contentDescription = "Buscar letra",
-                                tint = Color.White,
-                                size = 18.dp
-                            )
-                        }
-                        if (hasLyricsToSave) {
-                            IconButton(
-                                onClick = onSaveLrcBesideSong,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("lyrics_save_lrc_button")
-                            ) {
-                                AppVectorIcon(
-                                    icon = AppIcon.SAVE,
-                                    contentDescription = "Guardar .lrc junto a la canción",
-                                    tint = Color.White,
-                                    size = 18.dp
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onToggleExpand,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            AppVectorIcon(
-                                icon = if (isExpanded) AppIcon.CLOSE_FULLSCREEN else AppIcon.OPEN_IN_FULL,
-                                contentDescription = if (isExpanded) "Contraer letras" else "Expandir letras",
-                                tint = Color.White,
-                                size = 18.dp
-                            )
-                        }
-                        if (canCustomizeLyrics) {
-                            IconButton(
-                                onClick = onOpenOptions,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("lyrics_options_button")
-                            ) {
-                                AppVectorIcon(
-                                    icon = AppIcon.TUNE,
-                                    contentDescription = "Opciones de letras",
-                                    tint = Color.White,
-                                    size = 20.dp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (lyrics.isEmpty) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp)
-                    ) {
-                        Text(
-                            text = "Sin letras locales",
-                            fontFamily = fontFamily,
-                            fontWeight = baseWeight,
-                            fontSize = lyricsSettings.fontSizeSp.sp,
-                            color = resolvedColors.inactive,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        FilledTonalButton(
-                            onClick = onOpenOnlineSearch,
-                            modifier = Modifier.testTag("lyrics_empty_search_button")
-                        ) {
-                            AppVectorIcon(AppIcon.SEARCH, null, size = 18.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Buscar letra")
-                        }
-                    }
-                } else {
-                    val activeIndex by remember(lyrics, songOffsetMs) {
-                        derivedStateOf {
-                            lyrics.activeLineIndex(smoothPositionState.value, songOffsetMs)
-                        }
-                    }
-                    val activeGap by remember(lyrics, songOffsetMs) {
-                        derivedStateOf {
-                            if (lyrics.isPlainOnly) null
-                            else findInstrumentalGap(
-                                lines = lyrics.lines,
-                                positionMs = lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                            )
-                        }
-                    }
-                    val listState = rememberLazyListState()
-                    val useMotion = fxLevel != EffectsLevel.OFF && lyricsSettings.animationType != LyricsAnimationType.NONE
-                    val cascadeState = rememberSmoothLyricsScrollController(
-                        listState = listState,
-                        activeIndex = activeIndex,
-                        autoScrollEnabled = lyricsSettings.autoScroll,
-                        scrollSpeed = lyricsSettings.scrollSpeed,
-                        useMotion = useMotion,
-                        staggerEnabled = lyricsSettings.staggerEnabled,
-                        lineCount = lyrics.lines.size
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(
-                                start = 18.dp,
-                                end = 18.dp,
-                                top = 20.dp,
-                                bottom = 96.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(lyricsSettings.lineSpacingDp.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("synced_lyrics_lazy_column")
-                        ) {
-                            itemsIndexed(
-                                items = lyrics.lines,
-                                key = { idx, line -> "${line.timestampMs}_$idx" }
-                            ) { idx, line ->
-                                val isHighlighted = if (lyrics.isPlainOnly) true else idx == activeIndex
-                                val isPast = !lyrics.isPlainOnly && activeIndex >= 0 && idx < activeIndex
-                                val nextLineTimestampMs = lyrics.lines.getOrNull(idx + 1)?.timestampMs
-
-                                val clickMod = if (lyricsSettings.tapToSeek && !lyrics.isPlainOnly) {
-                                    Modifier.clickable {
-                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val seekTarget = (line.timestampMs + lyrics.offsetMs + songOffsetMs).coerceAtLeast(0L)
-                                        onSeekTo(seekTarget)
-                                    }
-                                } else Modifier
-
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    if (idx == 0 && activeGap?.afterLineIndex == -1) {
-                                        InstrumentalPauseDots(
-                                            gapState = activeGap,
-                                            alignment = lyricsSettings.alignment,
-                                            activeColor = resolvedColors.activeWord,
-                                            secondaryColor = resolvedColors.secondaryGradient,
-                                            effectivePositionProvider = {
-                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                            },
-                                            modifier = Modifier.padding(bottom = 8.dp)
-                                        )
-                                    }
-
-                                    SmoothLyricsLineContainer(
-                                        lineIndex = idx,
-                                        activeIndex = activeIndex,
-                                        isHighlighted = isHighlighted,
-                                        isPlainOnly = lyrics.isPlainOnly,
-                                        lyricsSettings = lyricsSettings,
-                                        useMotion = useMotion,
-                                        allowBlur = allowBlur,
-                                        scaleOrigin = scaleOrigin,
-                                        cascadeState = cascadeState,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(clickMod)
-                                            .padding(vertical = 4.dp)
-                                    ) { focusProvider ->
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            LyricsCanvasText(
-                                                line = line,
-                                                nextLineTimestampMs = nextLineTimestampMs,
-                                                isHighlighted = isHighlighted,
-                                                isPast = isPast,
-                                                isPlainOnly = lyrics.isPlainOnly,
-                                                fontFamily = fontFamily,
-                                                baseWeight = baseWeight,
-                                                textAlign = textAlign,
-                                                lyricsSettings = lyricsSettings,
-                                                resolvedColors = resolvedColors,
-                                                effectivePositionProvider = {
-                                                    lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                                },
-                                                focusProvider = focusProvider
-                                            )
-
-                                            if (lyricsSettings.showTranslatedLyrics && !line.secondaryText.isNullOrBlank()) {
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                val secondaryColor = when {
-                                                    isHighlighted -> resolvedColors.active
-                                                    isPast -> resolvedColors.past
-                                                    else -> resolvedColors.inactive
-                                                }.copy(alpha = 0.80f)
-                                                Text(
-                                                    text = line.secondaryText,
-                                                    fontFamily = fontFamily,
-                                                    fontWeight = FontWeight.Normal,
-                                                    fontSize = (lyricsSettings.fontSizeSp * 0.72f).coerceAtLeast(12f).sp,
-                                                    lineHeight = (lyricsSettings.fontSizeSp * 0.96f).sp,
-                                                    color = secondaryColor,
-                                                    textAlign = textAlign,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (activeGap?.afterLineIndex == idx) {
-                                        InstrumentalPauseDots(
-                                            gapState = activeGap,
-                                            alignment = lyricsSettings.alignment,
-                                            activeColor = resolvedColors.activeWord,
-                                            secondaryColor = resolvedColors.secondaryGradient,
-                                            effectivePositionProvider = {
-                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                            },
-                                            modifier = Modifier.padding(top = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (showFpsMeter) {
-                            LyricsFpsMeterBadge(
-                                sample = fpsSample,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                            )
-                        }
-                    }
                 }
             }
         }

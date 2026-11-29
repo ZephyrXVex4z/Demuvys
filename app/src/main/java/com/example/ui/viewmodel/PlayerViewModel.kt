@@ -16,7 +16,9 @@ import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.LrclibLyricsCandidate
+import com.example.data.repository.LyricsResolutionResult
 import com.example.data.repository.OnlineLyricsDisabledException
+import com.example.data.repository.OnlineLyricsNetworkBlockedException
 import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
@@ -27,6 +29,8 @@ import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
 import com.example.model.LufsTelemetry
+import com.example.model.LyricsPanelSize
+import com.example.model.LyricsVersionChoice
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.shortcut.ZephyrShortcutManager
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -104,6 +109,9 @@ class PlayerViewModel(
     private val _lyricsRawText = MutableStateFlow<String?>(null)
     val lyricsRawText: StateFlow<String?> = _lyricsRawText.asStateFlow()
 
+    private val _lyricsResolution = MutableStateFlow(LyricsResolutionResult())
+    val lyricsResolution: StateFlow<LyricsResolutionResult> = _lyricsResolution.asStateFlow()
+
     private val _onlineSearchResults = MutableStateFlow<List<LrclibLyricsCandidate>>(emptyList())
     val onlineSearchResults: StateFlow<List<LrclibLyricsCandidate>> = _onlineSearchResults.asStateFlow()
 
@@ -131,7 +139,7 @@ class PlayerViewModel(
             eqRepository.applyAutoEqForSong(song)
         }
 
-        // Observar cambios de canción para cargar .lrc y extraer paleta de carátula
+        // Observar cambios de canción para cargar letras y extraer paleta de carátula
         viewModelScope.launch {
             playbackState
                 .map { it.currentSong }
@@ -143,16 +151,49 @@ class PlayerViewModel(
                     if (song == null) {
                         _lyrics.value = LrcDocument()
                         _lyricsRawText.value = null
+                        _lyricsResolution.value = LyricsResolutionResult()
                         _albumAccentColor.value = null
                         _albumPalette.value = null
                     } else {
-                        _lyrics.value = libraryRepository.loadLyricsForSong(song)
-                        _lyricsRawText.value = libraryRepository.getRawLyricsForSong(song)
+                        val resolution = libraryRepository.resolveLyricsForSong(song, triggerBackgroundAuto = true)
+                        _lyricsResolution.value = resolution
+                        _lyrics.value = resolution.document
+                        _lyricsRawText.value = resolution.rawText
                         val palette = AudioArtworkFetcher.extractAlbumPalette(context, song.uri)
                         _albumPalette.value = palette
                         _albumAccentColor.value = palette?.primary
                             ?: AudioArtworkFetcher.extractAccentColor(context, song.uri)
                     }
+                }
+        }
+
+        // Actualizar letras automáticamente si terminó una búsqueda/auto-mejora en segundo plano
+        if (onlineLyricsRepository != null) {
+            viewModelScope.launch {
+                onlineLyricsRepository.lyricsUpdatedEvents.collect { updatedUri ->
+                    val current = playbackState.value.currentSong ?: return@collect
+                    if (current.uri == updatedUri) {
+                        val resolution = libraryRepository.resolveLyricsForSong(current, triggerBackgroundAuto = false)
+                        _lyricsResolution.value = resolution
+                        _lyrics.value = resolution.document
+                        _lyricsRawText.value = resolution.rawText
+                    }
+                }
+            }
+        }
+
+        // Re-evaluar resolución de letras si el usuario cambia el modo online o interruptor en vivo
+        viewModelScope.launch {
+            settingsRepository.settingsFlow
+                .map { it.onlineLyricsMode to it.onlineLyricsSearchEnabled }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    val current = playbackState.value.currentSong ?: return@collect
+                    val resolution = libraryRepository.resolveLyricsForSong(current, triggerBackgroundAuto = true)
+                    _lyricsResolution.value = resolution
+                    _lyrics.value = resolution.document
+                    _lyricsRawText.value = resolution.rawText
                 }
         }
 
@@ -278,24 +319,44 @@ class PlayerViewModel(
     }
 
     // ==========================================
-    // Letras: Recarga, Búsqueda LRCLIB y Guardado .lrc
+    // Letras: Recarga, Versiones, Búsqueda Online y Guardado .lrc
     // ==========================================
 
     fun reloadCurrentLyrics() {
         val current = playbackState.value.currentSong ?: return
         viewModelScope.launch {
-            _lyrics.value = libraryRepository.loadLyricsForSong(current)
-            _lyricsRawText.value = libraryRepository.getRawLyricsForSong(current)
+            val resolution = libraryRepository.resolveLyricsForSong(current, triggerBackgroundAuto = false)
+            _lyricsResolution.value = resolution
+            _lyrics.value = resolution.document
+            _lyricsRawText.value = resolution.rawText
+        }
+    }
+
+    fun switchLyricsVersion(choice: LyricsVersionChoice) {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            val resolution = libraryRepository.switchLyricsVersion(current, choice)
+            _lyricsResolution.value = resolution
+            _lyrics.value = resolution.document
+            _lyricsRawText.value = resolution.rawText
+            _editorFeedback.tryEmit("Mostrando versión ${choice.label}.")
+        }
+    }
+
+    fun setLyricsPanelSize(panelSize: LyricsPanelSize) {
+        viewModelScope.launch {
+            settingsRepository.setLyricsPanelSize(panelSize)
         }
     }
 
     fun searchOnlineLyrics(title: String, artist: String, album: String) {
         val repo = onlineLyricsRepository ?: return
+        val durationMs = playbackState.value.currentSong?.durationMs ?: 0L
         viewModelScope.launch {
             _isSearchingOnlineLyrics.value = true
             _onlineLyricsError.value = null
             runCatching {
-                repo.searchCandidates(title, artist, album)
+                repo.searchCandidates(title, artist, album, durationMs = durationMs)
             }.onSuccess { list ->
                 _onlineSearchResults.value = list
                 if (list.isEmpty()) {
@@ -305,6 +366,7 @@ class PlayerViewModel(
                 _onlineSearchResults.value = emptyList()
                 _onlineLyricsError.value = when (err) {
                     is OnlineLyricsDisabledException -> err.message
+                    is OnlineLyricsNetworkBlockedException -> err.message
                     else -> "Sin conexión o error consultando LRCLIB: ${err.message ?: "revisa tu red"}"
                 }
             }
@@ -328,12 +390,13 @@ class PlayerViewModel(
         val repo = onlineLyricsRepository ?: return
         viewModelScope.launch {
             val saved = repo.applyCandidateToSong(song, candidate)
-            if (playbackState.value.currentSong?.uri == song.uri) {
-                _lyrics.value = LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = "lrclib")
-                _lyricsRawText.value = saved.rawLrc
-            }
             if (alsoSaveBesideSong) {
-                val res = libraryRepository.saveLyricsBesideSong(song, saved.rawLrc)
+                val exportRaw = if (LrcParser.looksLikeTtml(saved.rawLrc)) {
+                    LrcParser.toEnhancedLrc(LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = saved.source))
+                } else {
+                    saved.rawLrc
+                }
+                val res = libraryRepository.saveLyricsBesideSong(song, exportRaw)
                 res.onSuccess { lrcUri ->
                     if (song.id > 0L) {
                         playbackController.updateSongInQueue(song.copy(lrcUri = lrcUri))
@@ -343,7 +406,13 @@ class PlayerViewModel(
                     _editorFeedback.tryEmit("Guardada en Room, pero no se pudo escribir .lrc local: ${err.message}")
                 }
             } else {
-                _editorFeedback.tryEmit("Letra aplicada y guardada offline en Room.")
+                _editorFeedback.tryEmit("Letra (${candidate.qualityType.badgeLabel}) aplicada y guardada offline en Room.")
+            }
+            if (playbackState.value.currentSong?.uri == song.uri) {
+                val resolution = libraryRepository.resolveLyricsForSong(song, triggerBackgroundAuto = false)
+                _lyricsResolution.value = resolution
+                _lyrics.value = resolution.document
+                _lyricsRawText.value = resolution.rawText
             }
         }
     }
@@ -351,25 +420,24 @@ class PlayerViewModel(
     fun saveCurrentLyricsBesideSong(rawOverride: String? = null) {
         val current = playbackState.value.currentSong ?: return
         viewModelScope.launch {
-            val raw = rawOverride?.takeIf { it.isNotBlank() }
+            val rawCandidate = rawOverride?.takeIf { it.isNotBlank() }
                 ?: _lyricsRawText.value
                 ?: libraryRepository.getRawLyricsForSong(current)
-                ?: _lyrics.value.lines.joinToString("\n") { line ->
-                    if (_lyrics.value.isPlainOnly) line.text
-                    else {
-                        val m = line.timestampMs / 60_000L
-                        val s = (line.timestampMs % 60_000L) / 1000L
-                        val cs = (line.timestampMs % 1000L) / 10L
-                        String.format("[%02d:%02d.%02d]%s", m, s, cs, line.text)
-                    }
-                }
+            val raw = when {
+                rawCandidate.isNullOrBlank() -> LrcParser.toEnhancedLrc(_lyrics.value)
+                LrcParser.looksLikeTtml(rawCandidate) -> LrcParser.toEnhancedLrc(LrcParser.parseOrPlain(rawCandidate))
+                else -> rawCandidate
+            }
             val result = libraryRepository.saveLyricsBesideSong(current, raw)
             result.onSuccess { lrcUri ->
+                val updatedSong = if (current.id > 0L) current.copy(lrcUri = lrcUri) else current
                 if (current.id > 0L) {
-                    playbackController.updateSongInQueue(current.copy(lrcUri = lrcUri))
+                    playbackController.updateSongInQueue(updatedSong)
                 }
-                _lyrics.value = LrcParser.parseOrPlain(raw, sourceLabel = "local")
-                _lyricsRawText.value = raw
+                val resolution = libraryRepository.resolveLyricsForSong(updatedSong, triggerBackgroundAuto = false)
+                _lyricsResolution.value = resolution
+                _lyrics.value = resolution.document
+                _lyricsRawText.value = resolution.rawText
                 _editorFeedback.tryEmit("Archivo .lrc guardado junto a la canción.")
             }.onFailure { err ->
                 _editorFeedback.tryEmit(err.message ?: "No se pudo guardar el archivo .lrc.")

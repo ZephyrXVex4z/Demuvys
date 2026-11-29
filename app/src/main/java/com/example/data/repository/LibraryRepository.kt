@@ -32,6 +32,10 @@ import com.example.data.scanner.CoverArtUpdate
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.ScanProgressState
 import com.example.data.scanner.TagEditOutcome
+import com.example.data.preferences.SettingsRepository
+import com.example.model.LyricsQualityType
+import com.example.model.LyricsVersionChoice
+import com.example.model.OnlineLyricsMode
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
 import com.example.model.GenreSummary
@@ -58,6 +62,19 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class LyricsResolutionResult(
+    val document: LrcDocument = LrcDocument(),
+    val rawText: String? = null,
+    val qualityType: LyricsQualityType = LyricsQualityType.NONE,
+    val sourceLabel: String = "",
+    val activeVersion: LyricsVersionChoice? = null,
+    val availableVersions: Set<LyricsVersionChoice> = emptySet(),
+    val localQualityType: LyricsQualityType = LyricsQualityType.NONE,
+    val onlineQualityType: LyricsQualityType = LyricsQualityType.NONE,
+    val originalQualityType: LyricsQualityType = LyricsQualityType.NONE,
+    val onlineSourceLabel: String = ""
+)
+
 /**
  * Repositorio central de la biblioteca musical local (Room + SAF Scanner + Historial + Playlists Inteligentes + Editor de Metadatos + LRC).
  */
@@ -73,7 +90,8 @@ class LibraryRepository(
     private val scrobbleDao: ScrobbleDao? = null,
     private val savedLyricsDao: SavedLyricsDao? = null,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
-    private val lastFmRepository: LastFmRepository? = null
+    private val lastFmRepository: LastFmRepository? = null,
+    private val settingsRepository: SettingsRepository? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -675,59 +693,281 @@ class LibraryRepository(
         songDao.getSongByUri(fileUri)?.toDomain() ?: entity.copy(id = rowId).toDomain()
     }
 
+    private fun readLocalLrcRaw(song: Song): String? {
+        val lrcUriStr = song.lrcUri ?: return null
+        if (lrcUriStr.isBlank()) return null
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     /**
-     * Resolución en 3 niveles:
-     * 1) Archivo `.lrc` local junto a la canción (`song.lrcUri`).
-     * 2) Letras guardadas en Room (`saved_lyrics`).
-     * 3) Búsqueda opcional en LRCLIB únicamente si `onlineLyricsSearchEnabled == true`.
+     * Resuelve las letras activas para [song] respetando el modo online (`MANUAL`, `AUTO_SEARCH`,
+     * `AUTO_UPGRADE`, `PREFER_LOCAL`), las versiones guardadas (`Local`, `Online`, `Original`)
+     * y disparando búsqueda/auto-mejora en segundo plano cuando corresponda.
      */
-    suspend fun loadLyricsForSong(song: Song): LrcDocument = withContext(Dispatchers.IO) {
-        // 1. Archivo .lrc local
-        val lrcUriStr = song.lrcUri
-        if (!lrcUriStr.isNullOrBlank()) {
-            val localText = runCatching {
-                context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
-                    stream.bufferedReader(Charsets.UTF_8).readText()
+    suspend fun resolveLyricsForSong(
+        song: Song,
+        triggerBackgroundAuto: Boolean = true
+    ): LyricsResolutionResult = withContext(Dispatchers.IO) {
+        val localRaw = readLocalLrcRaw(song)
+        val localDoc = localRaw?.let { LrcParser.parseOrPlain(it, sourceLabel = "local") }?.takeIf { !it.isEmpty }
+        val localQuality = localDoc?.qualityType() ?: LyricsQualityType.NONE
+
+        val cached = savedLyricsDao?.getBySongUri(song.uri)
+            ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
+
+        val onlineRaw: String?
+        val onlineSource: String
+        if (cached != null) {
+            val candidateOnline = cached.onlineRawLrc.ifBlank {
+                if (cached.source != "local") cached.rawLrc else ""
+            }
+            onlineRaw = candidateOnline.takeIf { it.isNotBlank() }
+            onlineSource = cached.onlineSource.ifBlank {
+                cached.source.takeIf { it != "local" } ?: "lrclib"
+            }
+        } else {
+            onlineRaw = null
+            onlineSource = ""
+        }
+        val onlineDoc = onlineRaw?.let { LrcParser.parseOrPlain(it, sourceLabel = onlineSource) }?.takeIf { !it.isEmpty }
+        val onlineQuality = onlineDoc?.qualityType() ?: LyricsQualityType.NONE
+
+        val originalRaw = cached?.previousRawLrc?.takeIf { it.isNotBlank() }
+        val originalSource = cached?.previousSource?.ifBlank { "local" } ?: "local"
+        val originalDoc = originalRaw?.let { LrcParser.parseOrPlain(it, sourceLabel = originalSource) }?.takeIf { !it.isEmpty }
+        val originalQuality = originalDoc?.qualityType() ?: LyricsQualityType.NONE
+
+        val availableVersions = buildSet {
+            if (localDoc != null) add(LyricsVersionChoice.LOCAL)
+            if (onlineDoc != null) add(LyricsVersionChoice.ONLINE)
+            if (originalDoc != null) add(LyricsVersionChoice.ORIGINAL)
+        }
+
+        val settings = settingsRepository?.getCurrentSettings()
+        val mode = settings?.onlineLyricsMode ?: OnlineLyricsMode.MANUAL
+        val onlineEnabled = settings?.onlineLyricsSearchEnabled ?: false
+
+        var chosenDoc: LrcDocument? = null
+        var chosenRaw: String? = null
+        var chosenSource = ""
+        var chosenVersion: LyricsVersionChoice? = null
+
+        val explicitFlag = cached?.activeVersion.orEmpty()
+        when {
+            explicitFlag == "ORIGINAL" && originalDoc != null -> {
+                chosenDoc = originalDoc
+                chosenRaw = originalRaw
+                chosenSource = originalSource
+                chosenVersion = LyricsVersionChoice.ORIGINAL
+            }
+            explicitFlag == "LOCAL" && localDoc != null -> {
+                chosenDoc = localDoc
+                chosenRaw = localRaw
+                chosenSource = "local"
+                chosenVersion = LyricsVersionChoice.LOCAL
+            }
+            explicitFlag == "ONLINE_PINNED" && onlineDoc != null -> {
+                chosenDoc = onlineDoc
+                chosenRaw = onlineRaw
+                chosenSource = onlineSource
+                chosenVersion = LyricsVersionChoice.ONLINE
+            }
+            mode == OnlineLyricsMode.PREFER_LOCAL -> {
+                when {
+                    localDoc != null -> {
+                        chosenDoc = localDoc
+                        chosenRaw = localRaw
+                        chosenSource = "local"
+                        chosenVersion = LyricsVersionChoice.LOCAL
+                    }
+                    onlineDoc != null -> {
+                        chosenDoc = onlineDoc
+                        chosenRaw = onlineRaw
+                        chosenSource = onlineSource
+                        chosenVersion = LyricsVersionChoice.ONLINE
+                    }
+                    originalDoc != null -> {
+                        chosenDoc = originalDoc
+                        chosenRaw = originalRaw
+                        chosenSource = originalSource
+                        chosenVersion = LyricsVersionChoice.ORIGINAL
+                    }
                 }
-            }.getOrNull()
-            if (!localText.isNullOrBlank()) {
-                val doc = LrcParser.parseOrPlain(localText, sourceLabel = "local")
-                if (!doc.isEmpty) return@withContext doc
+            }
+            else -> {
+                when {
+                    explicitFlag == "ONLINE" && onlineDoc != null -> {
+                        if (localDoc != null && localQuality.rank > onlineQuality.rank && mode == OnlineLyricsMode.AUTO_UPGRADE) {
+                            chosenDoc = localDoc
+                            chosenRaw = localRaw
+                            chosenSource = "local"
+                            chosenVersion = LyricsVersionChoice.LOCAL
+                        } else {
+                            chosenDoc = onlineDoc
+                            chosenRaw = onlineRaw
+                            chosenSource = onlineSource
+                            chosenVersion = LyricsVersionChoice.ONLINE
+                        }
+                    }
+                    localDoc != null && onlineDoc != null -> {
+                        if (onlineQuality.rank > localQuality.rank) {
+                            chosenDoc = onlineDoc
+                            chosenRaw = onlineRaw
+                            chosenSource = onlineSource
+                            chosenVersion = LyricsVersionChoice.ONLINE
+                        } else {
+                            chosenDoc = localDoc
+                            chosenRaw = localRaw
+                            chosenSource = "local"
+                            chosenVersion = LyricsVersionChoice.LOCAL
+                        }
+                    }
+                    localDoc != null -> {
+                        chosenDoc = localDoc
+                        chosenRaw = localRaw
+                        chosenSource = "local"
+                        chosenVersion = LyricsVersionChoice.LOCAL
+                    }
+                    onlineDoc != null -> {
+                        chosenDoc = onlineDoc
+                        chosenRaw = onlineRaw
+                        chosenSource = onlineSource
+                        chosenVersion = LyricsVersionChoice.ONLINE
+                    }
+                    originalDoc != null -> {
+                        chosenDoc = originalDoc
+                        chosenRaw = originalRaw
+                        chosenSource = originalSource
+                        chosenVersion = LyricsVersionChoice.ORIGINAL
+                    }
+                }
             }
         }
 
-        // 2. Room saved_lyrics
-        val cached = savedLyricsDao?.getBySongUri(song.uri)
-            ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
-        if (cached != null && cached.rawLrc.isNotBlank()) {
-            val doc = LrcParser.parseOrPlain(cached.rawLrc, sourceLabel = cached.source)
-            if (!doc.isEmpty) return@withContext doc
+        // Fallback heredado si el repositorio se instanció sin SettingsRepository
+        if (chosenDoc == null && settingsRepository == null) {
+            val candidate = onlineLyricsRepository?.fetchBestForSong(song)
+            if (candidate != null && candidate.bestRawText.isNotBlank()) {
+                val saved = onlineLyricsRepository.applyCandidateToSong(song, candidate)
+                val doc = LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = saved.source)
+                return@withContext LyricsResolutionResult(
+                    document = doc,
+                    rawText = saved.rawLrc,
+                    qualityType = doc.qualityType(),
+                    sourceLabel = saved.source,
+                    activeVersion = LyricsVersionChoice.ONLINE,
+                    availableVersions = setOf(LyricsVersionChoice.ONLINE),
+                    onlineQualityType = doc.qualityType(),
+                    onlineSourceLabel = saved.source
+                )
+            }
         }
 
-        // 3. Búsqueda opcional en internet (solo si el usuario activó el interruptor en Ajustes)
-        val candidate = onlineLyricsRepository?.fetchBestForSong(song)
-        if (candidate != null && candidate.bestRawText.isNotBlank()) {
-            val saved = onlineLyricsRepository.applyCandidateToSong(song, candidate)
-            return@withContext LrcParser.parseOrPlain(saved.rawLrc, sourceLabel = "lrclib")
+        val resolvedDoc = chosenDoc ?: LrcDocument()
+        val resolvedQuality = resolvedDoc.qualityType()
+
+        if (triggerBackgroundAuto && onlineEnabled && mode.allowsBackgroundAuto) {
+            onlineLyricsRepository?.scheduleAutoLyricsForSong(
+                song = song,
+                mode = mode,
+                currentRaw = chosenRaw,
+                currentSource = chosenSource,
+                currentQuality = resolvedQuality
+            )
         }
 
-        LrcDocument()
+        LyricsResolutionResult(
+            document = resolvedDoc,
+            rawText = chosenRaw,
+            qualityType = resolvedQuality,
+            sourceLabel = chosenSource,
+            activeVersion = chosenVersion,
+            availableVersions = availableVersions,
+            localQualityType = localQuality,
+            onlineQualityType = onlineQuality,
+            originalQualityType = originalQuality,
+            onlineSourceLabel = onlineSource
+        )
     }
 
-    suspend fun getRawLyricsForSong(song: Song): String? = withContext(Dispatchers.IO) {
-        val lrcUriStr = song.lrcUri
-        if (!lrcUriStr.isNullOrBlank()) {
-            val localText = runCatching {
-                context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
-                    stream.bufferedReader(Charsets.UTF_8).readText()
+    /**
+     * Cambia activamente entre versiones (`Local`, `Online`, `Original`) para [song].
+     */
+    suspend fun switchLyricsVersion(song: Song, choice: LyricsVersionChoice): LyricsResolutionResult =
+        withContext(Dispatchers.IO) {
+            val cached = savedLyricsDao?.getBySongUri(song.uri)
+                ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
+            val settings = settingsRepository?.getCurrentSettings()
+            val mode = settings?.onlineLyricsMode ?: OnlineLyricsMode.MANUAL
+
+            when (choice) {
+                LyricsVersionChoice.LOCAL -> {
+                    val localRaw = readLocalLrcRaw(song)
+                    if (localRaw != null && cached != null) {
+                        savedLyricsDao?.updateActiveVersion(cached.songUri, "LOCAL")
+                    }
                 }
-            }.getOrNull()
-            if (!localText.isNullOrBlank()) return@withContext localText
+                LyricsVersionChoice.ONLINE -> {
+                    if (cached != null) {
+                        val onlineRaw = cached.onlineRawLrc.ifBlank {
+                            if (cached.source != "local") cached.rawLrc else ""
+                        }
+                        if (onlineRaw.isNotBlank()) {
+                            val onlineSrc = cached.onlineSource.ifBlank {
+                                cached.source.takeIf { it != "local" } ?: "lrclib"
+                            }
+                            val parsed = LrcParser.parseOrPlain(onlineRaw, sourceLabel = onlineSrc)
+                            val flag = if (mode == OnlineLyricsMode.PREFER_LOCAL) "ONLINE_PINNED" else "ONLINE"
+                            savedLyricsDao?.upsert(
+                                cached.copy(
+                                    rawLrc = onlineRaw,
+                                    source = onlineSrc,
+                                    qualityRank = parsed.qualityType().rank,
+                                    isSynced = !parsed.isPlainOnly,
+                                    hasWordTiming = parsed.hasEnhancedTiming,
+                                    hasTranslation = parsed.hasBilingualLines,
+                                    activeVersion = flag,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                }
+                LyricsVersionChoice.ORIGINAL -> {
+                    if (cached != null && cached.previousRawLrc.isNotBlank()) {
+                        val prevSrc = cached.previousSource.ifBlank { "local" }
+                        val parsed = LrcParser.parseOrPlain(cached.previousRawLrc, sourceLabel = prevSrc)
+                        val rank = cached.previousQualityRank.takeIf { it > 0 } ?: parsed.qualityType().rank
+                        savedLyricsDao?.upsert(
+                            cached.copy(
+                                rawLrc = cached.previousRawLrc,
+                                source = prevSrc,
+                                qualityRank = rank,
+                                isSynced = !parsed.isPlainOnly,
+                                hasWordTiming = parsed.hasEnhancedTiming,
+                                hasTranslation = parsed.hasBilingualLines,
+                                activeVersion = "ORIGINAL",
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+            resolveLyricsForSong(song, triggerBackgroundAuto = false)
         }
-        val cached = savedLyricsDao?.getBySongUri(song.uri)
-            ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
-        cached?.rawLrc
-    }
+
+    /**
+     * API compatible previa que devuelve el [LrcDocument] resuelto para [song].
+     */
+    suspend fun loadLyricsForSong(song: Song): LrcDocument =
+        resolveLyricsForSong(song, triggerBackgroundAuto = true).document
+
+    suspend fun getRawLyricsForSong(song: Song): String? =
+        resolveLyricsForSong(song, triggerBackgroundAuto = false).rawText
 
     fun observeSavedLyrics(): Flow<List<SavedLyricsEntity>> =
         savedLyricsDao?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList())
@@ -745,6 +985,24 @@ class LibraryRepository(
         source: String = "manual"
     ): SavedLyricsEntity = withContext(Dispatchers.IO) {
         val parsed = LrcParser.parseOrPlain(rawLrc, sourceLabel = source)
+        val newRank = parsed.qualityType().rank
+        val existing = savedLyricsDao?.getBySongUri(songUri)
+        val prevRaw = when {
+            existing != null && existing.previousRawLrc.isNotBlank() -> existing.previousRawLrc
+            existing != null && existing.rawLrc.isNotBlank() && existing.rawLrc != rawLrc -> existing.rawLrc
+            else -> ""
+        }
+        val prevSource = when {
+            existing != null && existing.previousRawLrc.isNotBlank() -> existing.previousSource
+            existing != null && existing.rawLrc.isNotBlank() && existing.rawLrc != rawLrc -> existing.source
+            else -> ""
+        }
+        val prevRank = when {
+            existing != null && existing.previousRawLrc.isNotBlank() -> existing.previousQualityRank
+            existing != null && existing.rawLrc.isNotBlank() && existing.rawLrc != rawLrc -> existing.qualityRank
+            else -> 0
+        }
+        val keepExistingOnline = source == "local" && existing != null && existing.onlineRawLrc.isNotBlank()
         val entity = SavedLyricsEntity(
             songUri = songUri,
             title = title,
@@ -756,7 +1014,15 @@ class LibraryRepository(
             isSynced = !parsed.isPlainOnly,
             hasWordTiming = parsed.hasEnhancedTiming,
             hasTranslation = parsed.hasBilingualLines,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            qualityRank = newRank,
+            activeVersion = if (source == "local") "LOCAL" else "ONLINE",
+            previousRawLrc = prevRaw,
+            previousSource = prevSource,
+            previousQualityRank = prevRank,
+            onlineRawLrc = if (keepExistingOnline) existing!!.onlineRawLrc else if (source != "local") rawLrc else "",
+            onlineSource = if (keepExistingOnline) existing!!.onlineSource else if (source != "local") source else "",
+            onlineQualityRank = if (keepExistingOnline) existing!!.onlineQualityRank else if (source != "local") newRank else 0
         )
         savedLyricsDao?.upsert(entity)
         entity

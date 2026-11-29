@@ -168,7 +168,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_4_5,
                 ZephyrDatabase.MIGRATION_5_6,
                 ZephyrDatabase.MIGRATION_6_7,
-                ZephyrDatabase.MIGRATION_7_8
+                ZephyrDatabase.MIGRATION_7_8,
+                ZephyrDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -1239,7 +1240,8 @@ class ExampleRobolectricTest {
             httpFetcher = {
                 networkCalls++
                 200 to fakeJson
-            }
+            },
+            networkAvailabilityChecker = { true }
         )
 
         val testSong = Song(
@@ -1416,7 +1418,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 ZephyrDatabase.MIGRATION_5_6,
                 ZephyrDatabase.MIGRATION_6_7,
-                ZephyrDatabase.MIGRATION_7_8
+                ZephyrDatabase.MIGRATION_7_8,
+                ZephyrDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -1749,7 +1752,8 @@ class ExampleRobolectricTest {
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
             .addMigrations(
                 ZephyrDatabase.MIGRATION_6_7,
-                ZephyrDatabase.MIGRATION_7_8
+                ZephyrDatabase.MIGRATION_7_8,
+                ZephyrDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -2186,7 +2190,10 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_7_8)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_7_8,
+                ZephyrDatabase.MIGRATION_8_9
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -2281,6 +2288,396 @@ class ExampleRobolectricTest {
             assertEquals(12, written24)
         } finally {
             djEngine.setCrossfader(0.5f)
+            capManager.resetForTesting()
+        }
+    }
+
+    @Test
+    fun `room migration 8 to 9 backfills saved lyrics quality and creates pending_lyrics_jobs`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("migration_test_v8_v9.db")
+        if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL,
+                `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL,
+                `year` INTEGER NOT NULL, `genre` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `composer` TEXT NOT NULL DEFAULT '',
+                `fileHash` TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL DEFAULT '', `coverImagePath` TEXT NOT NULL DEFAULT '', `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `scrobbles` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `songId` INTEGER NOT NULL,
+                `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `trackNumber` INTEGER NOT NULL,
+                `durationSeconds` INTEGER NOT NULL,
+                `playedAtEpochSec` INTEGER NOT NULL,
+                `rating` TEXT NOT NULL,
+                `albumArtist` TEXT NOT NULL DEFAULT '',
+                `sourceType` TEXT NOT NULL DEFAULT 'LOCAL',
+                `syncStatus` TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+                `retryCount` INTEGER NOT NULL DEFAULT 0,
+                `lastError` TEXT NOT NULL DEFAULT '',
+                `syncedAtEpochSec` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `artist` TEXT NOT NULL, `track` TEXT NOT NULL, `createdAtEpochSec` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (`cacheKey` TEXT NOT NULL PRIMARY KEY, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `dj_track_analysis` (`songUri` TEXT NOT NULL PRIMARY KEY, `bpm` REAL NOT NULL, `firstBeatMs` INTEGER NOT NULL, `beatGridJson` TEXT NOT NULL, `musicalKey` TEXT NOT NULL, `energyScore` REAL NOT NULL, `waveformPeaksJson` TEXT NOT NULL, `hotCuesJson` TEXT NOT NULL, `analyzedSampleRate` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_bpm` ON `dj_track_analysis` (`bpm`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_updatedAtMs` ON `dj_track_analysis` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `mix_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `tracksJson` TEXT NOT NULL, `targetSampleRateHz` INTEGER NOT NULL, `exportFormatKey` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_mix_projects_updatedAtMs` ON `mix_projects` (`updatedAtMs`)")
+        sqlite.execSQL(
+            """
+            INSERT INTO saved_lyrics (songUri, title, artist, album, durationMs, rawLrc, source, isSynced, hasWordTiming, hasTranslation, updatedAt)
+            VALUES ('content://song/v8', 'V8 Track', 'Artist V8', 'Album V8', 180000, '[00:10.00]Linea V8', 'lrclib', 1, 0, 0, 1700000000)
+            """.trimIndent()
+        )
+        sqlite.version = 8
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_8_9)
+            .allowMainThreadQueries()
+            .build()
+
+        val saved = roomDb.savedLyricsDao().getBySongUri("content://song/v8")
+        org.junit.Assert.assertNotNull(saved)
+        assertEquals(2, saved!!.qualityRank)
+        assertEquals("ONLINE", saved.activeVersion)
+        assertEquals("[00:10.00]Linea V8", saved.onlineRawLrc)
+        assertEquals(2, saved.onlineQualityRank)
+
+        roomDb.pendingLyricsDao().upsert(
+            com.example.data.db.PendingLyricsJobEntity(
+                songUri = "content://song/v8",
+                title = "V8 Track",
+                artist = "Artist V8",
+                reason = "AUTO_UPGRADE"
+            )
+        )
+        assertEquals(1, roomDb.pendingLyricsDao().getAllSnapshot().size)
+        roomDb.pendingLyricsDao().deleteBySongUri("content://song/v8")
+        assertEquals(0, roomDb.pendingLyricsDao().getAllSnapshot().size)
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `onlineLyricsRepository enforces wifi gating offline retry queue capability gating and non destructive upgrade`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val capManager = com.example.experience.CapabilityManager(context)
+        capManager.resetForTesting()
+
+        val networkAllowed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fakeProvider = object : com.example.lyrics.LyricsProvider {
+            override val id = "fakeprov"
+            override val displayName = "FakeProv"
+            override suspend fun getBestMatch(query: com.example.lyrics.LyricsSearchQuery) =
+                com.example.lyrics.LyricsProviderResult(
+                    providerId = id,
+                    providerName = displayName,
+                    remoteId = 99L,
+                    title = query.title,
+                    artist = query.artist,
+                    album = query.album,
+                    durationSec = 200.0,
+                    instrumental = false,
+                    syncedLyrics = "[00:05.00]<00:05.00>Mejor <00:05.50>letra",
+                    plainLyrics = "Mejor letra"
+                )
+            override suspend fun search(query: com.example.lyrics.LyricsSearchQuery) = listOfNotNull(getBestMatch(query))
+        }
+
+        val repo = com.example.data.repository.OnlineLyricsRepository(
+            context = context,
+            settingsRepository = settingsRepo,
+            savedLyricsDao = db.savedLyricsDao(),
+            pendingLyricsDao = db.pendingLyricsDao(),
+            providers = listOf(fakeProvider),
+            capabilityManager = capManager,
+            networkAvailabilityChecker = { _ -> networkAllowed.get() },
+            minRequestIntervalMs = 0L
+        )
+
+        val testSong = Song(
+            id = 1L, uri = "content://lyrics/song1", fileName = "s1.flac", folderPath = "/m", folderUri = "u",
+            title = "Song One", artist = "Artist One", album = "Alb", albumArtist = "Artist One",
+            year = 2024, genre = "Pop", trackNumber = 1, discNumber = 1, durationMs = 200_000L, sizeBytes = 1000L,
+            format = "FLAC", bitDepth = 16, sampleRate = 44_100, bitrateKbps = 900, channels = 2,
+            lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L
+        )
+
+        try {
+            // 1. Modo SIMPLE bloquea auto-letras aunque onlineLyricsMode sea AUTO_UPGRADE
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.SIMPLE)
+            settingsRepo.setOnlineLyricsSearchEnabled(true)
+            settingsRepo.setOnlineLyricsMode(com.example.model.OnlineLyricsMode.AUTO_UPGRADE)
+            settingsRepo.setOnlineLyricsWifiOnly(true)
+            assertFalse(repo.isAutoLyricsAllowed())
+
+            // 2. Modo ADVANCED habilita auto-letras y cola offline cuando Wi-Fi no está disponible
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.ADVANCED)
+            assertTrue(repo.isAutoLyricsAllowed())
+
+            var blockedThrown = false
+            try {
+                repo.searchCandidates("Song One", "Artist One")
+            } catch (_: com.example.data.repository.OnlineLyricsNetworkBlockedException) {
+                blockedThrown = true
+            }
+            assertTrue(blockedThrown)
+
+            // Sembrar letra inferior (LINE_BY_LINE) y encolar trabajo pendiente por falta de Wi-Fi
+            db.savedLyricsDao().upsert(
+                com.example.data.db.SavedLyricsEntity(
+                    songUri = testSong.uri,
+                    title = testSong.title,
+                    artist = testSong.artist,
+                    rawLrc = "[00:05.00]Solo linea previa",
+                    source = "local",
+                    isSynced = true,
+                    hasWordTiming = false,
+                    qualityRank = com.example.model.LyricsQualityType.LINE_BY_LINE.rank
+                )
+            )
+            repo.enqueuePendingJob(testSong, reason = "AUTO_UPGRADE", error = "Sin Wi-Fi")
+            assertEquals(1, db.pendingLyricsDao().getAllSnapshot().size)
+
+            // No debe drenar mientras no haya red
+            assertEquals(0, repo.processPendingQueue())
+            assertEquals(1, db.pendingLyricsDao().getAllSnapshot().size)
+
+            // Al reconectar Wi-Fi, drena cola y actualiza de forma no destructiva preservando previousRawLrc
+            networkAllowed.set(true)
+            val resolvedCount = repo.processPendingQueue()
+            assertEquals(1, resolvedCount)
+            assertEquals(0, db.pendingLyricsDao().getAllSnapshot().size)
+
+            val upgraded = db.savedLyricsDao().getBySongUri(testSong.uri)!!
+            assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD.rank, upgraded.qualityRank)
+            assertEquals("[00:05.00]Solo linea previa", upgraded.previousRawLrc)
+            assertEquals("local", upgraded.previousSource)
+
+            // Nunca degrada de WORD_BY_WORD a LINE_BY_LINE si onlyIfUpgrade = true
+            val downgraded = repo.applyCandidateToSong(
+                song = testSong,
+                candidate = com.example.data.repository.LrclibLyricsCandidate(
+                    id = 200L, trackName = testSong.title, artistName = testSong.artist,
+                    albumName = "", durationSeconds = 200, instrumental = false,
+                    syncedLyrics = "[00:05.00]Peor linea", plainLyrics = null
+                ),
+                onlyIfUpgrade = true
+            )
+            assertEquals(null, downgraded)
+
+            // Bulk upgrade omite canciones que ya son WORD_BY_WORD
+            repo.startBulkUpgrade(listOf(testSong))
+            var attempts = 0
+            while (!repo.bulkProgress.value.finished && attempts < 80) {
+                kotlinx.coroutines.delay(25L)
+                attempts++
+            }
+            assertTrue(repo.bulkProgress.value.finished)
+            assertEquals(1, repo.bulkProgress.value.skipped)
+            assertEquals(0, repo.bulkProgress.value.upgraded)
+        } finally {
+            capManager.resetForTesting()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `libraryRepository respects PREFER_LOCAL and switches between Local Online and Original versions`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val scanner = com.example.data.scanner.LibraryScanner(context, db.songDao(), db.folderDao())
+        val tagEditor = AudioTagEditor(context)
+        val localLrcFile = File(context.cacheDir, "local_pref_test.lrc").apply {
+            writeText("[00:02.00]Letra local de linea", Charsets.UTF_8)
+        }
+        val song = Song(
+            id = 5L, uri = "content://song/localpref", fileName = "localpref.flac", folderPath = "/m", folderUri = "u",
+            title = "Local Pref", artist = "Artist LP", album = "Album LP", albumArtist = "Artist LP",
+            year = 2024, genre = "Rock", trackNumber = 1, discNumber = 1, durationMs = 180_000L, sizeBytes = 1000L,
+            format = "FLAC", bitDepth = 16, sampleRate = 44_100, bitrateKbps = 900, channels = 2,
+            lrcUri = android.net.Uri.fromFile(localLrcFile).toString(),
+            isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L
+        )
+        val repo = com.example.data.repository.LibraryRepository(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            playlistDao = db.playlistDao(),
+            playbackHistoryDao = db.playbackHistoryDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            scanner = scanner,
+            tagEditor = tagEditor,
+            savedLyricsDao = db.savedLyricsDao(),
+            settingsRepository = settingsRepo
+        )
+
+        // Guardar en Room una versión online WORD_BY_WORD más una versión previa Original
+        db.savedLyricsDao().upsert(
+            com.example.data.db.SavedLyricsEntity(
+                songUri = song.uri,
+                title = song.title,
+                artist = song.artist,
+                rawLrc = "[00:02.00]<00:02.00>Online <00:02.50>palabra",
+                source = "lrclib",
+                isSynced = true,
+                hasWordTiming = true,
+                qualityRank = 3,
+                activeVersion = "ONLINE",
+                previousRawLrc = "Texto original previo",
+                previousSource = "manual",
+                previousQualityRank = 1,
+                onlineRawLrc = "[00:02.00]<00:02.00>Online <00:02.50>palabra",
+                onlineSource = "lrclib",
+                onlineQualityRank = 3
+            )
+        )
+
+        // PREFER_LOCAL debe elegir la letra .lrc local incluso si la online tiene mayor calidad
+        settingsRepo.setOnlineLyricsMode(com.example.model.OnlineLyricsMode.PREFER_LOCAL)
+        val localPreferred = repo.resolveLyricsForSong(song, triggerBackgroundAuto = false)
+        assertEquals(com.example.model.LyricsVersionChoice.LOCAL, localPreferred.activeVersion)
+        assertEquals("local", localPreferred.sourceLabel)
+        assertTrue(localPreferred.availableVersions.containsAll(setOf(
+            com.example.model.LyricsVersionChoice.LOCAL,
+            com.example.model.LyricsVersionChoice.ONLINE,
+            com.example.model.LyricsVersionChoice.ORIGINAL
+        )))
+
+        // El usuario puede cambiar explícitamente a ONLINE y luego a ORIGINAL
+        val switchedOnline = repo.switchLyricsVersion(song, com.example.model.LyricsVersionChoice.ONLINE)
+        assertEquals(com.example.model.LyricsVersionChoice.ONLINE, switchedOnline.activeVersion)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, switchedOnline.qualityType)
+
+        val switchedOriginal = repo.switchLyricsVersion(song, com.example.model.LyricsVersionChoice.ORIGINAL)
+        assertEquals(com.example.model.LyricsVersionChoice.ORIGINAL, switchedOriginal.activeVersion)
+        assertEquals("Texto original previo", switchedOriginal.rawText)
+
+        localLrcFile.delete()
+        db.close()
+    }
+
+    @Test
+    fun `terminal lyrics online and panel commands work and backup preserves lyrics settings`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+
+        try {
+            capManager.resetForTesting()
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.ADVANCED)
+
+            val panelRes = engine.executeCommand("lyrics panel full")
+            assertFalse(panelRes.isError)
+            assertEquals(com.example.model.LyricsPanelSize.FULL, settingsRepo.getCurrentSettings().lyrics.panelSize)
+
+            val onlineModeRes = engine.executeCommand("lyrics online auto-upgrade")
+            assertFalse(onlineModeRes.isError)
+            assertTrue(settingsRepo.getCurrentSettings().onlineLyricsSearchEnabled)
+            assertEquals(com.example.model.OnlineLyricsMode.AUTO_UPGRADE, settingsRepo.getCurrentSettings().onlineLyricsMode)
+
+            val wifiRes = engine.executeCommand("lyrics online wifi on")
+            assertFalse(wifiRes.isError)
+            assertTrue(settingsRepo.getCurrentSettings().onlineLyricsWifiOnly)
+
+            val exportedJson = backupManager.exportBackupJson()
+            settingsRepo.setLyricsPanelSize(com.example.model.LyricsPanelSize.HALF)
+            settingsRepo.setOnlineLyricsMode(com.example.model.OnlineLyricsMode.MANUAL)
+            settingsRepo.setOnlineLyricsWifiOnly(false)
+
+            val report = backupManager.importBackupJson(exportedJson)
+            assertTrue(report.success)
+            val restored = settingsRepo.getCurrentSettings()
+            assertEquals(com.example.model.LyricsPanelSize.FULL, restored.lyrics.panelSize)
+            assertEquals(com.example.model.OnlineLyricsMode.AUTO_UPGRADE, restored.onlineLyricsMode)
+            assertTrue(restored.onlineLyricsWifiOnly)
+        } finally {
             capManager.resetForTesting()
         }
     }

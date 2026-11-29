@@ -417,7 +417,35 @@ data class SavedLyricsEntity(
     val isSynced: Boolean = true,
     val hasWordTiming: Boolean = false,
     val hasTranslation: Boolean = false,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val qualityRank: Int = 1,
+    val activeVersion: String = "ONLINE", // "LOCAL" | "ONLINE" | "ORIGINAL"
+    val previousRawLrc: String = "",
+    val previousSource: String = "",
+    val previousQualityRank: Int = 0,
+    val onlineRawLrc: String = "",
+    val onlineSource: String = "",
+    val onlineQualityRank: Int = 0
+)
+
+/**
+ * Cola persistente de trabajos de búsqueda o auto-mejora de letras pendientes (sin red o limitados por ritmo).
+ */
+@Entity(
+    tableName = "pending_lyrics_jobs",
+    indices = [Index(value = ["nextRetryAtMs"])]
+)
+data class PendingLyricsJobEntity(
+    @PrimaryKey val songUri: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val reason: String = "AUTO_SEARCH", // "AUTO_SEARCH" | "AUTO_UPGRADE"
+    val attemptCount: Int = 0,
+    val lastAttemptAtMs: Long = 0L,
+    val nextRetryAtMs: Long = 0L,
+    val lastError: String = ""
 )
 
 /**

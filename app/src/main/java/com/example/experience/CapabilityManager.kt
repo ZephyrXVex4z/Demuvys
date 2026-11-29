@@ -402,6 +402,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.ONLINE_LYRICS_AUTO,
+                    title = "Letras online automáticas y auto-mejora",
+                    description = "Auto-búsqueda en segundo plano, cola de reintento, reemplazo solo por mayor calidad y mejora masiva.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
 
                 // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===
                 CapabilityDescriptor(

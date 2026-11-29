@@ -310,6 +310,56 @@ enum class LyricsScrollSpeed(val key: String, val label: String, val durationMs:
     }
 }
 
+enum class OnlineLyricsMode(val key: String, val label: String, val description: String) {
+    MANUAL("manual", "Manual", "Solo busca cuando pulsas Buscar letra"),
+    AUTO_SEARCH("auto_search", "Auto-buscar", "Busca automáticamente si falta letra o solo hay texto"),
+    AUTO_UPGRADE("auto_upgrade", "Auto-mejorar", "Reemplaza solo si encuentra una versión de mayor calidad"),
+    PREFER_LOCAL("prefer_local", "Preferir local", "Usa siempre el archivo .lrc local si existe");
+
+    val allowsBackgroundAuto: Boolean
+        get() = this == AUTO_SEARCH || this == AUTO_UPGRADE
+
+    companion object {
+        fun fromKey(key: String?): OnlineLyricsMode? = when (key?.trim()?.lowercase()) {
+            "manual" -> MANUAL
+            "auto_search", "auto-search", "autosearch", "auto" -> AUTO_SEARCH
+            "auto_upgrade", "auto-upgrade", "autoupgrade", "upgrade" -> AUTO_UPGRADE
+            "prefer_local", "prefer-local", "preferlocal", "local" -> PREFER_LOCAL
+            else -> null
+        }
+    }
+}
+
+enum class LyricsPanelSize(val key: String, val label: String, val heightFraction: Float) {
+    HALF("half", "Mitad", 0.50f),
+    LARGE("large", "Grande", 0.64f),
+    FULL("full", "Pantalla completa", 1.0f);
+
+    companion object {
+        fun fromKey(key: String?): LyricsPanelSize? = when (key?.trim()?.lowercase()) {
+            "half", "mitad", "medium", "compact" -> HALF
+            "large", "grande", "default" -> LARGE
+            "full", "fullscreen", "pantalla_completa", "completa" -> FULL
+            else -> null
+        }
+    }
+}
+
+enum class LyricsVersionChoice(val key: String, val label: String) {
+    LOCAL("local", "Local"),
+    ONLINE("online", "Online"),
+    ORIGINAL("original", "Original");
+
+    companion object {
+        fun fromKey(key: String?): LyricsVersionChoice? = when (key?.trim()?.lowercase()) {
+            "local" -> LOCAL
+            "online", "lrclib", "guardada" -> ONLINE
+            "original", "previous", "previa", "anterior" -> ORIGINAL
+            else -> null
+        }
+    }
+}
+
 /**
  * Todas las opciones de personalización visual y de comportamiento de las letras .lrc / palabra por palabra.
  */
@@ -345,7 +395,8 @@ data class LyricsSettings(
     val keepScreenOn: Boolean = true,
     val smoothClockEnabled: Boolean = true,
     val scrollSpeed: LyricsScrollSpeed = LyricsScrollSpeed.NORMAL,
-    val staggerEnabled: Boolean = true
+    val staggerEnabled: Boolean = true,
+    val panelSize: LyricsPanelSize = LyricsPanelSize.LARGE
 )
 
 data class LyricsPreset(
@@ -536,6 +587,7 @@ object LyricsPresetCodec {
                 put("smoothClockEnabled", s.smoothClockEnabled)
                 put("scrollSpeed", s.scrollSpeed.key)
                 put("staggerEnabled", s.staggerEnabled)
+                put("panelSize", s.panelSize.key)
             }
             arr.put(obj)
         }
@@ -588,7 +640,9 @@ object LyricsPresetCodec {
                     smoothClockEnabled = obj.optBoolean("smoothClockEnabled", true),
                     scrollSpeed = LyricsScrollSpeed.fromKey(obj.optString("scrollSpeed", "normal"))
                         ?: LyricsScrollSpeed.NORMAL,
-                    staggerEnabled = obj.optBoolean("staggerEnabled", true)
+                    staggerEnabled = obj.optBoolean("staggerEnabled", true),
+                    panelSize = LyricsPanelSize.fromKey(obj.optString("panelSize", "large"))
+                        ?: LyricsPanelSize.LARGE
                 )
                 result += LyricsPreset(name = name, isBuiltIn = false, settings = settings)
             }
@@ -641,6 +695,8 @@ data class UserSettings(
     val effectsLevel: EffectsLevel = EffectsLevel.MAX,
     val hapticsEnabled: Boolean = true,
     val onlineLyricsSearchEnabled: Boolean = false,
+    val onlineLyricsMode: OnlineLyricsMode = OnlineLyricsMode.MANUAL,
+    val onlineLyricsWifiOnly: Boolean = false,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),

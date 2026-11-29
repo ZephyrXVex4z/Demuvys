@@ -1,5 +1,6 @@
 package com.example.terminal
 
+import com.example.experience.CapabilityIds
 import com.example.model.AccentMode
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSpeed
@@ -19,8 +20,10 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsWordEffect
+import com.example.model.OnlineLyricsMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.UiDensity
@@ -337,18 +340,19 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo letras palabra por palabra, reloj 60fps, scroll suave, cascada, colores, presets y búsqueda LRCLIB."
+            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, tamaño del panel, modos online (manual/auto-buscar/auto-mejorar/preferir local), reloj 60fps, colores y presets."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
-                "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
+                "panel", "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
                 "offset", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
                 "spacing", "inactive", "past", "opacity", "scale", "anim", "transition", "karaoke",
                 "wordeffect", "wordintensity", "wordduration", "translated", "online", "bg",
                 "bgcolor", "tap", "keepon", "reset"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
+                "panel" -> listOf("half", "large", "full")
                 "size" -> listOf("18", "22", "25", "28")
                 "font" -> LyricsFontOption.entries.map { it.key }
                 "weight" -> listOf("normal", "bold")
@@ -365,7 +369,8 @@ object BuiltInCommands {
                 "wordeffect" -> LyricsWordEffect.entries.map { it.key }
                 "wordintensity" -> listOf("0.4", "0.7", "1.0")
                 "wordduration" -> listOf("180", "260", "400")
-                "karaoke", "wordhighlight", "translated", "online", "autoscroll", "smooth", "stagger", "tap", "keepon" ->
+                "online" -> listOf("on", "off", "manual", "auto-search", "auto-upgrade", "prefer-local", "wifi", "upgrade", "status")
+                "karaoke", "wordhighlight", "translated", "autoscroll", "smooth", "stagger", "tap", "keepon" ->
                     listOf("on", "off")
                 "scroll" -> LyricsScrollSpeed.entries.map { it.key }
                 "bg" -> listOf("blur", "gradient", "solid", "amoled")
@@ -373,6 +378,11 @@ object BuiltInCommands {
                 "offset" -> listOf("+300", "-300", "0", "add", "reset")
                 "preset" -> DefaultLyricsPresets.builtInPresets.map { "\"${it.name}\"" } + listOf("save", "delete", "list")
                 else -> emptyList()
+            }
+            3 -> if (args[0].equals("online", ignoreCase = true) && args[1].equals("wifi", ignoreCase = true)) {
+                listOf("on", "off")
+            } else {
+                emptyList()
             }
             else -> emptyList()
         }
@@ -383,6 +393,12 @@ object BuiltInCommands {
             val arg1 = args.getOrNull(1)
 
             return when (sub) {
+                "panel" -> {
+                    val panel = arg1?.let { LyricsPanelSize.fromKey(it) }
+                        ?: return CommandResult("Tamaños válidos de panel: half, large, full.", isError = true)
+                    ctx.settingsRepository.setLyricsPanelSize(panel)
+                    CommandResult("Tamaño del panel de letras: ${panel.label}.")
+                }
                 "size" -> {
                     val sz = arg1?.toFloatOrNull()
                         ?: return CommandResult("Indica tamaño de fuente entre 14 y 40. Ej: lyrics size 24", isError = true)
@@ -574,9 +590,63 @@ object BuiltInCommands {
                     CommandResult("Línea traducida/romanizada ${if (on) "activada" else "desactivada"}.")
                 }
                 "online" -> {
-                    val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics online on|off", isError = true)
-                    ctx.settingsRepository.setOnlineLyricsSearchEnabled(on)
-                    CommandResult("Búsqueda opcional de letras en internet (LRCLIB): ${if (on) "ACTIVADA" else "DESACTIVADA"}.")
+                    if (arg1.isNullOrBlank() || arg1.equals("status", ignoreCase = true)) {
+                        val s = ctx.settingsRepository.getCurrentSettings()
+                        val autoCap = ctx.capabilityManager?.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO) ?: true
+                        return CommandResult(
+                            "Letras online: ${if (s.onlineLyricsSearchEnabled) "ON" else "OFF"} | " +
+                                "Modo=${s.onlineLyricsMode.label} (${s.onlineLyricsMode.key}) | " +
+                                "Solo Wi-Fi=${if (s.onlineLyricsWifiOnly) "Sí" else "No"} | " +
+                                "Auto/Mejora=${if (autoCap) "Disponible" else "Requiere modo Avanzado"}"
+                        )
+                    }
+                    when (arg1.lowercase()) {
+                        "wifi" -> {
+                            val on = parseOnOff(args.getOrNull(2))
+                                ?: return CommandResult("Usa: lyrics online wifi on|off", isError = true)
+                            ctx.settingsRepository.setOnlineLyricsWifiOnly(on)
+                            CommandResult("Letras online solo por Wi-Fi: ${if (on) "ACTIVADO" else "DESACTIVADO"}.")
+                        }
+                        "upgrade" -> {
+                            val repo = ctx.onlineLyricsRepository
+                                ?: return CommandResult("Servicio de letras online no disponible.", isError = true)
+                            val capOk = ctx.capabilityManager?.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO) ?: true
+                            if (!capOk) {
+                                return CommandResult("La auto-mejora masiva requiere el modo Avanzado o Experimental.", isError = true)
+                            }
+                            if (!ctx.settingsRepository.getCurrentSettings().onlineLyricsSearchEnabled) {
+                                return CommandResult("Activa primero letras online ('lyrics online on').", isError = true)
+                            }
+                            val allSongs = ctx.libraryRepository.getAllSongsSnapshot()
+                            repo.startBulkUpgrade(allSongs)
+                            CommandResult("Mejora masiva de letras iniciada sobre ${allSongs.size} canciones.")
+                        }
+                        else -> {
+                            val toggle = parseOnOff(arg1)
+                            if (toggle != null) {
+                                ctx.settingsRepository.setOnlineLyricsSearchEnabled(toggle)
+                                CommandResult("Búsqueda opcional de letras en internet (LRCLIB): ${if (toggle) "ACTIVADA" else "DESACTIVADA"}.")
+                            } else {
+                                val mode = OnlineLyricsMode.fromKey(arg1)
+                                    ?: return CommandResult(
+                                        "Usa: lyrics online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi on|off|upgrade|status>",
+                                        isError = true
+                                    )
+                                if (mode.allowsBackgroundAuto) {
+                                    val capOk = ctx.capabilityManager?.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO) ?: true
+                                    if (!capOk) {
+                                        return CommandResult(
+                                            "El modo '${mode.label}' requiere activar el modo Avanzado o Experimental.",
+                                            isError = true
+                                        )
+                                    }
+                                    ctx.settingsRepository.setOnlineLyricsSearchEnabled(true)
+                                }
+                                ctx.settingsRepository.setOnlineLyricsMode(mode)
+                                CommandResult("Modo de letras online fijado en ${mode.label} (${mode.key}).")
+                            }
+                        }
+                    }
                 }
                 "karaoke", "wordhighlight" -> {
                     val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics karaoke on|off", isError = true)

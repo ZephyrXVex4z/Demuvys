@@ -901,6 +901,7 @@ internal fun LyricsSettingsSubscreen(
     albumAccentColor: Color?,
     settingsViewModel: SettingsViewModel,
     savedLyricsCount: Int = 0,
+    pendingJobsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
     onOpenSavedLyricsManager: () -> Unit = {}
 ) {
@@ -912,6 +913,7 @@ internal fun LyricsSettingsSubscreen(
             albumAccentColor = albumAccentColor,
             showPreview = true,
             savedLyricsCount = savedLyricsCount,
+            pendingJobsCount = pendingJobsCount,
             bulkProgress = bulkProgress,
             onOpenSavedLyricsManager = onOpenSavedLyricsManager
         )

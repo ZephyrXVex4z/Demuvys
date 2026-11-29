@@ -20,10 +20,11 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
    - Pestañas personalizables en orden y visibilidad: **Reproduciendo ahora, Canciones, Álbumes, Artistas, Sencillos, Carpetas, Playlists, Favoritos**.
    - Función **Sencillos**: marca/desmarca pistas individuales para mostrarlas en su sección y excluirlas automáticamente de la vista de Álbumes.
 
-3. **Letras palabra por palabra (.lrc, LRC mejorado, Metrolist/Apple Music y búsqueda opcional LRCLIB)**
-   - Detección automática de `.lrc` locales, soporte bilingüe/romanizado en segunda línea y relleno progresivo palabra por palabra con múltiples efectos (relleno progresivo, brillo, aura suave, elevación, escala, vibración sutil, onda) y transiciones de línea (Fade, Blur, Slide, Zoom, Apple Music).
-   - Presets integrados (**Pixel, Apple, Neón, Karaoke, Minimal**) + personalización total de fuentes, colores y degradados.
-   - Búsqueda opcional en **LRCLIB** (desactivada por defecto), descarga masiva para la biblioteca, gestor de letras guardadas en Room y exportación explícita de `.lrc` junto al archivo de audio mediante SAF.
+3. **Letras palabra por palabra (.lrc, LRC mejorado, TTML y proveedores con ranking de calidad)**
+   - Parser para `.lrc` estándar, LRC mejorado (`<mm:ss.xx>`), spans estilo Metrolist/Apple Music y **TTML** (`<tt>/<p>/<span>` con protección XXE y exportación `.lrc`), además de segunda línea traducida o romanizada y relleno progresivo palabra por palabra con efectos y transiciones suaves.
+   - Presets integrados (**Pixel, Apple, Neón, Karaoke, Minimal**) + personalización total de fuentes, colores, degradados y **tamaño del panel de letras** (50%, 64% o Pantalla completa estilo Metrolist + vista apaisada en 2 columnas).
+   - Interfaz extensible `LyricsProvider` (**LRCLIB** por defecto) con ranking estricto de calidad (`Palabra > Línea > Texto`) y desempate por duración (`±3 s`), título, artista y álbum.
+   - Modos online configurables (`Manual`, `Auto-buscar`, `Auto-mejorar` sin sobrescribir la versión previa, `Preferir local`), restricción **Solo Wi-Fi**, cola offline persistente (`pending_lyrics_jobs`) al recuperar conexión, selector por canción (`Local` / `Online` / `Original`) y mejora masiva de la biblioteca con progreso cancelable.
 
 4. **Ecualizador DSP propio en 32-bit Float**
    - Implementado con `ZephyrEqualizerAudioProcessor` (`Media3 BaseAudioProcessor`) usando filtros **Biquad IIR** en coma flotante de 32 bits.
@@ -39,7 +40,7 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
      - `accent set #FF4081`
      - `ui effects balanced`
      - `lyrics preset "Pixel"`
-     - `lyrics online off`
+     - `lyrics panel full` / `lyrics online auto-upgrade` / `lyrics online upgrade`
      - `eq preset "Rock"`
      - `lastfm status` / `lastfm sync` / `lastfm queue`
      - `scan`

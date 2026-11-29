@@ -1235,6 +1235,127 @@ class ExampleUnitTest {
         assertEquals(0f, blended.last(), 0.01f)
     }
 
+    @Test
+    fun lrcParser_parsesTtmlWordSpansTranslationAndRejectsXxe() {
+        val validTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body>
+                <div>
+                  <p begin="00:10.00" end="00:13.00">
+                    <span begin="00:10.00" end="00:10.50">Shine</span>
+                    <span begin="00:10.50" end="00:11.20">bright</span>
+                    <span ttm:role="x-translation">Brilla fuerte</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        assertTrue(LrcParser.looksLikeTtml(validTtml))
+        val doc = LrcParser.parse(validTtml, sourceLabel = "ttml")
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, doc.qualityType())
+        assertTrue(doc.hasEnhancedTiming)
+        assertTrue(doc.hasBilingualLines)
+        assertEquals(1, doc.lines.size)
+        assertEquals(2, doc.lines[0].words.size)
+        assertEquals("Shine", doc.lines[0].words[0].text.trim())
+        assertEquals(10_000L, doc.lines[0].words[0].startMs)
+        assertEquals(10_500L, doc.lines[0].words[0].endMs)
+        assertEquals("Brilla fuerte", doc.lines[0].secondaryText)
+
+        val exportedLrc = LrcParser.toEnhancedLrc(doc)
+        assertTrue(exportedLrc.contains("[00:10.00]<00:10.00>"))
+        assertTrue(exportedLrc.contains("<00:10.50>"))
+        assertTrue(exportedLrc.contains("Brilla fuerte"))
+
+        val xxeTtml = """
+            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <tt><body><div><p begin="00:01.00" end="00:02.00">&xxe;</p></div></body></tt>
+        """.trimIndent()
+        val xxeDoc = LrcParser.parseTtml(xxeTtml)
+        assertTrue(xxeDoc.isEmpty)
+    }
+
+    @Test
+    fun lrcParser_detectsQualityTypesAndConvertsToEnhancedLrc() {
+        assertEquals(
+            com.example.model.LyricsQualityType.WORD_BY_WORD,
+            LrcParser.detectQualityType("[00:01.00]<00:01.00>Una <00:01.40>palabra")
+        )
+        assertEquals(
+            com.example.model.LyricsQualityType.LINE_BY_LINE,
+            LrcParser.detectQualityType("[00:01.00]Solo linea")
+        )
+        assertEquals(
+            com.example.model.LyricsQualityType.PLAIN_TEXT,
+            LrcParser.detectQualityType("Linea sin tiempo\nOtra linea")
+        )
+        assertEquals(com.example.model.LyricsQualityType.NONE, LrcParser.detectQualityType("   "))
+    }
+
+    @Test
+    fun lyricsCandidateRanker_prioritizesWordByWordAndDurationTolerance() {
+        val query = com.example.lyrics.LyricsSearchQuery(
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationMs = 200_000L
+        )
+        val lineCandidate = com.example.lyrics.LyricsProviderResult(
+            providerId = "lrclib",
+            providerName = "LRCLIB",
+            remoteId = 1L,
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationSec = 200.0,
+            instrumental = false,
+            syncedLyrics = "[00:10.00]Waiting in a car",
+            plainLyrics = "Waiting in a car"
+        )
+        val wordCloseCandidate = com.example.lyrics.LyricsProviderResult(
+            providerId = "lrclib",
+            providerName = "LRCLIB",
+            remoteId = 2L,
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationSec = 202.0,
+            instrumental = false,
+            syncedLyrics = "[00:10.00]<00:10.00>Waiting <00:10.50>in <00:10.80>a <00:11.00>car",
+            plainLyrics = ""
+        )
+        val plainCandidate = com.example.lyrics.LyricsProviderResult(
+            providerId = "lrclib",
+            providerName = "LRCLIB",
+            remoteId = 3L,
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationSec = 200.0,
+            instrumental = false,
+            syncedLyrics = "",
+            plainLyrics = "Waiting in a car"
+        )
+        val wordFarDurationCandidate = com.example.lyrics.LyricsProviderResult(
+            providerId = "lrclib",
+            providerName = "LRCLIB",
+            remoteId = 4L,
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationSec = 240.0,
+            instrumental = false,
+            syncedLyrics = "[00:10.00]<00:10.00>Waiting <00:10.50>car",
+            plainLyrics = ""
+        )
+
+        val ranked = com.example.lyrics.LyricsCandidateRanker.rankAll(
+            listOf(plainCandidate, lineCandidate, wordFarDurationCandidate, wordCloseCandidate),
+            query
+        )
+        assertEquals(listOf(2L, 4L, 1L, 3L), ranked.map { it.remoteId })
+    }
+
     private fun processStereoFloats(processor: AudioProcessor, samples: FloatArray): FloatArray {
         val input = ByteBuffer.allocateDirect(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         samples.forEach { input.putFloat(it) }

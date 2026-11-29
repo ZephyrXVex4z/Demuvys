@@ -70,6 +70,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.BulkLyricsProgress
+import com.example.experience.CapabilityIds
 import com.example.model.AppIcon
 import com.example.model.DefaultLyricsPresets
 import com.example.model.EffectsLevel
@@ -80,9 +81,11 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
+import com.example.model.OnlineLyricsMode
 import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.icons.AppVectorIcon
@@ -442,6 +445,7 @@ fun LyricsCustomizationSheet(
     onDismiss: () -> Unit,
     savedLyricsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    pendingJobsCount: Int = 0,
     onOpenSavedLyricsManager: (() -> Unit)? = null,
     onOpenOnlineSearch: (() -> Unit)? = null
 ) {
@@ -500,6 +504,7 @@ fun LyricsCustomizationSheet(
                     showPreview = false,
                     savedLyricsCount = savedLyricsCount,
                     bulkProgress = bulkProgress,
+                    pendingJobsCount = pendingJobsCount,
                     onOpenSavedLyricsManager = onOpenSavedLyricsManager ?: {}
                 )
             }
@@ -518,9 +523,11 @@ fun LyricsCustomizationContent(
     modifier: Modifier = Modifier,
     savedLyricsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    pendingJobsCount: Int = 0,
     onOpenSavedLyricsManager: () -> Unit = {}
 ) {
     val lyrics = settings.lyrics
+    val autoLyricsAllowed = LocalCapabilities.current.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     var selectedTab by remember { mutableStateOf(LyricsCustomizeTab.PRESETS) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
@@ -944,15 +951,69 @@ fun LyricsCustomizationContent(
                     onCheckedChange = { settingsViewModel.setLyricsKeepScreenOn(it) }
                 )
 
+                Text("Tamaño del panel de letras", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LyricsPanelSize.entries.forEach { sizeOption ->
+                        FilterChip(
+                            selected = lyrics.panelSize == sizeOption,
+                            onClick = { settingsViewModel.setLyricsPanelSize(sizeOption) },
+                            label = { Text(sizeOption.label) },
+                            modifier = Modifier.testTag("lyrics_panel_size_${sizeOption.key}")
+                        )
+                    }
+                }
+
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                Text("Búsqueda opcional y Letras guardadas (LRCLIB)", style = MaterialTheme.typography.labelLarge)
+                Text("Letras online y Proveedores (LRCLIB)", style = MaterialTheme.typography.labelLarge)
                 LyricsSwitchRow(
                     title = "Buscar letras en internet (LRCLIB)",
                     subtitle = "Opcional y apagado por defecto. Solo realiza peticiones si lo activas.",
                     checked = settings.onlineLyricsSearchEnabled,
                     onCheckedChange = { settingsViewModel.setOnlineLyricsSearchEnabled(it) }
                 )
+
+                Text("Modo de letras online", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OnlineLyricsMode.entries.forEach { mode ->
+                        val allowed = !mode.allowsBackgroundAuto || autoLyricsAllowed
+                        FilterChip(
+                            selected = settings.onlineLyricsMode == mode,
+                            enabled = allowed,
+                            onClick = { settingsViewModel.setOnlineLyricsMode(mode) },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.testTag("lyrics_online_mode_${mode.key}")
+                        )
+                    }
+                }
+                Text(
+                    text = if (!autoLyricsAllowed) {
+                        "${settings.onlineLyricsMode.description}. Nota: Auto-buscar y Auto-mejorar requieren el modo Avanzado."
+                    } else {
+                        settings.onlineLyricsMode.description
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LyricsSwitchRow(
+                    title = "Solo descargar letras por Wi-Fi",
+                    subtitle = "Pone en cola las búsquedas automáticas hasta conectarse a Wi-Fi",
+                    checked = settings.onlineLyricsWifiOnly,
+                    onCheckedChange = { settingsViewModel.setOnlineLyricsWifiOnly(it) },
+                    modifier = Modifier.testTag("lyrics_wifi_only_switch")
+                )
+
+                if (pendingJobsCount > 0) {
+                    Text(
+                        text = "$pendingJobsCount canción(es) en cola esperando conexión compatible.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
 
                 if (bulkProgress.isRunning) {
                     val frac = if (bulkProgress.total > 0) {
@@ -968,7 +1029,7 @@ fun LyricsCustomizationContent(
                         onClick = { settingsViewModel.cancelBulkLyricsDownload() },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Cancelar descarga (${bulkProgress.processed}/${bulkProgress.total})")
+                        Text("Cancelar proceso (${bulkProgress.processed}/${bulkProgress.total})")
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -981,18 +1042,29 @@ fun LyricsCustomizationContent(
                         ) {
                             AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Descarga masiva")
+                            Text("Descarga masiva", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
-                            onClick = onOpenSavedLyricsManager,
+                        FilledTonalButton(
+                            onClick = { settingsViewModel.startBulkLyricsUpgrade() },
+                            enabled = settings.onlineLyricsSearchEnabled && autoLyricsAllowed,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("open_saved_lyrics_manager_button")
+                                .testTag("bulk_lyrics_upgrade_button")
                         ) {
-                            AppVectorIcon(AppIcon.FOLDER_SPECIAL, null, size = 16.dp)
+                            AppVectorIcon(AppIcon.AUTO_AWESOME, null, size = 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Guardadas ($savedLyricsCount)")
+                            Text("Mejorar todas las letras", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSavedLyricsManager,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_saved_lyrics_manager_button")
+                    ) {
+                        AppVectorIcon(AppIcon.FOLDER_SPECIAL, null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Gestionar letras guardadas ($savedLyricsCount)")
                     }
                     if (bulkProgress.finished && bulkProgress.statusMessage.isNotBlank()) {
                         Text(

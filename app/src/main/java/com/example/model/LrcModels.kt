@@ -1,10 +1,35 @@
 package com.example.model
 
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.abs
 
 /**
+ * Clasificación estricta de calidad de letras para ranking y selección de versión:
+ * WORD_BY_WORD > LINE_BY_LINE > PLAIN_TEXT > NONE.
+ */
+enum class LyricsQualityType(
+    val rank: Int,
+    val badgeLabel: String,
+    val description: String
+) {
+    NONE(0, "Sin letra", "Sin contenido de letras"),
+    PLAIN_TEXT(1, "Texto", "Letra sin marcas de tiempo"),
+    LINE_BY_LINE(2, "Línea", "Sincronización por línea (.lrc / TTML)"),
+    WORD_BY_WORD(3, "Palabra", "Sincronización palabra por palabra");
+
+    companion object {
+        fun fromRank(rank: Int): LyricsQualityType =
+            entries.find { it.rank == rank } ?: NONE
+    }
+}
+
+/**
  * Segmento o palabra individual con sincronización precisa (inicio y fin en ms)
- * compatible con LRC mejorado (<mm:ss.xx>) y formatos Metrolist / Apple Music.
+ * compatible con LRC mejorado (<mm:ss.xx>), TTML (<span begin end>) y formatos Metrolist / Apple Music.
  */
 data class LrcWordSpan(
     val startMs: Long,
@@ -23,7 +48,7 @@ data class LrcWordSpan(
 }
 
 /**
- * Línea individual de letra sincronizada (.lrc) o texto plano, con soporte opcional
+ * Línea individual de letra sincronizada (.lrc / TTML) o texto plano, con soporte opcional
  * de segunda línea traducida / romanizada.
  */
 data class LrcLine(
@@ -36,7 +61,7 @@ data class LrcLine(
 }
 
 /**
- * Documento LRC parseado con soporte estándar, mejorado palabra por palabra (LRC / Metrolist / Apple Music),
+ * Documento LRC/TTML parseado con soporte estándar, mejorado palabra por palabra (LRC / TTML / Metrolist / Apple Music),
  * líneas traducidas/romanizadas y respaldo en texto plano.
  */
 data class LrcDocument(
@@ -48,6 +73,13 @@ data class LrcDocument(
     val isEmpty: Boolean get() = lines.isEmpty()
     val hasEnhancedTiming: Boolean get() = lines.any { it.words.isNotEmpty() }
     val hasBilingualLines: Boolean get() = lines.any { !it.secondaryText.isNullOrBlank() }
+
+    fun qualityType(): LyricsQualityType = when {
+        lines.isEmpty() -> LyricsQualityType.NONE
+        hasEnhancedTiming -> LyricsQualityType.WORD_BY_WORD
+        !isPlainOnly -> LyricsQualityType.LINE_BY_LINE
+        else -> LyricsQualityType.PLAIN_TEXT
+    }
 
     /** Posición ajustada descontando el offset del archivo .lrc y el offset manual por canción. */
     fun adjustedPositionMs(positionMs: Long, extraOffsetMs: Long = 0L): Long =
@@ -73,6 +105,7 @@ data class LrcDocument(
  * Parser robusto de letras compatible con:
  * - LRC estándar: `[mm:ss.xx] Línea` y múltiples marcas `[mm:ss.xx][mm:ss.yy] Coro`
  * - LRC mejorado: `[mm:ss.xx] <mm:ss.xx>Palabra <mm:ss.yy>otra`
+ * - TTML (`<tt> ... <p begin="..." end="..."><span begin="..." end="...">palabra</span></p>`)
  * - Metrolist / Apple Music rango explícito: `<mm:ss.xx-mm:ss.yy>Palabra`, `[mm:ss.xx-mm:ss.yy]Palabra`,
  *   `<mm:ss.xx,mm:ss.yy>Palabra` o `<mm:ss.xx>Palabra</mm:ss.yy>`
  * - Pares consecutivos de palabra: `[mm:ss.xx]Palabra[mm:ss.yy] [mm:ss.yy]otra[mm:ss.zz]`
@@ -92,9 +125,26 @@ object LrcParser {
         """\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]([^\[\]]+)\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]"""
     )
     private val offsetRegex = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
+    private val ttmlTagRegex = Regex("""<\s*(?:\w+:)?tt\b""", RegexOption.IGNORE_CASE)
+
+    fun looksLikeTtml(rawContent: String): Boolean {
+        val trimmed = rawContent.trimStart()
+        return trimmed.startsWith("<") && (ttmlTagRegex.containsMatchIn(trimmed) ||
+            (trimmed.contains("<body", ignoreCase = true) && trimmed.contains("begin=", ignoreCase = true)))
+    }
+
+    fun detectQualityType(rawContent: String?): LyricsQualityType {
+        if (rawContent.isNullOrBlank()) return LyricsQualityType.NONE
+        val doc = parseOrPlain(rawContent, sourceLabel = "detect")
+        return doc.qualityType()
+    }
 
     fun parse(rawContent: String, sourceLabel: String = "local"): LrcDocument {
         if (rawContent.isBlank()) return LrcDocument(sourceLabel = sourceLabel)
+        if (looksLikeTtml(rawContent)) {
+            val ttmlDoc = parseTtml(rawContent, sourceLabel = sourceLabel)
+            if (!ttmlDoc.isEmpty) return ttmlDoc
+        }
         var offsetMs = 0L
         val parsedLines = mutableListOf<LrcLine>()
 
@@ -355,5 +405,407 @@ object LrcParser {
             else -> fracRaw.take(3).toLongOrNull() ?: 0L
         }
         return minutes * 60_000L + seconds * 1_000L + millis
+    }
+
+    /**
+     * Parsea letras en formato TTML (`<tt> ... <p begin="..." end="..."><span begin="..." end="...">palabra</span></p>`)
+     * con protección XXE y soporte de traducciones/romanizaciones (`ttm:role` o `<p>` simultáneo).
+     */
+    fun parseTtml(rawXml: String, sourceLabel: String = "ttml"): LrcDocument {
+        if (rawXml.isBlank()) return LrcDocument(sourceLabel = sourceLabel)
+        // Rechazar DOCTYPE / ENTITY para prevenir XXE incluso en parsers livianos
+        val loweredHeader = rawXml.take(4096).lowercase()
+        if (loweredHeader.contains("<!doctype") || loweredHeader.contains("<!entity")) {
+            return LrcDocument(sourceLabel = sourceLabel)
+        }
+
+        val parsedLines = parseTtmlWithDom(rawXml) ?: parseTtmlWithPullParser(rawXml)
+        if (parsedLines.isEmpty()) return LrcDocument(sourceLabel = sourceLabel)
+
+        val sorted = parsedLines.sortedBy { it.timestampMs }.toMutableList()
+        val merged = mergeTranslationLines(sorted)
+
+        for (i in merged.indices) {
+            val current = merged[i]
+            if (current.words.isNotEmpty() && i + 1 < merged.size) {
+                val nextStart = merged[i + 1].timestampMs
+                val updated = current.words.toMutableList()
+                val last = updated.last()
+                if (last.endMs == Long.MAX_VALUE) {
+                    val end = if (nextStart > last.startMs) nextStart else last.startMs + 800L
+                    updated[updated.lastIndex] = last.copy(endMs = end)
+                    merged[i] = current.copy(words = updated)
+                }
+            } else if (current.words.isNotEmpty()) {
+                val finalized = current.words.map { w ->
+                    if (w.endMs == Long.MAX_VALUE) w.copy(endMs = w.startMs + 800L) else w
+                }
+                merged[i] = current.copy(words = finalized)
+            }
+        }
+
+        return LrcDocument(
+            lines = merged,
+            offsetMs = 0L,
+            isPlainOnly = false,
+            sourceLabel = sourceLabel
+        )
+    }
+
+    private fun parseTtmlWithDom(rawXml: String): List<LrcLine>? = runCatching {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isExpandEntityReferences = false
+            isXIncludeAware = false
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        }
+        val builder = factory.newDocumentBuilder()
+        val doc = builder.parse(org.xml.sax.InputSource(StringReader(rawXml)))
+        val pNodes = doc.getElementsByTagNameNS("*", "p")
+        val targetNodes = if (pNodes.length > 0) pNodes else doc.getElementsByTagName("p")
+
+        val lines = mutableListOf<LrcLine>()
+        for (i in 0 until targetNodes.length) {
+            val pElem = targetNodes.item(i) as? org.w3c.dom.Element ?: continue
+            val lineStartMs = parseTtmlTimeMs(pElem.getAttribute("begin")) ?: continue
+            val lineDurMs = parseTtmlTimeMs(pElem.getAttribute("dur"))
+            val lineEndMs = parseTtmlTimeMs(pElem.getAttribute("end"))
+                ?: lineDurMs?.let { lineStartMs + it }
+
+            val words = mutableListOf<LrcWordSpan>()
+            val secondaryParts = mutableListOf<String>()
+            val plainFallback = StringBuilder()
+
+            val children = pElem.childNodes
+            for (c in 0 until children.length) {
+                val child = children.item(c)
+                when (child.nodeType) {
+                    org.w3c.dom.Node.TEXT_NODE, org.w3c.dom.Node.CDATA_SECTION_NODE -> {
+                        val txt = collapseSpacesPreservingEdge(child.nodeValue.orEmpty())
+                        if (txt.isNotEmpty()) {
+                            plainFallback.append(txt)
+                            if (txt.isBlank() && words.isNotEmpty()) {
+                                val last = words.last()
+                                if (!last.text.endsWith(" ")) {
+                                    words[words.lastIndex] = last.copy(text = last.text + " ")
+                                }
+                            }
+                        }
+                    }
+                    org.w3c.dom.Node.ELEMENT_NODE -> {
+                        val el = child as org.w3c.dom.Element
+                        val localName = (el.localName ?: el.tagName).substringAfter(':').lowercase()
+                        if (localName == "br") {
+                            plainFallback.append(' ')
+                            continue
+                        }
+                        if (localName == "span") {
+                            val role = getAttrIgnoreNs(el, "role").lowercase()
+                            val spanText = collapseWhitespace(el.textContent.orEmpty())
+                            if (role.contains("translation") || role.contains("roman")) {
+                                if (spanText.isNotEmpty()) secondaryParts += spanText
+                            } else {
+                                val wStart = parseTtmlTimeMs(el.getAttribute("begin"))
+                                val wDur = parseTtmlTimeMs(el.getAttribute("dur"))
+                                val wEnd = parseTtmlTimeMs(el.getAttribute("end"))
+                                    ?: wDur?.let { (wStart ?: lineStartMs) + it }
+                                if (wStart != null && spanText.isNotEmpty()) {
+                                    val resolvedEnd = (wEnd ?: lineEndMs ?: Long.MAX_VALUE)
+                                        .let { if (it == Long.MAX_VALUE) Long.MAX_VALUE else it.coerceAtLeast(wStart + 40L) }
+                                    words += LrcWordSpan(startMs = wStart, endMs = resolvedEnd, text = spanText)
+                                }
+                                if (spanText.isNotEmpty()) {
+                                    if (plainFallback.isNotEmpty() && !plainFallback.endsWith(" ")) {
+                                        plainFallback.append(' ')
+                                    }
+                                    plainFallback.append(spanText)
+                                }
+                            }
+                        } else {
+                            val nestedText = collapseWhitespace(el.textContent.orEmpty())
+                            if (nestedText.isNotEmpty()) {
+                                if (plainFallback.isNotEmpty() && !plainFallback.endsWith(" ")) {
+                                    plainFallback.append(' ')
+                                }
+                                plainFallback.append(nestedText)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Garantizar espacios limpios entre palabras consecutivas del span si TTML separó con nodos texto
+            val normalizedWords = normalizeTtmlWordSpacing(words, lineEndMs)
+            val lineText = if (normalizedWords.isNotEmpty()) {
+                normalizedWords.joinToString("") { it.text }.trim()
+            } else {
+                collapseWhitespace(plainFallback.toString()).trim()
+            }
+            if (lineText.isNotBlank() || normalizedWords.isNotEmpty()) {
+                lines += LrcLine(
+                    timestampMs = lineStartMs,
+                    text = lineText.ifBlank { "♪" },
+                    words = normalizedWords,
+                    secondaryText = secondaryParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+                )
+            }
+        }
+        lines
+    }.getOrNull()
+
+    private fun parseTtmlWithPullParser(rawXml: String): List<LrcLine> = runCatching {
+        val factory = XmlPullParserFactory.newInstance().apply {
+            isNamespaceAware = true
+            runCatching { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
+        }
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(rawXml))
+
+        val lines = mutableListOf<LrcLine>()
+        var inP = false
+        var lineStartMs = 0L
+        var lineEndMs: Long? = null
+        var words = mutableListOf<LrcWordSpan>()
+        var secondaryParts = mutableListOf<String>()
+        var plainFallback = StringBuilder()
+
+        var inSpan = false
+        var spanStartMs: Long? = null
+        var spanEndMs: Long? = null
+        var spanRole = ""
+        var spanTextBuilder = StringBuilder()
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val name = parser.name.substringAfter(':').lowercase()
+                    if (name == "p") {
+                        val begin = parseTtmlTimeMs(parser.getAttributeValue(null, "begin").orEmpty())
+                        if (begin != null) {
+                            inP = true
+                            lineStartMs = begin
+                            val dur = parseTtmlTimeMs(parser.getAttributeValue(null, "dur").orEmpty())
+                            lineEndMs = parseTtmlTimeMs(parser.getAttributeValue(null, "end").orEmpty())
+                                ?: dur?.let { begin + it }
+                            words = mutableListOf()
+                            secondaryParts = mutableListOf()
+                            plainFallback = StringBuilder()
+                        }
+                    } else if (inP && name == "span") {
+                        inSpan = true
+                        spanStartMs = parseTtmlTimeMs(parser.getAttributeValue(null, "begin").orEmpty())
+                        val dur = parseTtmlTimeMs(parser.getAttributeValue(null, "dur").orEmpty())
+                        spanEndMs = parseTtmlTimeMs(parser.getAttributeValue(null, "end").orEmpty())
+                            ?: dur?.let { (spanStartMs ?: lineStartMs) + it }
+                        spanRole = (0 until parser.attributeCount).firstNotNullOfOrNull { idx ->
+                            val attrName = parser.getAttributeName(idx).substringAfter(':').lowercase()
+                            if (attrName == "role") parser.getAttributeValue(idx) else null
+                        }.orEmpty().lowercase()
+                        spanTextBuilder = StringBuilder()
+                    } else if (inP && name == "br") {
+                        plainFallback.append(' ')
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    if (inSpan) {
+                        spanTextBuilder.append(parser.text.orEmpty())
+                    } else if (inP) {
+                        val txt = collapseSpacesPreservingEdge(parser.text.orEmpty())
+                        if (txt.isNotEmpty()) {
+                            plainFallback.append(txt)
+                            if (txt.isBlank() && words.isNotEmpty()) {
+                                val last = words.last()
+                                if (!last.text.endsWith(" ")) {
+                                    words[words.lastIndex] = last.copy(text = last.text + " ")
+                                }
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val name = parser.name.substringAfter(':').lowercase()
+                    if (name == "span" && inSpan) {
+                        val spanText = collapseWhitespace(spanTextBuilder.toString())
+                        if (spanRole.contains("translation") || spanRole.contains("roman")) {
+                            if (spanText.isNotEmpty()) secondaryParts += spanText
+                        } else {
+                            val wStart = spanStartMs
+                            if (wStart != null && spanText.isNotEmpty()) {
+                                val wEnd = (spanEndMs ?: lineEndMs ?: Long.MAX_VALUE)
+                                    .let { if (it == Long.MAX_VALUE) Long.MAX_VALUE else it.coerceAtLeast(wStart + 40L) }
+                                words += LrcWordSpan(startMs = wStart, endMs = wEnd, text = spanText)
+                            }
+                            if (spanText.isNotEmpty()) {
+                                if (plainFallback.isNotEmpty() && !plainFallback.endsWith(" ")) {
+                                    plainFallback.append(' ')
+                                }
+                                plainFallback.append(spanText)
+                            }
+                        }
+                        inSpan = false
+                    } else if (name == "p" && inP) {
+                        val normalizedWords = normalizeTtmlWordSpacing(words, lineEndMs)
+                        val text = if (normalizedWords.isNotEmpty()) {
+                            normalizedWords.joinToString("") { it.text }.trim()
+                        } else {
+                            collapseWhitespace(plainFallback.toString()).trim()
+                        }
+                        if (text.isNotBlank() || normalizedWords.isNotEmpty()) {
+                            lines += LrcLine(
+                                timestampMs = lineStartMs,
+                                text = text.ifBlank { "♪" },
+                                words = normalizedWords,
+                                secondaryText = secondaryParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+                            )
+                        }
+                        inP = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        lines
+    }.getOrDefault(emptyList())
+
+    private fun getAttrIgnoreNs(el: org.w3c.dom.Element, localName: String): String {
+        val direct = el.getAttribute(localName)
+        if (direct.isNotBlank()) return direct
+        val attrs = el.attributes
+        for (i in 0 until attrs.length) {
+            val attr = attrs.item(i)
+            val name = (attr.localName ?: attr.nodeName).substringAfter(':')
+            if (name.equals(localName, ignoreCase = true)) {
+                return attr.nodeValue.orEmpty()
+            }
+        }
+        return ""
+    }
+
+    private fun normalizeTtmlWordSpacing(
+        words: List<LrcWordSpan>,
+        lineEndMs: Long?
+    ): List<LrcWordSpan> {
+        if (words.isEmpty()) return emptyList()
+        return words.mapIndexed { idx, w ->
+            val nextStart = words.getOrNull(idx + 1)?.startMs
+            val resolvedEnd = when {
+                w.endMs != Long.MAX_VALUE -> w.endMs
+                nextStart != null -> nextStart.coerceAtLeast(w.startMs + 40L)
+                lineEndMs != null -> lineEndMs.coerceAtLeast(w.startMs + 40L)
+                else -> Long.MAX_VALUE
+            }
+            w.copy(endMs = resolvedEnd)
+        }
+    }
+
+    private fun collapseWhitespace(raw: String): String =
+        raw.replace(Regex("""\s+"""), " ").trim()
+
+    private fun collapseSpacesPreservingEdge(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val collapsed = raw.replace(Regex("""\s+"""), " ")
+        return collapsed
+    }
+
+    /**
+     * Parsea marcas de tiempo TTML: `HH:MM:SS.mmm`, `MM:SS.mmm`, `SS.mmm`, `12.5s`, `1250ms` o `HH:MM:SS:FF`.
+     */
+    fun parseTtmlTimeMs(raw: String?): Long? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        if (s.endsWith("ms", ignoreCase = true)) {
+            val num = s.dropLast(2).toDoubleOrNull() ?: return null
+            return num.toLong().coerceAtLeast(0L)
+        }
+        if (s.endsWith("s", ignoreCase = true)) {
+            val num = s.dropLast(1).toDoubleOrNull() ?: return null
+            return (num * 1000.0).toLong().coerceAtLeast(0L)
+        }
+        if (s.endsWith("m", ignoreCase = true)) {
+            val num = s.dropLast(1).toDoubleOrNull() ?: return null
+            return (num * 60_000.0).toLong().coerceAtLeast(0L)
+        }
+        if (s.endsWith("h", ignoreCase = true)) {
+            val num = s.dropLast(1).toDoubleOrNull() ?: return null
+            return (num * 3_600_000.0).toLong().coerceAtLeast(0L)
+        }
+        val parts = s.split(':')
+        return when (parts.size) {
+            1 -> {
+                val sec = parts[0].toDoubleOrNull() ?: return null
+                (sec * 1000.0).toLong().coerceAtLeast(0L)
+            }
+            2 -> {
+                val min = parts[0].toLongOrNull() ?: return null
+                val sec = parts[1].toDoubleOrNull() ?: return null
+                (min * 60_000L + (sec * 1000.0).toLong()).coerceAtLeast(0L)
+            }
+            3 -> {
+                val hrs = parts[0].toLongOrNull() ?: return null
+                val min = parts[1].toLongOrNull() ?: return null
+                val sec = parts[2].toDoubleOrNull() ?: return null
+                (hrs * 3_600_000L + min * 60_000L + (sec * 1000.0).toLong()).coerceAtLeast(0L)
+            }
+            4 -> {
+                val hrs = parts[0].toLongOrNull() ?: return null
+                val min = parts[1].toLongOrNull() ?: return null
+                val sec = parts[2].toLongOrNull() ?: return null
+                val frames = parts[3].toLongOrNull() ?: 0L
+                (hrs * 3_600_000L + min * 60_000L + sec * 1_000L + frames * 33L).coerceAtLeast(0L)
+            }
+            else -> null
+        }
+    }
+
+    fun formatLrcTimestamp(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val totalCentis = safe / 10L
+        val centis = totalCentis % 100L
+        val totalSec = totalCentis / 100L
+        val sec = totalSec % 60L
+        val min = totalSec / 60L
+        return "%02d:%02d.%02d".format(min, sec, centis)
+    }
+
+    /**
+     * Convierte un [LrcDocument] (incluido TTML) a formato LRC estándar o LRC mejorado `<mm:ss.xx>` para exportarlo como `.lrc`.
+     */
+    fun toEnhancedLrc(doc: LrcDocument): String {
+        if (doc.lines.isEmpty()) return ""
+        val sb = StringBuilder()
+        if (doc.offsetMs != 0L) {
+            sb.append("[offset:").append(doc.offsetMs).append("]\n")
+        }
+        doc.lines.forEach { line ->
+            if (doc.isPlainOnly) {
+                sb.append(line.text).append('\n')
+            } else {
+                val lineTag = "[${formatLrcTimestamp(line.timestampMs)}]"
+                if (line.words.isNotEmpty()) {
+                    sb.append(lineTag)
+                    line.words.forEachIndexed { idx, w ->
+                        sb.append('<').append(formatLrcTimestamp(w.startMs)).append('>')
+                        sb.append(w.text)
+                        if (idx == line.words.lastIndex && w.endMs > w.startMs && w.endMs < Long.MAX_VALUE) {
+                            sb.append('<').append(formatLrcTimestamp(w.endMs)).append('>')
+                        }
+                    }
+                    sb.append('\n')
+                } else {
+                    sb.append(lineTag).append(line.text).append('\n')
+                }
+                if (!line.secondaryText.isNullOrBlank()) {
+                    line.secondaryText.lineSequence().filter { it.isNotBlank() }.forEach { sec ->
+                        sb.append(lineTag).append(sec.trim()).append('\n')
+                    }
+                }
+            }
+        }
+        return sb.toString().trimEnd()
     }
 }

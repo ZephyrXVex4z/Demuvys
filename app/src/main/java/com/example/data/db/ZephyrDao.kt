@@ -451,10 +451,34 @@ interface SavedLyricsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: SavedLyricsEntity)
 
+    @Query("UPDATE saved_lyrics SET activeVersion = :activeVersion, updatedAt = :updatedAt WHERE songUri = :songUri")
+    suspend fun updateActiveVersion(songUri: String, activeVersion: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM saved_lyrics WHERE songUri = :songUri")
     suspend fun deleteBySongUri(songUri: String)
 
     @Query("DELETE FROM saved_lyrics")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PendingLyricsDao {
+    @Query("SELECT * FROM pending_lyrics_jobs WHERE nextRetryAtMs <= :nowMs ORDER BY nextRetryAtMs ASC, attemptCount ASC LIMIT :limit")
+    suspend fun getDueJobs(nowMs: Long, limit: Int = 25): List<PendingLyricsJobEntity>
+
+    @Query("SELECT * FROM pending_lyrics_jobs ORDER BY nextRetryAtMs ASC")
+    suspend fun getAllSnapshot(): List<PendingLyricsJobEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_lyrics_jobs")
+    fun observeCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(job: PendingLyricsJobEntity)
+
+    @Query("DELETE FROM pending_lyrics_jobs WHERE songUri = :songUri")
+    suspend fun deleteBySongUri(songUri: String)
+
+    @Query("DELETE FROM pending_lyrics_jobs")
     suspend fun clearAll()
 }
 

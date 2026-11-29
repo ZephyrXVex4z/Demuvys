@@ -59,10 +59,12 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPreset
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsWordEffect
 import com.example.model.NotificationCustomizationSettings
+import com.example.model.OnlineLyricsMode
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
@@ -75,6 +77,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -135,6 +138,10 @@ class SettingsViewModel(
 
     val bulkLyricsProgress: StateFlow<BulkLyricsProgress> =
         onlineLyricsRepository?.bulkProgress ?: MutableStateFlow(BulkLyricsProgress())
+
+    val pendingLyricsJobsCount: StateFlow<Int> =
+        (onlineLyricsRepository?.observePendingJobsCount() ?: flowOf(0))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val lastFmCredentialStatus: StateFlow<LastFmCredentialStatus> =
         lastFmRepository?.credentialStatus ?: MutableStateFlow(LastFmCredentialStatus())
@@ -517,6 +524,9 @@ class SettingsViewModel(
     fun setLyricsSmoothClockEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsSmoothClockEnabled(enabled) }
     fun setLyricsScrollSpeed(speed: LyricsScrollSpeed) = viewModelScope.launch { settingsRepository.setLyricsScrollSpeed(speed) }
     fun setLyricsStaggerEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsStaggerEnabled(enabled) }
+    fun setLyricsPanelSize(panelSize: LyricsPanelSize) = viewModelScope.launch { settingsRepository.setLyricsPanelSize(panelSize) }
+    fun setOnlineLyricsMode(mode: OnlineLyricsMode) = viewModelScope.launch { settingsRepository.setOnlineLyricsMode(mode) }
+    fun setOnlineLyricsWifiOnly(wifiOnly: Boolean) = viewModelScope.launch { settingsRepository.setOnlineLyricsWifiOnly(wifiOnly) }
     fun applyLyricsPreset(preset: LyricsPreset) = viewModelScope.launch { settingsRepository.applyLyricsPreset(preset) }
     fun saveCustomLyricsPreset(name: String) = viewModelScope.launch { settingsRepository.saveCustomLyricsPreset(name) }
     fun deleteCustomLyricsPreset(name: String) = viewModelScope.launch { settingsRepository.deleteCustomLyricsPreset(name) }
@@ -524,12 +534,20 @@ class SettingsViewModel(
     fun adjustSongLyricsOffset(songUri: String, deltaMs: Long) = viewModelScope.launch { settingsRepository.adjustSongLyricsOffset(songUri, deltaMs) }
     fun resetLyricsSettings() = viewModelScope.launch { settingsRepository.resetLyricsSettings() }
 
-    // Gestor de letras guardadas y descarga masiva LRCLIB
+    // Gestor de letras guardadas, descarga masiva y mejora masiva de calidad
     fun startBulkLyricsDownload() {
         val repo = onlineLyricsRepository ?: return
         viewModelScope.launch {
             val allSongs = libraryRepository.getAllSongsSnapshot()
             repo.startBulkDownload(allSongs, viewModelScope)
+        }
+    }
+
+    fun startBulkLyricsUpgrade() {
+        val repo = onlineLyricsRepository ?: return
+        viewModelScope.launch {
+            val allSongs = libraryRepository.getAllSongsSnapshot()
+            repo.startBulkUpgrade(allSongs, viewModelScope)
         }
     }
 
@@ -572,6 +590,23 @@ class SettingsViewModel(
         viewModelScope.launch {
             libraryRepository.deleteSavedLyrics(songUri)
             _backupStatus.value = "Letra eliminada del almacenamiento local."
+        }
+    }
+
+    fun revertSavedLyricsToOriginal(entry: SavedLyricsEntity) {
+        if (entry.previousRawLrc.isBlank()) return
+        viewModelScope.launch {
+            val prevSrc = entry.previousSource.ifBlank { "local" }
+            libraryRepository.saveSavedLyrics(
+                songUri = entry.songUri,
+                title = entry.title,
+                artist = entry.artist,
+                album = entry.album,
+                durationMs = entry.durationMs,
+                rawLrc = entry.previousRawLrc,
+                source = prevSrc
+            )
+            _backupStatus.value = "Letra de '${entry.title}' restaurada a su versión original."
         }
     }
 

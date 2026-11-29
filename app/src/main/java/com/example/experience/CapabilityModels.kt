@@ -83,6 +83,7 @@ object CapabilityIds {
     const val LASTFM_SERVICES = "lastfm_services"
     const val CUSTOM_ICONS_CORE = "custom_icons_core"
     const val CUSTOM_ICONS_ADVANCED = "custom_icons_advanced"
+    const val ONLINE_LYRICS_AUTO = "online_lyrics_auto"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

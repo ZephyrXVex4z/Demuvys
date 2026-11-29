@@ -55,6 +55,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().smartPlaylistDao() }
     single { get<ZephyrDatabase>().scrobbleDao() }
     single { get<ZephyrDatabase>().savedLyricsDao() }
+    single { get<ZephyrDatabase>().pendingLyricsDao() }
     single { get<ZephyrDatabase>().lastFmDao() }
     single { get<ZephyrDatabase>().djDao() }
 
@@ -73,8 +74,33 @@ val appModule = module {
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
-    single { OnlineLyricsRepository(androidContext(), get(), get(), get()) }
-    single { LibraryRepository(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single {
+        OnlineLyricsRepository(
+            context = androidContext(),
+            settingsRepository = get(),
+            savedLyricsDao = get(),
+            songDao = get(),
+            pendingLyricsDao = get(),
+            capabilityManager = get()
+        )
+    }
+    single {
+        LibraryRepository(
+            context = androidContext(),
+            songDao = get(),
+            folderDao = get(),
+            playlistDao = get(),
+            playbackHistoryDao = get(),
+            smartPlaylistDao = get(),
+            scanner = get(),
+            tagEditor = get(),
+            scrobbleDao = get(),
+            savedLyricsDao = get(),
+            onlineLyricsRepository = get(),
+            lastFmRepository = get(),
+            settingsRepository = get()
+        )
+    }
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
@@ -115,6 +141,7 @@ val appModule = module {
             autoDjPlanner = get(),
             djDao = get(),
             mixRenderCoordinator = get(),
+            onlineLyricsRepository = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

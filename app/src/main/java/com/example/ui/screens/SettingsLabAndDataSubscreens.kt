@@ -349,8 +349,9 @@ internal fun TerminalSettingsSubscreen(
             text = "Comandos rápidos útiles:\n" +
                 "• ui effects <max|balanced|min|off> / ui haptics <on|off>\n" +
                 "• icons style <minimal|modern|bold|sharp|custom> / icons color|stroke|fill|pack\n" +
-                "• lyrics smooth <on|off> / lyrics scroll <slow|normal|fast> / lyrics stagger <on|off>\n" +
-                "• lyrics online <on|off> / lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
+                "• lyrics panel <half|large|full> / lyrics smooth <on|off> / lyrics scroll <slow|normal|fast>\n" +
+                "• lyrics online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi on|off|upgrade|status>\n" +
+                "• lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
                 "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export\n" +
                 "• dj status|load|play|sync|rec|auto ... — consola y mezclas DJ BETA\n" +

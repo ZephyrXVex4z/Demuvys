@@ -48,12 +48,14 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
 import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
+import com.example.model.OnlineLyricsMode
 import com.example.model.OutputEncodingPreference
 import com.example.model.PlayerStyle
 import com.example.model.ReplayGainMode
@@ -523,6 +525,8 @@ class ZephyrBackupManager(
         put("effectsLevel", s.effectsLevel.key)
         put("hapticsEnabled", s.hapticsEnabled)
         put("onlineLyricsSearchEnabled", s.onlineLyricsSearchEnabled)
+        put("onlineLyricsMode", s.onlineLyricsMode.key)
+        put("onlineLyricsWifiOnly", s.onlineLyricsWifiOnly)
         put("playerStyle", s.playerStyle.key)
         put("cornerStyle", s.cornerStyle.key)
         put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
@@ -598,6 +602,9 @@ class ZephyrBackupManager(
             effectsLevel = fxLevel,
             hapticsEnabled = obj.optBoolean("hapticsEnabled", true),
             onlineLyricsSearchEnabled = obj.optBoolean("onlineLyricsSearchEnabled", false),
+            onlineLyricsMode = OnlineLyricsMode.fromKey(obj.optString("onlineLyricsMode"))
+                ?: OnlineLyricsMode.MANUAL,
+            onlineLyricsWifiOnly = obj.optBoolean("onlineLyricsWifiOnly", false),
             playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
             cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
             visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },
@@ -726,6 +733,7 @@ class ZephyrBackupManager(
         put("smoothClockEnabled", l.smoothClockEnabled)
         put("scrollSpeed", l.scrollSpeed.key)
         put("staggerEnabled", l.staggerEnabled)
+        put("panelSize", l.panelSize.key)
     }
 
     private fun decodeLyrics(obj: JSONObject): LyricsSettings = LyricsSettings(
@@ -760,7 +768,8 @@ class ZephyrBackupManager(
         keepScreenOn = obj.optBoolean("keepScreenOn", true),
         smoothClockEnabled = obj.optBoolean("smoothClockEnabled", true),
         scrollSpeed = LyricsScrollSpeed.fromKey(obj.optString("scrollSpeed", "normal")) ?: LyricsScrollSpeed.NORMAL,
-        staggerEnabled = obj.optBoolean("staggerEnabled", true)
+        staggerEnabled = obj.optBoolean("staggerEnabled", true),
+        panelSize = LyricsPanelSize.fromKey(obj.optString("panelSize", "large")) ?: LyricsPanelSize.LARGE
     )
 
     private fun encodeEqState(eq: EqState): JSONObject = JSONObject().apply {

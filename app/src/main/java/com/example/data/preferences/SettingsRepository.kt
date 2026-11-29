@@ -47,6 +47,7 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
 import com.example.model.LyricsScrollSpeed
@@ -54,6 +55,7 @@ import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
 import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
+import com.example.model.OnlineLyricsMode
 import com.example.model.OutputEncodingPreference
 import com.example.model.PersonalizationSettings
 import com.example.model.PlaybackSessionSnapshot
@@ -101,6 +103,8 @@ class SettingsRepository(private val context: Context) {
         val EFFECTS_LEVEL = stringPreferencesKey("effects_level")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val ONLINE_LYRICS_SEARCH_ENABLED = booleanPreferencesKey("online_lyrics_search_enabled")
+        val ONLINE_LYRICS_MODE = stringPreferencesKey("online_lyrics_mode")
+        val ONLINE_LYRICS_WIFI_ONLY = booleanPreferencesKey("online_lyrics_wifi_only")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
@@ -166,6 +170,7 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_SMOOTH_CLOCK = booleanPreferencesKey("lyrics_smooth_clock")
         val LYRICS_SCROLL_SPEED = stringPreferencesKey("lyrics_scroll_speed")
         val LYRICS_STAGGER_ENABLED = booleanPreferencesKey("lyrics_stagger_enabled")
+        val LYRICS_PANEL_SIZE = stringPreferencesKey("lyrics_panel_size")
         val LYRICS_CUSTOM_PRESETS_JSON = stringPreferencesKey("lyrics_custom_presets_json")
         val LYRICS_SONG_OFFSETS_JSON = stringPreferencesKey("lyrics_song_offsets_json")
 
@@ -278,7 +283,9 @@ class SettingsRepository(private val context: Context) {
             smoothClockEnabled = prefs[Keys.LYRICS_SMOOTH_CLOCK] ?: true,
             scrollSpeed = prefs[Keys.LYRICS_SCROLL_SPEED]?.let { LyricsScrollSpeed.fromKey(it) }
                 ?: LyricsScrollSpeed.NORMAL,
-            staggerEnabled = prefs[Keys.LYRICS_STAGGER_ENABLED] ?: true
+            staggerEnabled = prefs[Keys.LYRICS_STAGGER_ENABLED] ?: true,
+            panelSize = prefs[Keys.LYRICS_PANEL_SIZE]?.let { LyricsPanelSize.fromKey(it) }
+                ?: LyricsPanelSize.LARGE
         )
 
         val audioDsp = AudioDspSettings(
@@ -359,6 +366,8 @@ class SettingsRepository(private val context: Context) {
             effectsLevel = resolvedEffectsLevel,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             onlineLyricsSearchEnabled = prefs[Keys.ONLINE_LYRICS_SEARCH_ENABLED] ?: false,
+            onlineLyricsMode = OnlineLyricsMode.fromKey(prefs[Keys.ONLINE_LYRICS_MODE]) ?: OnlineLyricsMode.MANUAL,
+            onlineLyricsWifiOnly = prefs[Keys.ONLINE_LYRICS_WIFI_ONLY] ?: false,
             playerStyle = PlayerStyle.fromKey(prefs[Keys.PLAYER_STYLE] ?: PlayerStyle.MODERN.key),
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
             visibleTabs = parsedTabs,
@@ -507,6 +516,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setOnlineLyricsSearchEnabled(enabled: Boolean) {
         context.zephyrDataStore.edit { it[Keys.ONLINE_LYRICS_SEARCH_ENABLED] = enabled }
+    }
+
+    suspend fun setOnlineLyricsMode(mode: OnlineLyricsMode) {
+        context.zephyrDataStore.edit { it[Keys.ONLINE_LYRICS_MODE] = mode.key }
+    }
+
+    suspend fun setOnlineLyricsWifiOnly(wifiOnly: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.ONLINE_LYRICS_WIFI_ONLY] = wifiOnly }
     }
 
     suspend fun setPlayerStyle(style: PlayerStyle) {
@@ -688,6 +705,10 @@ class SettingsRepository(private val context: Context) {
         context.zephyrDataStore.edit { it[Keys.LYRICS_STAGGER_ENABLED] = enabled }
     }
 
+    suspend fun setLyricsPanelSize(panelSize: LyricsPanelSize) {
+        context.zephyrDataStore.edit { it[Keys.LYRICS_PANEL_SIZE] = panelSize.key }
+    }
+
     suspend fun applyLyricsPreset(preset: LyricsPreset) {
         val current = getCurrentSettings().lyrics
         val merged = preset.settings.copy(
@@ -697,7 +718,8 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = current.keepScreenOn,
             smoothClockEnabled = current.smoothClockEnabled,
             scrollSpeed = current.scrollSpeed,
-            staggerEnabled = current.staggerEnabled
+            staggerEnabled = current.staggerEnabled,
+            panelSize = current.panelSize
         )
         writeLyricsSettings(merged)
     }
@@ -806,6 +828,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LYRICS_SMOOTH_CLOCK] = s.smoothClockEnabled
             prefs[Keys.LYRICS_SCROLL_SPEED] = s.scrollSpeed.key
             prefs[Keys.LYRICS_STAGGER_ENABLED] = s.staggerEnabled
+            prefs[Keys.LYRICS_PANEL_SIZE] = s.panelSize.key
         }
     }
 
@@ -922,6 +945,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EFFECTS_LEVEL] = s.effectsLevel.key
             prefs[Keys.HAPTICS_ENABLED] = s.hapticsEnabled
             prefs[Keys.ONLINE_LYRICS_SEARCH_ENABLED] = s.onlineLyricsSearchEnabled
+            prefs[Keys.ONLINE_LYRICS_MODE] = s.onlineLyricsMode.key
+            prefs[Keys.ONLINE_LYRICS_WIFI_ONLY] = s.onlineLyricsWifiOnly
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }

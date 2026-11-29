@@ -27,9 +27,10 @@ import com.example.model.DefaultSmartPlaylists
         PendingLastFmActionEntity::class,
         LastFmCacheEntity::class,
         DjTrackAnalysisEntity::class,
-        MixProjectEntity::class
+        MixProjectEntity::class,
+        PendingLyricsJobEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -43,6 +44,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun savedLyricsDao(): SavedLyricsDao
     abstract fun lastFmDao(): LastFmDao
     abstract fun djDao(): DjDao
+    abstract fun pendingLyricsDao(): PendingLyricsDao
 
     companion object {
         /**
@@ -266,6 +268,61 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v8 a v9:
+         * - Extiende `saved_lyrics` con ranking de calidad, versión activa (`LOCAL`/`ONLINE`/`ORIGINAL`)
+         *   y respaldo `previous*`/`online*` para revertir sin degradación
+         * - Crea tabla `pending_lyrics_jobs` para reintentos pendientes de búsqueda/auto-mejora offline
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN qualityRank INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN activeVersion TEXT NOT NULL DEFAULT 'ONLINE'")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN previousRawLrc TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN previousSource TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN previousQualityRank INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN onlineRawLrc TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN onlineSource TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE saved_lyrics ADD COLUMN onlineQualityRank INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    UPDATE saved_lyrics
+                    SET qualityRank = CASE
+                        WHEN hasWordTiming = 1 THEN 3
+                        WHEN isSynced = 1 THEN 2
+                        ELSE 1
+                    END,
+                    onlineRawLrc = rawLrc,
+                    onlineSource = source,
+                    onlineQualityRank = CASE
+                        WHEN hasWordTiming = 1 THEN 3
+                        WHEN isSynced = 1 THEN 2
+                        ELSE 1
+                    END
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_lyrics_jobs` (
+                        `songUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `attemptCount` INTEGER NOT NULL,
+                        `lastAttemptAtMs` INTEGER NOT NULL,
+                        `nextRetryAtMs` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        PRIMARY KEY(`songUri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lyrics_jobs_nextRetryAtMs` ON `pending_lyrics_jobs` (`nextRetryAtMs`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -279,7 +336,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
-                    MIGRATION_7_8
+                    MIGRATION_7_8,
+                    MIGRATION_8_9
                 )
                 .build()
         }

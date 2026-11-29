@@ -148,6 +148,8 @@ fun SettingsScreen(
     val savedLyrics by settingsViewModel.savedLyrics.collectAsStateWithLifecycle()
     val savedLyricsCount by settingsViewModel.savedLyricsCount.collectAsStateWithLifecycle()
     val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
+    val pendingLyricsJobsCount by settingsViewModel.pendingLyricsJobsCount.collectAsStateWithLifecycle()
+    val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -508,6 +510,7 @@ fun SettingsScreen(
                             settingsViewModel = settingsViewModel,
                             savedLyricsCount = savedLyricsCount,
                             bulkProgress = bulkLyricsProgress,
+                            pendingJobsCount = pendingLyricsJobsCount,
                             onOpenSavedLyricsManager = { showSavedLyricsManager = true }
                         )
 
@@ -702,7 +705,15 @@ fun SettingsScreen(
             onUpdateLyrics = { entry, raw -> settingsViewModel.saveEditedSavedLyrics(entry, raw) },
             onExportBesideSong = { entry -> settingsViewModel.exportSavedLyricsBesideSong(entry) },
             onDeleteLyrics = { uri -> settingsViewModel.deleteSavedLyrics(uri) },
-            onDismiss = { showSavedLyricsManager = false }
+            onDismiss = { showSavedLyricsManager = false },
+            onlineLyricsMode = settings.onlineLyricsMode,
+            wifiOnly = settings.onlineLyricsWifiOnly,
+            autoLyricsAllowed = canAutoLyrics,
+            pendingJobsCount = pendingLyricsJobsCount,
+            onChangeOnlineMode = { settingsViewModel.setOnlineLyricsMode(it) },
+            onToggleWifiOnly = { settingsViewModel.setOnlineLyricsWifiOnly(it) },
+            onStartBulkUpgrade = { settingsViewModel.startBulkLyricsUpgrade() },
+            onRevertToOriginal = { entry -> settingsViewModel.revertSavedLyricsToOriginal(entry) }
         )
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,8 +47,12 @@ import com.example.data.db.SavedLyricsEntity
 import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.LrclibLyricsCandidate
 import com.example.model.AppIcon
+import com.example.model.LyricsQualityType
+import com.example.model.OnlineLyricsMode
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Hoja modal para buscar letras manualmente en LRCLIB (`https://lrclib.net/api`),
@@ -222,7 +227,7 @@ fun OnlineLyricsSearchSheet(
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = 340.dp)
             ) {
-                items(results, key = { "${it.id}_${it.trackName}_${it.durationSeconds}" }) { candidate ->
+                items(results, key = { "${it.providerId}_${it.id}_${it.trackName}_${it.durationSeconds}" }) { candidate ->
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -234,19 +239,35 @@ fun OnlineLyricsSearchSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(12.dp)
                         ) {
-                            Text(
-                                text = candidate.trackName.ifBlank { song.title },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = candidate.trackName.ifBlank { song.title },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AudioQualityBadge(
+                                    text = candidate.qualityType.badgeLabel,
+                                    isHiRes = candidate.qualityType == LyricsQualityType.WORD_BY_WORD
+                                )
+                            }
                             Text(
                                 text = buildString {
                                     append(candidate.artistName.ifBlank { song.artist })
                                     if (candidate.albumName.isNotBlank()) append(" • ${candidate.albumName}")
                                     if (candidate.durationSeconds > 0) {
                                         append(" • ${formatDurationMs(candidate.durationSeconds * 1000L)}")
+                                        if (song.durationMs > 0L) {
+                                            val songSec = (song.durationMs / 1000.0).roundToInt()
+                                            val diff = abs(candidate.durationSeconds - songSec)
+                                            if (diff <= 3) append(" (±${diff}s)")
+                                        }
                                     }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -259,22 +280,25 @@ fun OnlineLyricsSearchSheet(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 AudioQualityBadge(
-                                    text = if (candidate.isSynced) "Sincronizada" else "Texto plano",
+                                    text = candidate.providerName,
+                                    isHiRes = false
+                                )
+                                AudioQualityBadge(
+                                    text = candidate.qualityType.description,
                                     isHiRes = candidate.isSynced
                                 )
-                                if (candidate.hasWordTiming) {
-                                    AudioQualityBadge(text = "Palabra×Palabra", isHiRes = true)
-                                }
                                 if (candidate.hasTranslation) {
                                     AudioQualityBadge(text = "Bilingüe", isHiRes = true)
                                 }
                             }
-                            val snippet = candidate.bestRawText
-                                .lineSequence()
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .take(2)
-                                .joinToString(" / ")
+                            val snippet = candidate.previewSnippet.ifBlank {
+                                candidate.bestRawText
+                                    .lineSequence()
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .take(2)
+                                    .joinToString(" / ")
+                            }
                             if (snippet.isNotEmpty()) {
                                 Text(
                                     text = snippet,
@@ -332,7 +356,15 @@ fun SavedLyricsManagerSheet(
     onUpdateLyrics: (SavedLyricsEntity, String) -> Unit,
     onExportBesideSong: (SavedLyricsEntity) -> Unit,
     onDeleteLyrics: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onlineLyricsMode: OnlineLyricsMode = OnlineLyricsMode.MANUAL,
+    wifiOnly: Boolean = false,
+    autoLyricsAllowed: Boolean = true,
+    pendingJobsCount: Int = 0,
+    onChangeOnlineMode: ((OnlineLyricsMode) -> Unit)? = null,
+    onToggleWifiOnly: ((Boolean) -> Unit)? = null,
+    onStartBulkUpgrade: (() -> Unit)? = null,
+    onRevertToOriginal: ((SavedLyricsEntity) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var filterQuery by remember { mutableStateOf("") }
@@ -402,7 +434,11 @@ fun SavedLyricsManagerSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Opcional y desactivado por defecto",
+                                text = if (pendingJobsCount > 0) {
+                                    "$pendingJobsCount pendiente(s) esperando conexión"
+                                } else {
+                                    "Opcional y desactivado por defecto"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -413,26 +449,73 @@ fun SavedLyricsManagerSheet(
                         )
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (bulkProgress.isRunning) {
-                            OutlinedButton(
-                                onClick = onCancelBulkDownload,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Cancelar descarga (${bulkProgress.processed}/${bulkProgress.total})")
+                    if (onChangeOnlineMode != null) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OnlineLyricsMode.entries.forEach { mode ->
+                                val enabled = !mode.allowsBackgroundAuto || autoLyricsAllowed
+                                FilterChip(
+                                    selected = onlineLyricsMode == mode,
+                                    enabled = enabled,
+                                    onClick = { onChangeOnlineMode(mode) },
+                                    label = { Text(mode.label) }
+                                )
                             }
-                        } else {
+                        }
+                    }
+
+                    if (onToggleWifiOnly != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Solo usar Wi-Fi para letras online",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = wifiOnly,
+                                onCheckedChange = onToggleWifiOnly
+                            )
+                        }
+                    }
+
+                    if (bulkProgress.isRunning) {
+                        OutlinedButton(
+                            onClick = onCancelBulkDownload,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Cancelar proceso (${bulkProgress.processed}/${bulkProgress.total})")
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Button(
                                 onClick = onStartBulkDownload,
                                 enabled = onlineSearchEnabled,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.weight(1f)
                             ) {
                                 AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, null, size = 18.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Descargar letras de toda la biblioteca")
+                                Text("Descargar faltantes", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (onStartBulkUpgrade != null) {
+                                FilledTonalButton(
+                                    onClick = onStartBulkUpgrade,
+                                    enabled = onlineSearchEnabled && autoLyricsAllowed,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sheet_bulk_upgrade_lyrics_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.AUTO_AWESOME, null, size = 18.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Mejorar todas", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -510,6 +593,11 @@ fun SavedLyricsManagerSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    if (entry.previousRawLrc.isNotBlank() && onRevertToOriginal != null) {
+                                        IconButton(onClick = { onRevertToOriginal(entry) }) {
+                                            AppVectorIcon(AppIcon.RESTORE, contentDescription = "Volver a versión original")
+                                        }
+                                    }
                                     IconButton(onClick = { editingEntry = entry }) {
                                         AppVectorIcon(AppIcon.EDIT, contentDescription = "Editar letra")
                                     }
@@ -520,10 +608,17 @@ fun SavedLyricsManagerSheet(
                                         AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar letra")
                                     }
                                 }
+                                val entryQuality = LyricsQualityType.fromRank(entry.qualityRank)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AudioQualityBadge(
+                                        text = entryQuality.badgeLabel,
+                                        isHiRes = entryQuality == LyricsQualityType.WORD_BY_WORD
+                                    )
                                     AudioQualityBadge(text = entry.source.uppercase(), isHiRes = entry.isSynced)
-                                    if (entry.hasWordTiming) AudioQualityBadge(text = "Palabra×Palabra", isHiRes = true)
                                     if (entry.hasTranslation) AudioQualityBadge(text = "Bilingüe", isHiRes = true)
+                                    if (entry.previousRawLrc.isNotBlank()) {
+                                        AudioQualityBadge(text = "Original guardada", isHiRes = false)
+                                    }
                                 }
                             }
                         }
