@@ -22,6 +22,10 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+
     fun readEnvSecret(key: String): String {
       val envFiles = listOf(rootProject.file(".env"), rootProject.file(".env.example"))
       val props = Properties()
@@ -133,6 +137,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.jellyfin.media3.ffmpeg)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.paging.compose)
   implementation(libs.androidx.paging.runtime)

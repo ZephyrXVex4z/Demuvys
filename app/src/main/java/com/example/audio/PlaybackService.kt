@@ -14,9 +14,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -26,6 +28,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
+import com.example.model.DecoderPreference
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
 import com.example.model.Song
@@ -45,6 +48,7 @@ import org.koin.android.ext.android.inject
 /**
  * Servicio en segundo plano basado en Media3 MediaLibraryService:
  * - Configura ExoPlayer con cadena completa de AudioProcessors en 32-bit float.
+ * - Prioriza decodificador nativo (MediaCodec) y utiliza Jellyfin FFmpeg como respaldo según preferencia.
  * - Provee árbol navegable y búsqueda offline para Android Auto.
  * - Soporta notificación multimedia personalizable con botones de Favorito, Aleatorio y formato Hi-Res.
  */
@@ -65,38 +69,14 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var currentTrackIsFavorite: Boolean = false
 
+    @Volatile
+    private var activeDecoderPref: DecoderPreference = DecoderPreference.AUTO
+
     override fun onCreate() {
         super.onCreate()
 
-        val initialPref = dspCoordinator.dspSettings.value.outputEncodingPreference
-        val preferFloatSink = initialPref == OutputEncodingPreference.FLOAT_32 ||
-            initialPref == OutputEncodingPreference.AUTO
-
-        val renderersFactory = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(preferFloatSink)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(dspCoordinator.buildOrderedProcessors(equalizerProcessor))
-                    .build()
-            }
-        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
-        val player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DsdAwareDataSource.Factory(this)))
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
+        activeDecoderPref = dspCoordinator.dspSettings.value.decoderPreference
+        val player = buildConfiguredExoPlayer(activeDecoderPref)
 
         val notificationProvider = ZephyrMediaNotificationProvider(this) {
             currentNotifSettings
@@ -118,6 +98,67 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivityIntent)
             .build()
 
+        serviceScope.launch {
+            settingsRepository.settingsFlow.collect { userSettings ->
+                currentNotifSettings = userSettings.notificationSettings
+                val newPref = userSettings.audioDsp.decoderPreference
+                if (newPref != activeDecoderPref) {
+                    activeDecoderPref = newPref
+                    rebuildPlayerWithDecoderPreference(newPref)
+                } else {
+                    mediaLibrarySession?.player?.let { updateSessionCustomLayout(it) }
+                }
+            }
+        }
+    }
+
+    private fun buildConfiguredExoPlayer(decoderPref: DecoderPreference): ExoPlayer {
+        val outputPref = dspCoordinator.dspSettings.value.outputEncodingPreference
+        val preferFloatSink = outputPref == OutputEncodingPreference.FLOAT_32 ||
+            outputPref == OutputEncodingPreference.AUTO
+
+        val extensionMode = when (decoderPref) {
+            DecoderPreference.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            DecoderPreference.NATIVE_ONLY -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            DecoderPreference.PREFER_FFMPEG -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        }
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(preferFloatSink)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(dspCoordinator.buildOrderedProcessors(equalizerProcessor))
+                    .build()
+            }
+        }.setExtensionRendererMode(extensionMode)
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DsdAwareDataSource.Factory(this), extractorsFactory)
+            )
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        attachPlayerTelemetryListeners(exoPlayer)
+        return exoPlayer
+    }
+
+    private fun attachPlayerTelemetryListeners(player: ExoPlayer) {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 refreshFavoriteAndLayout(player)
@@ -132,12 +173,48 @@ class PlaybackService : MediaLibraryService() {
             }
         })
 
-        serviceScope.launch {
-            settingsRepository.settingsFlow.collect { userSettings ->
-                currentNotifSettings = userSettings.notificationSettings
-                mediaLibrarySession?.player?.let { updateSessionCustomLayout(it) }
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                val lower = decoderName.lowercase()
+                val isFfmpeg = lower.contains("ffmpeg") || lower.contains("libav")
+                val friendlyLabel = when {
+                    isFfmpeg -> "FFmpeg Audio ($decoderName)"
+                    lower.contains("raw") || lower.contains("pcm") -> "MediaCodec PCM / Bridge ($decoderName)"
+                    else -> "MediaCodec Nativo ($decoderName)"
+                }
+                dspCoordinator.updateActiveDecoder(friendlyLabel, isFfmpeg)
             }
+        })
+    }
+
+    private fun rebuildPlayerWithDecoderPreference(newPref: DecoderPreference) {
+        val session = mediaLibrarySession ?: return
+        val oldPlayer = session.player
+        val count = oldPlayer.mediaItemCount
+        val savedItems = if (count > 0) (0 until count).map { oldPlayer.getMediaItemAt(it) } else emptyList()
+        val savedIndex = if (savedItems.isNotEmpty()) oldPlayer.currentMediaItemIndex.coerceIn(0, savedItems.lastIndex) else 0
+        val savedPos = oldPlayer.currentPosition.coerceAtLeast(0L)
+        val savedShuffle = oldPlayer.shuffleModeEnabled
+        val savedRepeat = oldPlayer.repeatMode
+        val wasPlaying = oldPlayer.playWhenReady
+
+        val newPlayer = buildConfiguredExoPlayer(newPref)
+        newPlayer.shuffleModeEnabled = savedShuffle
+        newPlayer.repeatMode = savedRepeat
+        if (savedItems.isNotEmpty()) {
+            newPlayer.setMediaItems(savedItems, savedIndex, savedPos)
+            newPlayer.prepare()
+            newPlayer.playWhenReady = wasPlaying
         }
+
+        session.player = newPlayer
+        oldPlayer.release()
+        updateSessionCustomLayout(newPlayer)
     }
 
     private fun refreshFavoriteAndLayout(player: Player) {

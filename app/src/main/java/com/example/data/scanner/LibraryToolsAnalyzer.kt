@@ -93,6 +93,15 @@ class LibraryToolsAnalyzer(
             val songs = songsInput ?: songDao.getAllSongsSnapshot().map { it.toDomain() }
             val broken = mutableListOf<BrokenFileReport>()
             for (song in songs) {
+                if (!song.isPlayable) {
+                    val isAccessible = context.contentResolver.openInputStream(Uri.parse(song.uri))?.use { true } ?: false
+                    broken += BrokenFileReport(
+                        song = song,
+                        reason = song.unsupportedReason ?: "Códec o contenedor no soportado (${song.codecName.ifBlank { song.format }})",
+                        isMissingFile = !isAccessible
+                    )
+                    continue
+                }
                 val issue = AudioHeaderParser.validateAudioFile(
                     context = context,
                     uri = Uri.parse(song.uri),
@@ -194,7 +203,7 @@ class LibraryToolsAnalyzer(
             }
             .sortedByDescending { it.count }
 
-        val losslessFormats = setOf("FLAC", "WAV", "ALAC", "DSD")
+        val losslessFormats = setOf("FLAC", "WAV", "AIFF", "AIF", "AIFC", "ALAC", "DSD", "DSF", "DFF", "PCM")
         var hiResCount = 0
         var cdLosslessCount = 0
         var lossyHighCount = 0
@@ -222,7 +231,7 @@ class LibraryToolsAnalyzer(
             sampleRateMap[srLabel] = (sampleRateMap[srLabel] ?: 0) + 1
 
             val bdLabel = when {
-                fmt == "DSD" -> "1-bit DSD"
+                fmt in setOf("DSD", "DSF", "DFF") -> "1-bit DSD"
                 s.bitDepth > 0 -> "${s.bitDepth}-bit"
                 else -> "Lossy"
             }

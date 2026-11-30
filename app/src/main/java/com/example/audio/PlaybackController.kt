@@ -291,9 +291,19 @@ class PlaybackController(
                                 libraryRepository.removeSongsByIds(listOf(failingSong.id))
                             }
                         } else {
-                            val msg = "Error al decodificar '${failingSong.title}': ${error.errorCodeName}."
+                            val codecLabel = failingSong.codecName.ifBlank { failingSong.format.uppercase() }
+                            val reason = failingSong.unsupportedReason
+                                ?: "Códec o contenedor no soportado ($codecLabel • ${error.errorCodeName})"
+                            val msg = "No se puede reproducir '${failingSong.title}': $reason"
                             logManager?.e(LogCategory.AUDIO, "PlaybackController", msg, error)
                             _playbackEvents.tryEmit(msg)
+                            if (failingSong.id > 0L) {
+                                libraryRepository.markSongPlayability(
+                                    songId = failingSong.id,
+                                    isPlayable = false,
+                                    unsupportedReason = reason
+                                )
+                            }
                         }
                         if (failingIdx in currentQueue.indices) {
                             currentQueue.removeAt(failingIdx)
@@ -479,36 +489,53 @@ class PlaybackController(
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         val target = songs[safeIndex]
 
+        if (!target.isPlayable) {
+            val reason = target.unsupportedReason ?: "Códec no soportado (${target.codecName.ifBlank { target.format }})"
+            _playbackEvents.tryEmit("No reproducible: '${target.title}' — $reason")
+            val playableRemaining = songs.filter { it.id != target.id && it.isPlayable }
+            if (playableRemaining.isNotEmpty()) {
+                val adjustedIndex = safeIndex.coerceAtMost(playableRemaining.lastIndex)
+                playQueue(playableRemaining, adjustedIndex)
+            }
+            return
+        }
+
+        val playableQueue = songs.filter { it.isPlayable }
+        if (playableQueue.isEmpty()) return
+        val effectiveIndex = playableQueue.indexOfFirst { it.id == target.id && it.uri == target.uri }
+            .takeIf { it >= 0 } ?: safeIndex.coerceIn(0, playableQueue.lastIndex)
+        val effectiveTarget = playableQueue[effectiveIndex]
+
         scope.launch {
             val accessible = withContext(Dispatchers.IO) {
-                libraryRepository.isUriAccessible(target.uri)
+                libraryRepository.isUriAccessible(effectiveTarget.uri)
             }
             if (!accessible) {
-                _playbackEvents.tryEmit("Archivo no disponible: '${target.title}'. Escanea o limpia tu biblioteca.")
-                if (target.id > 0L) {
-                    libraryRepository.removeSongsByIds(listOf(target.id))
+                _playbackEvents.tryEmit("Archivo no disponible: '${effectiveTarget.title}'. Escanea o limpia tu biblioteca.")
+                if (effectiveTarget.id > 0L) {
+                    libraryRepository.removeSongsByIds(listOf(effectiveTarget.id))
                 }
-                val remaining = songs.filterNot { it.id == target.id }
+                val remaining = playableQueue.filterNot { it.id == effectiveTarget.id }
                 if (remaining.isNotEmpty()) {
-                    playQueue(remaining, safeIndex.coerceAtMost(remaining.lastIndex))
+                    playQueue(remaining, effectiveIndex.coerceAtMost(remaining.lastIndex))
                 }
                 return@launch
             }
 
             flushPendingListeningTime()
-            currentQueue = songs.toMutableList()
-            val mediaItems = songs.map { it.toMediaItem() }
+            currentQueue = playableQueue.toMutableList()
+            val mediaItems = playableQueue.map { it.toMediaItem() }
             equalizerProcessor.setFadeGain(1.0f)
-            controller.setMediaItems(mediaItems, safeIndex, 0L)
+            controller.setMediaItems(mediaItems, effectiveIndex, 0L)
             controller.prepare()
             controller.play()
-            resetPlayTracking(target.id)
-            equalizerProcessor.setTrackGenre(target.genre)
-            syncReplayGainForSong(target)
+            resetPlayTracking(effectiveTarget.id)
+            equalizerProcessor.setTrackGenre(effectiveTarget.genre)
+            syncReplayGainForSong(effectiveTarget)
             syncFromPlayer(controller)
             persistSessionSnapshot()
             refreshWidgets(force = true)
-            onTrackChangedCallback?.invoke(target)
+            onTrackChangedCallback?.invoke(effectiveTarget)
         }
     }
 

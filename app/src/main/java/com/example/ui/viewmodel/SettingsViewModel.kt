@@ -40,6 +40,7 @@ import com.example.model.CavaVisualizerConfig
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
 import com.example.model.CoverSize
+import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EffectsLevel
@@ -305,6 +306,9 @@ class SettingsViewModel(
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
     fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch { settingsRepository.setCrossfadeSeconds(seconds) }
     fun setGaplessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setGaplessEnabled(enabled) }
+    fun setDecoderPreference(pref: DecoderPreference) = viewModelScope.launch {
+        settingsRepository.updateAudioDsp { it.copy(decoderPreference = pref) }
+    }
     fun setAutoScanOnLaunch(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAutoScanOnLaunch(enabled) }
     fun setShowVisualizer(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowVisualizer(enabled) }
     fun setStartupScriptName(name: String) = viewModelScope.launch { settingsRepository.setStartupScriptName(name) }

@@ -170,7 +170,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
-                ZephyrDatabase.MIGRATION_9_10
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11
             )
             .allowMainThreadQueries()
             .build()
@@ -1421,7 +1422,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
-                ZephyrDatabase.MIGRATION_9_10
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11
             )
             .allowMainThreadQueries()
             .build()
@@ -1756,7 +1758,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
-                ZephyrDatabase.MIGRATION_9_10
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11
             )
             .allowMainThreadQueries()
             .build()
@@ -2196,7 +2199,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
-                ZephyrDatabase.MIGRATION_9_10
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11
             )
             .allowMainThreadQueries()
             .build()
@@ -2412,7 +2416,7 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_8_9, ZephyrDatabase.MIGRATION_9_10)
+            .addMigrations(ZephyrDatabase.MIGRATION_8_9, ZephyrDatabase.MIGRATION_9_10, ZephyrDatabase.MIGRATION_10_11)
             .allowMainThreadQueries()
             .build()
 
@@ -2689,8 +2693,9 @@ class ExampleRobolectricTest {
     @Test
     fun `migration v9 to v10 creates hidden_songs table and preserves existing songs`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = File(context.filesDir, "test_v9_v10_migration.db")
+        val dbFile = context.getDatabasePath("test_v9_v10_migration.db")
         if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
 
         val sqlite = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
         sqlite.execSQL(
@@ -2699,42 +2704,43 @@ class ExampleRobolectricTest {
                 `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL,
                 `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL,
                 `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `year` INTEGER NOT NULL, `genre` TEXT NOT NULL,
-                `composer` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `composer` TEXT NOT NULL DEFAULT '', `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
                 `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
                 `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
                 `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
-                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `playCount` INTEGER NOT NULL,
-                `lastPlayedAt` INTEGER NOT NULL, `totalPlayedMs` INTEGER NOT NULL, `fileHash` TEXT NOT NULL
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `playCount` INTEGER NOT NULL DEFAULT 0,
+                `lastPlayedAt` INTEGER NOT NULL DEFAULT 0, `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `fileHash` TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
         sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
-        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_fileHash` ON `songs` (`fileHash`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
         sqlite.execSQL(
             "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
         )
         sqlite.execSQL(
-            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `coverImagePath` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL DEFAULT '', `coverImagePath` TEXT NOT NULL DEFAULT '', `createdAt` INTEGER NOT NULL)"
         )
-        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_playlists_name` ON `playlists` (`name`)")
         sqlite.execSQL(
-            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`))"
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
         sqlite.execSQL(
-            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `bandsJson` TEXT NOT NULL, `preampDb` REAL NOT NULL, `isCustom` INTEGER NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
         )
         sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
         sqlite.execSQL(
             "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
         )
         sqlite.execSQL(
-            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
         sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
@@ -2784,7 +2790,7 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_9_10)
+            .addMigrations(ZephyrDatabase.MIGRATION_9_10, ZephyrDatabase.MIGRATION_10_11)
             .allowMainThreadQueries()
             .build()
 
@@ -3115,6 +3121,602 @@ class ExampleRobolectricTest {
             tempLrc.delete()
             capManager.resetForTesting()
         }
+    }
+
+    @Test
+    fun `audioHeaderParser sniffs content regardless of extension and flags unsupported formats`() {
+        // 1. FLAC 24/96 nombrado incorrectamente como .mp3
+        val flacBytes = buildFlacHeaderBytes(sampleRate = 96_000, channels = 2, bitsPerSample = 24, totalSamples = 96_000L * 10L)
+        val wrongExtFlac = com.example.data.scanner.AudioHeaderParser.parseFromBytes(
+            bytes = flacBytes,
+            fileName = "renamed_hires.mp3",
+            sizeBytes = 5_000_000L
+        )
+        assertEquals("FLAC", wrongExtFlac.format)
+        assertEquals("FLAC", wrongExtFlac.containerFormat)
+        assertEquals("FLAC", wrongExtFlac.codecName)
+        assertEquals(96_000, wrongExtFlac.sampleRate)
+        assertEquals(24, wrongExtFlac.bitDepth)
+        assertTrue(wrongExtFlac.isPlayable)
+
+        // 2. OGG Opus nombrado como .m4a
+        val opusBytes = buildOggOpusHeaderBytes(sampleRate = 48_000, channels = 2)
+        val wrongExtOpus = com.example.data.scanner.AudioHeaderParser.parseFromBytes(
+            bytes = opusBytes,
+            fileName = "misnamed_opus.m4a",
+            sizeBytes = 1_200_000L
+        )
+        assertEquals("OPUS", wrongExtOpus.format)
+        assertEquals("OGG", wrongExtOpus.containerFormat)
+        assertEquals("Opus", wrongExtOpus.codecName)
+        assertTrue(wrongExtOpus.isPlayable)
+
+        // 3. WAV IEEE Float 32-bit / 192 kHz
+        val wavFloat = buildWavHeaderBytes(formatTag = 3, channels = 2, sampleRate = 192_000, bitsPerSample = 32, dataSize = 192_000 * 8)
+        val parsedWav = com.example.data.scanner.AudioHeaderParser.parseFromBytes(wavFloat, "master.wav", wavFloat.size.toLong())
+        assertEquals("WAV", parsedWav.format)
+        assertEquals("IEEE Float 32-bit", parsedWav.codecName)
+        assertEquals(32, parsedWav.bitDepth)
+        assertEquals(192_000, parsedWav.sampleRate)
+        assertTrue(parsedWav.isPlayable)
+
+        // 4. AIFF 24-bit / 96 kHz
+        val aiffBytes = buildAiffPcmBytes(channels = 2, bitsPerSample = 24, sampleRate = 96_000.0, frames = 48_000, compression = null)
+        val parsedAiff = com.example.data.scanner.AudioHeaderParser.parseFromBytes(aiffBytes, "studio.aiff", aiffBytes.size.toLong())
+        assertEquals("AIFF", parsedAiff.format)
+        assertEquals(24, parsedAiff.bitDepth)
+        assertEquals(96_000, parsedAiff.sampleRate)
+        assertTrue(parsedAiff.isPlayable)
+
+        // 5. MP4 ALAC (stsd -> alac)
+        val m4aAlac = buildM4aAlacBytes()
+        val parsedAlac = com.example.data.scanner.AudioHeaderParser.parseFromBytes(m4aAlac, "lossless.m4a", 3_000_000L)
+        assertEquals("ALAC", parsedAlac.format)
+        assertEquals("M4A", parsedAlac.containerFormat)
+        assertEquals("ALAC", parsedAlac.codecName)
+        assertTrue(parsedAlac.isPlayable)
+
+        // 6. Matroska / MKA (EBML + matroska + A_OPUS)
+        val mkaBytes = buildMkaOpusBytes()
+        val parsedMka = com.example.data.scanner.AudioHeaderParser.parseFromBytes(mkaBytes, "track.mka", 1_000_000L)
+        assertEquals("MKA", parsedMka.containerFormat)
+        assertEquals("Opus", parsedMka.codecName)
+        assertTrue(parsedMka.isPlayable)
+
+        // 7. AC-3 frame de sincronización (0B 77)
+        val ac3Bytes = byteArrayOf(0x0B, 0x77, 0x00, 0x00, 0x10, 0x40, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val parsedAc3 = com.example.data.scanner.AudioHeaderParser.parseFromBytes(ac3Bytes, "surround.ac3", 2_000_000L)
+        assertEquals("AC3", parsedAc3.format)
+        assertEquals("AC-3", parsedAc3.codecName)
+        assertTrue(parsedAc3.isPlayable)
+
+        // 8. Formatos no viables marcados sin bloquear
+        val apeBytes = "MAC \u0097\u000F\u0000\u0000\u0000\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val parsedApe = com.example.data.scanner.AudioHeaderParser.parseFromBytes(apeBytes, "monkey.ape", 4_000_000L)
+        assertFalse(parsedApe.isPlayable)
+        assertEquals("APE", parsedApe.format)
+        assertTrue(!parsedApe.unsupportedReason.isNullOrBlank())
+
+        val wvBytes = "wvpk\u0020\u0000\u0000\u0000\u0010\u0004\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val parsedWv = com.example.data.scanner.AudioHeaderParser.parseFromBytes(wvBytes, "pack.wv", 4_000_000L)
+        assertFalse(parsedWv.isPlayable)
+        assertEquals("WV", parsedWv.format)
+
+        val ttaBytes = "TTA1\u0001\u0000\u0002\u0000\u0010\u0000\u0044\u00AC".toByteArray(Charsets.ISO_8859_1)
+        val parsedTta = com.example.data.scanner.AudioHeaderParser.parseFromBytes(ttaBytes, "true.tta", 4_000_000L)
+        assertFalse(parsedTta.isPlayable)
+        assertEquals("TTA", parsedTta.format)
+
+        val wmaBytes = byteArrayOf(
+            0x30, 0x26, 0xB2.toByte(), 0x75, 0x8E.toByte(), 0x66, 0xCF.toByte(), 0x11,
+            0xA6.toByte(), 0xD9.toByte(), 0x00, 0xAA.toByte(), 0x00, 0x62, 0xCE.toByte(), 0x6C
+        )
+        val parsedWma = com.example.data.scanner.AudioHeaderParser.parseFromBytes(wmaBytes, "old.wma", 4_000_000L)
+        assertFalse(parsedWma.isPlayable)
+        assertEquals("WMA", parsedWma.format)
+
+        val midiBytes = "MThd\u0000\u0000\u0000\u0006\u0000\u0001\u0000\u0004\u0001\u00E0".toByteArray(Charsets.ISO_8859_1)
+        val parsedMidi = com.example.data.scanner.AudioHeaderParser.parseFromBytes(midiBytes, "synth.mid", 25_000L)
+        assertFalse(parsedMidi.isPlayable)
+        assertEquals("MIDI", parsedMidi.format)
+
+        val dtsRawBytes = byteArrayOf(0x7F, 0xFE.toByte(), 0x80.toByte(), 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val parsedDts = com.example.data.scanner.AudioHeaderParser.parseFromBytes(dtsRawBytes, "raw.dts", 3_000_000L)
+        assertFalse(parsedDts.isPlayable)
+        assertEquals("DTS", parsedDts.format)
+
+        val aifcUlaw = buildAiffPcmBytes(channels = 2, bitsPerSample = 16, sampleRate = 44_100.0, frames = 1000, compression = "ulaw")
+        val parsedAifc = com.example.data.scanner.AudioHeaderParser.parseFromBytes(aifcUlaw, "comp.aifc", aifcUlaw.size.toLong())
+        assertFalse(parsedAifc.isPlayable)
+
+        val dffDst = buildDffBytes(channels = 2, dsdSampleRate = 2_822_400, compression = "DST ", dsdBytesPerChannel = 64)
+        val parsedDffDst = com.example.data.scanner.AudioHeaderParser.parseFromBytes(dffDst, "sacd_dst.dff", dffDst.size.toLong())
+        assertFalse(parsedDffDst.isPlayable)
+        assertTrue(parsedDffDst.codecName.contains("DST"))
+    }
+
+    @Test
+    fun `replayGain parser reads Vorbis REPLAYGAIN and Opus R128 gains`() {
+        val opusWithR128 = ("OggS".toByteArray() + "OpusHead".toByteArray() + "OpusTags".toByteArray() +
+            "R128_TRACK_GAIN=-512\u0000R128_ALBUM_GAIN=-768\u0000".toByteArray())
+        val rgOpus = com.example.data.scanner.AudioHeaderParser.parseReplayGainFromBytes(opusWithR128, "opus")
+        // RFC 7845 R128 (-23 LUFS) -> ReplayGain (-18 LUFS): (-512/256)+5 = +3.0 dB, (-768/256)+5 = +2.0 dB
+        assertEquals(3.0f, rgOpus.trackGainDb ?: 0f, 0.01f)
+        assertEquals(2.0f, rgOpus.albumGainDb ?: 0f, 0.01f)
+
+        val flacWithRg = ("fLaC".toByteArray() +
+            "REPLAYGAIN_TRACK_GAIN=-4.25 dB\u0000REPLAYGAIN_TRACK_PEAK=0.9812\u0000".toByteArray())
+        val rgFlac = com.example.data.scanner.AudioHeaderParser.parseReplayGainFromBytes(flacWithRg, "flac")
+        assertEquals(-4.25f, rgFlac.trackGainDb ?: 0f, 0.01f)
+        assertEquals(0.9812f, rgFlac.trackPeak ?: 0f, 0.001f)
+    }
+
+    @Test
+    fun `dsdAwareDataSource bridges DSF DFF and AIFF variants into valid WAV streams`() {
+        // 1. DSF -> IEEE Float WAV
+        val dsf = buildDsfBytes(channels = 2, dsdSampleRate = 2_822_400)
+        val dsfWav = com.example.audio.DsdAwareDataSource.decodeDsfBytes(dsf)
+        org.junit.Assert.assertNotNull(dsfWav)
+        assertEquals("RIFF", String(dsfWav!!, 0, 4))
+        val dsfHdr = ByteBuffer.wrap(dsfWav, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(3, dsfHdr.getShort(20).toInt())
+        assertEquals(88_200, dsfHdr.getInt(24))
+
+        // 2. DFF sin compresión DST -> IEEE Float WAV
+        val dff = buildDffBytes(channels = 2, dsdSampleRate = 2_822_400, compression = "DSD ", dsdBytesPerChannel = 16)
+        val dffWav = com.example.audio.DsdAwareDataSource.decodeDffBytes(dff)
+        org.junit.Assert.assertNotNull(dffWav)
+        val dffHdr = ByteBuffer.wrap(dffWav!!, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(3, dffHdr.getShort(20).toInt())
+        assertEquals(88_200, dffHdr.getInt(24))
+
+        // DFF DST debe devolver null
+        val dffDst = buildDffBytes(channels = 2, dsdSampleRate = 2_822_400, compression = "DST ", dsdBytesPerChannel = 16)
+        org.junit.Assert.assertNull(com.example.audio.DsdAwareDataSource.decodeDffBytes(dffDst))
+
+        // 3. AIFF Big-Endian 16-bit -> WAV PCM 16-bit LE
+        val aiffBe16 = buildAiffPcmBytes(channels = 1, bitsPerSample = 16, sampleRate = 48_000.0, frames = 2, compression = null)
+        val wavFromAiff = com.example.audio.DsdAwareDataSource.decodeAiffBytes(aiffBe16)
+        org.junit.Assert.assertNotNull(wavFromAiff)
+        val aiffHdr = ByteBuffer.wrap(wavFromAiff!!, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1, aiffHdr.getShort(20).toInt())
+        assertEquals(48_000, aiffHdr.getInt(24))
+        assertEquals(16, aiffHdr.getShort(34).toInt())
+        assertEquals(0x34.toByte(), wavFromAiff[44])
+        assertEquals(0x12.toByte(), wavFromAiff[45])
+
+        // 4. AIFC Float 32-bit (fl32 BE) -> WAV IEEE Float LE
+        val aifcFloat = buildAiffPcmBytes(channels = 1, bitsPerSample = 32, sampleRate = 96_000.0, frames = 1, compression = "fl32")
+        val wavFromFloat = com.example.audio.DsdAwareDataSource.decodeAiffBytes(aifcFloat)
+        org.junit.Assert.assertNotNull(wavFromFloat)
+        val fltHdr = ByteBuffer.wrap(wavFromFloat!!, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(3, fltHdr.getShort(20).toInt())
+        assertEquals(96_000, fltHdr.getInt(24))
+        assertEquals(0.5f, ByteBuffer.wrap(wavFromFloat, 44, 4).order(ByteOrder.LITTLE_ENDIAN).float, 0.0001f)
+    }
+
+    @Test
+    fun `embedded artwork fallback extracts FLAC PICTURE block`() {
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09)
+        val picBlock = ByteArrayOutputStream().apply {
+            val mime = "image/png".toByteArray(Charsets.US_ASCII)
+            val bb = ByteBuffer.allocate(32 + mime.size + fakePng.size).order(ByteOrder.BIG_ENDIAN)
+            bb.putInt(3)
+            bb.putInt(mime.size)
+            bb.put(mime)
+            bb.putInt(0)
+            bb.putInt(0)
+            bb.putInt(0)
+            bb.putInt(24)
+            bb.putInt(0)
+            bb.putInt(fakePng.size)
+            bb.put(fakePng)
+            write(bb.array())
+        }.toByteArray()
+        val flacWithArt = ByteArrayOutputStream().apply {
+            write("fLaC".toByteArray(Charsets.US_ASCII))
+            write(0x86)
+            write((picBlock.size ushr 16) and 0xFF)
+            write((picBlock.size ushr 8) and 0xFF)
+            write(picBlock.size and 0xFF)
+            write(picBlock)
+        }.toByteArray()
+
+        val extracted = com.example.data.coil.AudioArtworkFetcher.extractEmbeddedPictureFromBytes(flacWithArt)
+        org.junit.Assert.assertArrayEquals(fakePng, extracted)
+    }
+
+    @Test
+    fun `decoderPreference persists in DataStore, backup JSON, terminal commands, and Room migration 10 to 11`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val engine: TerminalEngine = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+
+        try {
+            capManager.resetForTesting()
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.EXPERIMENTAL)
+
+            val resFfmpeg = engine.executeCommand("audio decoder ffmpeg")
+            assertFalse(resFfmpeg.isError)
+            assertEquals(com.example.model.DecoderPreference.PREFER_FFMPEG, settingsRepo.getCurrentSettings().audioDsp.decoderPreference)
+
+            val diagRes = engine.executeCommand("audio diag")
+            assertFalse(diagRes.isError)
+            assertTrue(diagRes.message.contains("Decodificador"))
+
+            val json = backupManager.exportBackupJson()
+            assertTrue(json.contains("\"decoderPreference\": \"ffmpeg\""))
+            settingsRepo.updateAudioDsp { it.copy(decoderPreference = com.example.model.DecoderPreference.NATIVE_ONLY) }
+            val importRes = backupManager.importBackupJson(json)
+            assertTrue(importRes.success)
+            assertEquals(com.example.model.DecoderPreference.PREFER_FFMPEG, settingsRepo.getCurrentSettings().audioDsp.decoderPreference)
+        } finally {
+            settingsRepo.updateAudioDsp { it.copy(decoderPreference = com.example.model.DecoderPreference.AUTO) }
+            capManager.resetForTesting()
+        }
+
+        val dbFile = context.getDatabasePath("test_v10_v11_migration.db")
+        if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL,
+                `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `year` INTEGER NOT NULL, `genre` TEXT NOT NULL,
+                `composer` TEXT NOT NULL DEFAULT '', `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `playCount` INTEGER NOT NULL DEFAULT 0,
+                `lastPlayedAt` INTEGER NOT NULL DEFAULT 0, `totalPlayedMs` INTEGER NOT NULL DEFAULT 0, `fileHash` TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `hidden_songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `originalSongId` INTEGER NOT NULL,
+                `uri` TEXT NOT NULL,
+                `fileName` TEXT NOT NULL,
+                `folderPath` TEXT NOT NULL,
+                `folderUri` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL,
+                `albumArtist` TEXT NOT NULL,
+                `year` INTEGER NOT NULL,
+                `genre` TEXT NOT NULL,
+                `composer` TEXT NOT NULL,
+                `trackNumber` INTEGER NOT NULL,
+                `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL,
+                `sampleRate` INTEGER NOT NULL,
+                `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL,
+                `lrcUri` TEXT,
+                `isSingle` INTEGER NOT NULL,
+                `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL,
+                `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL,
+                `lastPlayedAt` INTEGER NOT NULL,
+                `totalPlayedMs` INTEGER NOT NULL,
+                `fileHash` TEXT NOT NULL,
+                `playlistRefsJson` TEXT NOT NULL,
+                `historyRefsJson` TEXT NOT NULL,
+                `hiddenAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_hidden_songs_uri` ON `hidden_songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_hidden_songs_hiddenAt` ON `hidden_songs` (`hiddenAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL DEFAULT '', `coverImagePath` TEXT NOT NULL DEFAULT '', `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scrobbles` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `title` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `playedAtEpochSec` INTEGER NOT NULL, `rating` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL, `syncedAtEpochSec` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `qualityRank` INTEGER NOT NULL, `activeVersion` TEXT NOT NULL, `previousRawLrc` TEXT NOT NULL, `previousSource` TEXT NOT NULL, `previousQualityRank` INTEGER NOT NULL, `onlineRawLrc` TEXT NOT NULL, `onlineSource` TEXT NOT NULL, `onlineQualityRank` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lyrics_jobs` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `reason` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `lastAttemptAtMs` INTEGER NOT NULL, `nextRetryAtMs` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lyrics_jobs_nextRetryAtMs` ON `pending_lyrics_jobs` (`nextRetryAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `artist` TEXT NOT NULL, `track` TEXT NOT NULL, `createdAtEpochSec` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (`cacheKey` TEXT NOT NULL PRIMARY KEY, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `dj_track_analysis` (`songUri` TEXT NOT NULL PRIMARY KEY, `bpm` REAL NOT NULL, `firstBeatMs` INTEGER NOT NULL, `beatGridJson` TEXT NOT NULL, `musicalKey` TEXT NOT NULL, `energyScore` REAL NOT NULL, `waveformPeaksJson` TEXT NOT NULL, `hotCuesJson` TEXT NOT NULL, `analyzedSampleRate` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_bpm` ON `dj_track_analysis` (`bpm`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_updatedAtMs` ON `dj_track_analysis` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `mix_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `tracksJson` TEXT NOT NULL, `targetSampleRateHz` INTEGER NOT NULL, `exportFormatKey` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_mix_projects_updatedAtMs` ON `mix_projects` (`updatedAtMs`)")
+        sqlite.execSQL(
+            """
+            INSERT INTO songs (uri, fileName, folderPath, folderUri, title, artist, album, albumArtist, year, genre, composer, trackNumber, discNumber, durationMs, sizeBytes, format, bitDepth, sampleRate, bitrateKbps, channels, lrcUri, isSingle, isFavorite, dateAdded, dateModified, playCount, lastPlayedAt, totalPlayedMs, fileHash)
+            VALUES ('content://song/v10', 'v10.flac', '/Music', 'tree://music', 'V10 Song', 'Artist 10', 'Album 10', 'Artist 10', 2025, 'Jazz', '', 1, 1, 180000, 9000000, 'FLAC', 24, 96000, 2000, 2, NULL, 0, 1, 1000, 1000, 2, 2000, 300000, 'h10')
+            """.trimIndent()
+        )
+        sqlite.version = 10
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_10_11)
+            .allowMainThreadQueries()
+            .build()
+        val migrated = roomDb.songDao().getAllSongsSnapshot()
+        assertEquals(1, migrated.size)
+        assertTrue(migrated[0].isPlayable)
+        assertEquals("", migrated[0].containerFormat)
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    private fun buildFlacHeaderBytes(sampleRate: Int, channels: Int, bitsPerSample: Int, totalSamples: Long): ByteArray {
+        val out = ByteArray(42)
+        System.arraycopy("fLaC".toByteArray(Charsets.US_ASCII), 0, out, 0, 4)
+        out[4] = 0x80.toByte()
+        out[5] = 0
+        out[6] = 0
+        out[7] = 34
+        val b10 = ((sampleRate ushr 12) and 0xFF)
+        val b11 = ((sampleRate ushr 4) and 0xFF)
+        val b12 = (((sampleRate and 0x0F) shl 4) or (((channels - 1) and 0x07) shl 1) or (((bitsPerSample - 1) ushr 4) and 0x01))
+        val b13 = ((((bitsPerSample - 1) and 0x0F) shl 4) or ((totalSamples ushr 32).toInt() and 0x0F))
+        out[18] = b10.toByte()
+        out[19] = b11.toByte()
+        out[20] = b12.toByte()
+        out[21] = b13.toByte()
+        out[22] = ((totalSamples ushr 24) and 0xFF).toByte()
+        out[23] = ((totalSamples ushr 16) and 0xFF).toByte()
+        out[24] = ((totalSamples ushr 8) and 0xFF).toByte()
+        out[25] = (totalSamples and 0xFF).toByte()
+        return out
+    }
+
+    private fun buildOggOpusHeaderBytes(sampleRate: Int, channels: Int): ByteArray {
+        val opusHead = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("OpusHead".toByteArray(Charsets.US_ASCII))
+            put(1)
+            put(channels.toByte())
+            putShort(312)
+            putInt(sampleRate)
+            putShort(0)
+            put(0)
+        }.array()
+        return ByteBuffer.allocate(28 + opusHead.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("OggS".toByteArray(Charsets.US_ASCII))
+            put(0)
+            put(2)
+            putLong(0L)
+            putInt(1)
+            putInt(0)
+            putInt(0)
+            put(1)
+            put(opusHead.size.toByte())
+            put(opusHead)
+        }.array()
+    }
+
+    private fun buildWavHeaderBytes(formatTag: Int, channels: Int, sampleRate: Int, bitsPerSample: Int, dataSize: Int): ByteArray {
+        return ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(36 + dataSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(formatTag.toShort())
+            putShort(channels.toShort())
+            putInt(sampleRate)
+            putInt(sampleRate * channels * (bitsPerSample / 8))
+            putShort((channels * (bitsPerSample / 8)).toShort())
+            putShort(bitsPerSample.toShort())
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataSize)
+        }.array()
+    }
+
+    private fun buildAiffPcmBytes(
+        channels: Int,
+        bitsPerSample: Int,
+        sampleRate: Double,
+        frames: Int,
+        compression: String?
+    ): ByteArray {
+        val isAifc = compression != null
+        val commSize = if (isAifc) 22 else 18
+        val bps = bitsPerSample / 8
+        val audioBytes = ByteArray(frames * channels * bps).apply {
+            if (compression == "fl32" && size >= 4) {
+                ByteBuffer.wrap(this).order(ByteOrder.BIG_ENDIAN).putFloat(0.5f)
+            } else if (bitsPerSample == 16 && size >= 2) {
+                this[0] = 0x12
+                this[1] = 0x34
+            }
+        }
+        val ssndSize = 8 + audioBytes.size
+        val totalFormSize = 4 + (8 + commSize) + (8 + ssndSize)
+        return ByteBuffer.allocate(8 + totalFormSize).order(ByteOrder.BIG_ENDIAN).apply {
+            put("FORM".toByteArray(Charsets.US_ASCII))
+            putInt(totalFormSize)
+            put((if (isAifc) "AIFC" else "AIFF").toByteArray(Charsets.US_ASCII))
+            put("COMM".toByteArray(Charsets.US_ASCII))
+            putInt(commSize)
+            putShort(channels.toShort())
+            putInt(frames)
+            putShort(bitsPerSample.toShort())
+            put(encodeIeee80Extended(sampleRate))
+            if (compression != null) put(compression.toByteArray(Charsets.US_ASCII))
+            put("SSND".toByteArray(Charsets.US_ASCII))
+            putInt(ssndSize)
+            putInt(0)
+            putInt(0)
+            put(audioBytes)
+        }.array()
+    }
+
+    private fun encodeIeee80Extended(value: Double): ByteArray {
+        val bits = java.lang.Double.doubleToRawLongBits(value)
+        val exp = ((bits ushr 52) and 0x7FFL) - 1023 + 16383
+        val mantissa = ((bits and 0x000F_FFFF_FFFF_FFFFL) or 0x0010_0000_0000_0000L) shl 11
+        return ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN).apply {
+            putShort(exp.toShort())
+            putLong(mantissa)
+        }.array()
+    }
+
+    private fun buildM4aAlacBytes(): ByteArray {
+        val ftyp = mp4Box("ftyp", "M4A \u0000\u0000\u0000\u0000M4A isom".toByteArray(Charsets.ISO_8859_1))
+        val alacBox = mp4Box("alac", ByteArray(28).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.BIG_ENDIAN).apply {
+                put(9, 24.toByte())
+                put(13, 2.toByte())
+                putInt(24, 44_100)
+            }
+        })
+        val stsd = ByteBuffer.allocate(16 + alacBox.size).order(ByteOrder.BIG_ENDIAN).apply {
+            putInt(16 + alacBox.size)
+            put("stsd".toByteArray(Charsets.ISO_8859_1))
+            putInt(0)
+            putInt(1)
+            put(alacBox)
+        }.array()
+        val moov = mp4Box("moov", mp4Box("trak", mp4Box("mdia", mp4Box("minf", mp4Box("stbl", stsd)))))
+        return ftyp + moov
+    }
+
+    private fun buildMkaOpusBytes(): ByteArray {
+        val docType = byteArrayOf(0x42, 0x82.toByte(), 0x88.toByte()) + "matroska".toByteArray(Charsets.US_ASCII)
+        val ebmlHeader = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), (0x80 or docType.size).toByte()) + docType
+        val trackTypeAudio = byteArrayOf(0x83.toByte(), 0x81.toByte(), 0x02)
+        val codecOpus = byteArrayOf(0x86.toByte(), 0x86.toByte()) + "A_OPUS".toByteArray(Charsets.US_ASCII)
+        val trackEntryPayload = trackTypeAudio + codecOpus
+        val trackEntry = byteArrayOf(0xAE.toByte(), (0x80 or trackEntryPayload.size).toByte()) + trackEntryPayload
+        val tracks = byteArrayOf(0x16, 0x54, 0xAE.toByte(), 0x6B, (0x80 or trackEntry.size).toByte()) + trackEntry
+        return ebmlHeader + tracks
+    }
+
+    private fun buildDsfBytes(channels: Int, dsdSampleRate: Int): ByteArray {
+        val blockSize = 4096
+        val dsdPayload = ByteArray(blockSize * channels)
+        val bb = ByteBuffer.allocate(92 + dsdPayload.size).order(ByteOrder.LITTLE_ENDIAN)
+        bb.put("DSD ".toByteArray(Charsets.US_ASCII))
+        bb.putLong(28L)
+        bb.putLong((92 + dsdPayload.size).toLong())
+        bb.putLong(0L)
+        bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+        bb.putLong(52L)
+        bb.putInt(1)
+        bb.putInt(0)
+        bb.putInt(if (channels == 1) 1 else 2)
+        bb.putInt(channels)
+        bb.putInt(dsdSampleRate)
+        bb.putInt(1)
+        bb.putLong(blockSize * 8L)
+        bb.putInt(blockSize)
+        bb.putInt(0)
+        bb.put("data".toByteArray(Charsets.US_ASCII))
+        bb.putLong((12 + dsdPayload.size).toLong())
+        bb.put(dsdPayload)
+        return bb.array()
+    }
+
+    private fun buildDffBytes(channels: Int, dsdSampleRate: Int, compression: String, dsdBytesPerChannel: Int): ByteArray {
+        val fsChunk = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN).apply {
+            put("FS  ".toByteArray(Charsets.US_ASCII))
+            putLong(4L)
+            putInt(dsdSampleRate)
+        }.array()
+        val chnlChunk = ByteBuffer.allocate(14).order(ByteOrder.BIG_ENDIAN).apply {
+            put("CHNL".toByteArray(Charsets.US_ASCII))
+            putLong(2L)
+            putShort(channels.toShort())
+        }.array()
+        val cmprChunk = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN).apply {
+            put("CMPR".toByteArray(Charsets.US_ASCII))
+            putLong(4L)
+            put(compression.toByteArray(Charsets.US_ASCII))
+        }.array()
+        val propPayload = "SND ".toByteArray(Charsets.US_ASCII) + fsChunk + chnlChunk + cmprChunk
+        val propChunk = ByteBuffer.allocate(12 + propPayload.size).order(ByteOrder.BIG_ENDIAN).apply {
+            put("PROP".toByteArray(Charsets.US_ASCII))
+            putLong(propPayload.size.toLong())
+            put(propPayload)
+        }.array()
+        val dsdPayload = ByteArray(dsdBytesPerChannel * channels)
+        val dataChunk = ByteBuffer.allocate(12 + dsdPayload.size).order(ByteOrder.BIG_ENDIAN).apply {
+            put(compression.toByteArray(Charsets.US_ASCII))
+            putLong(dsdPayload.size.toLong())
+            put(dsdPayload)
+        }.array()
+        val innerSize = 4L + propChunk.size + dataChunk.size
+        return ByteBuffer.allocate(16 + propChunk.size + dataChunk.size).order(ByteOrder.BIG_ENDIAN).apply {
+            put("FRM8".toByteArray(Charsets.US_ASCII))
+            putLong(innerSize)
+            put("DSD ".toByteArray(Charsets.US_ASCII))
+            put(propChunk)
+            put(dataChunk)
+        }.array()
     }
 
     private fun mp4Box(type: String, payload: ByteArray): ByteArray {

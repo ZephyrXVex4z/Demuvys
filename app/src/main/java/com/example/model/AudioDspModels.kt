@@ -18,6 +18,23 @@ enum class OutputEncodingPreference(val key: String, val label: String) {
 }
 
 /**
+ * Prioridad de selección entre decodificadores nativos (MediaCodec) y extensión FFmpeg de Media3.
+ */
+enum class DecoderPreference(val key: String, val label: String) {
+    AUTO("auto", "Automático (Nativo + FFmpeg)"),
+    NATIVE_ONLY("native", "Solo nativo (MediaCodec)"),
+    PREFER_FFMPEG("ffmpeg", "Preferir FFmpeg");
+
+    companion object {
+        fun fromKey(key: String): DecoderPreference = when (key.trim().lowercase()) {
+            "native", "nativo", "native_only", "off" -> NATIVE_ONLY
+            "ffmpeg", "prefer_ffmpeg", "prefer" -> PREFER_FFMPEG
+            else -> AUTO
+        }
+    }
+}
+
+/**
  * Modo de aplicación de ReplayGain.
  */
 enum class ReplayGainMode(val key: String, val label: String) {
@@ -74,6 +91,7 @@ data class ReplayGainMetadata(
  */
 data class AudioDspSettings(
     val outputEncodingPreference: OutputEncodingPreference = OutputEncodingPreference.FLOAT_32,
+    val decoderPreference: DecoderPreference = DecoderPreference.AUTO,
 
     // 1. ReplayGain
     val replayGainEnabled: Boolean = false,
@@ -275,6 +293,11 @@ data class NotificationCustomizationSettings(
 data class AudioDiagnosticsReport(
     val songTitle: String = "Sin pista activa",
     val sourceFormat: String = "-",
+    val containerFormat: String = "-",
+    val codecName: String = "-",
+    val activeDecoderName: String = "Sin reproductor activo",
+    val decoderPreferenceLabel: String = DecoderPreference.AUTO.label,
+    val isUsingFfmpegDecoder: Boolean = false,
     val sourceSampleRateHz: Int = 0,
     val sourceBitDepth: Int = 0,
     val sourceBitrateKbps: Int = 0,

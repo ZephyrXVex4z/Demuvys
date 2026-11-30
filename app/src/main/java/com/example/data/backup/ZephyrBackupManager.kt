@@ -30,6 +30,7 @@ import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
 import com.example.model.CustomizationAndLabCodec
+import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EffectsLevel
@@ -632,6 +633,7 @@ class ZephyrBackupManager(
 
     private fun encodeAudioDsp(d: AudioDspSettings): JSONObject = JSONObject().apply {
         put("outputEncodingPreference", d.outputEncodingPreference.key)
+        put("decoderPreference", d.decoderPreference.key)
         put("replayGainEnabled", d.replayGainEnabled)
         put("replayGainMode", d.replayGainMode.key)
         put("replayGainPreampDb", d.replayGainPreampDb.toDouble())
@@ -659,6 +661,7 @@ class ZephyrBackupManager(
 
     private fun decodeAudioDsp(obj: JSONObject): AudioDspSettings = AudioDspSettings(
         outputEncodingPreference = OutputEncodingPreference.fromKey(obj.optString("outputEncodingPreference", "float32")),
+        decoderPreference = DecoderPreference.fromKey(obj.optString("decoderPreference", DecoderPreference.AUTO.key)),
         replayGainEnabled = obj.optBoolean("replayGainEnabled", false),
         replayGainMode = ReplayGainMode.fromKey(obj.optString("replayGainMode", "track")),
         replayGainPreampDb = obj.optDouble("replayGainPreampDb", 0.0).toFloat().coerceIn(-12f, 12f),

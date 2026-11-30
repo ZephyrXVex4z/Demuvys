@@ -384,6 +384,7 @@ fun MediaDetailScaffold(
     }
     var showTopMenu by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var songForTechInfo by remember { mutableStateOf<Song?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Lista mutable local para drag-and-drop instantáneo a 60fps en playlists editables
@@ -820,7 +821,8 @@ fun MediaDetailScaffold(
                             onPlayNext = { onPlaySongNext(song) },
                             onAddToQueue = { onAddSongToQueue(song) },
                             onAddToPlaylist = { onAddSongToPlaylist(song) },
-                            onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } }
+                            onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } },
+                            onShowInfo = { songForTechInfo = song }
                         )
                     }
                     globalOffset += group.tracks.size
@@ -911,6 +913,7 @@ fun MediaDetailScaffold(
                         onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } },
                         onHideFromApp = onHideSong?.let { cb -> { cb(song) } },
                         onDeleteFile = onDeleteSongFile?.let { cb -> { cb(song) } },
+                        onShowInfo = { songForTechInfo = song },
                         onRemoveFromPlaylistAction = if (config.isPlaylistEditable && onRemoveSongFromPlaylist != null) {
                             {
                                 val originalIdx = localOrderedSongs.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: idx
@@ -1229,6 +1232,13 @@ fun MediaDetailScaffold(
             onDismiss = { showInfoDialog = false }
         )
     }
+
+    songForTechInfo?.let { targetSong ->
+        SongTechnicalInfoDialog(
+            song = targetSong,
+            onDismiss = { songForTechInfo = null }
+        )
+    }
 }
 
 @Composable
@@ -1335,6 +1345,7 @@ private fun DetailTrackRow(
     onEditMetadata: (() -> Unit)?,
     onHideFromApp: (() -> Unit)? = null,
     onDeleteFile: (() -> Unit)? = null,
+    onShowInfo: (() -> Unit)? = null,
     onRemoveFromPlaylistAction: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1519,7 +1530,11 @@ private fun DetailTrackRow(
                             text = song.title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isPlayingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = when {
+                                !song.isPlayable -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                isPlayingNow -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -1556,7 +1571,19 @@ private fun DetailTrackRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (showQualityBadge) {
+                        if (!song.isPlayable) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.extraSmall
+                            ) {
+                                Text(
+                                    text = "No soportado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (showQualityBadge) {
                             AudioQualityBadge(
                                 text = formatCompactTrackBadge(song),
                                 isHiRes = song.formatInfo().isHiRes
@@ -1652,6 +1679,16 @@ private fun DetailTrackRow(
                                     onClick = {
                                         menuExpanded = false
                                         onEditMetadata()
+                                    }
+                                )
+                            }
+                            if (onShowInfo != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Información") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onShowInfo()
                                     }
                                 )
                             }

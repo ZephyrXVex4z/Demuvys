@@ -522,6 +522,16 @@ class LibraryRepository(
         ids.chunked(400).forEach { songDao.deleteSongsByIds(it) }
     }
 
+    suspend fun markSongPlayability(
+        songId: Long,
+        isPlayable: Boolean,
+        unsupportedReason: String?
+    ) = withContext(Dispatchers.IO) {
+        if (songId > 0L) {
+            songDao.updatePlayability(songId, isPlayable, unsupportedReason)
+        }
+    }
+
     // ==========================================
     // Ocultar ("Quitar de la app") y Eliminar archivo físico (SAF)
     // ==========================================
@@ -1091,7 +1101,11 @@ class LibraryRepository(
             playCount = existing?.playCount ?: 0,
             lastPlayedAt = existing?.lastPlayedAt ?: 0L,
             totalPlayedMs = existing?.totalPlayedMs ?: 0L,
-            fileHash = existing?.fileHash ?: ""
+            fileHash = existing?.fileHash ?: "",
+            containerFormat = format.uppercase(),
+            codecName = if (format.equals("FLAC", true)) "FLAC" else "PCM",
+            isPlayable = true,
+            unsupportedReason = null
         )
         val rowId = songDao.upsertSong(entity)
         songDao.getSongByUri(fileUri)?.toDomain() ?: entity.copy(id = rowId).toDomain()

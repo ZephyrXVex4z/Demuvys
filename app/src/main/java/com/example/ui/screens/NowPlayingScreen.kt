@@ -144,6 +144,7 @@ import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SkeuomorphicPlayerView
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.components.formatDurationMs
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -240,6 +241,7 @@ fun NowPlayingScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
+    var showTechInfoDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(launchTrigger, launchMode) {
@@ -590,6 +592,14 @@ fun NowPlayingScreen(
                                 }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Información técnica") },
+                            leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
+                            onClick = {
+                                onDismiss()
+                                showTechInfoDialog = true
+                            }
+                        )
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -976,6 +986,14 @@ fun NowPlayingScreen(
                                     }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Información técnica") },
+                                leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
+                                onClick = {
+                                    showMoreActionsMenu = false
+                                    showTechInfoDialog = true
+                                }
+                            )
                         }
                     }
                 }
@@ -1090,6 +1108,14 @@ fun NowPlayingScreen(
             onRefresh = { playerViewModel.refreshAudioDevices() },
             onOpenDspSettings = onOpenEqualizer,
             onDismiss = { showDiagnosticsSheet = false }
+        )
+    }
+
+    if (showTechInfoDialog && song != null) {
+        SongTechnicalInfoDialog(
+            song = song,
+            activeDecoderName = dspTelemetry.activeDecoderName.ifBlank { null },
+            onDismiss = { showTechInfoDialog = false }
         )
     }
 

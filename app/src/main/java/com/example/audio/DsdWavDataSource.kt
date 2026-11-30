@@ -10,15 +10,17 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
- * DataSource personalizado de Media3 que delega archivos convencionales (FLAC, WAV, ALAC, MP3,
- * AAC, OGG, OPUS) a DefaultDataSource y decodifica archivos DSD (.dsf) a flujo WAV PCM Float 32-bit
- * al vuelo para permitir reproducción DSD 100% offline.
+ * DataSource personalizado de Media3 que delega archivos estándar (FLAC, WAV, ALAC, MP3,
+ * AAC, OGG, OPUS, MKA, etc.) a DefaultDataSource y convierte al vuelo formatos Hi-Res sin
+ * demuxer nativo en Media3 (DSD .dsf/.dff sin DST y AIFF/AIFC sin compresión) a flujo WAV PCM/Float.
  */
 @OptIn(UnstableApi::class)
 class DsdAwareDataSource(
@@ -27,27 +29,24 @@ class DsdAwareDataSource(
 ) : BaseDataSource(/* isNetwork = */ false) {
 
     private var activeUri: Uri? = null
-    private var dsdWavBytes: ByteArray? = null
-    private var dsdReadPos: Int = 0
-    private var usingDsdMode = false
+    private var bridgeWavBytes: ByteArray? = null
+    private var bridgeReadPos: Int = 0
+    private var usingBridgeMode = false
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         activeUri = dataSpec.uri
-        val pathHint = dataSpec.uri.toString().lowercase()
 
-        if (pathHint.endsWith(".dsf") || pathHint.contains(".dsf")) {
-            val wavData = convertDsfToFloatWav(context, dataSpec.uri)
-            if (wavData != null) {
-                usingDsdMode = true
-                dsdWavBytes = wavData
-                dsdReadPos = dataSpec.position.toInt().coerceIn(0, wavData.size)
-                transferStarted(dataSpec)
-                return (wavData.size - dsdReadPos).toLong()
-            }
+        val bridged = tryBridgeToWav(context, dataSpec.uri)
+        if (bridged != null) {
+            usingBridgeMode = true
+            bridgeWavBytes = bridged
+            bridgeReadPos = dataSpec.position.toInt().coerceIn(0, bridged.size)
+            transferStarted(dataSpec)
+            return (bridged.size - bridgeReadPos).toLong()
         }
 
-        usingDsdMode = false
+        usingBridgeMode = false
         val length = delegate.open(dataSpec)
         transferStarted(dataSpec)
         return length
@@ -55,17 +54,17 @@ class DsdAwareDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (!usingDsdMode) {
+        if (!usingBridgeMode) {
             val read = delegate.read(buffer, offset, length)
             if (read > 0) bytesTransferred(read)
             return read
         }
 
-        val data = dsdWavBytes ?: return C.RESULT_END_OF_INPUT
-        if (dsdReadPos >= data.size) return C.RESULT_END_OF_INPUT
-        val toCopy = min(length, data.size - dsdReadPos)
-        System.arraycopy(data, dsdReadPos, buffer, offset, toCopy)
-        dsdReadPos += toCopy
+        val data = bridgeWavBytes ?: return C.RESULT_END_OF_INPUT
+        if (bridgeReadPos >= data.size) return C.RESULT_END_OF_INPUT
+        val toCopy = min(length, data.size - bridgeReadPos)
+        System.arraycopy(data, bridgeReadPos, buffer, offset, toCopy)
+        bridgeReadPos += toCopy
         bytesTransferred(toCopy)
         return toCopy
     }
@@ -73,12 +72,12 @@ class DsdAwareDataSource(
     override fun getUri(): Uri? = activeUri
 
     override fun close() {
-        dsdWavBytes = null
-        dsdReadPos = 0
-        if (!usingDsdMode) {
+        bridgeWavBytes = null
+        bridgeReadPos = 0
+        if (!usingBridgeMode) {
             delegate.close()
         }
-        usingDsdMode = false
+        usingBridgeMode = false
         transferEnded()
     }
 
@@ -89,41 +88,82 @@ class DsdAwareDataSource(
     }
 
     companion object {
-        /**
-         * Decimador simple 32:1 DSD (1-bit LSB-first) -> PCM Float 32-bit (88.2 kHz para DSD64).
-         */
-        private fun convertDsfToFloatWav(context: Context, uri: Uri): ByteArray? {
+        private enum class BridgeKind {
+            NONE,
+            DSF,
+            DFF,
+            AIFF
+        }
+
+        private fun openUriStream(context: Context, uri: Uri): InputStream? {
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val path = uri.path
+                if (!path.isNullOrBlank()) {
+                    val file = File(path)
+                    if (file.exists() && file.canRead()) {
+                        return file.inputStream()
+                    }
+                }
+            }
+            return runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+        }
+
+        private fun detectBridgeKind(header: ByteArray): BridgeKind {
+            if (header.size < 12) return BridgeKind.NONE
+            val h0 = ascii(header, 0, 4)
+            return when {
+                h0 == "DSD " -> BridgeKind.DSF
+                h0 == "FRM8" && ascii(header, 8, 4) == "DSD " -> BridgeKind.DFF
+                h0 == "FORM" && ascii(header, 8, 4).let { it == "AIFF" || it == "AIFC" } -> BridgeKind.AIFF
+                else -> BridgeKind.NONE
+            }
+        }
+
+        internal fun isBridgeableHeader(header: ByteArray): Boolean =
+            detectBridgeKind(header) != BridgeKind.NONE
+
+        private fun tryBridgeToWav(context: Context, uri: Uri): ByteArray? {
             return runCatching {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    decodeDsfStream(input)
+                val probe = ByteArray(16)
+                val kind = openUriStream(context, uri)?.use { input ->
+                    val read = input.read(probe)
+                    if (read < 12) BridgeKind.NONE else detectBridgeKind(probe.copyOf(read))
+                } ?: BridgeKind.NONE
+
+                if (kind == BridgeKind.NONE) return null
+                val all = openUriStream(context, uri)?.use { it.readBytes() } ?: return null
+                when (kind) {
+                    BridgeKind.DSF -> decodeDsfBytes(all)
+                    BridgeKind.DFF -> decodeDffBytes(all)
+                    BridgeKind.AIFF -> decodeAiffBytes(all)
+                    BridgeKind.NONE -> null
                 }
             }.getOrNull()
         }
 
-        private fun decodeDsfStream(input: InputStream): ByteArray? {
-            val all = input.readBytes()
+        /**
+         * Decimador 32:1 DSD (.dsf LSB-first) -> WAV PCM Float 32-bit (88.2 kHz para DSD64).
+         */
+        internal fun decodeDsfBytes(all: ByteArray): ByteArray? {
             if (all.size < 92) return null
-            if (String(all, 0, 4) != "DSD ") return null
+            if (ascii(all, 0, 4) != "DSD ") return null
 
             val bb = ByteBuffer.wrap(all).order(ByteOrder.LITTLE_ENDIAN)
             val fmtOffset = 28
-            if (String(all, fmtOffset, 4) != "fmt ") return null
+            if (ascii(all, fmtOffset, 4) != "fmt ") return null
             val channels = bb.getInt(fmtOffset + 24).coerceIn(1, 2)
             val dsdSampleRate = bb.getInt(fmtOffset + 28)
             val sampleCountPerChannel = bb.getLong(fmtOffset + 36)
             val blockSizePerChannel = bb.getInt(fmtOffset + 40).coerceAtLeast(4096)
 
-            // Buscar chunk "data"
             val fmtChunkSize = bb.getLong(fmtOffset + 4).toInt()
             val dataOffset = fmtOffset + fmtChunkSize
-            if (dataOffset + 12 > all.size || String(all, dataOffset, 4) != "data") return null
+            if (dataOffset + 12 > all.size || ascii(all, dataOffset, 4) != "data") return null
             val pcmSampleRate = (dsdSampleRate / 32).coerceIn(44100, 352800)
 
             val payloadStart = dataOffset + 12
             val pcmOut = ByteArrayOutputStream()
-            // Reservamos 44 bytes para cabecera WAV IEEE Float (format tag 3)
-            val header = ByteArray(44)
-            pcmOut.write(header)
+            pcmOut.write(ByteArray(44))
 
             var pos = payloadStart
             var remainingSamples = sampleCountPerChannel
@@ -131,7 +171,6 @@ class DsdAwareDataSource(
 
             while (pos + blockSizePerChannel * channels <= all.size && remainingSamples > 0) {
                 val blockBytes = min(blockSizePerChannel, ((remainingSamples + 7) / 8).toInt())
-                // Cada 4 bytes = 32 bits DSD = 1 muestra PCM decimada por canal
                 var bIdx = 0
                 while (bIdx + 3 < blockBytes) {
                     for (ch in 0 until channels) {
@@ -140,7 +179,6 @@ class DsdAwareDataSource(
                         for (byteStep in 0 until 4) {
                             ones += Integer.bitCount(all[chOffset + byteStep].toInt() and 0xFF)
                         }
-                        // Normalizar 0..32 bits a -1.0f..+1.0f
                         val sample = ((ones - 16) / 16.0f).coerceIn(-1f, 1f)
                         floatBuf.clear()
                         floatBuf.putFloat(sample)
@@ -154,21 +192,304 @@ class DsdAwareDataSource(
 
             val wavBytes = pcmOut.toByteArray()
             val dataSize = wavBytes.size - 44
-            val hdr = ByteBuffer.wrap(wavBytes, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
-            hdr.put("RIFF".toByteArray())
-            hdr.putInt(36 + dataSize)
-            hdr.put("WAVE".toByteArray())
-            hdr.put("fmt ".toByteArray())
-            hdr.putInt(16)
-            hdr.putShort(3) // IEEE Float 32-bit
-            hdr.putShort(channels.toShort())
-            hdr.putInt(pcmSampleRate)
-            hdr.putInt(pcmSampleRate * channels * 4)
-            hdr.putShort((channels * 4).toShort())
-            hdr.putShort(32)
-            hdr.put("data".toByteArray())
-            hdr.putInt(dataSize)
+            if (dataSize <= 0) return null
+            writeWavHeader(
+                target = wavBytes,
+                formatTag = 3, // IEEE Float 32-bit
+                channels = channels,
+                sampleRate = pcmSampleRate,
+                bitsPerSample = 32,
+                dataSize = dataSize
+            )
             return wavBytes
+        }
+
+        /**
+         * Decimador 32:1 DSD (.dff / DSDIFF sin compresión DST) -> WAV PCM Float 32-bit.
+         */
+        internal fun decodeDffBytes(all: ByteArray): ByteArray? {
+            if (all.size < 40) return null
+            if (ascii(all, 0, 4) != "FRM8" || ascii(all, 12, 4) != "DSD ") return null
+
+            val bb = ByteBuffer.wrap(all).order(ByteOrder.BIG_ENDIAN)
+            var dsdSampleRate = 2_822_400
+            var channels = 2
+            var compressionId = "DSD "
+            var dsdDataOffset = -1
+            var dsdDataSize = 0
+
+            var offset = 16
+            while (offset + 12 <= all.size) {
+                val chunkId = ascii(all, offset, 4)
+                val chunkSize = bb.getLong(offset + 4)
+                if (chunkSize < 0L) break
+                val dataStart = offset + 12
+                val safeEnd = min(all.size.toLong(), dataStart.toLong() + chunkSize).toInt()
+
+                when (chunkId) {
+                    "PROP" -> {
+                        if (dataStart + 4 <= safeEnd && ascii(all, dataStart, 4) == "SND ") {
+                            var sub = dataStart + 4
+                            while (sub + 12 <= safeEnd) {
+                                val subId = ascii(all, sub, 4)
+                                val subSize = bb.getLong(sub + 4)
+                                if (subSize < 0L) break
+                                val subStart = sub + 12
+                                val subEnd = min(safeEnd.toLong(), subStart.toLong() + subSize).toInt()
+                                when (subId) {
+                                    "FS  " -> if (subStart + 4 <= subEnd) {
+                                        dsdSampleRate = bb.getInt(subStart)
+                                    }
+                                    "CHNL" -> if (subStart + 2 <= subEnd) {
+                                        channels = bb.getShort(subStart).toInt().coerceIn(1, 2)
+                                    }
+                                    "CMPR" -> if (subStart + 4 <= subEnd) {
+                                        compressionId = ascii(all, subStart, 4)
+                                    }
+                                }
+                                val pad = if ((subSize and 1L) != 0L) 1 else 0
+                                val nextSub = subStart.toLong() + subSize + pad
+                                if (nextSub <= sub) break
+                                sub = nextSub.coerceAtMost(safeEnd.toLong()).toInt()
+                            }
+                        }
+                    }
+                    "DSD " -> {
+                        dsdDataOffset = dataStart
+                        dsdDataSize = (safeEnd - dataStart).coerceAtLeast(0)
+                    }
+                    "DST " -> {
+                        // DSDIFF comprimido con DST no soportado sin decodificador DST dedicado
+                        return null
+                    }
+                }
+
+                val pad = if ((chunkSize and 1L) != 0L) 1 else 0
+                val next = dataStart.toLong() + chunkSize + pad
+                if (next <= offset) break
+                offset = next.coerceAtMost(all.size.toLong()).toInt()
+            }
+
+            if (compressionId != "DSD " || dsdDataOffset < 0 || dsdDataSize < channels * 4) return null
+
+            val pcmSampleRate = (dsdSampleRate / 32).coerceIn(44100, 352800)
+            val pcmOut = ByteArrayOutputStream()
+            pcmOut.write(ByteArray(44))
+
+            val frameStep = channels
+            val fourFramesBytes = frameStep * 4
+            var pos = dsdDataOffset
+            val endPos = dsdDataOffset + dsdDataSize
+            val floatBuf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+
+            while (pos + fourFramesBytes <= endPos) {
+                for (ch in 0 until channels) {
+                    var ones = 0
+                    for (frame in 0 until 4) {
+                        val b = all[pos + frame * frameStep + ch].toInt() and 0xFF
+                        ones += Integer.bitCount(b)
+                    }
+                    val sample = ((ones - 16) / 16.0f).coerceIn(-1f, 1f)
+                    floatBuf.clear()
+                    floatBuf.putFloat(sample)
+                    pcmOut.write(floatBuf.array())
+                }
+                pos += fourFramesBytes
+            }
+
+            val wavBytes = pcmOut.toByteArray()
+            val dataSize = wavBytes.size - 44
+            if (dataSize <= 0) return null
+            writeWavHeader(
+                target = wavBytes,
+                formatTag = 3,
+                channels = channels,
+                sampleRate = pcmSampleRate,
+                bitsPerSample = 32,
+                dataSize = dataSize
+            )
+            return wavBytes
+        }
+
+        /**
+         * Convierte AIFF / AIFC sin compresión (NONE, sowt, fl32/FL32, in24, in32) a flujo WAV PCM/Float LE.
+         */
+        internal fun decodeAiffBytes(all: ByteArray): ByteArray? {
+            if (all.size < 20) return null
+            if (ascii(all, 0, 4) != "FORM") return null
+            val formType = ascii(all, 8, 4)
+            if (formType != "AIFF" && formType != "AIFC") return null
+            val isAifc = formType == "AIFC"
+
+            val bb = ByteBuffer.wrap(all).order(ByteOrder.BIG_ENDIAN)
+            var channels = 0
+            var sampleSizeBits = 0
+            var sampleRateHz = 0
+            var compressionType = "NONE"
+            var ssndAudioOffset = -1
+            var ssndAudioEnd = -1
+
+            var offset = 12
+            while (offset + 8 <= all.size) {
+                val chunkId = ascii(all, offset, 4)
+                val chunkSize = bb.getInt(offset + 4).toLong() and 0xFFFFFFFFL
+                val dataStart = offset + 8
+                val safeEnd = min(all.size.toLong(), dataStart.toLong() + chunkSize).toInt()
+
+                when (chunkId) {
+                    "COMM" -> {
+                        if (dataStart + 18 <= safeEnd) {
+                            channels = bb.getShort(dataStart).toInt().coerceIn(1, 8)
+                            sampleSizeBits = bb.getShort(dataStart + 6).toInt()
+                            sampleRateHz = parseIeee80BitExtended(all, dataStart + 8).toInt().coerceIn(8000, 384000)
+                            if (isAifc && dataStart + 22 <= safeEnd) {
+                                compressionType = ascii(all, dataStart + 18, 4)
+                            }
+                        }
+                    }
+                    "SSND" -> {
+                        if (dataStart + 8 <= safeEnd) {
+                            val soundOffset = (bb.getInt(dataStart).toLong() and 0xFFFFFFFFL).toInt()
+                            val candidateStart = dataStart + 8 + soundOffset
+                            if (candidateStart <= safeEnd) {
+                                ssndAudioOffset = candidateStart
+                                ssndAudioEnd = safeEnd
+                            }
+                        }
+                    }
+                }
+
+                val pad = if ((chunkSize and 1L) != 0L) 1L else 0L
+                val next = dataStart.toLong() + chunkSize + pad
+                if (next <= offset) break
+                offset = next.coerceAtMost(all.size.toLong()).toInt()
+            }
+
+            if (channels <= 0 || sampleRateHz <= 0 || ssndAudioOffset < 0 || ssndAudioEnd <= ssndAudioOffset) {
+                return null
+            }
+
+            val compLower = compressionType.lowercase()
+            val isSupportedComp = compLower == "none" || compLower == "sowt" ||
+                compLower == "fl32" || compLower == "in24" || compLower == "in32"
+            if (!isSupportedComp) return null
+
+            val effectiveBits = when (compLower) {
+                "fl32" -> 32
+                "in24" -> 24
+                "in32" -> 32
+                else -> sampleSizeBits
+            }
+            if (effectiveBits !in setOf(8, 16, 24, 32)) return null
+
+            val bytesPerSample = effectiveBits / 8
+            val rawAudioLen = ssndAudioEnd - ssndAudioOffset
+            val alignedLen = (rawAudioLen / (bytesPerSample * channels)) * (bytesPerSample * channels)
+            if (alignedLen <= 0) return null
+
+            val wavBytes = ByteArray(44 + alignedLen)
+            val formatTag = if (compLower == "fl32") 3 else 1
+            writeWavHeader(
+                target = wavBytes,
+                formatTag = formatTag,
+                channels = channels,
+                sampleRate = sampleRateHz,
+                bitsPerSample = effectiveBits,
+                dataSize = alignedLen
+            )
+
+            val srcEnd = ssndAudioOffset + alignedLen
+            when {
+                compLower == "sowt" -> {
+                    // Little-endian ya compatible con WAV
+                    System.arraycopy(all, ssndAudioOffset, wavBytes, 44, alignedLen)
+                }
+                effectiveBits == 8 -> {
+                    // AIFF PCM 8-bit es signed [-128..127]; WAV PCM 8-bit es unsigned [0..255]
+                    var src = ssndAudioOffset
+                    var dst = 44
+                    while (src < srcEnd) {
+                        wavBytes[dst++] = ((all[src++].toInt() + 128) and 0xFF).toByte()
+                    }
+                }
+                effectiveBits == 16 -> {
+                    var src = ssndAudioOffset
+                    var dst = 44
+                    while (src + 1 < srcEnd) {
+                        wavBytes[dst] = all[src + 1]
+                        wavBytes[dst + 1] = all[src]
+                        src += 2
+                        dst += 2
+                    }
+                }
+                effectiveBits == 24 -> {
+                    var src = ssndAudioOffset
+                    var dst = 44
+                    while (src + 2 < srcEnd) {
+                        wavBytes[dst] = all[src + 2]
+                        wavBytes[dst + 1] = all[src + 1]
+                        wavBytes[dst + 2] = all[src]
+                        src += 3
+                        dst += 3
+                    }
+                }
+                effectiveBits == 32 -> {
+                    var src = ssndAudioOffset
+                    var dst = 44
+                    while (src + 3 < srcEnd) {
+                        wavBytes[dst] = all[src + 3]
+                        wavBytes[dst + 1] = all[src + 2]
+                        wavBytes[dst + 2] = all[src + 1]
+                        wavBytes[dst + 3] = all[src]
+                        src += 4
+                        dst += 4
+                    }
+                }
+            }
+            return wavBytes
+        }
+
+        private fun parseIeee80BitExtended(bytes: ByteArray, offset: Int): Double {
+            if (offset + 10 > bytes.size) return 0.0
+            val expRaw = ((bytes[offset].toInt() and 0x7F) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
+            var hiMant = 0L
+            for (i in 2..5) {
+                hiMant = (hiMant shl 8) or (bytes[offset + i].toInt() and 0xFF).toLong()
+            }
+            if (expRaw == 0 && hiMant == 0L) return 0.0
+            val exponent = expRaw - 16383 - 31
+            return hiMant.toDouble() * 2.0.pow(exponent.toDouble())
+        }
+
+        private fun writeWavHeader(
+            target: ByteArray,
+            formatTag: Int,
+            channels: Int,
+            sampleRate: Int,
+            bitsPerSample: Int,
+            dataSize: Int
+        ) {
+            val blockAlign = channels * (bitsPerSample / 8)
+            val byteRate = sampleRate * blockAlign
+            val hdr = ByteBuffer.wrap(target, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+            hdr.put("RIFF".toByteArray(Charsets.US_ASCII))
+            hdr.putInt(36 + dataSize)
+            hdr.put("WAVE".toByteArray(Charsets.US_ASCII))
+            hdr.put("fmt ".toByteArray(Charsets.US_ASCII))
+            hdr.putInt(16)
+            hdr.putShort(formatTag.toShort())
+            hdr.putShort(channels.toShort())
+            hdr.putInt(sampleRate)
+            hdr.putInt(byteRate)
+            hdr.putShort(blockAlign.toShort())
+            hdr.putShort(bitsPerSample.toShort())
+            hdr.put("data".toByteArray(Charsets.US_ASCII))
+            hdr.putInt(dataSize)
+        }
+
+        private fun ascii(bytes: ByteArray, offset: Int, len: Int): String {
+            if (offset < 0 || offset + len > bytes.size) return ""
+            return String(bytes, offset, len, Charsets.US_ASCII)
         }
     }
 }

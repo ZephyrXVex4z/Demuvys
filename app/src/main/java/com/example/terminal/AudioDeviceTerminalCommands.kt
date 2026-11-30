@@ -3,6 +3,7 @@ package com.example.terminal
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CrossfeedPreset
+import com.example.model.DecoderPreference
 import com.example.model.OutputEncodingPreference
 import com.example.model.ReplayGainMode
 
@@ -20,15 +21,16 @@ object AudioDeviceTerminalCommands {
     private class AudioCommand : TerminalCommand {
         override val name = "audio"
         override val syntax =
-            "audio <diag | status | output <float32|pcm24|pcm16|auto> | replaygain <on|off|mode|preamp|fallback|clip> | normalize <on|off|target> | mono <on|off> | swap <on|off> | invert <left|right|both|off> | crossfeed <on|off|preset|level> | compressor <on|off|threshold|ratio|attack|release|makeup> | dither <on|off|bits|shaping> | notif <seek|fav|shuffle|format|colorized> <on|off> | bypass>"
-        override val description = "Diagnóstico de ruta Hi-Res, remuestreo y configuración en vivo de los AudioProcessors 32-bit float."
+            "audio <diag | status | decoder <auto|native|ffmpeg> | output <float32|pcm24|pcm16|auto> | replaygain <on|off|mode|preamp|fallback|clip> | normalize <on|off|target> | mono <on|off> | swap <on|off> | invert <left|right|both|off> | crossfeed <on|off|preset|level> | compressor <on|off|threshold|ratio|attack|release|makeup> | dither <on|off|bits|shaping> | notif <seek|fav|shuffle|format|colorized> <on|off> | bypass>"
+        override val description = "Diagnóstico de ruta Hi-Res, decodificador, remuestreo y configuración en vivo de los AudioProcessors 32-bit float."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
-                "diag", "status", "output", "replaygain", "normalize", "mono",
+                "diag", "status", "decoder", "output", "replaygain", "normalize", "mono",
                 "swap", "invert", "crossfeed", "compressor", "dither", "notif", "bypass"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
+                "decoder" -> DecoderPreference.entries.map { it.key }
                 "output" -> OutputEncodingPreference.entries.map { it.key }
                 "replaygain", "rg" -> listOf("on", "off", "mode", "preamp", "fallback", "clip")
                 "normalize", "norm" -> listOf("on", "off", "target")
@@ -76,7 +78,9 @@ object AudioDeviceTerminalCommands {
                         appendLine("=== Diagnóstico de Audio Zephyr ===")
                         appendLine("Pista: ${report.songTitle}")
                         val bitsStr = if (report.sourceBitDepth > 0) "${report.sourceBitDepth}-bit" else "Lossy"
+                        appendLine("Contenedor / Códec: ${report.containerFormat} / ${report.codecName}")
                         appendLine("Origen: ${report.sourceFormat} • $bitsStr • ${report.sourceSampleRateHz} Hz • ${report.sourceBitrateKbps} kbps • ${report.sourceChannels} ch")
+                        appendLine("Decodificador activo: ${report.activeDecoderName} (Pref: ${report.decoderPreferenceLabel})")
                         appendLine("Salida solicitada: ${report.requestedOutputFormat} (${report.pipelineSampleRateHz} Hz)")
                         appendLine("Remuestreo: ${if (report.isResamplingLikely) "POSIBLE" else "NO DETECTADO"} -> ${report.resamplingReason}")
                         appendLine("Ruta:")
@@ -92,6 +96,15 @@ object AudioDeviceTerminalCommands {
                         }
                     }.trimEnd()
                     CommandResult(text)
+                }
+
+                "decoder" -> {
+                    val raw = arg1?.lowercase()
+                        ?: return CommandResult("Uso: audio decoder <auto|native|ffmpeg>", isError = true)
+                    val pref = DecoderPreference.entries.find { it.key == raw }
+                        ?: return CommandResult("Modo inválido '$arg1'. Opciones: auto, native, ffmpeg.", isError = true)
+                    ctx.settingsRepository.updateAudioDsp { it.copy(decoderPreference = pref) }
+                    CommandResult("Decodificador configurado en: ${pref.label}.")
                 }
 
                 "output" -> {
@@ -153,7 +166,10 @@ object AudioDeviceTerminalCommands {
 
                 "bypass" -> {
                     ctx.settingsRepository.updateAudioDsp {
-                        AudioDspSettings(outputEncodingPreference = it.outputEncodingPreference)
+                        AudioDspSettings(
+                            outputEncodingPreference = it.outputEncodingPreference,
+                            decoderPreference = it.decoderPreference
+                        )
                     }
                     CommandResult("Todos los módulos DSP 32-bit puestos en bypass limpio.")
                 }

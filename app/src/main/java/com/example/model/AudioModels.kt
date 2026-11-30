@@ -9,18 +9,28 @@ data class AudioFormatInfo(
     val sampleRateHz: Int = 96000,
     val bitrateKbps: Int = 0,
     val channels: Int = 2,
-    val isFloatPcm: Boolean = true
+    val isFloatPcm: Boolean = true,
+    val containerFormat: String = "",
+    val codecName: String = "",
+    val isPlayable: Boolean = true
 ) {
     /** Etiqueta compacta para mostrar en el reproductor (ej. "FLAC • 24-bit • 96 kHz • 2110 kbps"). */
     fun toDisplayBadge(): String {
+        if (!isPlayable) {
+            return "${format.uppercase()} • No soportado"
+        }
         val srFormatted = if (sampleRateHz >= 1000) {
             val khz = sampleRateHz / 1000.0
             if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
-        } else {
+        } else if (sampleRateHz > 0) {
             "$sampleRateHz Hz"
+        } else {
+            "- Hz"
         }
         val depthLabel = when {
-            format.equals("DSD", ignoreCase = true) -> "1-bit DSD"
+            format.equals("DSD", ignoreCase = true) ||
+                format.equals("DSF", ignoreCase = true) ||
+                format.equals("DFF", ignoreCase = true) -> "1-bit DSD"
             isFloatPcm && bitDepth == 32 -> "32-bit float"
             bitDepth > 0 -> "$bitDepth-bit"
             else -> "Lossy"
@@ -30,7 +40,13 @@ data class AudioFormatInfo(
     }
 
     val isHiRes: Boolean
-        get() = sampleRateHz > 48000 || bitDepth > 16 || format.equals("DSD", ignoreCase = true)
+        get() = isPlayable && (
+            sampleRateHz > 48000 ||
+                bitDepth > 16 ||
+                format.equals("DSD", ignoreCase = true) ||
+                format.equals("DSF", ignoreCase = true) ||
+                format.equals("DFF", ignoreCase = true)
+            )
 }
 
 /**
@@ -66,7 +82,11 @@ data class Song(
     val playCount: Int = 0,
     val lastPlayedAt: Long = 0L,
     val totalPlayedMs: Long = 0L,
-    val fileHash: String = ""
+    val fileHash: String = "",
+    val containerFormat: String = "",
+    val codecName: String = "",
+    val isPlayable: Boolean = true,
+    val unsupportedReason: String? = null
 ) {
     fun formatInfo(): AudioFormatInfo = AudioFormatInfo(
         format = format,
@@ -74,7 +94,10 @@ data class Song(
         sampleRateHz = sampleRate,
         bitrateKbps = bitrateKbps,
         channels = channels,
-        isFloatPcm = bitDepth == 32
+        isFloatPcm = bitDepth == 32,
+        containerFormat = containerFormat.ifBlank { format },
+        codecName = codecName.ifBlank { format },
+        isPlayable = isPlayable
     )
 }
 

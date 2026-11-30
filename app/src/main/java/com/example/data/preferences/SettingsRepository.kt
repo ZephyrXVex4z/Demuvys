@@ -25,6 +25,7 @@ import com.example.model.CoverSize
 import com.example.model.CrossfeedPreset
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.CustomizationAndLabCodec
+import com.example.model.DecoderPreference
 import com.example.model.DefaultLyricsPresets
 import com.example.model.DetailCoverStyle
 import com.example.model.DeviceAudioProfile
@@ -184,6 +185,7 @@ class SettingsRepository(private val context: Context) {
 
         // Cadena de procesamiento DSP float 32-bit
         val DSP_OUTPUT_ENCODING = stringPreferencesKey("dsp_output_encoding")
+        val DSP_DECODER_PREF = stringPreferencesKey("dsp_decoder_pref")
         val DSP_RG_ENABLED = booleanPreferencesKey("dsp_rg_enabled")
         val DSP_RG_MODE = stringPreferencesKey("dsp_rg_mode")
         val DSP_RG_PREAMP = floatPreferencesKey("dsp_rg_preamp")
@@ -291,6 +293,9 @@ class SettingsRepository(private val context: Context) {
         val audioDsp = AudioDspSettings(
             outputEncodingPreference = OutputEncodingPreference.fromKey(
                 prefs[Keys.DSP_OUTPUT_ENCODING] ?: OutputEncodingPreference.FLOAT_32.key
+            ),
+            decoderPreference = DecoderPreference.fromKey(
+                prefs[Keys.DSP_DECODER_PREF] ?: DecoderPreference.AUTO.key
             ),
             replayGainEnabled = prefs[Keys.DSP_RG_ENABLED] ?: false,
             replayGainMode = ReplayGainMode.fromKey(prefs[Keys.DSP_RG_MODE] ?: ReplayGainMode.TRACK.key),
@@ -1004,6 +1009,7 @@ class SettingsRepository(private val context: Context) {
     private suspend fun writeAudioDspSettings(d: AudioDspSettings) {
         context.zephyrDataStore.edit { prefs ->
             prefs[Keys.DSP_OUTPUT_ENCODING] = d.outputEncodingPreference.key
+            prefs[Keys.DSP_DECODER_PREF] = d.decoderPreference.key
             prefs[Keys.DSP_RG_ENABLED] = d.replayGainEnabled
             prefs[Keys.DSP_RG_MODE] = d.replayGainMode.key
             prefs[Keys.DSP_RG_PREAMP] = d.replayGainPreampDb.coerceIn(-12f, 12f)

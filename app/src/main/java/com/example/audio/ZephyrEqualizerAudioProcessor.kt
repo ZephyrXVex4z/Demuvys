@@ -186,6 +186,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             configuredSampleRateHz = sr
             recomputeCoefficients(sr)
         } else {
+            userSnapshot = createFlatUserSnapshot(0, newState)
             publishDiagnosticsSnapshot()
         }
     }

@@ -10,9 +10,10 @@ import com.example.model.ReplayGainMetadata
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.pow
 
 /**
- * Metadatos completos extraídos de un archivo de audio local.
+ * Metadatos completos y resultado de compatibilidad extraídos de un archivo de audio local.
  */
 data class ParsedAudioMetadata(
     val title: String,
@@ -29,25 +30,51 @@ data class ParsedAudioMetadata(
     val bitDepth: Int,
     val sampleRate: Int,
     val bitrateKbps: Int,
-    val channels: Int
+    val channels: Int,
+    val containerFormat: String = format,
+    val codecName: String = format,
+    val isPlayable: Boolean = true,
+    val unsupportedReason: String? = null
 )
 
 /**
- * Lector híbrido de metadatos:
- * 1) Parsea cabeceras binarias (FLAC, WAV, DSD .dsf/.dff, M4A/ALAC, OGG/OPUS) para obtener
- *    con exactitud bit depth (hasta 32-bit float) y sample rate (hasta 384 kHz).
- * 2) Usa MediaMetadataRetriever y MediaExtractor para etiquetas ID3/Vorbis/MP4.
+ * Lector híbrido de metadatos y detector por contenido (magic bytes):
+ * 1) Identifica contenedor y códec reales por firma binaria (tolerante a extensiones incorrectas).
+ * 2) Parsea cabeceras Hi-Res (FLAC, WAV, AIFF/AIFC, ALAC, OGG/OPUS, MKA/WEBM, AC3/EAC3, DSF/DFF)
+ *    y marca de forma limpia formatos/códecs no viables sin bloquear el escaneo.
+ * 3) Combina etiquetas Vorbis/ID3v2/MP4/EBML integradas con MediaMetadataRetriever y MediaExtractor.
  */
 object AudioHeaderParser {
 
     val supportedExtensions = setOf(
-        "flac", "wav", "alac", "m4a", "mp3", "aac", "ogg", "oga", "opus", "dsf", "dff", "wma"
+        "mp3", "flac", "wav", "aiff", "aif", "aifc",
+        "m4a", "mp4", "m4b", "m4r", "aac", "alac",
+        "ogg", "oga", "opus",
+        "mka", "mkv", "weba", "webm",
+        "ac3", "eac3", "dts",
+        "dsf", "dff",
+        "wma", "ape", "wv", "tta", "mid", "midi"
+    )
+
+    private val extraAudioMimeTypes = setOf(
+        "application/ogg",
+        "application/x-ogg",
+        "audio/x-matroska",
+        "video/x-matroska",
+        "audio/webm",
+        "video/webm",
+        "audio/ac3",
+        "audio/eac3",
+        "audio/vnd.dts",
+        "audio/midi",
+        "audio/x-midi"
     )
 
     fun isSupportedAudioFile(fileName: String, mimeType: String?): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         if (ext in supportedExtensions) return true
-        return mimeType?.startsWith("audio/") == true
+        val normalizedMime = mimeType?.trim()?.lowercase() ?: return false
+        return normalizedMime.startsWith("audio/") || normalizedMime in extraAudioMimeTypes
     }
 
     fun parse(
@@ -57,57 +84,89 @@ object AudioHeaderParser {
         sizeBytes: Long
     ): ParsedAudioMetadata {
         val ext = fileName.substringAfterLast('.', "").lowercase()
-        val baseName = fileName.substringBeforeLast('.')
-
-        // 1. Inspección de cabecera binaria para precisión Hi-Res
-        val headerInfo = runCatching {
+        val headBytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                inspectBinaryHeader(stream, ext)
+                readHeadBytes(stream, MAX_HEADER_PROBE_BYTES)
             }
-        }.getOrNull()
+        }.getOrNull() ?: ByteArray(0)
 
-        // 2. Etiquetas estándar con MediaMetadataRetriever
-        val retriever = MediaMetadataRetriever()
-        var title = baseName
-        var artist = "Artista desconocido"
-        var album = "Álbum desconocido"
-        var albumArtist = ""
-        var year = 0
-        var genre = ""
-        var composer = ""
-        var trackNumber = 0
-        var discNumber = 1
+        return parseFromBytes(
+            bytes = headBytes,
+            fileName = fileName,
+            sizeBytes = sizeBytes,
+            context = context,
+            uri = uri,
+            ext = ext
+        )
+    }
+
+    internal fun parseFromBytes(
+        bytes: ByteArray,
+        fileName: String,
+        sizeBytes: Long,
+        context: Context? = null,
+        uri: Uri? = null,
+        ext: String = fileName.substringAfterLast('.', "").lowercase()
+    ): ParsedAudioMetadata {
+        val baseName = fileName.substringBeforeLast('.').ifBlank { fileName }
+        val effectiveSize = if (sizeBytes > 0L) sizeBytes else bytes.size.toLong()
+        val headerInfo = inspectBinaryBytes(bytes, ext, effectiveSize)
+
+        var title = headerInfo?.title?.takeIf { it.isNotBlank() } ?: baseName
+        var artist = headerInfo?.artist?.takeIf { it.isNotBlank() } ?: "Artista desconocido"
+        var album = headerInfo?.album?.takeIf { it.isNotBlank() } ?: "Álbum desconocido"
+        var albumArtist = headerInfo?.albumArtist.orEmpty()
+        var year = headerInfo?.year ?: 0
+        var genre = headerInfo?.genre.orEmpty()
+        var composer = headerInfo?.composer.orEmpty()
+        var trackNumber = headerInfo?.trackNumber ?: 0
+        var discNumber = headerInfo?.discNumber?.takeIf { it > 0 } ?: 1
         var durationMs = headerInfo?.durationMs ?: 0L
         var bitrateKbps = headerInfo?.bitrateKbps ?: 0
         var sampleRate = headerInfo?.sampleRate ?: 0
         var bitDepth = headerInfo?.bitDepth ?: 0
         var channels = headerInfo?.channels ?: 2
         var formatLabel = headerInfo?.format ?: ext.uppercase().ifBlank { "AUDIO" }
+        var containerFormat = headerInfo?.containerFormat ?: formatLabel
+        var codecName = headerInfo?.codecName ?: formatLabel
+        var isPlayable = headerInfo?.isPlayable ?: true
+        var unsupportedReason = headerInfo?.unsupportedReason
 
-        if (ext != "dsf" && ext != "dff") {
+        val skipSystemProbes = !isPlayable ||
+            containerFormat in setOf("DSF", "DFF", "AIFF", "AIFC") ||
+            context == null ||
+            uri == null
+
+        if (!skipSystemProbes && context != null && uri != null) {
+            val retriever = MediaMetadataRetriever()
             runCatching {
                 retriever.setDataSource(context, uri)
-                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    ?.trim()?.takeIf { it.isNotEmpty() } ?: baseName
-                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.trim()?.takeIf { it.isNotEmpty() } ?: "Artista desconocido"
-                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    ?.trim()?.takeIf { it.isNotEmpty() } ?: "Álbum desconocido"
-                albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                    ?.trim().orEmpty()
-                year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                    ?.take(4)?.toIntOrNull() ?: 0
-                genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                    ?.trim().orEmpty()
-                composer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
-                    ?.trim().orEmpty()
-                trackNumber = parseLeadingInt(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-                )
-                discNumber = parseLeadingInt(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
-                ).takeIf { it > 0 } ?: 1
-
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = it }
+                if (year <= 0) {
+                    year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                        ?.take(4)?.toIntOrNull() ?: 0
+                }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = it }
+                if (trackNumber <= 0) {
+                    trackNumber = parseLeadingInt(
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                    )
+                }
+                if (discNumber <= 1) {
+                    parseLeadingInt(
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+                    ).takeIf { it > 0 }?.let { discNumber = it }
+                }
                 if (durationMs <= 0L) {
                     durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                         ?.toLongOrNull() ?: 0L
@@ -128,49 +187,83 @@ object AudioHeaderParser {
             }
             runCatching { retriever.release() }
 
-            // 3. Fallback con MediaExtractor para detectar ALAC / SampleRate / Canales exactos
-            if (sampleRate <= 0 || formatLabel == "M4A") {
+            if (sampleRate <= 0 || formatLabel == "M4A" || formatLabel == "MP4" || formatLabel == "MKA" || formatLabel == "WEBM") {
                 val extractor = MediaExtractor()
                 runCatching {
                     extractor.setDataSource(context, uri, null)
-                    if (extractor.trackCount > 0) {
-                        val format = extractor.getTrackFormat(0)
-                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    var audioIdx = -1
+                    for (i in 0 until extractor.trackCount) {
+                        val fmt = extractor.getTrackFormat(i)
+                        val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("audio/")) {
+                            audioIdx = i
+                            break
+                        }
+                    }
+                    if (audioIdx >= 0) {
+                        val format = extractor.getTrackFormat(audioIdx)
+                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty().lowercase()
                         if (sampleRate <= 0 && format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         }
                         if (channels <= 0 && format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
-                        if (mime.contains("alac", ignoreCase = true)) {
-                            formatLabel = "ALAC"
-                        } else if (mime.contains("opus", ignoreCase = true)) {
-                            formatLabel = "OPUS"
-                        } else if (mime.contains("vorbis", ignoreCase = true)) {
-                            formatLabel = "OGG"
-                        } else if (mime.contains("flac", ignoreCase = true)) {
-                            formatLabel = "FLAC"
-                        } else if (mime.contains("mp4a", ignoreCase = true) && formatLabel == "M4A") {
-                            formatLabel = "AAC"
+                        if (durationMs <= 0L && format.containsKey(MediaFormat.KEY_DURATION)) {
+                            durationMs = format.getLong(MediaFormat.KEY_DURATION) / 1000L
+                        }
+                        when {
+                            "alac" in mime -> {
+                                formatLabel = "ALAC"
+                                codecName = "ALAC"
+                            }
+                            "opus" in mime -> {
+                                formatLabel = "OPUS"
+                                codecName = "Opus"
+                            }
+                            "vorbis" in mime -> {
+                                formatLabel = "OGG"
+                                codecName = "Vorbis"
+                            }
+                            "flac" in mime -> {
+                                formatLabel = "FLAC"
+                                codecName = "FLAC"
+                            }
+                            "eac3" in mime -> {
+                                formatLabel = "EAC3"
+                                codecName = "E-AC-3"
+                            }
+                            "ac3" in mime -> {
+                                formatLabel = "AC3"
+                                codecName = "AC-3"
+                            }
+                            "dts" in mime -> {
+                                formatLabel = "DTS"
+                                codecName = "DTS"
+                            }
+                            "truehd" in mime -> {
+                                formatLabel = "TRUEHD"
+                                codecName = "Dolby TrueHD"
+                            }
+                            "mp4a" in mime -> {
+                                if (formatLabel == "M4A" || formatLabel == "MP4") formatLabel = "AAC"
+                                if (codecName == "M4A" || codecName == "MP4") codecName = "AAC"
+                            }
                         }
                     }
                 }
                 runCatching { extractor.release() }
             }
-        } else {
-            // Para archivos DSD, intentamos extraer título desde formato estándar "Artista - Título"
-            if (baseName.contains(" - ")) {
-                artist = baseName.substringBefore(" - ").trim()
-                title = baseName.substringAfter(" - ").trim()
-            }
+        } else if (containerFormat in setOf("DSF", "DFF") && artist == "Artista desconocido" && baseName.contains(" - ")) {
+            artist = baseName.substringBefore(" - ").trim()
+            title = baseName.substringAfter(" - ").trim()
         }
 
-        // Calcular bitrate estimado para lossless si no vino en metadatos
-        if (bitrateKbps <= 0 && durationMs > 0L && sizeBytes > 0L) {
-            bitrateKbps = ((sizeBytes * 8L) / durationMs).toInt()
+        if (bitrateKbps <= 0 && durationMs > 0L && effectiveSize > 0L) {
+            bitrateKbps = ((effectiveSize * 8L) / durationMs).toInt()
         }
-        if (sampleRate <= 0) sampleRate = 44100
-        if (bitDepth <= 0 && formatLabel in setOf("FLAC", "WAV", "ALAC")) bitDepth = 16
+        if (sampleRate <= 0 && isPlayable) sampleRate = 44100
+        if (bitDepth <= 0 && formatLabel in setOf("FLAC", "WAV", "AIFF", "ALAC")) bitDepth = 16
 
         return ParsedAudioMetadata(
             title = title,
@@ -187,13 +280,18 @@ object AudioHeaderParser {
             bitDepth = bitDepth,
             sampleRate = sampleRate,
             bitrateKbps = bitrateKbps,
-            channels = channels.coerceAtLeast(1)
+            channels = channels.coerceAtLeast(1),
+            containerFormat = containerFormat,
+            codecName = codecName,
+            isPlayable = isPlayable,
+            unsupportedReason = unsupportedReason
         )
     }
 
     /**
-     * Verifica si un archivo de audio es accesible y contiene cabecera/flujo de audio válido.
-     * Devuelve null si está íntegro, o una descripción del problema si está dañado/inaccesible.
+     * Verifica si un archivo es accesible y decodificable.
+     * Devuelve null si está íntegro (o si ya está marcado como códec no soportado conocido),
+     * o un par (esInaccesible, motivo) si está dañado o desapareció del disco.
      */
     fun validateAudioFile(
         context: Context,
@@ -201,28 +299,27 @@ object AudioHeaderParser {
         fileName: String,
         sizeBytes: Long
     ): Pair<Boolean, String>? {
-        val opened = runCatching {
+        val headBytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val probe = ByteArray(16)
-                stream.read(probe)
-            } ?: -1
-        }.getOrElse { -1 }
+                readHeadBytes(stream, MAX_HEADER_PROBE_BYTES)
+            }
+        }.getOrNull()
 
-        if (opened <= 0) {
+        if (headBytes == null || headBytes.isEmpty()) {
             return true to "Archivo eliminado, movido o sin permiso de acceso"
         }
-        if (sizeBytes in 0L..128L) {
+        if (sizeBytes in 0L..32L) {
             return false to "Archivo demasiado pequeño ($sizeBytes bytes)"
         }
 
         val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext == "dsf" || ext == "dff") {
-            val header = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { inspectBinaryHeader(it, ext) }
-            }.getOrNull()
-            return if (header == null || header.sampleRate <= 0) {
-                false to "Cabecera DSD corrupta"
-            } else null
+        val info = inspectBinaryBytes(headBytes, ext, sizeBytes)
+        if (info != null && !info.isPlayable) {
+            return false to (info.unsupportedReason ?: "Códec o contenedor no soportado (${info.codecName})")
+        }
+
+        if (info != null && info.containerFormat in setOf("DSF", "DFF", "AIFF", "AIFC", "MKA", "WEBM", "AC3", "EAC3")) {
+            return if (info.sampleRate > 0) null else false to "Cabecera ${info.containerFormat} dañada"
         }
 
         val extractor = MediaExtractor()
@@ -238,122 +335,29 @@ object AudioHeaderParser {
                 }
             }
             if (!hasAudioTrack) {
-                false to "Sin pista de audio decodificable"
+                if (info != null && info.isPlayable && info.sampleRate > 0) {
+                    null
+                } else {
+                    false to "Sin pista de audio decodificable"
+                }
             } else null
         } catch (_: Exception) {
-            false to "Flujo de audio dañado o formato no legible"
+            // Contenedores validados por FFmpeg (p. ej. MKA/OPUS/AC3/FLAC) pueden no abrir en MediaExtractor nativo
+            if (info != null && info.isPlayable && info.sampleRate > 0) null
+            else false to "Flujo de audio dañado o formato no legible"
         } finally {
             runCatching { extractor.release() }
         }
     }
 
-    private fun parseLeadingInt(raw: String?): Int {
-        if (raw.isNullOrBlank()) return 0
-        return raw.trim().substringBefore('/').toIntOrNull() ?: 0
-    }
-
-    private data class BinaryHeaderInfo(
-        val format: String,
-        val sampleRate: Int,
-        val bitDepth: Int,
-        val channels: Int,
-        val durationMs: Long = 0L,
-        val bitrateKbps: Int = 0
-    )
-
-    private fun inspectBinaryHeader(stream: InputStream, ext: String): BinaryHeaderInfo? {
-        val header = ByteArray(128)
-        val read = stream.read(header)
-        if (read < 12) return null
-
-        // FLAC: "fLaC" seguido de bloque STREAMINFO (34 bytes)
-        if (header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
-            header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte() && read >= 26
-        ) {
-            // Bytes 18..20: 20 bits sampleRate, 3 bits (channels-1), 5 bits (bps-1), 36 bits totalSamples
-            val b18 = header[18].toInt() and 0xFF
-            val b19 = header[19].toInt() and 0xFF
-            val b20 = header[20].toInt() and 0xFF
-            val b21 = header[21].toInt() and 0xFF
-            val sampleRate = (b18 shl 12) or (b19 shl 4) or (b20 ushr 4)
-            val channels = ((b20 ushr 1) and 0x07) + 1
-            val bitDepth = (((b20 and 0x01) shl 4) or (b21 ushr 4)) + 1
-            return BinaryHeaderInfo("FLAC", sampleRate, bitDepth, channels)
-        }
-
-        // WAV: "RIFF" ... "WAVE"
-        if (header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
-            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
-            header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte() && read >= 44
-        ) {
-            val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-            // Buscar chunk "fmt "
-            var pos = 12
-            while (pos + 8 <= read) {
-                val chunkId = String(header, pos, 4)
-                val chunkSize = bb.getInt(pos + 4)
-                if (chunkId == "fmt " && pos + 24 <= read) {
-                    val channels = bb.getShort(pos + 10).toInt() and 0xFFFF
-                    val sampleRate = bb.getInt(pos + 12)
-                    val bitDepth = bb.getShort(pos + 22).toInt() and 0xFFFF
-                    return BinaryHeaderInfo("WAV", sampleRate, bitDepth, channels)
-                }
-                pos += 8 + chunkSize.coerceAtLeast(0)
-            }
-        }
-
-        // DSF (DSD Stream File): "DSD "
-        if (header[0] == 'D'.code.toByte() && header[1] == 'S'.code.toByte() &&
-            header[2] == 'D'.code.toByte() && header[3] == ' '.code.toByte() && read >= 80
-        ) {
-            val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-            // Chunk "fmt " empieza en offset 28
-            if (String(header, 28, 4) == "fmt ") {
-                val channels = bb.getInt(52)
-                val sampleRate = bb.getInt(56) // ej. 2822400 (DSD64) o 5644800 (DSD128)
-                val sampleCount = bb.getLong(64)
-                val durationMs = if (sampleRate > 0) (sampleCount * 1000L) / sampleRate else 0L
-                val bitrateKbps = (sampleRate * channels) / 1000
-                return BinaryHeaderInfo("DSD", sampleRate, 1, channels, durationMs, bitrateKbps)
-            }
-        }
-
-        // DFF (DSDIFF): "FRM8" ... "DSD "
-        if (header[0] == 'F'.code.toByte() && header[1] == 'R'.code.toByte() &&
-            header[2] == 'M'.code.toByte() && header[3] == '8'.code.toByte()
-        ) {
-            return BinaryHeaderInfo("DSD", 2822400, 1, 2)
-        }
-
-        return when (ext) {
-            "opus" -> BinaryHeaderInfo("OPUS", 48000, 0, 2)
-            "ogg", "oga" -> BinaryHeaderInfo("OGG", 44100, 0, 2)
-            "mp3" -> BinaryHeaderInfo("MP3", 44100, 0, 2)
-            "alac" -> BinaryHeaderInfo("ALAC", 44100, 16, 2)
-            "m4a" -> BinaryHeaderInfo("M4A", 44100, 16, 2)
-            "aac" -> BinaryHeaderInfo("AAC", 44100, 0, 2)
-            else -> null
-        }
-    }
-
     /**
-     * Extrae etiquetas ReplayGain (track/album gain dB y peak lineal) directamente de
-     * cabeceras Vorbis Comments (FLAC/OGG), ID3v2 TXXX (MP3) o átomos MP4 (M4A/ALAC).
+     * Extrae etiquetas ReplayGain (REPLAYGAIN_* y RFC 7845 R128_*) desde cualquier contenedor soportado.
      */
     fun extractReplayGainMetadata(context: Context, uri: Uri, fileName: String): ReplayGainMetadata {
         return runCatching {
             val headBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
-                val maxProbe = 256 * 1024
-                val buffer = ByteArray(maxProbe)
-                var totalRead = 0
-                while (totalRead < maxProbe) {
-                    val r = stream.read(buffer, totalRead, maxProbe - totalRead)
-                    if (r <= 0) break
-                    totalRead += r
-                }
-                buffer.copyOf(totalRead)
+                readHeadBytes(stream, MAX_HEADER_PROBE_BYTES)
             } ?: return ReplayGainMetadata()
-
             parseReplayGainFromBytes(headBytes, fileName.substringAfterLast('.', "").lowercase())
         }.getOrDefault(ReplayGainMetadata())
     }
@@ -374,7 +378,6 @@ object AudioHeaderParser {
                 "REPLAYGAIN_ALBUM_GAIN" -> albumGain = parseGainDb(valTrim) ?: albumGain
                 "REPLAYGAIN_ALBUM_PEAK" -> albumPeak = valTrim.toFloatOrNull()?.takeIf { it > 0f } ?: albumPeak
                 "R128_TRACK_GAIN" -> {
-                    // RFC 7845 Q7.8 fixed point relative to -23 LUFS -> +5 dB offset toward -18 LUFS
                     val q78 = valTrim.toIntOrNull()
                     if (q78 != null && trackGain == null) {
                         trackGain = (q78 / 256.0f) + 5.0f
@@ -389,23 +392,21 @@ object AudioHeaderParser {
             }
         }
 
-        // Búsqueda rápida en texto UTF-8/ISO-8859-1 para Vorbis Comments / MP4 freeform / ID3 TXXX
-        val ascii = String(bytes, Charsets.ISO_8859_1)
-        val vorbisPattern = Regex(
-            "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)=([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
+        val latin1 = String(bytes, Charsets.ISO_8859_1)
+        val kvPattern = Regex(
+            "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)[\\u0000=:\\s\\u0000-\\u0020]{1,12}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
             RegexOption.IGNORE_CASE
         )
-        vorbisPattern.findAll(ascii).forEach { m ->
+        kvPattern.findAll(latin1).forEach { m ->
             ingestTag(m.groupValues[1], m.groupValues[2])
         }
 
-        if (trackGain == null && albumGain == null && (ext == "mp3" || ascii.startsWith("ID3"))) {
-            // En ID3v2 TXXX el nombre va separado del valor por un byte nulo \u0000 (o BOM UTF-16)
-            val id3Pattern = Regex(
-                "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK)[\\u0000\\s\\uFFFE\\uFEFF]{1,6}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
+        if (trackGain == null && albumGain == null) {
+            val id3OrAtomPattern = Regex(
+                "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)[\\u0000-\\u001F\\s\\uFFFE\\uFEFFdata]{1,16}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
                 RegexOption.IGNORE_CASE
             )
-            id3Pattern.findAll(ascii).forEach { m ->
+            id3OrAtomPattern.findAll(latin1).forEach { m ->
                 ingestTag(m.groupValues[1], m.groupValues[2])
             }
         }
@@ -422,4 +423,1336 @@ object AudioHeaderParser {
         val cleaned = raw.lowercase().replace("db", "").trim()
         return cleaned.toFloatOrNull()?.coerceIn(-24f, 24f)
     }
+
+    private fun parseLeadingInt(raw: String?): Int {
+        if (raw.isNullOrBlank()) return 0
+        return raw.trim().substringBefore('/').toIntOrNull() ?: 0
+    }
+
+    internal data class BinaryHeaderInfo(
+        val format: String,
+        val containerFormat: String,
+        val codecName: String,
+        val sampleRate: Int,
+        val bitDepth: Int,
+        val channels: Int,
+        val durationMs: Long = 0L,
+        val bitrateKbps: Int = 0,
+        val isPlayable: Boolean = true,
+        val unsupportedReason: String? = null,
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
+        val albumArtist: String? = null,
+        val year: Int = 0,
+        val genre: String? = null,
+        val composer: String? = null,
+        val trackNumber: Int = 0,
+        val discNumber: Int = 1
+    )
+
+    internal data class SimpleTagMap(
+        var title: String? = null,
+        var artist: String? = null,
+        var album: String? = null,
+        var albumArtist: String? = null,
+        var year: Int = 0,
+        var genre: String? = null,
+        var composer: String? = null,
+        var trackNumber: Int = 0,
+        var discNumber: Int = 1
+    ) {
+        fun putTag(rawKey: String, rawValue: String) {
+            val v = rawValue.trim()
+            if (v.isEmpty()) return
+            when (rawKey.trim().uppercase()) {
+                "TITLE", "TIT2", "©NAM", "INAM", "NAME" -> if (title == null) title = v
+                "ARTIST", "TPE1", "©ART", "IART", "AUTH" -> if (artist == null) artist = v
+                "ALBUM", "TALB", "©ALB", "IPRD" -> if (album == null) album = v
+                "ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART" -> if (albumArtist == null) albumArtist = v
+                "GENRE", "TCON", "©GEN", "GNRE" -> if (genre == null) genre = v
+                "COMPOSER", "TCOM", "©WRT" -> if (composer == null) composer = v
+                "DATE", "YEAR", "TYER", "TDRC", "©DAY", "ICRD" -> if (year <= 0) {
+                    year = v.take(4).toIntOrNull() ?: 0
+                }
+                "TRACKNUMBER", "TRACK", "TRCK", "TRKN", "ITRK" -> if (trackNumber <= 0) {
+                    trackNumber = parseLeadingInt(v)
+                }
+                "DISCNUMBER", "DISC", "TPOS", "DISK" -> if (discNumber <= 1) {
+                    discNumber = parseLeadingInt(v).takeIf { it > 0 } ?: discNumber
+                }
+            }
+        }
+
+        fun mergeMissingFrom(other: SimpleTagMap) {
+            if (title == null) title = other.title
+            if (artist == null) artist = other.artist
+            if (album == null) album = other.album
+            if (albumArtist == null) albumArtist = other.albumArtist
+            if (year <= 0) year = other.year
+            if (genre == null) genre = other.genre
+            if (composer == null) composer = other.composer
+            if (trackNumber <= 0) trackNumber = other.trackNumber
+            if (discNumber <= 1 && other.discNumber > 1) discNumber = other.discNumber
+        }
+    }
+
+    internal fun inspectBinaryBytes(
+        bytes: ByteArray,
+        ext: String,
+        totalSizeBytes: Long
+    ): BinaryHeaderInfo? {
+        if (bytes.size < 4) return null
+
+        val leadingTags = SimpleTagMap()
+        var audioStart = 0
+        if (matchesAscii(bytes, 0, "ID3") && bytes.size >= 10) {
+            val id3Flags = bytes[5].toInt() and 0xFF
+            val id3PayloadSize = decodeSyncsafeInt(bytes, 6)
+            val footerSize = if ((id3Flags and 0x10) != 0) 10 else 0
+            parseId3v2Tags(bytes, 0, leadingTags)
+            audioStart = (10 + id3PayloadSize + footerSize).coerceIn(10, bytes.size)
+        }
+
+        val scanOffsets = if (audioStart in 1 until bytes.size - 4) listOf(audioStart, 0) else listOf(0)
+
+        for (off in scanOffsets) {
+            if (off + 4 > bytes.size) continue
+
+            // 1. MIDI (no viable sin sintetizador SF2)
+            if (matchesAscii(bytes, off, "MThd")) {
+                return BinaryHeaderInfo(
+                    format = "MIDI",
+                    containerFormat = "MIDI",
+                    codecName = "Standard MIDI",
+                    sampleRate = 0,
+                    bitDepth = 0,
+                    channels = 2,
+                    isPlayable = false,
+                    unsupportedReason = "MIDI (.mid/.midi) no soportado: requiere banco de sonido SF2 y sintetizador externo",
+                    title = leadingTags.title,
+                    artist = leadingTags.artist
+                )
+            }
+
+            // 2. ASF / WMA (30 26 B2 75 8E 66 CF 11)
+            if (off + 8 <= bytes.size &&
+                (bytes[off].toInt() and 0xFF) == 0x30 &&
+                (bytes[off + 1].toInt() and 0xFF) == 0x26 &&
+                (bytes[off + 2].toInt() and 0xFF) == 0xB2 &&
+                (bytes[off + 3].toInt() and 0xFF) == 0x75 &&
+                (bytes[off + 4].toInt() and 0xFF) == 0x8E &&
+                (bytes[off + 5].toInt() and 0xFF) == 0x66 &&
+                (bytes[off + 6].toInt() and 0xFF) == 0xCF &&
+                (bytes[off + 7].toInt() and 0xFF) == 0x11
+            ) {
+                return BinaryHeaderInfo(
+                    format = "WMA",
+                    containerFormat = "ASF",
+                    codecName = "Windows Media Audio",
+                    sampleRate = 0,
+                    bitDepth = 0,
+                    channels = 2,
+                    isPlayable = false,
+                    unsupportedReason = "WMA / ASF no soportado: Media3 no incluye demuxer ASF",
+                    title = leadingTags.title,
+                    artist = leadingTags.artist,
+                    album = leadingTags.album
+                )
+            }
+
+            // 3. Monkey's Audio (MAC )
+            if (matchesAscii(bytes, off, "MAC ")) {
+                return BinaryHeaderInfo(
+                    format = "APE",
+                    containerFormat = "APE",
+                    codecName = "Monkey's Audio",
+                    sampleRate = 0,
+                    bitDepth = 0,
+                    channels = 2,
+                    isPlayable = false,
+                    unsupportedReason = "Monkey's Audio (.ape) sin demuxer compatible en Media3"
+                )
+            }
+
+            // 4. WavPack (wvpk)
+            if (matchesAscii(bytes, off, "wvpk")) {
+                return BinaryHeaderInfo(
+                    format = "WV",
+                    containerFormat = "WavPack",
+                    codecName = "WavPack",
+                    sampleRate = 0,
+                    bitDepth = 0,
+                    channels = 2,
+                    isPlayable = false,
+                    unsupportedReason = "WavPack (.wv) sin demuxer compatible en Media3"
+                )
+            }
+
+            // 5. True Audio (TTA1)
+            if (matchesAscii(bytes, off, "TTA1")) {
+                return BinaryHeaderInfo(
+                    format = "TTA",
+                    containerFormat = "TTA",
+                    codecName = "True Audio (TTA)",
+                    sampleRate = 0,
+                    bitDepth = 0,
+                    channels = 2,
+                    isPlayable = false,
+                    unsupportedReason = "True Audio (.tta) sin demuxer compatible en Media3"
+                )
+            }
+
+            // 6. FLAC (fLaC)
+            if (matchesAscii(bytes, off, "fLaC")) {
+                return parseFlac(bytes, off, totalSizeBytes, leadingTags)
+            }
+
+            // 7. RIFF / WAVE
+            if (off + 12 <= bytes.size && matchesAscii(bytes, off, "RIFF") && matchesAscii(bytes, off + 8, "WAVE")) {
+                return parseWav(bytes, off, totalSizeBytes, leadingTags)
+            }
+
+            // 8. AIFF / AIFC (FORM....AIFF / AIFC)
+            if (off + 12 <= bytes.size && matchesAscii(bytes, off, "FORM") &&
+                (matchesAscii(bytes, off + 8, "AIFF") || matchesAscii(bytes, off + 8, "AIFC"))
+            ) {
+                return parseAiff(bytes, off, totalSizeBytes, leadingTags)
+            }
+
+            // 9. DSF (DSD Stream File)
+            if (matchesAscii(bytes, off, "DSD ") && off + 80 <= bytes.size) {
+                return parseDsf(bytes, off, leadingTags)
+            }
+
+            // 10. DFF (DSDIFF: FRM8....DSD )
+            if (off + 16 <= bytes.size && matchesAscii(bytes, off, "FRM8") && matchesAscii(bytes, off + 12, "DSD ")) {
+                return parseDff(bytes, off, totalSizeBytes, leadingTags)
+            }
+
+            // 11. ISO BMFF / MP4 / M4A (ftyp at off + 4)
+            if (off + 12 <= bytes.size && matchesAscii(bytes, off + 4, "ftyp")) {
+                return parseMp4(bytes, off, ext, totalSizeBytes, leadingTags)
+            }
+
+            // 12. OGG / OPUS / OGA (OggS)
+            if (matchesAscii(bytes, off, "OggS") && off + 28 <= bytes.size) {
+                parseOgg(bytes, off, ext, totalSizeBytes, leadingTags)?.let { return it }
+            }
+
+            // 13. Matroska / WebM EBML (1A 45 DF A3)
+            if (off + 4 <= bytes.size &&
+                (bytes[off].toInt() and 0xFF) == 0x1A &&
+                (bytes[off + 1].toInt() and 0xFF) == 0x45 &&
+                (bytes[off + 2].toInt() and 0xFF) == 0xDF &&
+                (bytes[off + 3].toInt() and 0xFF) == 0xA3
+            ) {
+                return parseMatroska(bytes, off, ext, totalSizeBytes, leadingTags)
+            }
+
+            // 14. Raw DTS bitstream (7F FE 80 01)
+            if (off + 4 <= bytes.size &&
+                (bytes[off].toInt() and 0xFF) == 0x7F &&
+                (bytes[off + 1].toInt() and 0xFF) == 0xFE &&
+                (bytes[off + 2].toInt() and 0xFF) == 0x80 &&
+                (bytes[off + 3].toInt() and 0xFF) == 0x01
+            ) {
+                return BinaryHeaderInfo(
+                    format = "DTS",
+                    containerFormat = "DTS",
+                    codecName = "DTS",
+                    sampleRate = 48000,
+                    bitDepth = 0,
+                    channels = 6,
+                    isPlayable = false,
+                    unsupportedReason = "DTS suelto (.dts) sin contenedor MKA/MKV/WAV compatible en Media3",
+                    title = leadingTags.title,
+                    artist = leadingTags.artist,
+                    album = leadingTags.album,
+                    year = leadingTags.year
+                )
+            }
+
+            // 15. Raw AC-3 / E-AC-3 sync word (0B 77)
+            if (off + 6 <= bytes.size &&
+                (bytes[off].toInt() and 0xFF) == 0x0B &&
+                (bytes[off + 1].toInt() and 0xFF) == 0x77
+            ) {
+                parseAc3OrEac3(bytes, off, totalSizeBytes, leadingTags)?.let { return it }
+            }
+
+            // 16. ADTS AAC or MPEG Audio sync frame
+            detectAdtsOrMpegFrame(bytes, off, totalSizeBytes, leadingTags)?.let { return it }
+        }
+
+        // Fallback por extensión cuando no se reconoció cabecera
+        return when (ext) {
+            "wma" -> BinaryHeaderInfo("WMA", "ASF", "Windows Media Audio", 0, 0, 2, isPlayable = false, unsupportedReason = "WMA / ASF no soportado por Media3")
+            "ape" -> BinaryHeaderInfo("APE", "APE", "Monkey's Audio", 0, 0, 2, isPlayable = false, unsupportedReason = "Monkey's Audio (.ape) no soportado por Media3")
+            "wv" -> BinaryHeaderInfo("WV", "WavPack", "WavPack", 0, 0, 2, isPlayable = false, unsupportedReason = "WavPack (.wv) no soportado por Media3")
+            "tta" -> BinaryHeaderInfo("TTA", "TTA", "True Audio", 0, 0, 2, isPlayable = false, unsupportedReason = "True Audio (.tta) no soportado por Media3")
+            "dts" -> BinaryHeaderInfo("DTS", "DTS", "DTS", 48000, 0, 6, isPlayable = false, unsupportedReason = "DTS suelto (.dts) sin contenedor MKA/MKV/WAV compatible")
+            "mid", "midi" -> BinaryHeaderInfo("MIDI", "MIDI", "Standard MIDI", 0, 0, 2, isPlayable = false, unsupportedReason = "MIDI (.mid/.midi) requiere banco SF2")
+            "opus" -> BinaryHeaderInfo("OPUS", "OGG", "Opus", 48000, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "ogg", "oga" -> BinaryHeaderInfo("OGG", "OGG", "Vorbis", 44100, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "mp3" -> BinaryHeaderInfo("MP3", "MP3", "MP3", 44100, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "alac" -> BinaryHeaderInfo("ALAC", "M4A", "ALAC", 44100, 16, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "m4a", "mp4", "m4b", "m4r" -> BinaryHeaderInfo("M4A", "M4A", "AAC", 44100, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "aac" -> BinaryHeaderInfo("AAC", "ADTS", "AAC", 44100, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "aiff", "aif", "aifc" -> BinaryHeaderInfo("AIFF", ext.uppercase(), "PCM", 44100, 16, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "mka", "mkv" -> BinaryHeaderInfo("MKA", ext.uppercase(), "Matroska Audio", 48000, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "weba", "webm" -> BinaryHeaderInfo("OPUS", "WEBM", "Opus", 48000, 0, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "ac3" -> BinaryHeaderInfo("AC3", "AC3", "AC-3", 48000, 0, 6, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "eac3" -> BinaryHeaderInfo("EAC3", "EAC3", "E-AC-3", 48000, 0, 6, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "flac" -> BinaryHeaderInfo("FLAC", "FLAC", "FLAC", 44100, 16, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            "wav" -> BinaryHeaderInfo("WAV", "WAV", "PCM", 44100, 16, 2, title = leadingTags.title, artist = leadingTags.artist, album = leadingTags.album)
+            else -> null
+        }
+    }
+
+    private fun parseFlac(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        if (off + 42 > bytes.size) return null
+        val si = off + 8
+        val b10 = bytes[si + 10].toInt() and 0xFF
+        val b11 = bytes[si + 11].toInt() and 0xFF
+        val b12 = bytes[si + 12].toInt() and 0xFF
+        val b13 = bytes[si + 13].toInt() and 0xFF
+        val sampleRate = (b10 shl 12) or (b11 shl 4) or (b12 ushr 4)
+        val channels = ((b12 ushr 1) and 0x07) + 1
+        val bitDepth = (((b12 and 0x01) shl 4) or (b13 ushr 4)) + 1
+        val totalSamplesHi = (b13 and 0x0F).toLong()
+        val totalSamplesLo = ((bytes[si + 14].toLong() and 0xFF) shl 24) or
+            ((bytes[si + 15].toLong() and 0xFF) shl 16) or
+            ((bytes[si + 16].toLong() and 0xFF) shl 8) or
+            (bytes[si + 17].toLong() and 0xFF)
+        val totalSamples = (totalSamplesHi shl 32) or totalSamplesLo
+        val durationMs = if (sampleRate > 0 && totalSamples > 0L) (totalSamples * 1000L) / sampleRate else 0L
+
+        var pos = off + 4
+        while (pos + 4 <= bytes.size) {
+            val blockHeader = bytes[pos].toInt() and 0xFF
+            val isLast = (blockHeader and 0x80) != 0
+            val blockType = blockHeader and 0x7F
+            val blockSize = ((bytes[pos + 1].toInt() and 0xFF) shl 16) or
+                ((bytes[pos + 2].toInt() and 0xFF) shl 8) or
+                (bytes[pos + 3].toInt() and 0xFF)
+            val dataStart = pos + 4
+            if (blockSize < 0 || dataStart + blockSize > bytes.size) break
+            if (blockType == 4) {
+                parseVorbisComments(bytes, dataStart, blockSize, tags)
+            }
+            if (isLast) break
+            pos = dataStart + blockSize
+        }
+
+        val bitrateKbps = if (durationMs > 0L && totalSizeBytes > 0L) ((totalSizeBytes * 8L) / durationMs).toInt() else 0
+        return BinaryHeaderInfo(
+            format = "FLAC",
+            containerFormat = "FLAC",
+            codecName = "FLAC",
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseWav(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = off + 12
+        var channels = 2
+        var sampleRate = 0
+        var bitDepth = 0
+        var byteRate = 0
+        var dataSize = 0L
+        var audioFormatTag = 1
+        var subFormatTag = 0
+
+        while (pos + 8 <= bytes.size) {
+            val chunkId = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            val chunkSizeU = bb.getInt(pos + 4).toLong() and 0xFFFFFFFFL
+            val payloadPos = pos + 8
+            val available = (bytes.size - payloadPos).coerceAtLeast(0)
+            val cappedChunk = minOf(chunkSizeU, available.toLong()).toInt()
+
+            when (chunkId) {
+                "fmt " -> if (payloadPos + 16 <= bytes.size) {
+                    audioFormatTag = bb.getShort(payloadPos).toInt() and 0xFFFF
+                    channels = bb.getShort(payloadPos + 2).toInt() and 0xFFFF
+                    sampleRate = bb.getInt(payloadPos + 4)
+                    byteRate = bb.getInt(payloadPos + 8)
+                    bitDepth = bb.getShort(payloadPos + 14).toInt() and 0xFFFF
+                    if (audioFormatTag == 0xFFFE && payloadPos + 26 <= bytes.size) {
+                        val validBits = bb.getShort(payloadPos + 18).toInt() and 0xFFFF
+                        if (validBits > 0) bitDepth = validBits
+                        subFormatTag = bb.getShort(payloadPos + 24).toInt() and 0xFFFF
+                    }
+                }
+                "data" -> dataSize = chunkSizeU
+                "ID3 ", "id3 " -> if (cappedChunk >= 10) parseId3v2Tags(bytes, payloadPos, tags)
+                "LIST" -> if (cappedChunk >= 12 && matchesAscii(bytes, payloadPos, "INFO")) {
+                    var infoPos = payloadPos + 4
+                    val infoEnd = payloadPos + cappedChunk
+                    while (infoPos + 8 <= infoEnd) {
+                        val subId = String(bytes, infoPos, 4, Charsets.ISO_8859_1)
+                        val subSz = bb.getInt(infoPos + 4)
+                        if (subSz <= 0 || infoPos + 8 + subSz > infoEnd) break
+                        val txt = String(bytes, infoPos + 8, subSz, Charsets.UTF_8).trimEnd('\u0000', ' ')
+                        tags.putTag(subId, txt)
+                        infoPos += 8 + subSz + (subSz and 1)
+                    }
+                }
+            }
+            if (chunkSizeU < 0 || payloadPos + chunkSizeU > bytes.size) break
+            pos = payloadPos + chunkSizeU.toInt() + (chunkSizeU.toInt() and 1)
+        }
+
+        if (sampleRate <= 0) return null
+        val effectiveTag = if (audioFormatTag == 0xFFFE && subFormatTag != 0) subFormatTag else audioFormatTag
+        val wavTriple: Triple<String, Boolean, String?> = when (effectiveTag) {
+            1 -> Triple("PCM", true, null)
+            3 -> Triple("IEEE Float 32-bit", true, null)
+            0x0055 -> Triple("MP3", true, null)
+            0x2000 -> Triple("AC-3", true, null)
+            0x2001 -> Triple("DTS", true, null)
+            else -> Triple("WAV Format 0x${effectiveTag.toString(16)}", true, null)
+        }
+        val (codecName, isPlayable, reason) = wavTriple
+        val durationMs = when {
+            byteRate > 0 && dataSize > 0 -> (dataSize * 1000L) / byteRate
+            byteRate > 0 && totalSizeBytes > 44L -> ((totalSizeBytes - 44L) * 1000L) / byteRate
+            else -> 0L
+        }
+        val bitrateKbps = if (byteRate > 0) (byteRate * 8) / 1000 else 0
+        return BinaryHeaderInfo(
+            format = "WAV",
+            containerFormat = "WAV",
+            codecName = codecName,
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels.coerceAtLeast(1),
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            isPlayable = isPlayable,
+            unsupportedReason = reason,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseAiff(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        val formType = String(bytes, off + 8, 4, Charsets.ISO_8859_1)
+        var pos = off + 12
+        var channels = 2
+        var sampleFrames = 0L
+        var bitDepth = 16
+        var sampleRate = 0
+        var compId = "NONE"
+
+        while (pos + 8 <= bytes.size) {
+            val chunkId = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            val chunkSize = bb.getInt(pos + 4).toLong() and 0xFFFFFFFFL
+            val payloadPos = pos + 8
+            val available = (bytes.size - payloadPos).coerceAtLeast(0)
+            val cappedChunk = minOf(chunkSize, available.toLong()).toInt()
+
+            when (chunkId) {
+                "COMM" -> if (payloadPos + 18 <= bytes.size) {
+                    channels = bb.getShort(payloadPos).toInt() and 0xFFFF
+                    sampleFrames = bb.getInt(payloadPos + 2).toLong() and 0xFFFFFFFFL
+                    bitDepth = bb.getShort(payloadPos + 6).toInt() and 0xFFFF
+                    sampleRate = parseIeee80Extended(bytes, payloadPos + 8)
+                    if (formType == "AIFC" && payloadPos + 22 <= bytes.size && chunkSize >= 22) {
+                        compId = String(bytes, payloadPos + 18, 4, Charsets.ISO_8859_1)
+                    }
+                }
+                "NAME" -> if (cappedChunk > 0) tags.putTag("NAME", String(bytes, payloadPos, cappedChunk, Charsets.ISO_8859_1))
+                "AUTH" -> if (cappedChunk > 0) tags.putTag("AUTH", String(bytes, payloadPos, cappedChunk, Charsets.ISO_8859_1))
+                "ID3 ", "id3 " -> if (cappedChunk >= 10) parseId3v2Tags(bytes, payloadPos, tags)
+            }
+            if (payloadPos + chunkSize > bytes.size) break
+            pos = payloadPos + chunkSize.toInt() + (chunkSize.toInt() and 1)
+        }
+
+        if (sampleRate <= 0) return null
+        val durationMs = if (sampleFrames > 0L) (sampleFrames * 1000L) / sampleRate else 0L
+        val bitrateKbps = if (durationMs > 0L && totalSizeBytes > 0L) {
+            ((totalSizeBytes * 8L) / durationMs).toInt()
+        } else {
+            (sampleRate * channels * bitDepth) / 1000
+        }
+
+        val supportedCompressions = setOf("NONE", "sowt", "fl32", "FL32", "in24", "in32")
+        val isPlayable = compId in supportedCompressions
+        val codecName = when (compId) {
+            "NONE" -> "PCM Big-Endian"
+            "sowt" -> "PCM Little-Endian"
+            "fl32", "FL32" -> "IEEE Float 32-bit"
+            "in24" -> "PCM 24-bit"
+            "in32" -> "PCM 32-bit"
+            else -> "AIFF-C ($compId)"
+        }
+        val reason = if (!isPlayable) {
+            "Compresión AIFF-C '$compId' no soportada; usa AIFF/AIFC PCM o Float"
+        } else null
+
+        return BinaryHeaderInfo(
+            format = "AIFF",
+            containerFormat = formType,
+            codecName = codecName,
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels.coerceAtLeast(1),
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            isPlayable = isPlayable,
+            unsupportedReason = reason,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseDsf(bytes: ByteArray, off: Int, tags: SimpleTagMap): BinaryHeaderInfo? {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val metadataOffset = bb.getLong(off + 20)
+        if (metadataOffset > off + 80 && metadataOffset < bytes.size - 10) {
+            parseId3v2Tags(bytes, metadataOffset.toInt(), tags)
+        }
+        val fmtOff = off + 28
+        if (fmtOff + 48 > bytes.size || !matchesAscii(bytes, fmtOff, "fmt ")) return null
+        val channels = bb.getInt(fmtOff + 24).coerceIn(1, 6)
+        val sampleRate = bb.getInt(fmtOff + 28)
+        val sampleCount = bb.getLong(fmtOff + 36)
+        val durationMs = if (sampleRate > 0) (sampleCount * 1000L) / sampleRate else 0L
+        val bitrateKbps = (sampleRate * channels) / 1000
+        return BinaryHeaderInfo(
+            format = "DSD",
+            containerFormat = "DSF",
+            codecName = "DSD 1-bit",
+            sampleRate = sampleRate,
+            bitDepth = 1,
+            channels = channels,
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseDff(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        var pos = off + 16
+        var sampleRate = 2822400
+        var channels = 2
+        var compression = "DSD "
+        var dataChunkBytes = 0L
+
+        while (pos + 12 <= bytes.size) {
+            val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            val size = bb.getLong(pos + 4)
+            val payload = pos + 12
+            if (size < 0 || payload > bytes.size) break
+            val capped = minOf(size, (bytes.size - payload).toLong()).toInt()
+            when (id) {
+                "PROP" -> if (capped >= 4 && matchesAscii(bytes, payload, "SND ")) {
+                    var pPos = payload + 4
+                    val pEnd = payload + capped
+                    while (pPos + 12 <= pEnd) {
+                        val subId = String(bytes, pPos, 4, Charsets.ISO_8859_1)
+                        val subSz = bb.getLong(pPos + 4)
+                        val subPay = pPos + 12
+                        if (subSz < 0 || subPay + subSz > pEnd) break
+                        when (subId) {
+                            "FS  " -> if (subSz >= 4) sampleRate = bb.getInt(subPay)
+                            "CHNL" -> if (subSz >= 2) channels = bb.getShort(subPay).toInt() and 0xFFFF
+                            "CMPR" -> if (subSz >= 4) compression = String(bytes, subPay, 4, Charsets.ISO_8859_1)
+                            "ID3 " -> if (subSz >= 10) parseId3v2Tags(bytes, subPay, tags)
+                        }
+                        pPos = subPay + subSz.toInt() + (subSz.toInt() and 1)
+                    }
+                }
+                "DSD " -> dataChunkBytes = size
+                "DST " -> {
+                    compression = "DST "
+                    dataChunkBytes = size
+                }
+                "ID3 " -> if (capped >= 10) parseId3v2Tags(bytes, payload, tags)
+            }
+            if (payload + size > bytes.size) break
+            pos = payload + size.toInt() + (size.toInt() and 1)
+        }
+
+        val isUncompressedDsd = compression == "DSD "
+        val effectiveDataBytes = if (dataChunkBytes > 0L) dataChunkBytes else (totalSizeBytes - 128L).coerceAtLeast(0L)
+        val durationMs = if (sampleRate > 0 && channels > 0 && effectiveDataBytes > 0L && isUncompressedDsd) {
+            (effectiveDataBytes * 8L * 1000L) / (sampleRate.toLong() * channels.toLong())
+        } else 0L
+        val bitrateKbps = (sampleRate * channels) / 1000
+        return BinaryHeaderInfo(
+            format = "DSD",
+            containerFormat = "DFF",
+            codecName = if (isUncompressedDsd) "DSD 1-bit (DSDIFF)" else "DST comprimido ($compression)",
+            sampleRate = sampleRate,
+            bitDepth = 1,
+            channels = channels.coerceAtLeast(1),
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            isPlayable = isUncompressedDsd,
+            unsupportedReason = if (isUncompressedDsd) null else "DSDIFF comprimido ($compression) no soportado; usa DSF o DFF sin compresión",
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseMp4(
+        bytes: ByteArray,
+        off: Int,
+        ext: String,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        var detectedFormat = if (ext == "alac") "ALAC" else if (ext == "mp4") "MP4" else "M4A"
+        var detectedCodec = if (ext == "alac") "ALAC" else "AAC"
+        var sampleRate = 0
+        var channels = 2
+        var bitDepth = if (ext == "alac") 16 else 0
+        var durationMs = 0L
+
+        fun walkAtoms(start: Int, end: Int) {
+            var pos = start
+            while (pos + 8 <= end) {
+                val size32 = bb.getInt(pos).toLong() and 0xFFFFFFFFL
+                val type = String(bytes, pos + 4, 4, Charsets.ISO_8859_1)
+                val headerLen = if (size32 == 1L && pos + 16 <= end) 16 else 8
+                val size = when {
+                    size32 == 0L -> (end - pos).toLong()
+                    size32 == 1L && pos + 16 <= end -> bb.getLong(pos + 8)
+                    else -> size32
+                }
+                if (size < headerLen) break
+                val payloadStart = pos + headerLen
+                val atomEnd = minOf(end.toLong(), pos + size).toInt()
+
+                when (type) {
+                    "moov", "trak", "mdia", "minf", "stbl", "udta", "ilst" -> walkAtoms(payloadStart, atomEnd)
+                    "meta" -> if (payloadStart + 4 <= atomEnd) walkAtoms(payloadStart + 4, atomEnd)
+                    "mdhd" -> if (payloadStart + 20 <= atomEnd) {
+                        val ver = bytes[payloadStart].toInt() and 0xFF
+                        if (ver == 0 && payloadStart + 20 <= atomEnd) {
+                            val ts = bb.getInt(payloadStart + 12).toLong() and 0xFFFFFFFFL
+                            val dur = bb.getInt(payloadStart + 16).toLong() and 0xFFFFFFFFL
+                            if (ts > 0L && dur > 0L) durationMs = (dur * 1000L) / ts
+                        } else if (ver == 1 && payloadStart + 32 <= atomEnd) {
+                            val ts = bb.getInt(payloadStart + 20).toLong() and 0xFFFFFFFFL
+                            val dur = bb.getLong(payloadStart + 24)
+                            if (ts > 0L && dur > 0L) durationMs = (dur * 1000L) / ts
+                        }
+                    }
+                    "stsd" -> if (payloadStart + 16 <= atomEnd) {
+                        var entryPos = payloadStart + 8
+                        val entrySize = bb.getInt(entryPos)
+                        val entryType = String(bytes, entryPos + 4, 4, Charsets.ISO_8859_1)
+                        val entryEnd = minOf(atomEnd, entryPos + entrySize.coerceAtLeast(36))
+                        if (entryPos + 36 <= entryEnd) {
+                            channels = bb.getShort(entryPos + 24).toInt() and 0xFFFF
+                            val srFixed = (bb.getInt(entryPos + 32).toLong() ushr 16).toInt()
+                            if (srFixed > 0) sampleRate = srFixed
+                        }
+                        when (entryType) {
+                            "alac" -> {
+                                detectedFormat = "ALAC"
+                                detectedCodec = "ALAC"
+                                val cfgPos = entryPos + 36
+                                if (cfgPos + 36 <= entryEnd && matchesAscii(bytes, cfgPos + 4, "alac")) {
+                                    // Specific ALAC config payload at cfgPos + 12
+                                    val c = cfgPos + 12
+                                    if (c + 24 <= entryEnd) {
+                                        val bDepth = bytes[c + 5].toInt() and 0xFF
+                                        val ch = bytes[c + 9].toInt() and 0xFF
+                                        val sr = bb.getInt(c + 20)
+                                        if (bDepth > 0) bitDepth = bDepth
+                                        if (ch > 0) channels = ch
+                                        if (sr > 0) sampleRate = sr
+                                    }
+                                }
+                                if (bitDepth <= 0) bitDepth = 16
+                            }
+                            "mp4a" -> {
+                                detectedFormat = "M4A"
+                                detectedCodec = "AAC"
+                            }
+                            "fLaC" -> {
+                                detectedFormat = "FLAC"
+                                detectedCodec = "FLAC"
+                                bitDepth = 24
+                            }
+                            "Opus" -> {
+                                detectedFormat = "OPUS"
+                                detectedCodec = "Opus"
+                                sampleRate = 48000
+                            }
+                            "ac-3" -> {
+                                detectedFormat = "AC3"
+                                detectedCodec = "AC-3"
+                            }
+                            "ec-3" -> {
+                                detectedFormat = "EAC3"
+                                detectedCodec = "E-AC-3"
+                            }
+                            "mlpa" -> {
+                                detectedFormat = "TRUEHD"
+                                detectedCodec = "Dolby TrueHD"
+                            }
+                            "dtsc", "dtsh", "dtse", "dtsl" -> {
+                                detectedFormat = "DTS"
+                                detectedCodec = "DTS"
+                            }
+                        }
+                    }
+                    "\u00A9nam", "\u00A9ART", "\u00A9alb", "aART", "\u00A9gen", "\u00A9wrt", "\u00A9day", "trkn", "disk" -> {
+                        parseIlstDataAtom(bytes, payloadStart, atomEnd, type, tags)
+                    }
+                }
+                if (pos + size > end) break
+                pos += size.toInt()
+            }
+        }
+
+        walkAtoms(off, bytes.size)
+
+        val bitrateKbps = if (durationMs > 0L && totalSizeBytes > 0L) ((totalSizeBytes * 8L) / durationMs).toInt() else 0
+        return BinaryHeaderInfo(
+            format = detectedFormat,
+            containerFormat = if (ext == "mp4") "MP4" else "M4A",
+            codecName = detectedCodec,
+            sampleRate = if (sampleRate > 0) sampleRate else 44100,
+            bitDepth = bitDepth,
+            channels = channels.coerceAtLeast(1),
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseIlstDataAtom(
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+        atomKey: String,
+        tags: SimpleTagMap
+    ) {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        var pos = start
+        while (pos + 16 <= end) {
+            val sz = bb.getInt(pos)
+            val t = String(bytes, pos + 4, 4, Charsets.ISO_8859_1)
+            if (sz < 16 || pos + sz > end) break
+            if (t == "data") {
+                val payStart = pos + 16
+                val payLen = sz - 16
+                if (atomKey == "trkn" && payLen >= 4) {
+                    val trk = bb.getShort(payStart + 2).toInt() and 0xFFFF
+                    if (trk > 0 && tags.trackNumber <= 0) tags.trackNumber = trk
+                } else if (atomKey == "disk" && payLen >= 4) {
+                    val dsc = bb.getShort(payStart + 2).toInt() and 0xFFFF
+                    if (dsc > 0 && tags.discNumber <= 1) tags.discNumber = dsc
+                } else if (payLen > 0) {
+                    val text = String(bytes, payStart, payLen, Charsets.UTF_8).trimEnd('\u0000')
+                    tags.putTag(atomKey, text)
+                }
+                break
+            }
+            pos += sz
+        }
+    }
+
+    private fun parseOgg(
+        bytes: ByteArray,
+        off: Int,
+        ext: String,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        if (off + 27 >= bytes.size) return null
+        val segCount = bytes[off + 26].toInt() and 0xFF
+        val segTableEnd = off + 27 + segCount
+        if (segTableEnd >= bytes.size) return null
+        var firstPacketLen = 0
+        for (i in 0 until segCount) {
+            firstPacketLen += bytes[off + 27 + i].toInt() and 0xFF
+        }
+        val payload = segTableEnd
+
+        var format = if (ext == "opus") "OPUS" else "OGG"
+        var codecName = if (ext == "opus") "Opus" else "Vorbis"
+        var channels = 2
+        var sampleRate = 48000
+        var bitDepth = 0
+        var bitrateKbps = 0
+
+        if (payload + 16 <= bytes.size && matchesAscii(bytes, payload, "OpusHead")) {
+            format = "OPUS"
+            codecName = "Opus"
+            channels = (bytes[payload + 9].toInt() and 0xFF).coerceIn(1, 8)
+            sampleRate = 48000
+        } else if (payload + 28 <= bytes.size && bytes[payload] == 0x01.toByte() && matchesAscii(bytes, payload + 1, "vorbis")) {
+            format = "OGG"
+            codecName = "Vorbis"
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            channels = (bytes[payload + 11].toInt() and 0xFF).coerceIn(1, 8)
+            sampleRate = bb.getInt(payload + 12)
+            val nominal = bb.getInt(payload + 20)
+            if (nominal > 0) bitrateKbps = nominal / 1000
+        } else if (payload + 27 <= bytes.size && bytes[payload] == 0x7F.toByte() && matchesAscii(bytes, payload + 1, "FLAC")) {
+            format = "FLAC"
+            codecName = "FLAC (Ogg)"
+            val flacOff = payload + 9
+            if (matchesAscii(bytes, flacOff, "fLaC") && flacOff + 26 <= bytes.size) {
+                val b18 = bytes[flacOff + 18].toInt() and 0xFF
+                val b19 = bytes[flacOff + 19].toInt() and 0xFF
+                val b20 = bytes[flacOff + 20].toInt() and 0xFF
+                val b21 = bytes[flacOff + 21].toInt() and 0xFF
+                sampleRate = (b18 shl 12) or (b19 shl 4) or (b20 ushr 4)
+                channels = ((b20 ushr 1) and 0x07) + 1
+                bitDepth = (((b20 and 0x01) shl 4) or (b21 ushr 4)) + 1
+            }
+        } else {
+            return null
+        }
+
+        // Buscar página 2 para OpusTags o \u0003vorbis
+        val nextPageStart = payload + firstPacketLen
+        if (nextPageStart + 28 < bytes.size && matchesAscii(bytes, nextPageStart, "OggS")) {
+            val s2 = bytes[nextPageStart + 26].toInt() and 0xFF
+            val p2 = nextPageStart + 27 + s2
+            if (p2 + 8 < bytes.size) {
+                when {
+                    matchesAscii(bytes, p2, "OpusTags") -> {
+                        parseVorbisComments(bytes, p2 + 8, bytes.size - (p2 + 8), tags)
+                    }
+                    bytes[p2] == 0x03.toByte() && matchesAscii(bytes, p2 + 1, "vorbis") -> {
+                        parseVorbisComments(bytes, p2 + 7, bytes.size - (p2 + 7), tags)
+                    }
+                }
+            }
+        }
+
+        return BinaryHeaderInfo(
+            format = format,
+            containerFormat = "OGG",
+            codecName = codecName,
+            sampleRate = if (sampleRate > 0) sampleRate else 48000,
+            bitDepth = bitDepth,
+            channels = channels,
+            durationMs = if (bitrateKbps > 0 && totalSizeBytes > 0L) (totalSizeBytes * 8L) / bitrateKbps else 0L,
+            bitrateKbps = bitrateKbps,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseMatroska(
+        bytes: ByteArray,
+        off: Int,
+        ext: String,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo {
+        var docType = if (ext == "webm" || ext == "weba") "webm" else "matroska"
+        var codecId = ""
+        var sampleRate = 0
+        var channels = 2
+        var bitDepth = 0
+        var timecodeScaleNs = 1_000_000L
+        var durationUnits = 0.0
+        var sawTracksElement = false
+        var hasAudioTrack = false
+
+        var lastSimpleTagName = ""
+
+        fun parseEbmlElements(start: Int, end: Int, depth: Int) {
+            if (depth > 8) return
+            var pos = start
+            while (pos < end) {
+                val (id, idLen) = readEbmlId(bytes, pos, end) ?: break
+                pos += idLen
+                val (size, szLen) = readEbmlSize(bytes, pos, end) ?: break
+                pos += szLen
+                val payloadEnd = if (size < 0L) end else minOf(end.toLong(), pos.toLong() + size).toInt()
+                val payloadLen = (payloadEnd - pos).coerceAtLeast(0)
+
+                when (id) {
+                    0x1A45DFA3, // EBML Header
+                    0x18538067, // Segment
+                    0x1549A966, // Info
+                    0x1654AE6B, // Tracks
+                    0xAE,       // TrackEntry
+                    0xE1,       // Audio
+                    0x1254C367, // Tags
+                    0x7373,     // Tag
+                    0x67C8      // SimpleTag
+                    -> {
+                        if (id == 0x1654AE6B) sawTracksElement = true
+                        if (id == 0x67C8) lastSimpleTagName = ""
+                        parseEbmlElements(pos, payloadEnd, depth + 1)
+                    }
+                    0x4282 -> if (payloadLen in 1..16) { // DocType
+                        docType = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000').lowercase()
+                    }
+                    0x2AD7B1 -> if (payloadLen in 1..8) { // TimecodeScale
+                        timecodeScaleNs = readUnsignedBeLong(bytes, pos, payloadLen)
+                    }
+                    0x4489 -> { // Duration float
+                        if (payloadLen == 4) {
+                            durationUnits = ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.BIG_ENDIAN).float.toDouble()
+                        } else if (payloadLen == 8) {
+                            durationUnits = ByteBuffer.wrap(bytes, pos, 8).order(ByteOrder.BIG_ENDIAN).double
+                        }
+                    }
+                    0x83 -> if (payloadLen in 1..4) { // TrackType (2 == audio)
+                        val trackType = readUnsignedBeLong(bytes, pos, payloadLen).toInt()
+                        if (trackType == 2) hasAudioTrack = true
+                    }
+                    0x86 -> if (payloadLen in 1..64) { // CodecID
+                        val cid = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000')
+                        if (cid.startsWith("A_")) {
+                            hasAudioTrack = true
+                            codecId = cid
+                        } else if (codecId.isEmpty()) {
+                            codecId = cid
+                        }
+                    }
+                    0xB5 -> { // SamplingFrequency
+                        val freq = if (payloadLen == 4) {
+                            ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.BIG_ENDIAN).float.toDouble()
+                        } else if (payloadLen == 8) {
+                            ByteBuffer.wrap(bytes, pos, 8).order(ByteOrder.BIG_ENDIAN).double
+                        } else 0.0
+                        if (freq > 0.0) sampleRate = freq.toInt()
+                    }
+                    0x9F -> if (payloadLen in 1..4) { // Channels
+                        channels = readUnsignedBeLong(bytes, pos, payloadLen).toInt().coerceIn(1, 16)
+                    }
+                    0x6264 -> if (payloadLen in 1..4) { // BitDepth
+                        bitDepth = readUnsignedBeLong(bytes, pos, payloadLen).toInt()
+                    }
+                    0x45A3 -> if (payloadLen in 1..64) { // TagName
+                        lastSimpleTagName = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000')
+                    }
+                    0x4487 -> if (payloadLen in 1..512 && lastSimpleTagName.isNotEmpty()) { // TagString
+                        val tagVal = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000')
+                        tags.putTag(lastSimpleTagName, tagVal)
+                    }
+                }
+                if (size < 0L) break
+                pos = payloadEnd
+            }
+        }
+
+        parseEbmlElements(off, bytes.size, 0)
+
+        val container = if (docType == "webm") "WEBM" else "MKA"
+        val cidUpper = codecId.uppercase()
+        val (fmt, codec) = when {
+            cidUpper == "A_OPUS" -> "OPUS" to "Opus"
+            cidUpper == "A_VORBIS" -> "OGG" to "Vorbis"
+            cidUpper == "A_FLAC" -> "FLAC" to "FLAC"
+            cidUpper == "A_ALAC" -> "ALAC" to "ALAC"
+            cidUpper.startsWith("A_AAC") -> "AAC" to "AAC"
+            cidUpper == "A_MPEG/L3" -> "MP3" to "MP3"
+            cidUpper == "A_MPEG/L2" -> "MP2" to "MP2"
+            cidUpper == "A_AC3" -> "AC3" to "AC-3"
+            cidUpper == "A_EAC3" -> "EAC3" to "E-AC-3"
+            cidUpper.startsWith("A_DTS") -> "DTS" to "DTS"
+            cidUpper == "A_TRUEHD" -> "TRUEHD" to "Dolby TrueHD"
+            cidUpper.startsWith("A_PCM/FLOAT") -> "PCM" to "PCM Float 32-bit"
+            cidUpper.startsWith("A_PCM") -> "PCM" to "PCM"
+            else -> container to codecId.ifBlank { "Matroska Audio" }
+        }
+
+        val noAudio = sawTracksElement && !hasAudioTrack
+        val durationMs = if (durationUnits > 0.0) ((durationUnits * timecodeScaleNs) / 1_000_000.0).toLong() else 0L
+        val bitrateKbps = if (durationMs > 0L && totalSizeBytes > 0L) ((totalSizeBytes * 8L) / durationMs).toInt() else 0
+
+        return BinaryHeaderInfo(
+            format = fmt,
+            containerFormat = container,
+            codecName = codec,
+            sampleRate = if (sampleRate > 0) sampleRate else 48000,
+            bitDepth = bitDepth,
+            channels = channels,
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            isPlayable = !noAudio,
+            unsupportedReason = if (noAudio) "Archivo $container sin pista de audio compatible" else null,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun parseAc3OrEac3(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        if (off + 6 > bytes.size) return null
+        val b4 = bytes[off + 4].toInt() and 0xFF
+        val b5 = bytes[off + 5].toInt() and 0xFF
+        val fscod = (b4 ushr 6) and 0x03
+        val sampleRate = when (fscod) {
+            0 -> 48000
+            1 -> 44100
+            2 -> 32000
+            else -> 48000
+        }
+        val bsid = (b5 ushr 3) and 0x1F
+        val isEac3 = bsid in 11..16
+        return BinaryHeaderInfo(
+            format = if (isEac3) "EAC3" else "AC3",
+            containerFormat = if (isEac3) "EAC3" else "AC3",
+            codecName = if (isEac3) "E-AC-3" else "AC-3",
+            sampleRate = sampleRate,
+            bitDepth = 0,
+            channels = 6,
+            durationMs = 0L,
+            bitrateKbps = if (isEac3) 640 else 448,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            albumArtist = tags.albumArtist,
+            year = tags.year,
+            genre = tags.genre,
+            composer = tags.composer,
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber
+        )
+    }
+
+    private fun detectAdtsOrMpegFrame(
+        bytes: ByteArray,
+        off: Int,
+        totalSizeBytes: Long,
+        tags: SimpleTagMap
+    ): BinaryHeaderInfo? {
+        val searchLimit = minOf(bytes.size - 4, off + 4096)
+        var pos = off
+        while (pos < searchLimit) {
+            val b0 = bytes[pos].toInt() and 0xFF
+            val b1 = bytes[pos + 1].toInt() and 0xFF
+            if (b0 == 0xFF && (b1 and 0xE0) == 0xE0) {
+                val b2 = bytes[pos + 2].toInt() and 0xFF
+                val b3 = bytes[pos + 3].toInt() and 0xFF
+                val layer = (b1 ushr 1) and 0x03
+
+                // ADTS AAC tiene layer == 0 y sync de 12 bits FFF
+                if ((b1 and 0xF0) == 0xF0 && layer == 0) {
+                    val srIndex = (b2 ushr 2) and 0x0F
+                    val adtsRates = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+                    val sr = adtsRates.getOrNull(srIndex) ?: 44100
+                    val ch = (((b2 and 0x01) shl 2) or ((b3 ushr 6) and 0x03)).coerceIn(1, 8)
+                    return BinaryHeaderInfo(
+                        format = "AAC",
+                        containerFormat = "ADTS",
+                        codecName = "AAC",
+                        sampleRate = sr,
+                        bitDepth = 0,
+                        channels = ch,
+                        title = tags.title,
+                        artist = tags.artist,
+                        album = tags.album,
+                        albumArtist = tags.albumArtist,
+                        year = tags.year,
+                        genre = tags.genre,
+                        composer = tags.composer,
+                        trackNumber = tags.trackNumber,
+                        discNumber = tags.discNumber
+                    )
+                }
+
+                // MPEG Audio (MP3/MP2/MP1)
+                val versionBits = (b1 ushr 3) and 0x03
+                val brIdx = (b2 ushr 4) and 0x0F
+                val srIdx = (b2 ushr 2) and 0x03
+                if (versionBits != 1 && layer != 0 && brIdx in 1..14 && srIdx != 3) {
+                    val sr = when (versionBits) {
+                        3 -> intArrayOf(44100, 48000, 32000)[srIdx] // MPEG1
+                        2 -> intArrayOf(22050, 24000, 16000)[srIdx] // MPEG2
+                        else -> intArrayOf(11025, 12000, 8000)[srIdx] // MPEG2.5
+                    }
+                    val bitrateKbps = if (versionBits == 3 && layer == 1) {
+                        intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)[brIdx]
+                    } else 128
+                    val channelMode = (b3 ushr 6) and 0x03
+                    val channels = if (channelMode == 3) 1 else 2
+                    val durationMs = if (bitrateKbps > 0 && totalSizeBytes > pos) {
+                        ((totalSizeBytes - pos) * 8L) / bitrateKbps
+                    } else 0L
+                    val fmt = when (layer) {
+                        1 -> "MP3"
+                        2 -> "MP2"
+                        else -> "MP1"
+                    }
+                    return BinaryHeaderInfo(
+                        format = fmt,
+                        containerFormat = fmt,
+                        codecName = fmt,
+                        sampleRate = sr,
+                        bitDepth = 0,
+                        channels = channels,
+                        durationMs = durationMs,
+                        bitrateKbps = bitrateKbps,
+                        title = tags.title,
+                        artist = tags.artist,
+                        album = tags.album,
+                        albumArtist = tags.albumArtist,
+                        year = tags.year,
+                        genre = tags.genre,
+                        composer = tags.composer,
+                        trackNumber = tags.trackNumber,
+                        discNumber = tags.discNumber
+                    )
+                }
+            }
+            pos++
+        }
+        return null
+    }
+
+    private fun parseVorbisComments(bytes: ByteArray, start: Int, maxLen: Int, tags: SimpleTagMap) {
+        val end = minOf(bytes.size, start + maxLen)
+        if (start + 8 > end) return
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val vendorLen = bb.getInt(start)
+        if (vendorLen < 0 || start + 8L + vendorLen > end) return
+        var pos = start + 4 + vendorLen
+        val count = bb.getInt(pos).coerceIn(0, 512)
+        pos += 4
+        repeat(count) {
+            if (pos + 4 > end) return
+            val len = bb.getInt(pos)
+            pos += 4
+            if (len < 0 || pos + len > end) return
+            val comment = String(bytes, pos, len, Charsets.UTF_8)
+            val eqIdx = comment.indexOf('=')
+            if (eqIdx > 0) {
+                tags.putTag(comment.substring(0, eqIdx), comment.substring(eqIdx + 1))
+            }
+            pos += len
+        }
+    }
+
+    internal fun parseId3v2Tags(bytes: ByteArray, start: Int, tags: SimpleTagMap) {
+        if (start + 10 > bytes.size || !matchesAscii(bytes, start, "ID3")) return
+        val versionMajor = bytes[start + 3].toInt() and 0xFF
+        val flags = bytes[start + 5].toInt() and 0xFF
+        val tagSize = decodeSyncsafeInt(bytes, start + 6)
+        var pos = start + 10
+        if ((flags and 0x40) != 0 && pos + 4 <= bytes.size) {
+            val extSize = if (versionMajor >= 4) decodeSyncsafeInt(bytes, pos) else ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.BIG_ENDIAN).int
+            pos += extSize.coerceAtLeast(0)
+        }
+        val tagEnd = minOf(bytes.size, start + 10 + tagSize)
+        if (versionMajor < 3) return
+
+        while (pos + 10 <= tagEnd) {
+            if (bytes[pos] == 0.toByte()) break
+            val frameId = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            val frameSize = if (versionMajor >= 4) {
+                decodeSyncsafeInt(bytes, pos + 4)
+            } else {
+                ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.BIG_ENDIAN).int
+            }
+            val payloadPos = pos + 10
+            if (frameSize <= 0 || payloadPos + frameSize > tagEnd) break
+            if (frameId.startsWith("T") && frameId != "TXXX" && frameSize >= 2) {
+                val decoded = decodeId3TextFrame(bytes, payloadPos, frameSize)
+                tags.putTag(frameId, decoded)
+            }
+            pos = payloadPos + frameSize
+        }
+    }
+
+    private fun decodeId3TextFrame(bytes: ByteArray, start: Int, len: Int): String {
+        val encoding = bytes[start].toInt() and 0xFF
+        val txtStart = start + 1
+        val txtLen = (len - 1).coerceAtLeast(0)
+        if (txtLen == 0) return ""
+        return when (encoding) {
+            0 -> String(bytes, txtStart, txtLen, Charsets.ISO_8859_1)
+            1 -> String(bytes, txtStart, txtLen, Charsets.UTF_16)
+            2 -> String(bytes, txtStart, txtLen, Charsets.UTF_16BE)
+            else -> String(bytes, txtStart, txtLen, Charsets.UTF_8)
+        }.trimEnd('\u0000')
+    }
+
+    private fun readEbmlId(bytes: ByteArray, pos: Int, end: Int): Pair<Int, Int>? {
+        if (pos >= end) return null
+        val first = bytes[pos].toInt() and 0xFF
+        if (first == 0) return null
+        var mask = 0x80
+        var len = 1
+        while (len <= 4 && (first and mask) == 0) {
+            mask = mask ushr 1
+            len++
+        }
+        if (len > 4 || pos + len > end) return null
+        var value = 0
+        for (i in 0 until len) {
+            value = (value shl 8) or (bytes[pos + i].toInt() and 0xFF)
+        }
+        return value to len
+    }
+
+    private fun readEbmlSize(bytes: ByteArray, pos: Int, end: Int): Pair<Long, Int>? {
+        if (pos >= end) return null
+        val first = bytes[pos].toInt() and 0xFF
+        if (first == 0) return null
+        var mask = 0x80
+        var len = 1
+        while (len <= 8 && (first and mask) == 0) {
+            mask = mask ushr 1
+            len++
+        }
+        if (len > 8 || pos + len > end) return null
+        var value = (first and mask.inv()).toLong()
+        var allOnes = (first and mask.inv()) == (mask - 1)
+        for (i in 1 until len) {
+            val b = bytes[pos + i].toInt() and 0xFF
+            if (b != 0xFF) allOnes = false
+            value = (value shl 8) or b.toLong()
+        }
+        return (if (allOnes) -1L else value) to len
+    }
+
+    private fun readUnsignedBeLong(bytes: ByteArray, pos: Int, len: Int): Long {
+        var v = 0L
+        for (i in 0 until len) {
+            v = (v shl 8) or (bytes[pos + i].toLong() and 0xFFL)
+        }
+        return v
+    }
+
+    private fun parseIeee80Extended(bytes: ByteArray, pos: Int): Int {
+        if (pos + 10 > bytes.size) return 44100
+        val expon = ((bytes[pos].toInt() and 0x7F) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+        var hiMant = 0L
+        for (i in 2..5) {
+            hiMant = (hiMant shl 8) or (bytes[pos + i].toLong() and 0xFFL)
+        }
+        if (expon == 0 && hiMant == 0L) return 0
+        val shift = expon - 16383 - 31
+        val freq = hiMant.toDouble() * 2.0.pow(shift)
+        return freq.toInt().coerceIn(8000, 768000)
+    }
+
+    private fun decodeSyncsafeInt(bytes: ByteArray, pos: Int): Int {
+        return ((bytes[pos].toInt() and 0x7F) shl 21) or
+            ((bytes[pos + 1].toInt() and 0x7F) shl 14) or
+            ((bytes[pos + 2].toInt() and 0x7F) shl 7) or
+            (bytes[pos + 3].toInt() and 0x7F)
+    }
+
+    private fun matchesAscii(bytes: ByteArray, pos: Int, text: String): Boolean {
+        if (pos < 0 || pos + text.length > bytes.size) return false
+        for (i in text.indices) {
+            if (bytes[pos + i] != text[i].code.toByte()) return false
+        }
+        return true
+    }
+
+    private fun readHeadBytes(stream: InputStream, maxBytes: Int): ByteArray {
+        val buf = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val r = stream.read(buf, total, maxBytes - total)
+            if (r <= 0) break
+            total += r
+        }
+        return if (total == buf.size) buf else buf.copyOf(total)
+    }
+
+    private const val MAX_HEADER_PROBE_BYTES = 512 * 1024
 }

@@ -120,6 +120,7 @@ import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongListRow
+import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.components.StatsAndHistorySheet
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -1222,6 +1223,7 @@ private fun SongsTabContent(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    var songForTechInfo by remember { mutableStateOf<Song?>(null) }
 
     val (letters, alphaIndex) = remember(allSongsSnapshot) {
         buildAlphaIndex(allSongsSnapshot.map { it.title })
@@ -1418,6 +1420,14 @@ private fun SongsTabContent(
                                                         }
                                                     )
                                                 }
+                                                DropdownMenuItem(
+                                                    text = { Text("Información") },
+                                                    leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        songForTechInfo = song
+                                                    }
+                                                )
                                                 HorizontalDivider()
                                                 DropdownMenuItem(
                                                     text = { Text("Quitar de la app") },
@@ -1441,10 +1451,23 @@ private fun SongsTabContent(
                                         }
                                     }
                                 }
-                                if (canTechInfo) {
+                                if (!song.isPlayable) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        shape = MaterialTheme.shapes.extraSmall
+                                    ) {
+                                        Text(
+                                            text = "No soportado",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else if (canTechInfo) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     AudioQualityBadge(
-                                        text = "${song.format} ${song.sampleRate / 1000}kHz",
+                                        text = "${song.format} ${if (song.sampleRate > 0) "${song.sampleRate / 1000}kHz" else ""}".trim(),
                                         isHiRes = song.formatInfo().isHiRes
                                     )
                                 }
@@ -1474,6 +1497,13 @@ private fun SongsTabContent(
                     .padding(end = 4.dp, bottom = 72.dp)
             )
         }
+    }
+
+    songForTechInfo?.let { target ->
+        SongTechnicalInfoDialog(
+            song = target,
+            onDismiss = { songForTechInfo = null }
+        )
     }
 }
 

@@ -405,7 +405,11 @@ class FileExplorerRepository(
             isSingle = false,
             isFavorite = false,
             dateAdded = System.currentTimeMillis(),
-            dateModified = System.currentTimeMillis()
+            dateModified = System.currentTimeMillis(),
+            containerFormat = parsed.containerFormat,
+            codecName = parsed.codecName,
+            isPlayable = parsed.isPlayable,
+            unsupportedReason = parsed.unsupportedReason
         )
     }
 

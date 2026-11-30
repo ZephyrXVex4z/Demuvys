@@ -43,6 +43,7 @@ import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
 import com.example.model.AppIcon
 import com.example.model.ConfigSnapshotSummary
+import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
@@ -52,6 +53,7 @@ import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.components.CapabilityDeveloperInspectorCard
 import com.example.ui.components.StabilityBadge
+import com.example.ui.components.SupportedFormatsInfoDialog
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.util.Locale
@@ -137,6 +139,58 @@ internal fun AudioEqSettingsSubscreen(
                 }
             }
         }
+    }
+
+    var showSupportedFormatsDialog by remember { mutableStateOf(false) }
+    SettingsSectionCard(title = "Decodificador de audio") {
+        Text(
+            text = "Prioridad entre el decodificador nativo Android MediaCodec y la extensión FFmpeg de Media3 para ALAC, Vorbis, Opus, AC-3, E-AC-3, DTS y TrueHD.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            DecoderPreference.entries.forEach { pref ->
+                FilterChip(
+                    selected = settings.audioDsp.decoderPreference == pref,
+                    onClick = { settingsViewModel.setDecoderPreference(pref) },
+                    label = { Text(pref.label) },
+                    modifier = Modifier.testTag("decoder_pref_${pref.key}")
+                )
+            }
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Nota de almacenamiento: el decodificador FFmpeg integrado añade ~2.8 MB en librerías nativas (arm64-v8a / armeabi-v7a) al APK.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp)
+            )
+        }
+        OutlinedButton(
+            onClick = { showSupportedFormatsDialog = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_supported_formats_button")
+        ) {
+            AppVectorIcon(AppIcon.INFO, null, size = 16.dp)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Formatos y códecs soportados")
+        }
+    }
+
+    if (showSupportedFormatsDialog) {
+        SupportedFormatsInfoDialog(
+            onDismiss = { showSupportedFormatsDialog = false }
+        )
     }
 
     if (canFullCustom) {

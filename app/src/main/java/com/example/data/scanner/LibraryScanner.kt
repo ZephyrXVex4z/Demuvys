@@ -298,6 +298,8 @@ class LibraryScanner(
                     durationMs = parsed.durationMs,
                     sizeBytes = entry.size,
                     format = parsed.format,
+                    containerFormat = parsed.containerFormat,
+                    codecName = parsed.codecName,
                     bitDepth = parsed.bitDepth,
                     sampleRate = parsed.sampleRate,
                     bitrateKbps = parsed.bitrateKbps,
@@ -306,7 +308,9 @@ class LibraryScanner(
                     isSingle = false,
                     isFavorite = false,
                     dateAdded = System.currentTimeMillis(),
-                    dateModified = entry.modified
+                    dateModified = entry.modified,
+                    isPlayable = parsed.isPlayable,
+                    unsupportedReason = parsed.unsupportedReason
                 )
 
                 newFilesCount++

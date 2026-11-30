@@ -251,16 +251,33 @@ class AudioDeviceMonitor(
             if (parts.isEmpty()) append("Sin etiquetas ReplayGain en archivo") else append(parts.joinToString(" • "))
         }
 
+        val containerLabel = song?.containerFormat?.ifBlank { song.format }?.uppercase() ?: "-"
+        val codecLabel = song?.codecName?.ifBlank { song.format }?.uppercase() ?: "-"
+        val fmtUpper = song?.format?.uppercase().orEmpty()
+        val isBridgedTrack = fmtUpper in setOf("DSD", "DSF", "DFF", "AIFF", "AIF", "AIFC")
+
+        val resolvedDecoderLabel = when {
+            telemetry.activeDecoderName.isNotBlank() && isBridgedTrack ->
+                "Bridge $fmtUpper → WAV + ${telemetry.activeDecoderName}"
+            telemetry.activeDecoderName.isNotBlank() -> telemetry.activeDecoderName
+            isBridgedTrack -> "Bridge Hi-Res → WAV Float 32-bit"
+            else -> "Media3 (${dsp.decoderPreference.label})"
+        }
+
         val pathSteps = buildList {
             if (song != null) {
-                val srcBitsText = if (sourceBits > 0) "$sourceBits-bit" else "Lossy"
-                add("1. Origen: ${song.format.uppercase()} • $srcBitsText • ${formatRate(sourceSr)} • ${song.channels} ch")
+                val srcBitsText = when {
+                    fmtUpper in setOf("DSD", "DSF", "DFF") -> "1-bit DSD"
+                    sourceBits > 0 -> "$sourceBits-bit"
+                    else -> "Lossy"
+                }
+                add("1. Origen: $containerLabel ($codecLabel) • $srcBitsText • ${formatRate(sourceSr)} • ${song.channels} ch")
             } else {
                 add("1. Origen: Sin pista seleccionada")
             }
             val decSr = telemetry.decoderSampleRateHz.takeIf { it > 0 } ?: sourceSr
-            val decEnc = if (telemetry.decoderEncoding != 0) PcmFloatIo.encodingLabel(telemetry.decoderEncoding) else "Decodificador Media3"
-            add("2. Decodificador Media3: $decEnc @ ${formatRate(decSr)}")
+            val decEnc = if (telemetry.decoderEncoding != 0) PcmFloatIo.encodingLabel(telemetry.decoderEncoding) else "PCM"
+            add("2. Decodificador: $resolvedDecoderLabel • $decEnc @ ${formatRate(decSr)}")
             val dspDesc = if (activeModules.isEmpty()) "Bypass (Float 32-bit limpio)" else activeModules.joinToString(" → ")
             add("3. DSP Zephyr (32-bit Float): $dspDesc")
             add("4. AudioSink (${dsp.outputEncodingPreference.label}): ${formatRate(effectivePipelineSr)}")
@@ -271,7 +288,12 @@ class AudioDeviceMonitor(
 
         return AudioDiagnosticsReport(
             songTitle = song?.title ?: "Sin pista activa",
-            sourceFormat = song?.format?.uppercase() ?: "-",
+            sourceFormat = fmtUpper.ifBlank { "-" },
+            containerFormat = containerLabel,
+            codecName = codecLabel,
+            activeDecoderName = resolvedDecoderLabel,
+            decoderPreferenceLabel = dsp.decoderPreference.label,
+            isUsingFfmpegDecoder = telemetry.activeDecoderIsFfmpeg,
             sourceSampleRateHz = sourceSr,
             sourceBitDepth = sourceBits,
             sourceBitrateKbps = song?.bitrateKbps ?: 0,
@@ -312,7 +334,7 @@ class AudioDeviceMonitor(
             if (song == null || sourceSr <= 0) {
                 return false to "Esperando reproducción para analizar ruta."
             }
-            if (song.format.equals("DSD", ignoreCase = true)) {
+            if (song.format.uppercase() in setOf("DSD", "DSF", "DFF")) {
                 return true to "Conversión DSD 1-bit (${formatRate(sourceSr)}) → PCM 32-bit Float (${formatRate(pipelineSr)}) para DSP/AudioTrack."
             }
             if (decoderSr > 0 && decoderSr != sourceSr) {

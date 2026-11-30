@@ -72,7 +72,11 @@ data class SongEntity(
     val playCount: Int = 0,
     val lastPlayedAt: Long = 0L,
     val totalPlayedMs: Long = 0L,
-    val fileHash: String = ""
+    val fileHash: String = "",
+    val containerFormat: String = "",
+    val codecName: String = "",
+    val isPlayable: Boolean = true,
+    val unsupportedReason: String? = null
 ) {
     fun toDomain(): Song = Song(
         id = id,
@@ -104,7 +108,11 @@ data class SongEntity(
         playCount = playCount,
         lastPlayedAt = lastPlayedAt,
         totalPlayedMs = totalPlayedMs,
-        fileHash = fileHash
+        fileHash = fileHash,
+        containerFormat = containerFormat,
+        codecName = codecName,
+        isPlayable = isPlayable,
+        unsupportedReason = unsupportedReason
     )
 
     companion object {
@@ -138,7 +146,11 @@ data class SongEntity(
             playCount = song.playCount,
             lastPlayedAt = song.lastPlayedAt,
             totalPlayedMs = song.totalPlayedMs,
-            fileHash = song.fileHash
+            fileHash = song.fileHash,
+            containerFormat = song.containerFormat,
+            codecName = song.codecName,
+            isPlayable = song.isPlayable,
+            unsupportedReason = song.unsupportedReason
         )
     }
 }
@@ -610,7 +622,11 @@ data class HistoryRowProjection(
     val playCount: Int,
     val lastPlayedAt: Long,
     val totalPlayedMs: Long,
-    val fileHash: String
+    val fileHash: String,
+    val containerFormat: String = "",
+    val codecName: String = "",
+    val isPlayable: Boolean = true,
+    val unsupportedReason: String? = null
 ) {
     fun toSong(): Song = Song(
         id = songId,
@@ -642,7 +658,11 @@ data class HistoryRowProjection(
         playCount = playCount,
         lastPlayedAt = lastPlayedAt,
         totalPlayedMs = totalPlayedMs,
-        fileHash = fileHash
+        fileHash = fileHash,
+        containerFormat = containerFormat,
+        codecName = codecName,
+        isPlayable = isPlayable,
+        unsupportedReason = unsupportedReason
     )
 }
 
@@ -843,6 +863,10 @@ data class HiddenSongEntity(
     val lastPlayedAt: Long = 0L,
     val totalPlayedMs: Long = 0L,
     val fileHash: String = "",
+    val containerFormat: String = "",
+    val codecName: String = "",
+    val isPlayable: Boolean = true,
+    val unsupportedReason: String? = null,
     val playlistRefsJson: String = "[]",
     val historyRefsJson: String = "[]",
     val hiddenAt: Long = System.currentTimeMillis()
@@ -877,7 +901,11 @@ data class HiddenSongEntity(
         playCount = playCount,
         lastPlayedAt = lastPlayedAt,
         totalPlayedMs = totalPlayedMs,
-        fileHash = fileHash
+        fileHash = fileHash,
+        containerFormat = containerFormat,
+        codecName = codecName,
+        isPlayable = isPlayable,
+        unsupportedReason = unsupportedReason
     )
 
     fun toDomainSong(): Song = toSongEntity(overrideId = originalSongId).toDomain()
@@ -919,6 +947,10 @@ data class HiddenSongEntity(
             lastPlayedAt = song.lastPlayedAt,
             totalPlayedMs = song.totalPlayedMs,
             fileHash = song.fileHash,
+            containerFormat = song.containerFormat,
+            codecName = song.codecName,
+            isPlayable = song.isPlayable,
+            unsupportedReason = song.unsupportedReason,
             playlistRefsJson = HiddenSnapshotCodec.encodePlaylistRefs(playlistRefs),
             historyRefsJson = HiddenSnapshotCodec.encodeHistoryRefs(historyRefs),
             hiddenAt = hiddenAt

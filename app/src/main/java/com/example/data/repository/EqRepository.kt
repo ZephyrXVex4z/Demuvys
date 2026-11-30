@@ -57,6 +57,9 @@ class EqRepository(
         }
         if (capabilityManager != null) {
             scope.launch {
+                processor.setAdaptiveCapabilityEnabled(
+                    capabilityManager.getCurrentSnapshot().isEnabled(CapabilityIds.EQ_ADAPTIVE)
+                )
                 capabilityManager.capabilitiesFlow.collect { caps ->
                     processor.setAdaptiveCapabilityEnabled(caps.isEnabled(CapabilityIds.EQ_ADAPTIVE))
                 }
@@ -66,6 +69,11 @@ class EqRepository(
 
     private suspend fun commitState(newState: EqState) {
         _eqState.value = newState
+        if (capabilityManager != null) {
+            processor.setAdaptiveCapabilityEnabled(
+                capabilityManager.getCurrentSnapshot().isEnabled(CapabilityIds.EQ_ADAPTIVE)
+            )
+        }
         processor.updateEqState(newState)
         settingsRepository.saveEqState(newState)
     }

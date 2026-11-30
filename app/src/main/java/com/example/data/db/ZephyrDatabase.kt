@@ -31,7 +31,7 @@ import com.example.model.DefaultSmartPlaylists
         PendingLyricsJobEntity::class,
         HiddenSongEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -377,6 +377,26 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v10 a v11:
+         * - Agrega `containerFormat`, `codecName`, `isPlayable` y `unsupportedReason`
+         *   a las tablas `songs` y `hidden_songs` para detección real por contenido y manejo
+         *   claro de códecs/contenedores incompatibles.
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE songs ADD COLUMN containerFormat TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE songs ADD COLUMN codecName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE songs ADD COLUMN isPlayable INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE songs ADD COLUMN unsupportedReason TEXT DEFAULT NULL")
+
+                db.execSQL("ALTER TABLE hidden_songs ADD COLUMN containerFormat TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE hidden_songs ADD COLUMN codecName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE hidden_songs ADD COLUMN isPlayable INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE hidden_songs ADD COLUMN unsupportedReason TEXT DEFAULT NULL")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -392,7 +412,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 )
                 .build()
         }

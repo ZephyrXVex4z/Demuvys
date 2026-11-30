@@ -46,7 +46,9 @@ data class DspLiveTelemetry(
     val pipelineSampleRateHz: Int = 0,
     val appliedReplayGainDb: Float = 0f,
     val normalizationGainDb: Float = 0f,
-    val compressorReductionDb: Float = 0f
+    val compressorReductionDb: Float = 0f,
+    val activeDecoderName: String = "",
+    val activeDecoderIsFfmpeg: Boolean = false
 )
 
 internal object PcmFloatIo {
@@ -736,6 +738,13 @@ class ZephyrDspCoordinator(
     fun updateTrackReplayGain(metadata: ReplayGainMetadata) {
         _replayGainMetadata.value = metadata
         replayGainProcessor.updateTrackMetadata(metadata)
+    }
+
+    fun updateActiveDecoder(decoderName: String, isFfmpeg: Boolean) {
+        _telemetry.value = _telemetry.value.copy(
+            activeDecoderName = decoderName,
+            activeDecoderIsFfmpeg = isFfmpeg
+        )
     }
 
     fun refreshLiveTelemetry(): DspLiveTelemetry {

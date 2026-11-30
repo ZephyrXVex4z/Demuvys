@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -234,7 +236,8 @@ fun SongListRow(
     onLongClick: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
     onHideFromApp: (() -> Unit)? = null,
-    onDeleteFile: (() -> Unit)? = null
+    onDeleteFile: (() -> Unit)? = null,
+    onShowInfo: (() -> Unit)? = null
 ) {
     val settings = LocalUserSettings.current
     val caps = LocalCapabilities.current
@@ -243,6 +246,7 @@ fun SongListRow(
     val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
     val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
     var menuExpanded by remember { mutableStateOf(false) }
+    var showFallbackTechInfo by remember { mutableStateOf(false) }
 
     val rowPaddingV = if (canFullCustom) settings.uiDensity.verticalPaddingDp.dp else 10.dp
     val coverDp = if (canFullCustom) settings.coverSize.listDp.dp else 54.dp
@@ -383,60 +387,73 @@ fun SongListRow(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isPlayingNow) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (canSingles && song.isSingle) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        AudioQualityBadge(text = "SENCILLO", isHiRes = true)
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (canSingles && song.isSingle) song.artist else "${song.artist} • ${song.album}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (canTechInfo && settings.showQualityBadges) {
-                        val info = song.formatInfo()
-                        AudioQualityBadge(
-                            text = "${info.format} ${info.sampleRateHz / 1000}kHz",
-                            isHiRes = info.isHiRes
-                        )
-                    }
-                    Text(
-                        text = formatDurationMs(song.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (song.playCount > 0) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "• ${song.playCount} rep.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = song.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.Medium,
+                            color = when {
+                                !song.isPlayable -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                isPlayingNow -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (canSingles && song.isSingle) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            AudioQualityBadge(text = "SENCILLO", isHiRes = true)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (canSingles && song.isSingle) song.artist else "${song.artist} • ${song.album}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (song.isPlayable) 1f else 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (!song.isPlayable) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.extraSmall
+                            ) {
+                                Text(
+                                    text = "No soportado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (canTechInfo && settings.showQualityBadges) {
+                            val info = song.formatInfo()
+                            val badgeRate = if (info.sampleRateHz > 0) " ${info.sampleRateHz / 1000}kHz" else ""
+                            AudioQualityBadge(
+                                text = "${info.format}$badgeRate",
+                                isHiRes = info.isHiRes
+                            )
+                        }
+                        Text(
+                            text = formatDurationMs(song.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (song.playCount > 0) {
+                            Text(
+                                text = "• ${song.playCount} rep.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
-            }
 
             if (!selectionMode) {
                 IconButton(
@@ -513,6 +530,18 @@ fun SongListRow(
                                 }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Información") },
+                            leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
+                            onClick = {
+                                menuExpanded = false
+                                if (onShowInfo != null) {
+                                    onShowInfo()
+                                } else {
+                                    showFallbackTechInfo = true
+                                }
+                            }
+                        )
                         if (onHideFromApp != null || onDeleteFile != null) {
                             HorizontalDivider()
                             if (onHideFromApp != null) {
@@ -552,8 +581,140 @@ fun SongListRow(
                 }
             }
         }
+        }
+    }
+
+    if (showFallbackTechInfo) {
+        SongTechnicalInfoDialog(
+            song = song,
+            onDismiss = { showFallbackTechInfo = false }
+        )
     }
 }
+
+/**
+ * Diálogo de información técnica detallada del archivo de audio (contenedor, códec,
+ * frecuencia, bits, bitrate y compatibilidad de reproducción).
+ */
+@Composable
+fun SongTechnicalInfoDialog(
+    song: Song,
+    activeDecoderName: String? = null,
+    onDismiss: () -> Unit
+) {
+    val containerLabel = song.containerFormat.ifBlank { song.format.uppercase() }
+    val codecLabel = song.codecName.ifBlank { song.format.uppercase() }
+    val srLabel = when {
+        song.sampleRate >= 1000 -> {
+            val khz = song.sampleRate / 1000.0
+            if (khz % 1.0 == 0.0) "${khz.toInt()} kHz (${song.sampleRate} Hz)"
+            else "${String.format("%.1f", khz)} kHz (${song.sampleRate} Hz)"
+        }
+        song.sampleRate > 0 -> "${song.sampleRate} Hz"
+        else -> "No especificado"
+    }
+    val bitsLabel = when {
+        song.format.uppercase() in setOf("DSD", "DSF", "DFF") -> "1-bit DSD"
+        song.bitDepth == 32 -> "32-bit Float / Int"
+        song.bitDepth > 0 -> "${song.bitDepth}-bit"
+        else -> "Con pérdida (variable)"
+    }
+    val sizeMb = song.sizeBytes / (1024.0 * 1024.0)
+    val sizeLabel = if (song.sizeBytes > 0L) String.format("%.2f MB", sizeMb) else "Desconocido"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            AppVectorIcon(
+                icon = if (song.isPlayable) AppIcon.AUDIO_FILE else AppIcon.WARNING,
+                contentDescription = null,
+                tint = if (song.isPlayable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = "Información de pista",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${song.artist} • ${song.album}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                TechInfoLine("Archivo", song.fileName)
+                TechInfoLine("Contenedor", containerLabel)
+                TechInfoLine("Códec", codecLabel)
+                TechInfoLine("Profundidad", bitsLabel)
+                TechInfoLine("Frecuencia", srLabel)
+                TechInfoLine("Bitrate", if (song.bitrateKbps > 0) "${song.bitrateKbps} kbps" else "No disponible")
+                TechInfoLine("Canales", "${song.channels} ch")
+                TechInfoLine("Duración", formatDurationMs(song.durationMs))
+                TechInfoLine("Tamaño", sizeLabel)
+                if (!activeDecoderName.isNullOrBlank()) {
+                    TechInfoLine("Decodificador activo", activeDecoderName)
+                }
+                if (song.folderPath.isNotBlank()) {
+                    TechInfoLine("Carpeta", song.folderPath)
+                }
+                if (!song.isPlayable) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = song.unsupportedReason ?: "Códec o contenedor no soportado para reproducción.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun TechInfoLine(label: String, value: String) {
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 10.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 private fun swipeActionIcon(action: SongSwipeAction, song: Song): AppIcon = when (action) {

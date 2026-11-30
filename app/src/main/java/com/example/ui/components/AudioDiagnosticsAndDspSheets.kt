@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -103,12 +104,19 @@ fun AudioDiagnosticsSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    val srcBits = if (report.sourceBitDepth > 0) "${report.sourceBitDepth}-bit" else "Lossy"
+                    val srcBits = when {
+                        report.sourceFormat in setOf("DSD", "DSF", "DFF") -> "1-bit DSD"
+                        report.sourceBitDepth > 0 -> "${report.sourceBitDepth}-bit"
+                        else -> "Lossy"
+                    }
                     val srcRate = if (report.sourceSampleRateHz > 0) formatHz(report.sourceSampleRateHz) else "-"
                     val outRate = if (report.pipelineSampleRateHz > 0) formatHz(report.pipelineSampleRateHz) else srcRate
 
                     DiagKeyValueRow("Archivo original", "${report.sourceFormat} • $srcBits • $srcRate • ${report.sourceChannels}ch")
+                    DiagKeyValueRow("Contenedor / Códec", "${report.containerFormat} / ${report.codecName}")
                     DiagKeyValueRow("Bitrate origen", if (report.sourceBitrateKbps > 0) "${report.sourceBitrateKbps} kbps" else "-")
+                    DiagKeyValueRow("Preferencia decod.", report.decoderPreferenceLabel)
+                    DiagKeyValueRow("Decodificador activo", report.activeDecoderName)
                     DiagKeyValueRow("Salida solicitada", report.requestedOutputFormat)
                     DiagKeyValueRow("Cadena DSP interna", "PCM Float 32-bit @ $outRate")
                 }
@@ -790,3 +798,100 @@ private fun formatHz(hz: Int): String = if (hz >= 1000) {
     val khz = hz / 1000.0
     if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
 } else "$hz Hz"
+
+@Composable
+fun SupportedFormatsInfoDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            AppVectorIcon(
+                icon = AppIcon.AUDIO_FILE,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Formatos y códecs soportados",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Text(
+                            text = "Reproducción directa (Nativo MediaCodec + FFmpeg)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "• MP3, FLAC, WAV (PCM y Float 32-bit), AAC (ADTS), M4A / MP4 / M4B / M4R (AAC y ALAC), OGG / OGA (Vorbis, Opus, FLAC), OPUS, MKA / MKV / WEBA / WEBM (Opus, Vorbis, FLAC, ALAC, AAC, MP3, AC3, E-AC3, DTS, TrueHD) y streams elementales AC-3 / E-AC-3.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Text(
+                            text = "Bridge Hi-Res → Float 32-bit DSP",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "• DSD (.dsf LSB y .dff DSDIFF sin compresión DST): decimación 32:1 offline a PCM Float 32-bit.\n• AIFF / AIFC sin compresión (NONE, sowt, fl32, in24, in32): conversión directa a flujo WAV compatible con EQ y ReplayGain.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Text(
+                            text = "Detectados y listados, pero no reproducibles",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = "• Monkey's Audio (.ape), WavPack (.wv), True Audio (.tta) y WMA (.wma): el extractor estándar de Media3 no incluye demuxer nativo para estos contenedores.\n• DTS crudo independiente (.dts), AIFC comprimido, DSDIFF con DST (.dff) y MIDI (.mid/.midi): se muestran con aviso de incompatibilidad sin borrarse ni bloquear el escaneo.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Entendido")
+            }
+        }
+    )
+}

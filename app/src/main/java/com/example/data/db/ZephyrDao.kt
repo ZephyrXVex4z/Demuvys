@@ -238,6 +238,9 @@ interface SongDao {
     @Query("UPDATE songs SET lrcUri = :lrcUri WHERE id = :songId")
     suspend fun updateLrcUri(songId: Long, lrcUri: String?)
 
+    @Query("UPDATE songs SET isPlayable = :isPlayable, unsupportedReason = :unsupportedReason WHERE id = :songId")
+    suspend fun updatePlayability(songId: Long, isPlayable: Boolean, unsupportedReason: String?)
+
     @Query(
         """
         UPDATE songs
@@ -317,9 +320,9 @@ interface PlaybackHistoryDao {
                s.id AS songId,
                s.uri, s.fileName, s.folderPath, s.folderUri, s.title, s.artist, s.album,
                s.albumArtist, s.year, s.genre, s.composer, s.trackNumber, s.discNumber,
-               s.durationMs, s.sizeBytes, s.format, s.bitDepth, s.sampleRate, s.bitrateKbps,
+               s.durationMs, s.sizeBytes, s.format, s.containerFormat, s.codecName, s.bitDepth, s.sampleRate, s.bitrateKbps,
                s.channels, s.lrcUri, s.isSingle, s.isFavorite, s.dateAdded, s.dateModified,
-               s.playCount, s.lastPlayedAt, s.totalPlayedMs, s.fileHash
+               s.playCount, s.lastPlayedAt, s.totalPlayedMs, s.fileHash, s.isPlayable, s.unsupportedReason
         FROM playback_history h
         INNER JOIN songs s ON s.id = h.songId
         ORDER BY h.playedAt DESC
