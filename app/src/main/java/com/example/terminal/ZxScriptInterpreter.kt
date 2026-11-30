@@ -405,6 +405,24 @@ class ZxScriptInterpreter(
                 )
             } else null
 
+            "song" -> if (arg1 == "delete") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Elimina físicamente archivos de audio del almacenamiento del dispositivo.",
+                    risk = SensitiveOpRisk.HIGH
+                )
+            } else null
+
+            "hidden" -> if (arg1 == "clear") {
+                SensitiveOpNotice(
+                    lineNumber = lineNumber,
+                    commandLine = trimmedLine,
+                    reason = "Vacía la lista de canciones ocultas restaurándolas a la biblioteca.",
+                    risk = SensitiveOpRisk.MEDIUM
+                )
+            } else null
+
             else -> null
         }
     }

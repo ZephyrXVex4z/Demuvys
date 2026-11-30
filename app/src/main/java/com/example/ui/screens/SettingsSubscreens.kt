@@ -129,7 +129,7 @@ internal enum class SettingsCategory(
     LIBRARY(
         id = "library",
         title = "Biblioteca y carpetas",
-        keywords = "biblioteca carpetas saf reescaneo automatico cache portadas duplicados metadatos",
+        keywords = "biblioteca carpetas saf reescaneo automatico cache portadas duplicados metadatos ocultas hidden eliminar restaurar",
         icon = AppIcon.FOLDER_OPEN
     ),
     TERMINAL(

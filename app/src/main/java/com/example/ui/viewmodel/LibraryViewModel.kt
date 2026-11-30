@@ -7,7 +7,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.audio.PlaybackController
+import com.example.data.db.HiddenSongEntity
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.AudioDeleteTarget
+import com.example.data.repository.BatchDeleteResult
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.BatchAudioMetadataEdit
@@ -77,6 +80,18 @@ class LibraryViewModel(
 
     private val _selectedSongIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedSongIds: StateFlow<Set<Long>> = _selectedSongIds.asStateFlow()
+
+    data class HideUndoPrompt(
+        val hiddenEntities: List<HiddenSongEntity>,
+        val message: String,
+        val timestampMs: Long = System.currentTimeMillis()
+    )
+
+    private val _hideUndoPrompts = MutableSharedFlow<HideUndoPrompt>(extraBufferCapacity = 4)
+    val hideUndoPrompts: SharedFlow<HideUndoPrompt> = _hideUndoPrompts.asSharedFlow()
+
+    private val _batchDeleteResult = MutableStateFlow<BatchDeleteResult?>(null)
+    val batchDeleteResult: StateFlow<BatchDeleteResult?> = _batchDeleteResult.asStateFlow()
 
     private val _healthSummary = MutableStateFlow(LibraryHealthSummary())
     val healthSummary: StateFlow<LibraryHealthSummary> = _healthSummary.asStateFlow()
@@ -498,6 +513,94 @@ class LibraryViewModel(
             libraryRepository.removeSongsByIds(ids)
             _statusMessages.tryEmit("${ids.size} pistas inaccesibles eliminadas de la biblioteca.")
             runHealthCheck()
+        }
+    }
+
+    suspend fun resolveSongsByIds(ids: Set<Long>): List<Song> {
+        if (ids.isEmpty()) return emptyList()
+        return libraryRepository.getSongsByIds(ids)
+    }
+
+    fun hideSongs(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val saved = libraryRepository.hideSongs(songs)
+            val uris = songs.map { it.uri }.toSet()
+            playbackController.removeSongsByUris(uris)
+            val hiddenOrigIds = saved.map { it.originalSongId }.toSet() + songs.map { it.id }.toSet()
+            _selectedSongIds.update { it - hiddenOrigIds }
+            if (saved.isNotEmpty()) {
+                val msg = if (saved.size == 1) {
+                    "'${saved.first().title}' quitada de la app."
+                } else {
+                    "${saved.size} canciones quitadas de la app."
+                }
+                _hideUndoPrompts.tryEmit(HideUndoPrompt(hiddenEntities = saved, message = msg))
+            }
+        }
+    }
+
+    fun hideSelectedSongs() {
+        val ids = _selectedSongIds.value
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val resolved = libraryRepository.getSongsByIds(ids)
+            if (resolved.isNotEmpty()) {
+                val saved = libraryRepository.hideSongs(resolved)
+                playbackController.removeSongsByUris(resolved.map { it.uri }.toSet())
+                _selectedSongIds.value = emptySet()
+                if (saved.isNotEmpty()) {
+                    val msg = if (saved.size == 1) {
+                        "'${saved.first().title}' quitada de la app."
+                    } else {
+                        "${saved.size} canciones quitadas de la app."
+                    }
+                    _hideUndoPrompts.tryEmit(HideUndoPrompt(hiddenEntities = saved, message = msg))
+                }
+            } else {
+                _selectedSongIds.value = emptySet()
+            }
+        }
+    }
+
+    fun undoHideSongs(prompt: HideUndoPrompt) {
+        val ids = prompt.hiddenEntities.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val restored = libraryRepository.restoreHiddenSongs(ids)
+            if (restored.isNotEmpty()) {
+                val msg = if (restored.size == 1) {
+                    "'${restored.first().title}' restaurada en la biblioteca."
+                } else {
+                    "${restored.size} canciones restauradas en la biblioteca."
+                }
+                _statusMessages.tryEmit(msg)
+            }
+        }
+    }
+
+    fun deleteSongsPhysically(songs: List<Song>, deleteCompanionLrc: Boolean) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val targets = songs.distinctBy { it.uri }.map { AudioDeleteTarget(song = it, hiddenEntityId = null) }
+            val result = libraryRepository.deleteSongFiles(targets, deleteCompanionLrc = deleteCompanionLrc)
+            if (result.deletedUris.isNotEmpty()) {
+                playbackController.removeSongsByUris(result.deletedUris)
+            }
+            val deletedIds = result.results.filter { it.deleted }.map { it.song.id }.toSet()
+            _selectedSongIds.update { it - deletedIds }
+            _batchDeleteResult.value = result
+        }
+    }
+
+    fun dismissBatchDeleteResult() {
+        _batchDeleteResult.value = null
+    }
+
+    fun hideFailedDeletedSongs(failedSongs: List<Song>) {
+        _batchDeleteResult.value = null
+        if (failedSongs.isNotEmpty()) {
+            hideSongs(failedSongs)
         }
     }
 }

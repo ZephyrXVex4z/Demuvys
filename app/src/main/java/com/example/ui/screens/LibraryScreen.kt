@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalSharedTransitionApi::class)
+@file:OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 
 package com.example.ui.screens
 
@@ -21,7 +21,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +58,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -106,7 +109,9 @@ import com.example.model.SortOrder
 import com.example.model.ViewMode
 import com.example.ui.components.AlphabetFastScroller
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.BatchDeleteResultDialog
 import com.example.ui.components.BatchMetadataEditorSheet
+import com.example.ui.components.DeleteAudioFilesConfirmationDialog
 import com.example.ui.components.LibraryToolsSheet
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.PlaylistCardThumbnail
@@ -123,6 +128,7 @@ import com.example.ui.theme.LocalUserSettings
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private sealed interface CrossDetailTarget {
@@ -182,8 +188,9 @@ fun LibraryScreen(
     val smartPlaylists by libraryViewModel.smartPlaylists.collectAsStateWithLifecycle()
     val smartCounts by libraryViewModel.smartPlaylistCounts.collectAsStateWithLifecycle()
     val selectedSongIds by libraryViewModel.selectedSongIds.collectAsStateWithLifecycle()
+    val batchDeleteResult by libraryViewModel.batchDeleteResult.collectAsStateWithLifecycle()
 
-    val selectionMode = canEditMeta && selectedSongIds.isNotEmpty()
+    val selectionMode = selectedSongIds.isNotEmpty()
     val effectiveViewMode = if (canFullCustom) settings.viewMode else ViewMode.LIST
     val effectiveGridColumns = if (canFullCustom) settings.gridColumns else 2
 
@@ -243,6 +250,7 @@ fun LibraryScreen(
     var showBatchMetadataSheet by remember { mutableStateOf(false) }
     var smartBuilderTarget by remember { mutableStateOf<SmartPlaylist?>(null) }
     var showSmartBuilder by remember { mutableStateOf(false) }
+    var pendingDeleteRequest by remember { mutableStateOf<Pair<List<Song>, String?>?>(null) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -387,35 +395,89 @@ fun LibraryScreen(
         }
         }
 
-        // Barra contextual de selección múltiple (edición de metadatos por lotes)
+        // Barra contextual de selección múltiple (ocultar, eliminar o editar lote)
         AnimatedVisibility(visible = selectionMode) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(
-                        text = "${selectedSongIds.size} seleccionadas",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(
-                        onClick = { showBatchMetadataSheet = true },
-                        modifier = Modifier.testTag("batch_edit_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        AppVectorIcon(AppIcon.EDIT, null, size = 16.dp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Editar lote")
+                        Text(
+                            text = "${selectedSongIds.size} seleccionada(s)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { libraryViewModel.clearSelection() },
+                            modifier = Modifier.testTag("batch_clear_selection_button")
+                        ) {
+                            AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cancelar selección")
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    IconButton(onClick = { libraryViewModel.clearSelection() }) {
-                        AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cancelar selección")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalButton(
+                            onClick = { libraryViewModel.hideSelectedSongs() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("batch_hide_button")
+                        ) {
+                            AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 16.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ocultar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val idsSnapshot = selectedSongIds
+                                coroutineScope.launch {
+                                    val resolved = libraryViewModel.resolveSongsByIds(idsSnapshot)
+                                    if (resolved.isNotEmpty()) {
+                                        pendingDeleteRequest = resolved to null
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("batch_delete_button")
+                        ) {
+                            AppVectorIcon(
+                                AppIcon.DELETE,
+                                null,
+                                tint = MaterialTheme.colorScheme.error,
+                                size = 16.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Eliminar",
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (canEditMeta) {
+                            FilledTonalButton(
+                                onClick = { showBatchMetadataSheet = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("batch_edit_button")
+                            ) {
+                                AppVectorIcon(AppIcon.EDIT, null, size = 16.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Editar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -564,13 +626,15 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
                                 else libraryViewModel.playSongSoloOrWithLibrary(clickedSong)
                             },
-                            onLongClickSong = { song -> if (canEditMeta) libraryViewModel.toggleSongSelection(song.id) },
+                            onLongClickSong = { song -> libraryViewModel.toggleSongSelection(song.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                            onHideFromApp = { song -> libraryViewModel.hideSongs(listOf(song)) },
+                            onDeleteFile = { song -> pendingDeleteRequest = listOf(song) to null }
                         )
 
                         LibraryTab.ALBUMS -> SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
@@ -600,7 +664,9 @@ fun LibraryScreen(
                                         onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
                                         onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                        onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                        onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                                     )
                                 } else {
                                     AlbumsGridOrList(
@@ -608,7 +674,23 @@ fun LibraryScreen(
                                         gridColumns = effectiveGridColumns,
                                         sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                         animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
-                                        onAlbumClick = { selectedAlbum = it }
+                                        onAlbumClick = { selectedAlbum = it },
+                                        onHideAlbum = { album ->
+                                            coroutineScope.launch {
+                                                val albumSongs = libraryViewModel.observeAlbumSongs(album.albumName).first()
+                                                if (albumSongs.isNotEmpty()) {
+                                                    libraryViewModel.hideSongs(albumSongs)
+                                                }
+                                            }
+                                        },
+                                        onDeleteAlbumFiles = { album ->
+                                            coroutineScope.launch {
+                                                val albumSongs = libraryViewModel.observeAlbumSongs(album.albumName).first()
+                                                if (albumSongs.isNotEmpty()) {
+                                                    pendingDeleteRequest = albumSongs to album.albumName
+                                                }
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -638,7 +720,9 @@ fun LibraryScreen(
                                         onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
                                         onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                        onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                        onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                                     )
                                 } else {
                                     ArtistsList(
@@ -660,13 +744,15 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                 else libraryViewModel.playSongFromList(singles, idx)
                             },
-                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
+                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                            onHideFromApp = { song -> libraryViewModel.hideSongs(listOf(song)) },
+                            onDeleteFile = { song -> pendingDeleteRequest = listOf(song) to null }
                         )
 
                         LibraryTab.FOLDERS -> {
@@ -692,7 +778,9 @@ fun LibraryScreen(
                                         onBack = { selectedFolderPath = null },
                                         onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                        onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                        onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                        onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                                     )
                                 } else {
                                     FoldersTabContent(
@@ -735,7 +823,9 @@ fun LibraryScreen(
                                             onBack = { selectedSmartPlaylist = null },
                                             onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                             onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                            onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                            onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                                         )
                                         is PlaylistSummary -> PlaylistDetailScreen(
                                             initialPlaylist = target,
@@ -751,7 +841,9 @@ fun LibraryScreen(
                                             onDuplicatedPlaylist = { duplicated -> selectedPlaylist = duplicated },
                                             onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                             onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                            onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                            onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                            onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                                         )
                                         else -> PlaylistsTabContent(
                                             allowSmartPlaylists = canSinglesSmart,
@@ -775,7 +867,23 @@ fun LibraryScreen(
                                             onDeleteSmartPlaylist = { libraryViewModel.deleteSmartPlaylist(it.id) },
                                             onOpenPlaylist = { selectedPlaylist = it },
                                             onRenamePlaylist = { pl, name -> libraryViewModel.renamePlaylist(pl.id, name) },
-                                            onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) }
+                                            onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) },
+                                            onHidePlaylistSongs = { pl ->
+                                                coroutineScope.launch {
+                                                    val plSongs = libraryViewModel.observePlaylistSongs(pl.id).first()
+                                                    if (plSongs.isNotEmpty()) {
+                                                        libraryViewModel.hideSongs(plSongs)
+                                                    }
+                                                }
+                                            },
+                                            onDeletePlaylistFiles = { pl ->
+                                                coroutineScope.launch {
+                                                    val plSongs = libraryViewModel.observePlaylistSongs(pl.id).first()
+                                                    if (plSongs.isNotEmpty()) {
+                                                        pendingDeleteRequest = plSongs to pl.name
+                                                    }
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -793,13 +901,15 @@ fun LibraryScreen(
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
                                 else libraryViewModel.playSongFromList(favorites, idx)
                             },
-                            onLongClickSong = { if (canEditMeta) libraryViewModel.toggleSongSelection(it.id) },
+                            onLongClickSong = { libraryViewModel.toggleSongSelection(it.id) },
                             onToggleSingle = { libraryViewModel.toggleSingle(it) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                             onPlayNext = { libraryViewModel.playNext(it) },
                             onAddToQueue = { libraryViewModel.addToQueue(it) },
                             onAddToPlaylist = { songForPlaylistDialog = it },
-                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                            onEditMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                            onHideFromApp = { song -> libraryViewModel.hideSongs(listOf(song)) },
+                            onDeleteFile = { song -> pendingDeleteRequest = listOf(song) to null }
                         )
                     }
                 }
@@ -831,7 +941,9 @@ fun LibraryScreen(
                                 onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
                                 onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                             )
                             is CrossDetailTarget.Artist -> ArtistDetailScreen(
                                 artistName = cross.artistName,
@@ -844,7 +956,9 @@ fun LibraryScreen(
                                 onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
                                 onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                             )
                             is CrossDetailTarget.Genre -> GenreDetailScreen(
                                 genreName = cross.genreName,
@@ -855,7 +969,9 @@ fun LibraryScreen(
                                 playlists = playlists,
                                 onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
-                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null
+                                onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
+                                onRequestHideSongs = { libraryViewModel.hideSongs(it) },
+                                onRequestDeleteSongs = { list, label -> pendingDeleteRequest = list to label }
                             )
                         }
                     }
@@ -982,6 +1098,28 @@ fun LibraryScreen(
             }
         )
     }
+
+    pendingDeleteRequest?.let { (targetSongs, contextLabel) ->
+        DeleteAudioFilesConfirmationDialog(
+            songs = targetSongs,
+            contextTitle = contextLabel,
+            onConfirm = { deleteCompanionLrc ->
+                libraryViewModel.deleteSongsPhysically(targetSongs, deleteCompanionLrc = deleteCompanionLrc)
+                pendingDeleteRequest = null
+            },
+            onDismiss = { pendingDeleteRequest = null }
+        )
+    }
+
+    batchDeleteResult?.let { result ->
+        BatchDeleteResultDialog(
+            result = result,
+            onHideFailed = { failedSongs ->
+                libraryViewModel.hideFailedDeletedSongs(failedSongs)
+            },
+            onDismiss = { libraryViewModel.dismissBatchDeleteResult() }
+        )
+    }
 }
 
 private fun initialLetterFor(text: String): String {
@@ -1077,7 +1215,9 @@ private fun SongsTabContent(
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: ((Song) -> Unit)?
+    onEditMetadata: ((Song) -> Unit)?,
+    onHideFromApp: (Song) -> Unit,
+    onDeleteFile: (Song) -> Unit
 ) {
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -1155,7 +1295,9 @@ private fun SongsTabContent(
                             onPlayNext = { onPlayNext(song) },
                             onAddToQueue = { onAddToQueue(song) },
                             onAddToPlaylist = { onAddToPlaylist(song) },
-                            onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
+                            onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } },
+                            onHideFromApp = { onHideFromApp(song) },
+                            onDeleteFile = { onDeleteFile(song) }
                         )
                     }
                 }
@@ -1174,37 +1316,131 @@ private fun SongsTabContent(
                         contentType = pagedSongs.itemContentType { "song_grid_card" }
                     ) { index ->
                         val song = pagedSongs[index] ?: return@items
+                        val isSelected = song.id in selectedIds
+                        var cardMenuExpanded by remember(song.id) { mutableStateOf(false) }
                         ElevatedCard(
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onPlayPagedSong(song) }
+                                .combinedClickable(
+                                    onClick = { onPlayPagedSong(song) },
+                                    onLongClick = { onLongClickSong(song) }
+                                )
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
-                                SongArtwork(
-                                    audioUri = song.uri,
-                                    contentDescription = song.title,
-                                    targetDecodePx = 360,
-                                    seed = song.album.ifBlank { song.title },
-                                    fallbackIcon = AppIcon.MUSIC_NOTE,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = song.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = song.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Box {
+                                    SongArtwork(
+                                        audioUri = song.uri,
+                                        contentDescription = song.title,
+                                        targetDecodePx = 360,
+                                        seed = song.album.ifBlank { song.title },
+                                        fallbackIcon = AppIcon.MUSIC_NOTE,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                    )
+                                    if (selectionMode) {
+                                        AppVectorIcon(
+                                            icon = if (isSelected) AppIcon.CHECK_CIRCLE else AppIcon.RADIO_UNCHECKED,
+                                            contentDescription = if (isSelected) "Seleccionada" else "Sin seleccionar",
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            size = 24.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = song.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = song.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (!selectionMode) {
+                                        Box {
+                                            IconButton(
+                                                onClick = { cardMenuExpanded = true },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                AppVectorIcon(
+                                                    icon = AppIcon.MORE_VERT,
+                                                    contentDescription = "Opciones de ${song.title}",
+                                                    size = 18.dp
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = cardMenuExpanded,
+                                                onDismissRequest = { cardMenuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Reproducir siguiente") },
+                                                    leadingIcon = { AppVectorIcon(AppIcon.QUEUE, null, size = 20.dp) },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        onPlayNext(song)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Añadir a la cola") },
+                                                    leadingIcon = { AppVectorIcon(AppIcon.MUSIC_NOTE, null, size = 20.dp) },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        onAddToQueue(song)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Añadir a playlist") },
+                                                    leadingIcon = { AppVectorIcon(AppIcon.PLAYLIST_ADD, null, size = 20.dp) },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        onAddToPlaylist(song)
+                                                    }
+                                                )
+                                                if (onEditMetadata != null) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Editar metadatos") },
+                                                        leadingIcon = { AppVectorIcon(AppIcon.EDIT, null, size = 20.dp) },
+                                                        onClick = {
+                                                            cardMenuExpanded = false
+                                                            onEditMetadata(song)
+                                                        }
+                                                    )
+                                                }
+                                                HorizontalDivider()
+                                                DropdownMenuItem(
+                                                    text = { Text("Quitar de la app") },
+                                                    leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        onHideFromApp(song)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Eliminar archivo", color = MaterialTheme.colorScheme.error) },
+                                                    leadingIcon = {
+                                                        AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp)
+                                                    },
+                                                    onClick = {
+                                                        cardMenuExpanded = false
+                                                        onDeleteFile(song)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 if (canTechInfo) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     AudioQualityBadge(
@@ -1345,7 +1581,9 @@ private fun AlbumsGridOrList(
     gridColumns: Int,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    onAlbumClick: (AlbumSummary) -> Unit
+    onAlbumClick: (AlbumSummary) -> Unit,
+    onHideAlbum: (AlbumSummary) -> Unit,
+    onDeleteAlbumFiles: (AlbumSummary) -> Unit
 ) {
     if (albums.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1378,6 +1616,7 @@ private fun AlbumsGridOrList(
                 key = { it.albumName },
                 contentType = { "album_card" }
             ) { album ->
+                var albumMenuExpanded by remember(album.albumName) { mutableStateOf(false) }
                 val sharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
                     with(sharedTransitionScope) {
                         Modifier.sharedElement(
@@ -1407,21 +1646,60 @@ private fun AlbumsGridOrList(
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = album.albumName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${album.albumArtist} • ${album.trackCount} pistas",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = album.albumName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${album.albumArtist} • ${album.trackCount} pistas",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { albumMenuExpanded = true },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    AppVectorIcon(
+                                        icon = AppIcon.MORE_VERT,
+                                        contentDescription = "Opciones de ${album.albumName}",
+                                        size = 18.dp
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = albumMenuExpanded,
+                                    onDismissRequest = { albumMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Quitar de la app") },
+                                        leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                        onClick = {
+                                            albumMenuExpanded = false
+                                            onHideAlbum(album)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Eliminar archivos", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp)
+                                        },
+                                        onClick = {
+                                            albumMenuExpanded = false
+                                            onDeleteAlbumFiles(album)
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1534,7 +1812,9 @@ private fun SimpleSongsList(
     onPlayNext: (Song) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onAddToPlaylist: (Song) -> Unit,
-    onEditMetadata: ((Song) -> Unit)?
+    onEditMetadata: ((Song) -> Unit)?,
+    onHideFromApp: (Song) -> Unit,
+    onDeleteFile: (Song) -> Unit
 ) {
     if (songs.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1568,7 +1848,9 @@ private fun SimpleSongsList(
                 onPlayNext = { onPlayNext(song) },
                 onAddToQueue = { onAddToQueue(song) },
                 onAddToPlaylist = { onAddToPlaylist(song) },
-                onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } }
+                onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } },
+                onHideFromApp = { onHideFromApp(song) },
+                onDeleteFile = { onDeleteFile(song) }
             )
         }
     }
@@ -1702,7 +1984,9 @@ private fun PlaylistsTabContent(
     onDeleteSmartPlaylist: (SmartPlaylist) -> Unit,
     onOpenPlaylist: (PlaylistSummary) -> Unit,
     onRenamePlaylist: (PlaylistSummary, String) -> Unit,
-    onDeletePlaylist: (PlaylistSummary) -> Unit
+    onDeletePlaylist: (PlaylistSummary) -> Unit,
+    onHidePlaylistSongs: (PlaylistSummary) -> Unit,
+    onDeletePlaylistFiles: (PlaylistSummary) -> Unit
 ) {
     var renamingTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
 
@@ -1862,11 +2146,51 @@ private fun PlaylistsTabContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        var plMenuExpanded by remember(pl.id) { mutableStateOf(false) }
                         IconButton(onClick = { renamingTarget = pl }) {
                             AppVectorIcon(AppIcon.EDIT, contentDescription = "Renombrar playlist")
                         }
-                        IconButton(onClick = { onDeletePlaylist(pl) }) {
-                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Eliminar playlist")
+                        Box {
+                            IconButton(
+                                onClick = { plMenuExpanded = true },
+                                modifier = Modifier.testTag("playlist_card_menu_${pl.id}")
+                            ) {
+                                AppVectorIcon(AppIcon.MORE_VERT, contentDescription = "Opciones de playlist")
+                            }
+                            DropdownMenu(
+                                expanded = plMenuExpanded,
+                                onDismissRequest = { plMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Quitar canciones de la app") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                    enabled = pl.songCount > 0,
+                                    onClick = {
+                                        plMenuExpanded = false
+                                        onHidePlaylistSongs(pl)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Eliminar archivos de la lista", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp)
+                                    },
+                                    enabled = pl.songCount > 0,
+                                    onClick = {
+                                        plMenuExpanded = false
+                                        onDeletePlaylistFiles(pl)
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Quitar playlist") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.CLOSE, null, size = 20.dp) },
+                                    onClick = {
+                                        plMenuExpanded = false
+                                        onDeletePlaylist(pl)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

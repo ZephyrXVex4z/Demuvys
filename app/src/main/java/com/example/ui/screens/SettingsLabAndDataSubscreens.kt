@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -218,7 +219,9 @@ internal fun AudioEqSettingsSubscreen(
 internal fun LibrarySettingsSubscreen(
     settings: UserSettings,
     artworkCacheBytes: Long,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    hiddenSongsCount: Int = 0,
+    onOpenHiddenSongs: () -> Unit = {}
 ) {
     SettingsSectionCard(title = "Escaneo y Carpetas") {
         SettingSwitchRow(
@@ -232,6 +235,33 @@ internal fun LibrarySettingsSubscreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+
+    SettingsSectionCard(title = "Canciones ocultas") {
+        Text(
+            text = "Pistas quitadas de la biblioteca sin borrar sus archivos del almacenamiento.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (hiddenSongsCount == 1) "1 canción oculta" else "$hiddenSongsCount canciones ocultas",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            FilledTonalButton(
+                onClick = onOpenHiddenSongs,
+                modifier = Modifier.testTag("open_hidden_songs_button")
+            ) {
+                AppVectorIcon(AppIcon.VISIBILITY_OFF, contentDescription = null, size = 16.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Canciones ocultas")
+            }
+        }
     }
 
     SettingsSectionCard(title = "Vista de Detalle y Etiquetas") {

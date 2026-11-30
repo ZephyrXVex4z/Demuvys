@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.db.FolderDao
 import com.example.data.db.FolderEntity
+import com.example.data.db.HiddenSongDao
 import com.example.data.db.SongDao
 import com.example.data.db.SongEntity
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,8 @@ data class ScanProgressState(
 class LibraryScanner(
     private val context: Context,
     private val songDao: SongDao,
-    private val folderDao: FolderDao
+    private val folderDao: FolderDao,
+    private val hiddenSongDao: HiddenSongDao? = null
 ) {
     private val _scanState = MutableStateFlow(ScanProgressState())
     val scanState: StateFlow<ScanProgressState> = _scanState.asStateFlow()
@@ -107,6 +109,8 @@ class LibraryScanner(
             val uniqueFolders = deduplicateFolderHierarchy(folders)
             val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
             val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+            val hiddenUrisGlobal = hiddenSongDao?.getAllUris()?.toHashSet() ?: emptySet()
+            val hiddenDocIdsGlobal = hiddenUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
 
             uniqueFolders.forEach { folder ->
                 val treeUri = Uri.parse(folder.treeUri)
@@ -114,7 +118,9 @@ class LibraryScanner(
                     treeUri = treeUri,
                     rootDisplayName = folder.displayName,
                     existingUrisGlobal = existingUrisGlobal,
-                    existingDocIdsGlobal = existingDocIdsGlobal
+                    existingDocIdsGlobal = existingDocIdsGlobal,
+                    hiddenUrisGlobal = hiddenUrisGlobal,
+                    hiddenDocIdsGlobal = hiddenDocIdsGlobal
                 )
                 totalNewAdded += added
                 val actualFolderCount = songDao.countSongsInFolder(folder.treeUri)
@@ -151,12 +157,16 @@ class LibraryScanner(
 
         val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
         val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+        val hiddenUrisGlobal = hiddenSongDao?.getAllUris()?.toHashSet() ?: emptySet()
+        val hiddenDocIdsGlobal = hiddenUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
 
         val addedCount = scanTreeFolder(
             treeUri = treeUri,
             rootDisplayName = displayName,
             existingUrisGlobal = existingUrisGlobal,
-            existingDocIdsGlobal = existingDocIdsGlobal
+            existingDocIdsGlobal = existingDocIdsGlobal,
+            hiddenUrisGlobal = hiddenUrisGlobal,
+            hiddenDocIdsGlobal = hiddenDocIdsGlobal
         )
         val actualCount = songDao.countSongsInFolder(treeUriStr)
         folderDao.updateFolderStats(treeUriStr, actualCount, System.currentTimeMillis())
@@ -172,7 +182,9 @@ class LibraryScanner(
         treeUri: Uri,
         rootDisplayName: String,
         existingUrisGlobal: MutableSet<String>,
-        existingDocIdsGlobal: MutableSet<String>
+        existingDocIdsGlobal: MutableSet<String>,
+        hiddenUrisGlobal: Set<String> = emptySet(),
+        hiddenDocIdsGlobal: Set<String> = emptySet()
     ): Int {
         val resolver = context.contentResolver
         val treeUriString = treeUri.toString()
@@ -246,10 +258,13 @@ class LibraryScanner(
 
             for (entry in audioFiles) {
                 val uriStr = entry.uri.toString()
-                discoveredUris.add(uriStr)
+                val isHidden = uriStr in hiddenUrisGlobal || entry.docId in hiddenDocIdsGlobal
+                if (!isHidden) {
+                    discoveredUris.add(uriStr)
+                }
 
-                // Comparar contra URIs (y documentIds) ya guardados: solo procesar archivos nuevos
-                if (uriStr in existingUrisGlobal || entry.docId in existingDocIdsGlobal) {
+                // Comparar contra ocultas y contra URIs (y documentIds) ya guardados
+                if (isHidden || uriStr in existingUrisGlobal || entry.docId in existingDocIdsGlobal) {
                     continue
                 }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -231,7 +232,9 @@ fun SongListRow(
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
-    onEditMetadata: (() -> Unit)? = null
+    onEditMetadata: (() -> Unit)? = null,
+    onHideFromApp: (() -> Unit)? = null,
+    onDeleteFile: (() -> Unit)? = null
 ) {
     val settings = LocalUserSettings.current
     val caps = LocalCapabilities.current
@@ -509,6 +512,41 @@ fun SongListRow(
                                     onEditMetadata()
                                 }
                             )
+                        }
+                        if (onHideFromApp != null || onDeleteFile != null) {
+                            HorizontalDivider()
+                            if (onHideFromApp != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Quitar de la app") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onHideFromApp()
+                                    }
+                                )
+                            }
+                            if (onDeleteFile != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Eliminar archivo",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        AppVectorIcon(
+                                            AppIcon.DELETE,
+                                            null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            size = 20.dp
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDeleteFile()
+                                    }
+                                )
+                            }
                         }
                     }
                 }

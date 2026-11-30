@@ -288,6 +288,10 @@ fun MediaDetailScaffold(
     onAddSongToPlaylist: (Song) -> Unit,
     onEditSongMetadata: ((Song) -> Unit)? = null,
     onBatchEditCollectionMetadata: (() -> Unit)? = null,
+    onHideSong: ((Song) -> Unit)? = null,
+    onDeleteSongFile: ((Song) -> Unit)? = null,
+    onHideCollection: ((List<Song>) -> Unit)? = null,
+    onDeleteCollectionFiles: ((List<Song>) -> Unit)? = null,
     // Acciones específicas de Playlist editable
     onEditPlaylistDetails: (() -> Unit)? = null,
     onChangePlaylistCover: (() -> Unit)? = null,
@@ -905,6 +909,8 @@ fun MediaDetailScaffold(
                         onAddToQueue = { onAddSongToQueue(song) },
                         onAddToPlaylist = { onAddSongToPlaylist(song) },
                         onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } },
+                        onHideFromApp = onHideSong?.let { cb -> { cb(song) } },
+                        onDeleteFile = onDeleteSongFile?.let { cb -> { cb(song) } },
                         onRemoveFromPlaylistAction = if (config.isPlaylistEditable && onRemoveSongFromPlaylist != null) {
                             {
                                 val originalIdx = localOrderedSongs.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: idx
@@ -1083,6 +1089,40 @@ fun MediaDetailScaffold(
                                     onClick = {
                                         showTopMenu = false
                                         onDuplicatePlaylist()
+                                    }
+                                )
+                            }
+                        }
+                        if ((onHideCollection != null || onDeleteCollectionFiles != null) && displayedSongs.isNotEmpty()) {
+                            HorizontalDivider()
+                            if (onHideCollection != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Quitar de la app (${displayedSongs.size})") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null) },
+                                    onClick = {
+                                        showTopMenu = false
+                                        onHideCollection(displayedSongs)
+                                    }
+                                )
+                            }
+                            if (onDeleteCollectionFiles != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Eliminar archivos (${displayedSongs.size})",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        AppVectorIcon(
+                                            AppIcon.DELETE,
+                                            null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showTopMenu = false
+                                        onDeleteCollectionFiles(displayedSongs)
                                     }
                                 )
                             }
@@ -1293,6 +1333,8 @@ private fun DetailTrackRow(
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEditMetadata: (() -> Unit)?,
+    onHideFromApp: (() -> Unit)? = null,
+    onDeleteFile: (() -> Unit)? = null,
     onRemoveFromPlaylistAction: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1622,6 +1664,41 @@ private fun DetailTrackRow(
                                         onRemoveFromPlaylistAction()
                                     }
                                 )
+                            }
+                            if (onHideFromApp != null || onDeleteFile != null) {
+                                HorizontalDivider()
+                                if (onHideFromApp != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Quitar de la app") },
+                                        leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onHideFromApp()
+                                        }
+                                    )
+                                }
+                                if (onDeleteFile != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Eliminar archivo",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            AppVectorIcon(
+                                                AppIcon.DELETE,
+                                                null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                size = 20.dp
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onDeleteFile()
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

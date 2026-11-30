@@ -28,9 +28,10 @@ import com.example.model.DefaultSmartPlaylists
         LastFmCacheEntity::class,
         DjTrackAnalysisEntity::class,
         MixProjectEntity::class,
-        PendingLyricsJobEntity::class
+        PendingLyricsJobEntity::class,
+        HiddenSongEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -45,6 +46,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun lastFmDao(): LastFmDao
     abstract fun djDao(): DjDao
     abstract fun pendingLyricsDao(): PendingLyricsDao
+    abstract fun hiddenSongDao(): HiddenSongDao
 
     companion object {
         /**
@@ -323,6 +325,58 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v9 a v10:
+         * - Crea tabla `hidden_songs` para pistas ocultadas ("Quitar de la app") con instantánea
+         *   de metadatos, playlists e historial para restaurar sin reescaneo.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `hidden_songs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `originalSongId` INTEGER NOT NULL,
+                        `uri` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `folderPath` TEXT NOT NULL,
+                        `folderUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `albumArtist` TEXT NOT NULL,
+                        `year` INTEGER NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `composer` TEXT NOT NULL,
+                        `trackNumber` INTEGER NOT NULL,
+                        `discNumber` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `format` TEXT NOT NULL,
+                        `bitDepth` INTEGER NOT NULL,
+                        `sampleRate` INTEGER NOT NULL,
+                        `bitrateKbps` INTEGER NOT NULL,
+                        `channels` INTEGER NOT NULL,
+                        `lrcUri` TEXT,
+                        `isSingle` INTEGER NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `dateAdded` INTEGER NOT NULL,
+                        `dateModified` INTEGER NOT NULL,
+                        `playCount` INTEGER NOT NULL,
+                        `lastPlayedAt` INTEGER NOT NULL,
+                        `totalPlayedMs` INTEGER NOT NULL,
+                        `fileHash` TEXT NOT NULL,
+                        `playlistRefsJson` TEXT NOT NULL,
+                        `historyRefsJson` TEXT NOT NULL,
+                        `hiddenAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_hidden_songs_uri` ON `hidden_songs` (`uri`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_hidden_songs_hiddenAt` ON `hidden_songs` (`hiddenAt`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -337,7 +391,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
-                    MIGRATION_8_9
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                 .build()
         }

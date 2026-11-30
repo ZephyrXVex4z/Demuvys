@@ -178,6 +178,9 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE uri IN (:uris)")
     suspend fun getSongsByUris(uris: List<String>): List<SongEntity>
 
+    @Query("SELECT * FROM songs WHERE id IN (:ids)")
+    suspend fun getSongsByIds(ids: List<Long>): List<SongEntity>
+
     @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
     suspend fun getAllSongsSnapshot(): List<SongEntity>
 
@@ -330,6 +333,12 @@ interface PlaybackHistoryDao {
 
     @Query("UPDATE playback_history SET listenedMs = listenedMs + :deltaMs WHERE id = :historyId")
     suspend fun addListenedMs(historyId: Long, deltaMs: Long)
+
+    @Query("SELECT * FROM playback_history WHERE songId = :songId ORDER BY playedAt ASC")
+    suspend fun getHistoryForSong(songId: Long): List<PlaybackHistoryEntity>
+
+    @Query("DELETE FROM playback_history WHERE songId IN (:songIds)")
+    suspend fun deleteHistoryForSongIds(songIds: List<Long>)
 
     @Query("DELETE FROM playback_history")
     suspend fun clearHistory()
@@ -583,6 +592,12 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun clearPlaylistSongs(playlistId: Long)
 
+    @Query("SELECT * FROM playlist_songs WHERE songId = :songId")
+    suspend fun getPlaylistRefsForSong(songId: Long): List<PlaylistSongCrossRef>
+
+    @Query("DELETE FROM playlist_songs WHERE songId IN (:songIds)")
+    suspend fun deleteCrossRefsForSongIds(songIds: List<Long>)
+
     @Transaction
     suspend fun replacePlaylistOrder(playlistId: Long, orderedSongIds: List<Long>) {
         clearPlaylistSongs(playlistId)
@@ -692,4 +707,52 @@ object SongQueryBuilder {
         val sql = "SELECT * FROM songs $whereClause $orderBy"
         return SimpleSQLiteQuery(sql, args.toTypedArray())
     }
+}
+
+@Dao
+interface HiddenSongDao {
+    @Query("SELECT * FROM hidden_songs ORDER BY hiddenAt DESC")
+    fun observeAll(): Flow<List<HiddenSongEntity>>
+
+    @Query("SELECT COUNT(*) FROM hidden_songs")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT * FROM hidden_songs ORDER BY hiddenAt DESC")
+    suspend fun getAllSnapshot(): List<HiddenSongEntity>
+
+    @Query("SELECT uri FROM hidden_songs")
+    suspend fun getAllUris(): List<String>
+
+    @Query("SELECT * FROM hidden_songs WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): HiddenSongEntity?
+
+    @Query("SELECT * FROM hidden_songs WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<HiddenSongEntity>
+
+    @Query("SELECT * FROM hidden_songs WHERE uri = :uri LIMIT 1")
+    suspend fun getByUri(uri: String): HiddenSongEntity?
+
+    @Query("SELECT * FROM hidden_songs WHERE originalSongId = :originalSongId LIMIT 1")
+    suspend fun getByOriginalSongId(originalSongId: Long): HiddenSongEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: HiddenSongEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<HiddenSongEntity>)
+
+    @Query("DELETE FROM hidden_songs WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM hidden_songs WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM hidden_songs WHERE uri = :uri")
+    suspend fun deleteByUri(uri: String)
+
+    @Query("DELETE FROM hidden_songs WHERE uri IN (:uris)")
+    suspend fun deleteByUris(uris: List<String>)
+
+    @Query("DELETE FROM hidden_songs")
+    suspend fun clearAll()
 }

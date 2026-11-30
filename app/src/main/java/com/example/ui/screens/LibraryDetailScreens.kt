@@ -73,7 +73,9 @@ fun AlbumDetailScreen(
     onOpenArtist: (String) -> Unit,
     onOpenGenre: (String) -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val songs by libraryViewModel.observeAlbumSongs(albumSummary.albumName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -170,9 +172,7 @@ fun AlbumDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
@@ -182,6 +182,14 @@ fun AlbumDetailScreen(
         onBatchEditCollectionMetadata = if (onRequestEditSongMetadata != null) {
             { showBatchEditForAlbum = true }
         } else null,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, albumSummary.albumName) } },
         extraHeaderContent = if (lastFmSettings.enabled && (lastFmAlbumLoading || lastFmAlbumInfo != null)) {
             {
                 val info = lastFmAlbumInfo
@@ -238,7 +246,9 @@ fun PlaylistDetailScreen(
     onDuplicatedPlaylist: (PlaylistSummary) -> Unit = {},
     onGenreClick: (String) -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val livePlaylist by libraryViewModel.observePlaylistSummary(initialPlaylist.id)
         .collectAsStateWithLifecycle(initialValue = initialPlaylist)
@@ -333,15 +343,21 @@ fun PlaylistDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
         onEditSongMetadata = onRequestEditSongMetadata,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, playlist.name) } },
         onEditPlaylistDetails = { showEditDetailsDialog = true },
         onChangePlaylistCover = {
             photoPickerLauncher.launch(
@@ -412,7 +428,9 @@ fun SmartPlaylistDetailScreen(
     onBack: () -> Unit,
     onGenreClick: (String) -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val songs by libraryViewModel.observeSmartPlaylistSongs(smartPlaylist)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -468,15 +486,21 @@ fun SmartPlaylistDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
-        onEditSongMetadata = onRequestEditSongMetadata
+        onEditSongMetadata = onRequestEditSongMetadata,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, smartPlaylist.name) } }
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -504,7 +528,9 @@ fun ArtistDetailScreen(
     onOpenAlbum: (AlbumSummary) -> Unit,
     onOpenGenre: (String) -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val songs by libraryViewModel.observeArtistSongs(artistName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -590,15 +616,21 @@ fun ArtistDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
         onEditSongMetadata = onRequestEditSongMetadata,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, artistName) } },
         extraHeaderContent = if (artistAlbums.isNotEmpty() || showArtistBioCard) {
             {
                 Column(
@@ -698,7 +730,9 @@ fun GenreDetailScreen(
     playlists: List<PlaylistSummary>,
     onBack: () -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val songs by libraryViewModel.observeGenreSongs(genreName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -746,15 +780,21 @@ fun GenreDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
-        onEditSongMetadata = onRequestEditSongMetadata
+        onEditSongMetadata = onRequestEditSongMetadata,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, genreName) } }
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -781,7 +821,9 @@ fun FolderDetailScreen(
     onBack: () -> Unit,
     onGenreClick: (String) -> Unit,
     onRequestAddSongToPlaylist: (Song) -> Unit,
-    onRequestEditSongMetadata: ((Song) -> Unit)?
+    onRequestEditSongMetadata: ((Song) -> Unit)?,
+    onRequestHideSongs: ((List<Song>) -> Unit)? = null,
+    onRequestDeleteSongs: ((List<Song>, String?) -> Unit)? = null
 ) {
     val songs by libraryViewModel.observeFolderSongs(folderPath)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -838,15 +880,21 @@ fun FolderDetailScreen(
             if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
             else libraryViewModel.playSongFromList(list, idx)
         },
-        onLongClickSong = { s ->
-            if (onRequestEditSongMetadata != null) libraryViewModel.toggleSongSelection(s.id)
-        },
+        onLongClickSong = { s -> libraryViewModel.toggleSongSelection(s.id) },
         onToggleSongSingle = { libraryViewModel.toggleSingle(it) },
         onToggleSongFavorite = { libraryViewModel.toggleFavorite(it) },
         onPlaySongNext = { libraryViewModel.playNext(it) },
         onAddSongToQueue = { libraryViewModel.addToQueue(it) },
         onAddSongToPlaylist = onRequestAddSongToPlaylist,
-        onEditSongMetadata = onRequestEditSongMetadata
+        onEditSongMetadata = onRequestEditSongMetadata,
+        onHideSong = { song ->
+            onRequestHideSongs?.invoke(listOf(song)) ?: libraryViewModel.hideSongs(listOf(song))
+        },
+        onDeleteSongFile = onRequestDeleteSongs?.let { cb -> { song -> cb(listOf(song), null) } },
+        onHideCollection = { list ->
+            onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
+        },
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, folderTitle) } }
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->

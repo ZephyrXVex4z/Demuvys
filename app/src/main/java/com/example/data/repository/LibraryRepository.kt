@@ -2,13 +2,21 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.coil.AudioArtworkFetcher
+import com.example.data.db.EqPresetDao
 import com.example.data.db.FolderDao
+import com.example.data.db.HiddenHistoryRef
+import com.example.data.db.HiddenPlaylistRef
+import com.example.data.db.HiddenSnapshotCodec
+import com.example.data.db.HiddenSongDao
+import com.example.data.db.HiddenSongEntity
+import com.example.data.db.PendingLyricsDao
 import com.example.data.db.PlaybackHistoryDao
 import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistDao
@@ -21,6 +29,7 @@ import com.example.data.db.ScrobbleEntity
 import com.example.data.db.SmartPlaylistDao
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
+import com.example.data.db.SongEntity
 import com.example.data.db.SongQueryBuilder
 import com.example.data.db.ZephyrDatabase
 import com.example.model.ScrobbleEntry
@@ -76,6 +85,42 @@ data class LyricsResolutionResult(
 )
 
 /**
+ * Objetivo de eliminación física (puede originarse en la biblioteca activa o en Canciones ocultas).
+ */
+data class AudioDeleteTarget(
+    val song: Song,
+    val hiddenEntityId: Long? = null
+)
+
+/**
+ * Resultado detallado por archivo al ejecutar "Eliminar archivo".
+ */
+data class SongDeleteResult(
+    val song: Song,
+    val fileName: String,
+    val folderPath: String,
+    val uri: String,
+    val deleted: Boolean,
+    val lrcDeleted: Boolean = false,
+    val errorReason: String? = null,
+    val canOfferHideFallback: Boolean = false
+)
+
+/**
+ * Resultado consolidado de eliminación física de uno o más archivos de audio.
+ */
+data class BatchDeleteResult(
+    val results: List<SongDeleteResult>,
+    val deletedUris: Set<String>
+) {
+    val totalCount: Int get() = results.size
+    val deletedCount: Int get() = results.count { it.deleted }
+    val failedCount: Int get() = results.count { !it.deleted }
+    val failedSongsForHideFallback: List<Song>
+        get() = results.filter { !it.deleted && it.canOfferHideFallback }.map { it.song }
+}
+
+/**
  * Repositorio central de la biblioteca musical local (Room + SAF Scanner + Historial + Playlists Inteligentes + Editor de Metadatos + LRC).
  */
 class LibraryRepository(
@@ -91,7 +136,10 @@ class LibraryRepository(
     private val savedLyricsDao: SavedLyricsDao? = null,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val lastFmRepository: LastFmRepository? = null,
-    private val settingsRepository: SettingsRepository? = null
+    private val settingsRepository: SettingsRepository? = null,
+    private val hiddenSongDao: HiddenSongDao? = null,
+    private val eqPresetDao: EqPresetDao? = null,
+    private val pendingLyricsDao: PendingLyricsDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -426,6 +474,17 @@ class LibraryRepository(
 
     suspend fun getSongById(id: Long): Song? = songDao.getSongById(id)?.toDomain()
 
+    suspend fun getSongsByIds(ids: Collection<Long>): List<Song> = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext emptyList()
+        val byId = HashMap<Long, Song>()
+        ids.distinct().chunked(400).forEach { chunk ->
+            songDao.getSongsByIds(chunk).forEach { entity ->
+                byId[entity.id] = entity.toDomain()
+            }
+        }
+        ids.mapNotNull { byId[it] }
+    }
+
     suspend fun getAllSongsSnapshot(): List<Song> = withContext(Dispatchers.IO) {
         songDao.getAllSongsSnapshot().map { it.toDomain() }
     }
@@ -461,6 +520,351 @@ class LibraryRepository(
     suspend fun removeSongsByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext
         ids.chunked(400).forEach { songDao.deleteSongsByIds(it) }
+    }
+
+    // ==========================================
+    // Ocultar ("Quitar de la app") y Eliminar archivo físico (SAF)
+    // ==========================================
+
+    fun observeHiddenSongs(): Flow<List<HiddenSongEntity>> =
+        hiddenSongDao?.observeAll() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    fun observeHiddenSongsCount(): Flow<Int> =
+        hiddenSongDao?.observeCount() ?: kotlinx.coroutines.flow.flowOf(0)
+
+    suspend fun getHiddenSongsSnapshot(): List<HiddenSongEntity> = withContext(Dispatchers.IO) {
+        hiddenSongDao?.getAllSnapshot() ?: emptyList()
+    }
+
+    suspend fun getHiddenSongById(id: Long): HiddenSongEntity? = withContext(Dispatchers.IO) {
+        hiddenSongDao?.getById(id)
+    }
+
+    suspend fun getHiddenSongByUri(uri: String): HiddenSongEntity? = withContext(Dispatchers.IO) {
+        hiddenSongDao?.getByUri(uri)
+    }
+
+    /**
+     * Oculta una o varias canciones de la biblioteca ("Quitar de la app") sin tocar los archivos en disco.
+     * Guarda una instantánea completa en `hidden_songs` (incluyendo membresías de playlist e historial)
+     * para poder restaurar con Deshacer o desde Ajustes sin reescaneo.
+     */
+    suspend fun hideSongs(songs: List<Song>): List<HiddenSongEntity> = withContext(Dispatchers.IO) {
+        val dao = hiddenSongDao ?: return@withContext emptyList()
+        if (songs.isEmpty()) return@withContext emptyList()
+
+        val distinctSongs = songs.distinctBy { it.uri }
+        val now = System.currentTimeMillis()
+        val snapshots = mutableListOf<HiddenSongEntity>()
+        val affectedFolderUris = HashSet<String>()
+        val songIdsToDelete = mutableListOf<Long>()
+        val folderlessUris = mutableListOf<Pair<String, String>>()
+
+        distinctSongs.forEach { song ->
+            val entity = (if (song.id > 0L) songDao.getSongById(song.id) else null)
+                ?: songDao.getSongsByUris(listOf(song.uri)).firstOrNull()
+                ?: SongEntity.fromDomain(song)
+
+            val effectiveId = entity.id
+            val playlistRefs = if (effectiveId > 0L) {
+                playlistDao.getPlaylistRefsForSong(effectiveId)
+                    .map { HiddenPlaylistRef(playlistId = it.playlistId, position = it.position) }
+            } else {
+                emptyList()
+            }
+            val historyRefs = if (effectiveId > 0L) {
+                playbackHistoryDao.getHistoryForSong(effectiveId)
+                    .map { HiddenHistoryRef(playedAt = it.playedAt, listenedMs = it.listenedMs) }
+            } else {
+                emptyList()
+            }
+
+            val snapshot = HiddenSongEntity.fromSongEntity(
+                song = entity,
+                playlistRefs = playlistRefs,
+                historyRefs = historyRefs,
+                hiddenAt = now
+            )
+            val insertedId = dao.upsert(snapshot)
+            val persisted = dao.getByUri(entity.uri) ?: snapshot.copy(id = insertedId)
+            snapshots += persisted
+
+            if (effectiveId > 0L) {
+                songIdsToDelete += effectiveId
+            } else {
+                folderlessUris += entity.folderUri to entity.uri
+            }
+            if (entity.folderUri.isNotBlank()) {
+                affectedFolderUris += entity.folderUri
+            }
+        }
+
+        if (songIdsToDelete.isNotEmpty()) {
+            songIdsToDelete.distinct().chunked(400).forEach { chunk ->
+                songDao.deleteSongsByIds(chunk)
+            }
+        }
+        folderlessUris.groupBy({ it.first }, { it.second }).forEach { (folderUri, uris) ->
+            if (folderUri.isNotBlank()) {
+                uris.chunked(400).forEach { chunk -> songDao.deleteSongsByUris(folderUri, chunk) }
+            }
+        }
+
+        refreshFolderSongCounts(affectedFolderUris)
+        snapshots
+    }
+
+    /**
+     * Restaura canciones ocultas ("Mostrar de nuevo") desde su instantánea en `hidden_songs`,
+     * reponiendo metadatos, playlists aún existentes e historial sin necesidad de reescanear.
+     */
+    suspend fun restoreHiddenSongs(hiddenIds: List<Long>): List<Song> = withContext(Dispatchers.IO) {
+        val dao = hiddenSongDao ?: return@withContext emptyList()
+        if (hiddenIds.isEmpty()) return@withContext emptyList()
+
+        val targets = dao.getByIds(hiddenIds.distinct())
+        if (targets.isEmpty()) return@withContext emptyList()
+        restoreHiddenEntitiesInternal(dao, targets)
+    }
+
+    suspend fun restoreAllHiddenSongs(): List<Song> = withContext(Dispatchers.IO) {
+        val dao = hiddenSongDao ?: return@withContext emptyList()
+        val all = dao.getAllSnapshot()
+        if (all.isEmpty()) return@withContext emptyList()
+        restoreHiddenEntitiesInternal(dao, all)
+    }
+
+    private suspend fun restoreHiddenEntitiesInternal(
+        dao: HiddenSongDao,
+        entities: List<HiddenSongEntity>
+    ): List<Song> {
+        val existingPlaylistIds = playlistDao.getAllPlaylistsSnapshot().map { it.id }.toHashSet()
+        val restoredSongs = mutableListOf<Song>()
+        val restoredHiddenIds = mutableListOf<Long>()
+        val affectedFolderUris = HashSet<String>()
+
+        entities.forEach { hidden ->
+            val alreadyActive = songDao.getSongsByUris(listOf(hidden.uri)).firstOrNull()
+            val activeEntity: SongEntity = if (alreadyActive != null) {
+                alreadyActive
+            } else {
+                val canReuseOriginalId = hidden.originalSongId > 0L &&
+                    songDao.getSongById(hidden.originalSongId) == null
+                val candidate = hidden.toSongEntity(
+                    overrideId = if (canReuseOriginalId) hidden.originalSongId else 0L
+                )
+                val newId = runCatching { songDao.upsertSong(candidate) }.getOrElse {
+                    songDao.upsertSong(hidden.toSongEntity(overrideId = 0L))
+                }
+                songDao.getSongById(newId)
+                    ?: songDao.getSongsByUris(listOf(hidden.uri)).firstOrNull()
+                    ?: candidate.copy(id = newId)
+            }
+
+            // Restaurar membresías en playlists que sigan existiendo
+            HiddenSnapshotCodec.decodePlaylistRefs(hidden.playlistRefsJson).forEach { ref ->
+                if (ref.playlistId in existingPlaylistIds) {
+                    val maxPos = playlistDao.getMaxPosition(ref.playlistId)
+                    val safePos = if (ref.position >= 0) ref.position else maxPos + 1
+                    playlistDao.addSongToPlaylist(
+                        PlaylistSongCrossRef(
+                            playlistId = ref.playlistId,
+                            songId = activeEntity.id,
+                            position = safePos
+                        )
+                    )
+                }
+            }
+
+            // Restaurar historial vinculado si no existía ya
+            val currentHistory = playbackHistoryDao.getHistoryForSong(activeEntity.id)
+            if (currentHistory.isEmpty()) {
+                HiddenSnapshotCodec.decodeHistoryRefs(hidden.historyRefsJson).forEach { hist ->
+                    playbackHistoryDao.insertHistory(
+                        PlaybackHistoryEntity(
+                            songId = activeEntity.id,
+                            playedAt = hist.playedAt,
+                            listenedMs = hist.listenedMs
+                        )
+                    )
+                }
+            }
+
+            if (activeEntity.folderUri.isNotBlank()) {
+                affectedFolderUris += activeEntity.folderUri
+            }
+            restoredSongs += activeEntity.toDomain()
+            restoredHiddenIds += hidden.id
+        }
+
+        restoredHiddenIds.chunked(400).forEach { chunk ->
+            dao.deleteByIds(chunk)
+        }
+        refreshFolderSongCounts(affectedFolderUris)
+        return restoredSongs
+    }
+
+    /**
+     * Elimina físicamente archivos de audio del dispositivo mediante `DocumentsContract.deleteDocument`
+     * (y opcionalmente su `.lrc` asociado). Para cada archivo eliminado con éxito limpia playlists,
+     * historial, letras guardadas, trabajos pendientes, asignaciones de EQ, tabla de canciones/ocultas y caché.
+     */
+    suspend fun deleteSongFiles(
+        targets: List<AudioDeleteTarget>,
+        deleteCompanionLrc: Boolean
+    ): BatchDeleteResult = withContext(Dispatchers.IO) {
+        if (targets.isEmpty()) return@withContext BatchDeleteResult(emptyList(), emptySet())
+
+        val distinctTargets = targets.distinctBy { it.song.uri }
+        val results = mutableListOf<SongDeleteResult>()
+        val deletedUris = LinkedHashSet<String>()
+        val songIdsToClean = mutableListOf<Long>()
+        val folderlessToClean = mutableListOf<Pair<String, String>>()
+        val hiddenIdsToDelete = mutableListOf<Long>()
+        val affectedFolderUris = HashSet<String>()
+
+        distinctTargets.forEach { target ->
+            val song = target.song
+            val fromActiveLibrary = target.hiddenEntityId == null
+            val resolvedEntity = (if (song.id > 0L) songDao.getSongById(song.id) else null)
+                ?: songDao.getSongsByUris(listOf(song.uri)).firstOrNull()
+
+            val (deletedOk, errorReason) = deleteDocumentSafely(song.uri)
+            if (deletedOk) {
+                var lrcDeleted = false
+                if (deleteCompanionLrc && !song.lrcUri.isNullOrBlank()) {
+                    lrcDeleted = deleteDocumentSafely(song.lrcUri).first
+                }
+
+                deletedUris += song.uri
+                val effectiveSongId = resolvedEntity?.id ?: song.id
+                if (effectiveSongId > 0L) {
+                    songIdsToClean += effectiveSongId
+                } else if (song.folderUri.isNotBlank()) {
+                    folderlessToClean += song.folderUri to song.uri
+                }
+                if (target.hiddenEntityId != null) {
+                    hiddenIdsToDelete += target.hiddenEntityId
+                } else {
+                    hiddenSongDao?.deleteByUri(song.uri)
+                }
+
+                // Limpiar metadatos secundarios vinculados por URI
+                savedLyricsDao?.deleteBySongUri(song.uri)
+                pendingLyricsDao?.deleteBySongUri(song.uri)
+                eqPresetDao?.clearAssignment("song:${song.uri}")
+                AudioArtworkFetcher.invalidateSongCache(context, song.uri)
+
+                val folderUri = resolvedEntity?.folderUri ?: song.folderUri
+                if (folderUri.isNotBlank()) {
+                    affectedFolderUris += folderUri
+                }
+
+                results += SongDeleteResult(
+                    song = song,
+                    fileName = song.fileName,
+                    folderPath = song.folderPath,
+                    uri = song.uri,
+                    deleted = true,
+                    lrcDeleted = lrcDeleted,
+                    errorReason = null,
+                    canOfferHideFallback = false
+                )
+            } else {
+                results += SongDeleteResult(
+                    song = song,
+                    fileName = song.fileName,
+                    folderPath = song.folderPath,
+                    uri = song.uri,
+                    deleted = false,
+                    lrcDeleted = false,
+                    errorReason = errorReason ?: "No se pudo eliminar el archivo.",
+                    canOfferHideFallback = fromActiveLibrary && resolvedEntity != null
+                )
+            }
+        }
+
+        if (songIdsToClean.isNotEmpty()) {
+            val uniqueIds = songIdsToClean.distinct()
+            uniqueIds.chunked(400).forEach { chunk ->
+                playlistDao.deleteCrossRefsForSongIds(chunk)
+                playbackHistoryDao.deleteHistoryForSongIds(chunk)
+                songDao.deleteSongsByIds(chunk)
+            }
+        }
+        folderlessToClean.groupBy({ it.first }, { it.second }).forEach { (folderUri, uris) ->
+            if (folderUri.isNotBlank()) {
+                uris.chunked(400).forEach { chunk ->
+                    songDao.deleteSongsByUris(folderUri, chunk)
+                }
+            }
+        }
+        if (hiddenIdsToDelete.isNotEmpty()) {
+            hiddenIdsToDelete.distinct().chunked(400).forEach { chunk ->
+                hiddenSongDao?.deleteByIds(chunk)
+            }
+        }
+        if (deletedUris.isNotEmpty()) {
+            refreshFolderSongCounts(affectedFolderUris)
+        }
+
+        BatchDeleteResult(
+            results = results,
+            deletedUris = deletedUris
+        )
+    }
+
+    private fun deleteDocumentSafely(uriStr: String): Pair<Boolean, String?> {
+        val uri = runCatching { Uri.parse(uriStr) }.getOrNull()
+            ?: return false to "URI inválida."
+        if (uri.scheme == "file" || uri.scheme.isNullOrBlank()) {
+            val file = java.io.File(uri.path ?: uriStr)
+            if (!file.exists()) {
+                return false to "El archivo ya no existe en la ruta (${file.name})."
+            }
+            return try {
+                if (file.delete()) {
+                    true to null
+                } else {
+                    false to "El sistema rechazó el borrado de '${file.name}'."
+                }
+            } catch (e: SecurityException) {
+                false to "Sin permiso para eliminar '${file.name}': ${e.message ?: "SecurityException"}"
+            } catch (e: Exception) {
+                false to "Error al eliminar '${file.name}': ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+
+        return try {
+            val deleted = DocumentsContract.deleteDocument(context.contentResolver, uri)
+            if (deleted) {
+                true to null
+            } else {
+                false to "El proveedor de almacenamiento rechazó eliminar el documento (solo lectura o permiso insuficiente)."
+            }
+        } catch (e: SecurityException) {
+            false to "Permiso SAF insuficiente o revocado. Reautoriza la carpeta o usa 'Quitar de la app'."
+        } catch (e: java.io.FileNotFoundException) {
+            false to "El documento ya no existe en el proveedor SAF."
+        } catch (e: UnsupportedOperationException) {
+            false to "Este proveedor SAF no permite eliminar archivos."
+        } catch (e: Exception) {
+            false to "Error SAF: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private suspend fun refreshFolderSongCounts(folderUris: Set<String>) {
+        if (folderUris.isEmpty()) return
+        val existingFolders = folderDao.getAllFolders().associateBy { it.treeUri }
+        folderUris.forEach { folderUri ->
+            val folder = existingFolders[folderUri] ?: return@forEach
+            val updatedCount = songDao.countSongsInFolder(folderUri)
+            folderDao.updateFolderStats(
+                treeUri = folderUri,
+                songCount = updatedCount,
+                scannedAt = folder.lastScannedAt
+            )
+        }
     }
 
     suspend fun addAndScanFolder(treeUri: Uri): Int {

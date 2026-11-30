@@ -546,6 +546,66 @@ class PlaybackController(
         persistSessionSnapshot()
     }
 
+    /**
+     * Retira de la cola activa todas las pistas cuya URI pertenezca a [uris] (por ocultar o eliminar),
+     * sin alterar los nodos DSP ni el motor de ecualización.
+     */
+    fun removeSongsByUris(uris: Set<String>) {
+        if (uris.isEmpty()) return
+        val controller = mediaController
+        val indicesToRemove = currentQueue.indices.filter { currentQueue[it].uri in uris }
+        if (indicesToRemove.isEmpty()) return
+
+        val removingCurrent = activeTrackingSongId != null &&
+            currentQueue.any { it.id == activeTrackingSongId && it.uri in uris }
+        if (removingCurrent) {
+            flushPendingListeningTime()
+            resetPlayTracking(null)
+        }
+
+        for (idx in indicesToRemove.asReversed()) {
+            currentQueue.removeAt(idx)
+            controller?.removeMediaItem(idx)
+        }
+
+        if (currentQueue.isEmpty()) {
+            if (controller != null) {
+                controller.clearMediaItems()
+                syncFromPlayer(controller)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        currentSong = null,
+                        queue = emptyList(),
+                        currentIndex = 0,
+                        isPlaying = false,
+                        positionMs = 0L,
+                        durationMs = 0L
+                    )
+                }
+            }
+            scope.launch { settingsRepository.clearPlaybackSession() }
+        } else if (controller != null) {
+            syncFromPlayer(controller)
+            persistSessionSnapshot()
+        } else {
+            _uiState.update { state ->
+                val nextIdx = state.currentIndex.coerceIn(0, currentQueue.lastIndex)
+                state.copy(
+                    queue = currentQueue.toList(),
+                    currentIndex = nextIdx,
+                    currentSong = currentQueue.getOrNull(nextIdx)
+                )
+            }
+        }
+    }
+
+    fun removeSongsByIds(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        val matchingUris = currentQueue.filter { it.id in ids }.map { it.uri }.toSet()
+        removeSongsByUris(matchingUris)
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         val controller = mediaController ?: return
         if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices) return

@@ -58,6 +58,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().pendingLyricsDao() }
     single { get<ZephyrDatabase>().lastFmDao() }
     single { get<ZephyrDatabase>().djDao() }
+    single { get<ZephyrDatabase>().hiddenSongDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -70,7 +71,7 @@ val appModule = module {
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
-    single { LibraryScanner(androidContext(), get(), get()) }
+    single { LibraryScanner(androidContext(), get(), get(), get()) }
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
@@ -98,7 +99,10 @@ val appModule = module {
             savedLyricsDao = get(),
             onlineLyricsRepository = get(),
             lastFmRepository = get(),
-            settingsRepository = get()
+            settingsRepository = get(),
+            hiddenSongDao = get(),
+            eqPresetDao = get(),
+            pendingLyricsDao = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }

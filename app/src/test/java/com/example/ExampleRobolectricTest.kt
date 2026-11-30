@@ -169,7 +169,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_5_6,
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
-                ZephyrDatabase.MIGRATION_8_9
+                ZephyrDatabase.MIGRATION_8_9,
+                ZephyrDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -1419,7 +1420,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_5_6,
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
-                ZephyrDatabase.MIGRATION_8_9
+                ZephyrDatabase.MIGRATION_8_9,
+                ZephyrDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -1753,7 +1755,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 ZephyrDatabase.MIGRATION_6_7,
                 ZephyrDatabase.MIGRATION_7_8,
-                ZephyrDatabase.MIGRATION_8_9
+                ZephyrDatabase.MIGRATION_8_9,
+                ZephyrDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -2192,7 +2195,8 @@ class ExampleRobolectricTest {
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
             .addMigrations(
                 ZephyrDatabase.MIGRATION_7_8,
-                ZephyrDatabase.MIGRATION_8_9
+                ZephyrDatabase.MIGRATION_8_9,
+                ZephyrDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -2408,7 +2412,7 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_8_9)
+            .addMigrations(ZephyrDatabase.MIGRATION_8_9, ZephyrDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
 
@@ -2678,6 +2682,437 @@ class ExampleRobolectricTest {
             assertEquals(com.example.model.OnlineLyricsMode.AUTO_UPGRADE, restored.onlineLyricsMode)
             assertTrue(restored.onlineLyricsWifiOnly)
         } finally {
+            capManager.resetForTesting()
+        }
+    }
+
+    @Test
+    fun `migration v9 to v10 creates hidden_songs table and preserves existing songs`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "test_v9_v10_migration.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val sqlite = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL,
+                `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `year` INTEGER NOT NULL, `genre` TEXT NOT NULL,
+                `composer` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `playCount` INTEGER NOT NULL,
+                `lastPlayedAt` INTEGER NOT NULL, `totalPlayedMs` INTEGER NOT NULL, `fileHash` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_fileHash` ON `songs` (`fileHash`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `coverImagePath` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_playlists_name` ON `playlists` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`))"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `bandsJson` TEXT NOT NULL, `preampDb` REAL NOT NULL, `isCustom` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scrobbles` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `title` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `playedAtEpochSec` INTEGER NOT NULL, `rating` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL, `syncedAtEpochSec` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `qualityRank` INTEGER NOT NULL, `activeVersion` TEXT NOT NULL, `previousRawLrc` TEXT NOT NULL, `previousSource` TEXT NOT NULL, `previousQualityRank` INTEGER NOT NULL, `onlineRawLrc` TEXT NOT NULL, `onlineSource` TEXT NOT NULL, `onlineQualityRank` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lyrics_jobs` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `reason` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `lastAttemptAtMs` INTEGER NOT NULL, `nextRetryAtMs` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lyrics_jobs_nextRetryAtMs` ON `pending_lyrics_jobs` (`nextRetryAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `artist` TEXT NOT NULL, `track` TEXT NOT NULL, `createdAtEpochSec` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (`cacheKey` TEXT NOT NULL PRIMARY KEY, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `dj_track_analysis` (`songUri` TEXT NOT NULL PRIMARY KEY, `bpm` REAL NOT NULL, `firstBeatMs` INTEGER NOT NULL, `beatGridJson` TEXT NOT NULL, `musicalKey` TEXT NOT NULL, `energyScore` REAL NOT NULL, `waveformPeaksJson` TEXT NOT NULL, `hotCuesJson` TEXT NOT NULL, `analyzedSampleRate` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_bpm` ON `dj_track_analysis` (`bpm`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_updatedAtMs` ON `dj_track_analysis` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `mix_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `tracksJson` TEXT NOT NULL, `targetSampleRateHz` INTEGER NOT NULL, `exportFormatKey` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_mix_projects_updatedAtMs` ON `mix_projects` (`updatedAtMs`)")
+        sqlite.execSQL(
+            """
+            INSERT INTO songs (uri, fileName, folderPath, folderUri, title, artist, album, albumArtist, year, genre, composer, trackNumber, discNumber, durationMs, sizeBytes, format, bitDepth, sampleRate, bitrateKbps, channels, lrcUri, isSingle, isFavorite, dateAdded, dateModified, playCount, lastPlayedAt, totalPlayedMs, fileHash)
+            VALUES ('content://song/v9', 'v9track.flac', '/Music', 'tree://music', 'V9 Song', 'Artist V9', 'Album V9', 'Artist V9', 2023, 'Electronic', '', 1, 1, 210000, 12000000, 'FLAC', 24, 96000, 2200, 2, NULL, 0, 1, 1000, 1000, 3, 2000, 500000, 'hash9')
+            """.trimIndent()
+        )
+        sqlite.version = 9
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_9_10)
+            .allowMainThreadQueries()
+            .build()
+
+        val songs = roomDb.songDao().getAllSongsSnapshot()
+        assertEquals(1, songs.size)
+        assertEquals("V9 Song", songs[0].title)
+        assertEquals(0, roomDb.hiddenSongDao().getAllSnapshot().size)
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `hideSongs and restoreHiddenSongs preserve playlists history stats and never delete audio files`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val scanner = com.example.data.scanner.LibraryScanner(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            hiddenSongDao = db.hiddenSongDao()
+        )
+        val repo = com.example.data.repository.LibraryRepository(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            playlistDao = db.playlistDao(),
+            playbackHistoryDao = db.playbackHistoryDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            scanner = scanner,
+            tagEditor = com.example.data.scanner.AudioTagEditor(context),
+            scrobbleDao = db.scrobbleDao(),
+            savedLyricsDao = db.savedLyricsDao(),
+            settingsRepository = settingsRepo,
+            hiddenSongDao = db.hiddenSongDao(),
+            eqPresetDao = db.eqPresetDao(),
+            pendingLyricsDao = db.pendingLyricsDao()
+        )
+
+        val audioFile = File(context.filesDir, "hidden_test_track.flac").apply {
+            writeBytes(byteArrayOf(0x66, 0x4C, 0x61, 0x43))
+        }
+        val audioUri = android.net.Uri.fromFile(audioFile).toString()
+
+        db.folderDao().upsertFolder(
+            com.example.data.db.FolderEntity(
+                treeUri = "tree://local",
+                displayName = "Local",
+                songCount = 1,
+                lastScannedAt = 1000L
+            )
+        )
+        val insertedId = db.songDao().upsertSong(
+            com.example.data.db.SongEntity(
+                uri = audioUri,
+                fileName = audioFile.name,
+                folderPath = audioFile.parentFile?.absolutePath ?: "",
+                folderUri = "tree://local",
+                title = "Hidden Gem",
+                artist = "Zephyr Artist",
+                album = "Midnight LP",
+                albumArtist = "Zephyr Artist",
+                year = 2024,
+                genre = "Ambient",
+                trackNumber = 2,
+                discNumber = 1,
+                durationMs = 240_000L,
+                sizeBytes = 4L,
+                format = "FLAC",
+                bitDepth = 24,
+                sampleRate = 96_000,
+                bitrateKbps = 2400,
+                channels = 2,
+                isFavorite = true,
+                playCount = 7,
+                lastPlayedAt = 99_999L,
+                totalPlayedMs = 480_000L
+            )
+        )
+        val playlistId = repo.createPlaylist("Chill")
+        repo.addSongToPlaylist(playlistId, insertedId)
+        db.playbackHistoryDao().insertHistory(
+            com.example.data.db.PlaybackHistoryEntity(songId = insertedId, playedAt = 99_999L, listenedMs = 120_000L)
+        )
+
+        val activeSong = repo.getAllSongsSnapshot().first()
+        val snapshots = repo.hideSongs(listOf(activeSong))
+        assertEquals(1, snapshots.size)
+        assertTrue("El archivo de audio físico NO debe borrarse al ocultar", audioFile.exists())
+        assertTrue(repo.getAllSongsSnapshot().isEmpty())
+        assertEquals(1, repo.getHiddenSongsSnapshot().size)
+        assertEquals(0, repo.getPlaylistSongsSnapshot(playlistId).size)
+
+        val restored = repo.restoreHiddenSongs(snapshots.map { it.id })
+        assertEquals(1, restored.size)
+        assertTrue(repo.getHiddenSongsSnapshot().isEmpty())
+        val activeAfter = repo.getAllSongsSnapshot().first()
+        assertEquals("Hidden Gem", activeAfter.title)
+        assertEquals(7, activeAfter.playCount)
+        assertTrue(activeAfter.isFavorite)
+        assertEquals(1, repo.getPlaylistSongsSnapshot(playlistId).size)
+        assertEquals(1, db.playbackHistoryDao().getHistoryForSong(activeAfter.id).size)
+
+        audioFile.delete()
+        db.close()
+    }
+
+    @Test
+    fun `deleteSongFiles deletes file and optional lrc cleans all db metadata and offers hide fallback when deletion fails`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val scanner = com.example.data.scanner.LibraryScanner(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            hiddenSongDao = db.hiddenSongDao()
+        )
+        val repo = com.example.data.repository.LibraryRepository(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            playlistDao = db.playlistDao(),
+            playbackHistoryDao = db.playbackHistoryDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            scanner = scanner,
+            tagEditor = com.example.data.scanner.AudioTagEditor(context),
+            scrobbleDao = db.scrobbleDao(),
+            savedLyricsDao = db.savedLyricsDao(),
+            settingsRepository = settingsRepo,
+            hiddenSongDao = db.hiddenSongDao(),
+            eqPresetDao = db.eqPresetDao(),
+            pendingLyricsDao = db.pendingLyricsDao()
+        )
+
+        val audioFile = File(context.filesDir, "delete_me_song.flac").apply {
+            writeBytes(byteArrayOf(0x66, 0x4C, 0x61, 0x43))
+        }
+        val lrcFile = File(context.filesDir, "delete_me_song.lrc").apply {
+            writeText("[00:01.00]Line 1")
+        }
+        val audioUri = android.net.Uri.fromFile(audioFile).toString()
+        val lrcUri = android.net.Uri.fromFile(lrcFile).toString()
+
+        val songId = db.songDao().upsertSong(
+            com.example.data.db.SongEntity(
+                uri = audioUri,
+                fileName = audioFile.name,
+                folderPath = context.filesDir.absolutePath,
+                folderUri = "tree://local",
+                title = "Delete Me",
+                artist = "Artist D",
+                album = "Album D",
+                albumArtist = "Artist D",
+                year = 2024,
+                genre = "Rock",
+                trackNumber = 1,
+                discNumber = 1,
+                durationMs = 180_000L,
+                sizeBytes = 4L,
+                format = "FLAC",
+                bitDepth = 16,
+                sampleRate = 44_100,
+                bitrateKbps = 900,
+                channels = 2,
+                lrcUri = lrcUri
+            )
+        )
+        val playlistId = repo.createPlaylist("To Clean")
+        repo.addSongToPlaylist(playlistId, songId)
+        db.playbackHistoryDao().insertHistory(
+            com.example.data.db.PlaybackHistoryEntity(songId = songId, playedAt = 5000L, listenedMs = 30_000L)
+        )
+        db.savedLyricsDao().upsert(
+            com.example.data.db.SavedLyricsEntity(
+                songUri = audioUri,
+                title = "Delete Me",
+                artist = "Artist D",
+                rawLrc = "[00:01.00]Line 1"
+            )
+        )
+        db.pendingLyricsDao().upsert(
+            com.example.data.db.PendingLyricsJobEntity(
+                songUri = audioUri,
+                title = "Delete Me",
+                artist = "Artist D"
+            )
+        )
+        db.eqPresetDao().setAssignment(com.example.data.db.EqAssignmentEntity("song:$audioUri", "Rock"))
+
+        val unremovableSongId = db.songDao().upsertSong(
+            com.example.data.db.SongEntity(
+                uri = "content://com.example.unremovable/document/999",
+                fileName = "protected.flac",
+                folderPath = "/Protected",
+                folderUri = "content://com.example.unremovable/tree/1",
+                title = "Protected Track",
+                artist = "Artist P",
+                album = "Album P",
+                albumArtist = "Artist P",
+                year = 2024,
+                genre = "Jazz",
+                trackNumber = 1,
+                discNumber = 1,
+                durationMs = 150_000L,
+                sizeBytes = 100L,
+                format = "FLAC",
+                bitDepth = 24,
+                sampleRate = 48_000,
+                bitrateKbps = 1500,
+                channels = 2
+            )
+        )
+
+        val songs = repo.getSongsByIds(listOf(songId, unremovableSongId))
+        val batch = repo.deleteSongFiles(
+            targets = songs.map { com.example.data.repository.AudioDeleteTarget(it) },
+            deleteCompanionLrc = true
+        )
+
+        assertEquals(2, batch.totalCount)
+        assertEquals(1, batch.deletedCount)
+        assertEquals(1, batch.failedCount)
+        assertFalse(audioFile.exists())
+        assertFalse(lrcFile.exists())
+        assertEquals(0, repo.getPlaylistSongsSnapshot(playlistId).size)
+        assertEquals(0, db.playbackHistoryDao().getHistoryForSong(songId).size)
+        org.junit.Assert.assertNull(db.savedLyricsDao().getBySongUri(audioUri))
+        assertTrue(db.pendingLyricsDao().getAllSnapshot().none { it.songUri == audioUri })
+        org.junit.Assert.assertNull(db.eqPresetDao().getAssignedPresetName("song:$audioUri"))
+
+        val failedRes = batch.results.first { !it.deleted }
+        assertTrue(failedRes.canOfferHideFallback)
+        assertEquals(1, repo.getAllSongsSnapshot().size)
+
+        db.close()
+    }
+
+    @Test
+    fun `terminal song hide delete and hidden list restore clear commands and script sandbox checks work`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val db: ZephyrDatabase = koin.get()
+        val repo: com.example.data.repository.LibraryRepository = koin.get()
+
+        val tempAudio = File(context.filesDir, "terminal_delete_song.flac").apply {
+            writeBytes(byteArrayOf(0x66, 0x4C, 0x61, 0x43))
+        }
+        val tempLrc = File(context.filesDir, "terminal_delete_song.lrc").apply {
+            writeText("[00:02.00]Terminal Lyrics")
+        }
+        val tempUri = android.net.Uri.fromFile(tempAudio).toString()
+
+        try {
+            capManager.resetForTesting()
+            capManager.completeInitialSelection(com.example.experience.ExperienceMode.EXPERIMENTAL)
+
+            val songId = db.songDao().upsertSong(
+                com.example.data.db.SongEntity(
+                    uri = tempUri,
+                    fileName = tempAudio.name,
+                    folderPath = context.filesDir.absolutePath,
+                    folderUri = "tree://terminal",
+                    title = "Terminal Track",
+                    artist = "Terminal Artist",
+                    album = "Terminal Album",
+                    albumArtist = "Terminal Artist",
+                    year = 2025,
+                    genre = "Synth",
+                    trackNumber = 1,
+                    discNumber = 1,
+                    durationMs = 190_000L,
+                    sizeBytes = 4L,
+                    format = "FLAC",
+                    bitDepth = 24,
+                    sampleRate = 48_000,
+                    bitrateKbps = 1800,
+                    channels = 2,
+                    lrcUri = android.net.Uri.fromFile(tempLrc).toString()
+                )
+            )
+
+            // 1. Ocultar vía terminal
+            val hideRes = engine.executeCommand("song hide $songId")
+            assertFalse(hideRes.isError)
+            assertTrue(tempAudio.exists())
+            assertTrue(repo.getHiddenSongsSnapshot().any { it.uri == tempUri })
+
+            val listRes = engine.executeCommand("hidden list")
+            assertFalse(listRes.isError)
+            assertTrue(listRes.message.contains("Terminal Track"))
+
+            // 2. Restaurar vía terminal
+            val restoreRes = engine.executeCommand("hidden restore \"$tempUri\"")
+            assertFalse(restoreRes.isError)
+            assertTrue(repo.getHiddenSongsSnapshot().none { it.uri == tempUri })
+            assertTrue(repo.getAllSongsSnapshot().any { it.uri == tempUri })
+
+            // 3. Eliminar sin --confirm no borra el archivo
+            val warnRes = engine.executeCommand("song delete \"Terminal Track\"")
+            assertFalse(warnRes.isError)
+            assertTrue(warnRes.message.contains("--confirm"))
+            assertTrue(tempAudio.exists())
+            assertTrue(tempLrc.exists())
+
+            // 4. Eliminar con --confirm y --keep-lrc conserva el .lrc
+            val deleteRes = engine.executeCommand("song delete \"Terminal Track\" --confirm --keep-lrc")
+            assertFalse(deleteRes.isError)
+            assertFalse(tempAudio.exists())
+            assertTrue(tempLrc.exists())
+            assertTrue(repo.getAllSongsSnapshot().none { it.uri == tempUri })
+
+            // 5. Detección de operación sensible en .zx
+            val sandbox = engine.analyzeScriptContent("song delete \"algo\" --confirm\nhidden clear")
+            assertEquals(2, sandbox.sensitiveOperations.size)
+            assertEquals(com.example.terminal.SensitiveOpRisk.HIGH, sandbox.sensitiveOperations[0].risk)
+            assertEquals(com.example.terminal.SensitiveOpRisk.MEDIUM, sandbox.sensitiveOperations[1].risk)
+        } finally {
+            db.songDao().deleteAllSongsInFolder("tree://terminal")
+            db.hiddenSongDao().deleteByUri(tempUri)
+            tempAudio.delete()
+            tempLrc.delete()
             capManager.resetForTesting()
         }
     }

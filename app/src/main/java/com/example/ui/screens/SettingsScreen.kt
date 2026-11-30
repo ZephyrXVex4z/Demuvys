@@ -149,9 +149,11 @@ fun SettingsScreen(
     val savedLyricsCount by settingsViewModel.savedLyricsCount.collectAsStateWithLifecycle()
     val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
     val pendingLyricsJobsCount by settingsViewModel.pendingLyricsJobsCount.collectAsStateWithLifecycle()
+    val hiddenSongsCount by settingsViewModel.hiddenSongsCount.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
 
@@ -183,16 +185,23 @@ fun SettingsScreen(
     LaunchedEffect(activeCategoryId, availableCategories) {
         if (activeCategoryId != null && activeCategory == null) {
             activeCategoryId = null
+            showHiddenSongsPage = false
+        } else if (activeCategory != SettingsCategory.LIBRARY) {
+            showHiddenSongsPage = false
         }
     }
 
-    PredictiveBackHandler(enabled = activeCategory != null) { progressFlow ->
+    PredictiveBackHandler(enabled = showHiddenSongsPage || activeCategory != null) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
                 backPreviewProgress = backEvent.progress
             }
             backPreviewProgress = 0f
-            activeCategoryId = null
+            if (showHiddenSongsPage) {
+                showHiddenSongsPage = false
+            } else {
+                activeCategoryId = null
+            }
         } catch (e: CancellationException) {
             backPreviewProgress = 0f
             throw e
@@ -272,13 +281,15 @@ fun SettingsScreen(
     }
 
     AnimatedContent(
-        targetState = activeCategory,
+        targetState = activeCategory to (showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY),
         transitionSpec = {
             when (animLevel) {
                 AnimationLevel.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())
                 AnimationLevel.REDUCED -> fadeIn(tween(150)) togetherWith fadeOut(tween(120))
                 AnimationLevel.NORMAL -> {
-                    if (targetState != null) {
+                    val forward = (initialState.first == null && targetState.first != null) ||
+                        (!initialState.second && targetState.second)
+                    if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
                             (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(160)))
                     } else {
@@ -290,16 +301,33 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { selectedCategory ->
+    ) { (selectedCategory, showingHiddenSongs) ->
         if (selectedCategory == null) {
-            val filteredCategories = remember(searchQuery, availableCategories, settings, caps.mode, scrobbleCount, lastFmCred, lastFmQueue) {
+            val filteredCategories = remember(
+                searchQuery,
+                availableCategories,
+                settings,
+                caps.mode,
+                scrobbleCount,
+                lastFmCred,
+                lastFmQueue,
+                hiddenSongsCount
+            ) {
                 val q = searchQuery.trim().lowercase()
                 if (q.isEmpty()) {
                     availableCategories
                 } else {
                     availableCategories.filter { cat ->
                         cat.title.lowercase().contains(q) ||
-                            categorySubtitle(cat, settings, caps.mode.shortLabel, scrobbleCount, lastFmCred, lastFmQueue).lowercase().contains(q) ||
+                            categorySubtitle(
+                                category = cat,
+                                settings = settings,
+                                experienceLabel = caps.mode.shortLabel,
+                                scrobbleCount = scrobbleCount,
+                                lastFmCred = lastFmCred,
+                                lastFmQueue = lastFmQueue,
+                                hiddenSongsCount = hiddenSongsCount
+                            ).lowercase().contains(q) ||
                             cat.keywords.lowercase().contains(q)
                     }
                 }
@@ -412,7 +440,8 @@ fun SettingsScreen(
                                     experienceLabel = caps.mode.shortLabel,
                                     scrobbleCount = scrobbleCount,
                                     lastFmCred = lastFmCred,
-                                    lastFmQueue = lastFmQueue
+                                    lastFmQueue = lastFmQueue,
+                                    hiddenSongsCount = hiddenSongsCount
                                 ),
                                 onClick = { activeCategoryId = category.id }
                             )
@@ -420,6 +449,19 @@ fun SettingsScreen(
                     }
                 }
             }
+        } else if (showingHiddenSongs && selectedCategory == SettingsCategory.LIBRARY) {
+            HiddenSongsSubscreen(
+                settingsViewModel = settingsViewModel,
+                onBack = { showHiddenSongsPage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -530,7 +572,9 @@ fun SettingsScreen(
                         SettingsCategory.LIBRARY -> LibrarySettingsSubscreen(
                             settings = settings,
                             artworkCacheBytes = artworkCacheBytes,
-                            settingsViewModel = settingsViewModel
+                            settingsViewModel = settingsViewModel,
+                            hiddenSongsCount = hiddenSongsCount,
+                            onOpenHiddenSongs = { showHiddenSongsPage = true }
                         )
 
                         SettingsCategory.TERMINAL -> TerminalSettingsSubscreen(
@@ -797,14 +841,19 @@ private fun categorySubtitle(
     experienceLabel: String,
     scrobbleCount: Int,
     lastFmCred: LastFmCredentialStatus,
-    lastFmQueue: LastFmQueueSummary
+    lastFmQueue: LastFmQueueSummary,
+    hiddenSongsCount: Int = 0
 ): String = when (category) {
     SettingsCategory.EXPERIENCE -> "Modo actual: $experienceLabel (Simple, Avanzado, Experimental)"
     SettingsCategory.APPEARANCE -> "${settings.themeMode.label} • ${settings.accentMode.label} • ${settings.fontStyle.label}"
     SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"
     SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}"
     SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • DSP 32-bit"
-    SettingsCategory.LIBRARY -> if (settings.autoScanOnLaunch) "Reescaneo automático activo • Caché LRU" else "Escaneo manual • Caché LRU"
+    SettingsCategory.LIBRARY -> buildString {
+        append(if (settings.autoScanOnLaunch) "Reescaneo automático activo" else "Escaneo manual")
+        if (hiddenSongsCount > 0) append(" • $hiddenSongsCount ocultas")
+        append(" • Caché LRU")
+    }
     SettingsCategory.TERMINAL -> "Inicio: ${settings.startupScriptName} • ${settings.terminalAliases.size} alias"
     SettingsCategory.BETA_LAB -> "Zephyr Lab (LUFS, Convolver IR), plugins y logs"
     SettingsCategory.SERVICES -> when {

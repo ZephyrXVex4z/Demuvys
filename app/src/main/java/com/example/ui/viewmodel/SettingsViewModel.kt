@@ -13,11 +13,14 @@ import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
+import com.example.data.db.HiddenSongEntity
 import com.example.data.db.SavedLyricsEntity
 import com.example.data.icons.IconPackData
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.AudioDeleteTarget
+import com.example.data.repository.BatchDeleteResult
 import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
@@ -77,8 +80,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -854,5 +859,109 @@ class SettingsViewModel(
                     )
                 }
         }
+    }
+
+    // ==========================================
+    // Gestión de Canciones ocultas (Ajustes → Biblioteca → Canciones ocultas)
+    // ==========================================
+
+    private val _hiddenSearchQuery = MutableStateFlow("")
+    val hiddenSearchQuery: StateFlow<String> = _hiddenSearchQuery.asStateFlow()
+
+    private val _selectedHiddenIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedHiddenIds: StateFlow<Set<Long>> = _selectedHiddenIds.asStateFlow()
+
+    private val _hiddenDeleteResult = MutableStateFlow<BatchDeleteResult?>(null)
+    val hiddenDeleteResult: StateFlow<BatchDeleteResult?> = _hiddenDeleteResult.asStateFlow()
+
+    private val _hiddenFeedback = MutableStateFlow<String?>(null)
+    val hiddenFeedback: StateFlow<String?> = _hiddenFeedback.asStateFlow()
+
+    val hiddenSongsCount: StateFlow<Int> = libraryRepository.observeHiddenSongsCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val hiddenSongs: StateFlow<List<HiddenSongEntity>> = combine(
+        libraryRepository.observeHiddenSongs(),
+        _hiddenSearchQuery
+    ) { all, query ->
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            all
+        } else {
+            all.filter { item ->
+                item.title.contains(clean, ignoreCase = true) ||
+                    item.artist.contains(clean, ignoreCase = true) ||
+                    item.album.contains(clean, ignoreCase = true) ||
+                    item.fileName.contains(clean, ignoreCase = true) ||
+                    item.folderPath.contains(clean, ignoreCase = true)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setHiddenSearchQuery(query: String) {
+        _hiddenSearchQuery.value = query
+    }
+
+    fun toggleHiddenSelection(hiddenId: Long) {
+        _selectedHiddenIds.update { cur ->
+            if (hiddenId in cur) cur - hiddenId else cur + hiddenId
+        }
+    }
+
+    fun selectAllVisibleHidden() {
+        _selectedHiddenIds.value = hiddenSongs.value.map { it.id }.toSet()
+    }
+
+    fun clearHiddenSelection() {
+        _selectedHiddenIds.value = emptySet()
+    }
+
+    fun restoreHiddenSongs(hiddenIds: List<Long>) {
+        if (hiddenIds.isEmpty()) return
+        viewModelScope.launch {
+            val restored = libraryRepository.restoreHiddenSongs(hiddenIds)
+            _selectedHiddenIds.update { it - hiddenIds.toSet() }
+            _hiddenFeedback.value = if (restored.size == 1) {
+                "'${restored.first().title}' mostrada de nuevo en la biblioteca."
+            } else {
+                "${restored.size} canciones mostradas de nuevo en la biblioteca."
+            }
+        }
+    }
+
+    fun restoreAllHiddenSongs() {
+        viewModelScope.launch {
+            val restored = libraryRepository.restoreAllHiddenSongs()
+            _selectedHiddenIds.value = emptySet()
+            _hiddenFeedback.value = if (restored.isEmpty()) {
+                "No había canciones ocultas para restaurar."
+            } else {
+                "${restored.size} canciones restauradas en la biblioteca."
+            }
+        }
+    }
+
+    fun deleteHiddenSongFiles(items: List<HiddenSongEntity>, deleteCompanionLrc: Boolean) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val targets = items.map { item ->
+                AudioDeleteTarget(
+                    song = item.toDomainSong(),
+                    hiddenEntityId = item.id
+                )
+            }
+            val result = libraryRepository.deleteSongFiles(targets, deleteCompanionLrc = deleteCompanionLrc)
+            val deletedHiddenIds = items.filter { it.uri in result.deletedUris }.map { it.id }.toSet()
+            _selectedHiddenIds.update { it - deletedHiddenIds }
+            _hiddenDeleteResult.value = result
+        }
+    }
+
+    fun dismissHiddenDeleteResult() {
+        _hiddenDeleteResult.value = null
+    }
+
+    fun clearHiddenFeedback() {
+        _hiddenFeedback.value = null
     }
 }

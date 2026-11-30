@@ -106,6 +106,41 @@ data class SongEntity(
         totalPlayedMs = totalPlayedMs,
         fileHash = fileHash
     )
+
+    companion object {
+        fun fromDomain(song: Song): SongEntity = SongEntity(
+            id = song.id,
+            uri = song.uri,
+            fileName = song.fileName,
+            folderPath = song.folderPath,
+            folderUri = song.folderUri,
+            title = song.title,
+            artist = song.artist,
+            album = song.album,
+            albumArtist = song.albumArtist,
+            year = song.year,
+            genre = song.genre,
+            composer = song.composer,
+            trackNumber = song.trackNumber,
+            discNumber = song.discNumber,
+            durationMs = song.durationMs,
+            sizeBytes = song.sizeBytes,
+            format = song.format,
+            bitDepth = song.bitDepth,
+            sampleRate = song.sampleRate,
+            bitrateKbps = song.bitrateKbps,
+            channels = song.channels,
+            lrcUri = song.lrcUri,
+            isSingle = song.isSingle,
+            isFavorite = song.isFavorite,
+            dateAdded = song.dateAdded,
+            dateModified = song.dateModified,
+            playCount = song.playCount,
+            lastPlayedAt = song.lastPlayedAt,
+            totalPlayedMs = song.totalPlayedMs,
+            fileHash = song.fileHash
+        )
+    }
 }
 
 /**
@@ -691,4 +726,202 @@ object EqPresetCodec {
             balanceLr = obj.optDouble("balanceLr", 0.0).toFloat()
         )
     }.getOrNull()
+}
+
+data class HiddenPlaylistRef(
+    val playlistId: Long,
+    val position: Int
+)
+
+data class HiddenHistoryRef(
+    val playedAt: Long,
+    val listenedMs: Long
+)
+
+object HiddenSnapshotCodec {
+    fun encodePlaylistRefs(refs: List<HiddenPlaylistRef>): String {
+        val arr = JSONArray()
+        refs.forEach { ref ->
+            val obj = JSONObject()
+            obj.put("playlistId", ref.playlistId)
+            obj.put("position", ref.position)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun decodePlaylistRefs(json: String): List<HiddenPlaylistRef> {
+        if (json.isBlank()) return emptyList()
+        val list = mutableListOf<HiddenPlaylistRef>()
+        runCatching {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val pid = obj.optLong("playlistId", -1L)
+                if (pid > 0L) {
+                    list += HiddenPlaylistRef(
+                        playlistId = pid,
+                        position = obj.optInt("position", 0)
+                    )
+                }
+            }
+        }
+        return list
+    }
+
+    fun encodeHistoryRefs(refs: List<HiddenHistoryRef>): String {
+        val arr = JSONArray()
+        refs.forEach { ref ->
+            val obj = JSONObject()
+            obj.put("playedAt", ref.playedAt)
+            obj.put("listenedMs", ref.listenedMs)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun decodeHistoryRefs(json: String): List<HiddenHistoryRef> {
+        if (json.isBlank()) return emptyList()
+        val list = mutableListOf<HiddenHistoryRef>()
+        runCatching {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val playedAt = obj.optLong("playedAt", 0L)
+                if (playedAt > 0L) {
+                    list += HiddenHistoryRef(
+                        playedAt = playedAt,
+                        listenedMs = obj.optLong("listenedMs", 0L)
+                    )
+                }
+            }
+        }
+        return list
+    }
+}
+
+/**
+ * Canciones ocultadas ("Quitar de la app") con instantánea completa de metadatos y membresías
+ * para restaurar sin reescaneo y evitar su reaparición en futuros escaneos SAF.
+ */
+@Entity(
+    tableName = "hidden_songs",
+    indices = [
+        Index(value = ["uri"], unique = true),
+        Index(value = ["hiddenAt"])
+    ]
+)
+data class HiddenSongEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val originalSongId: Long = 0L,
+    val uri: String,
+    val fileName: String,
+    val folderPath: String,
+    val folderUri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumArtist: String,
+    val year: Int,
+    val genre: String,
+    val composer: String = "",
+    val trackNumber: Int,
+    val discNumber: Int,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val format: String,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val bitrateKbps: Int,
+    val channels: Int,
+    val lrcUri: String? = null,
+    val isSingle: Boolean = false,
+    val isFavorite: Boolean = false,
+    val dateAdded: Long = 0L,
+    val dateModified: Long = 0L,
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val totalPlayedMs: Long = 0L,
+    val fileHash: String = "",
+    val playlistRefsJson: String = "[]",
+    val historyRefsJson: String = "[]",
+    val hiddenAt: Long = System.currentTimeMillis()
+) {
+    fun toSongEntity(overrideId: Long = 0L): SongEntity = SongEntity(
+        id = overrideId,
+        uri = uri,
+        fileName = fileName,
+        folderPath = folderPath,
+        folderUri = folderUri,
+        title = title,
+        artist = artist,
+        album = album,
+        albumArtist = albumArtist,
+        year = year,
+        genre = genre,
+        composer = composer,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        durationMs = durationMs,
+        sizeBytes = sizeBytes,
+        format = format,
+        bitDepth = bitDepth,
+        sampleRate = sampleRate,
+        bitrateKbps = bitrateKbps,
+        channels = channels,
+        lrcUri = lrcUri,
+        isSingle = isSingle,
+        isFavorite = isFavorite,
+        dateAdded = dateAdded,
+        dateModified = dateModified,
+        playCount = playCount,
+        lastPlayedAt = lastPlayedAt,
+        totalPlayedMs = totalPlayedMs,
+        fileHash = fileHash
+    )
+
+    fun toDomainSong(): Song = toSongEntity(overrideId = originalSongId).toDomain()
+
+    companion object {
+        fun fromSongEntity(
+            song: SongEntity,
+            playlistRefs: List<HiddenPlaylistRef> = emptyList(),
+            historyRefs: List<HiddenHistoryRef> = emptyList(),
+            hiddenAt: Long = System.currentTimeMillis()
+        ): HiddenSongEntity = HiddenSongEntity(
+            originalSongId = song.id,
+            uri = song.uri,
+            fileName = song.fileName,
+            folderPath = song.folderPath,
+            folderUri = song.folderUri,
+            title = song.title,
+            artist = song.artist,
+            album = song.album,
+            albumArtist = song.albumArtist,
+            year = song.year,
+            genre = song.genre,
+            composer = song.composer,
+            trackNumber = song.trackNumber,
+            discNumber = song.discNumber,
+            durationMs = song.durationMs,
+            sizeBytes = song.sizeBytes,
+            format = song.format,
+            bitDepth = song.bitDepth,
+            sampleRate = song.sampleRate,
+            bitrateKbps = song.bitrateKbps,
+            channels = song.channels,
+            lrcUri = song.lrcUri,
+            isSingle = song.isSingle,
+            isFavorite = song.isFavorite,
+            dateAdded = song.dateAdded,
+            dateModified = song.dateModified,
+            playCount = song.playCount,
+            lastPlayedAt = song.lastPlayedAt,
+            totalPlayedMs = song.totalPlayedMs,
+            fileHash = song.fileHash,
+            playlistRefsJson = HiddenSnapshotCodec.encodePlaylistRefs(playlistRefs),
+            historyRefsJson = HiddenSnapshotCodec.encodeHistoryRefs(historyRefs),
+            hiddenAt = hiddenAt
+        )
+    }
 }
