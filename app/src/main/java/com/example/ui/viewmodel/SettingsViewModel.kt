@@ -19,11 +19,14 @@ import com.example.data.icons.IconPackData
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.FontsourceCatalogSnapshot
 import com.example.data.repository.AudioDeleteTarget
 import com.example.data.repository.BatchDeleteResult
 import com.example.data.repository.BulkLyricsProgress
+import com.example.data.repository.FontRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
+import java.io.File
 import com.example.experience.CapabilityManager
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
@@ -44,9 +47,16 @@ import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.EffectsLevel
+import com.example.model.BuiltInFontCatalog
+import com.example.model.FontDownloadState
+import com.example.model.FontFamilyRecord
 import com.example.model.FontStyle
+import com.example.model.FontZone
+import com.example.model.FontsourceDetail
 import com.example.model.AppIconStyle
 import com.example.model.IconCustomizationSettings
+import com.example.model.TypographyPreset
+import com.example.model.ZoneTypographyStyle
 import com.example.model.LibraryTab
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
@@ -104,7 +114,8 @@ class SettingsViewModel(
     private val libraryRepository: LibraryRepository,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val lastFmRepository: LastFmRepository? = null,
-    private val iconPackManager: IconPackManager? = null
+    private val iconPackManager: IconPackManager? = null,
+    private val fontRepository: FontRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -192,10 +203,32 @@ class SettingsViewModel(
     private val _isAnalyzingLufs = MutableStateFlow(false)
     val isAnalyzingLufs: StateFlow<Boolean> = _isAnalyzingLufs.asStateFlow()
 
+    val installedFonts: StateFlow<List<FontFamilyRecord>> =
+        (fontRepository?.observeAllFonts() ?: flowOf(BuiltInFontCatalog.entries))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BuiltInFontCatalog.entries)
+
+    val fontsourceCatalog: StateFlow<FontsourceCatalogSnapshot?> =
+        fontRepository?.catalogSnapshot ?: MutableStateFlow(null)
+
+    val isFontCatalogLoading: StateFlow<Boolean> =
+        fontRepository?.isCatalogLoading ?: MutableStateFlow(false)
+
+    val fontCatalogError: StateFlow<String?> =
+        fontRepository?.catalogError ?: MutableStateFlow(null)
+
+    val fontDownloadState: StateFlow<FontDownloadState> =
+        fontRepository?.downloadState ?: MutableStateFlow(FontDownloadState())
+
+    private val _fontFeedback = MutableStateFlow<String?>(null)
+    val fontFeedback: StateFlow<String?> = _fontFeedback.asStateFlow()
+
+    val fontSafImportRequests = fontRepository?.safImportRequests
+
     init {
         refreshBackupAndCacheInfo()
         viewModelScope.launch {
             iconPackManager?.loadActivePackFromSettings()
+            fontRepository?.ensureSeeded()
         }
     }
 
@@ -967,5 +1000,183 @@ class SettingsViewModel(
 
     fun clearHiddenFeedback() {
         _hiddenFeedback.value = null
+    }
+
+    // ==========================================
+    // Sistema completo de Fuentes tipográficas
+    // ==========================================
+
+    fun importLocalFonts(uris: List<Uri>) {
+        val repo = fontRepository ?: return
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val report = repo.importLocalFonts(uris)
+            _fontFeedback.value = report.summaryMessage
+        }
+    }
+
+    fun toggleFontFavorite(fontId: String) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.toggleFavorite(fontId)
+        }
+    }
+
+    fun renameFont(fontId: String, newName: String) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.renameFont(fontId, newName)
+                .onSuccess { clean -> _fontFeedback.value = "Fuente renombrada a '$clean'." }
+                .onFailure { err -> _fontFeedback.value = err.message ?: "No se pudo renombrar la fuente." }
+        }
+    }
+
+    fun deleteFont(fontId: String) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.deleteFont(fontId)
+                .onSuccess { msg -> _fontFeedback.value = msg }
+                .onFailure { err -> _fontFeedback.value = err.message ?: "No se pudo eliminar la fuente." }
+        }
+    }
+
+    fun setFontInternetSearchEnabled(enabled: Boolean) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.setInternetSearchEnabled(enabled)
+            if (enabled) {
+                repo.loadInternetCatalog(forceRefresh = false)
+            }
+        }
+    }
+
+    fun refreshFontCatalog(forceRefresh: Boolean = true) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.loadInternetCatalog(forceRefresh = forceRefresh)
+        }
+    }
+
+    suspend fun fetchInternetFontDetail(fontId: String): FontsourceDetail? =
+        fontRepository?.fetchInternetFontDetail(fontId)?.getOrNull()
+
+    suspend fun loadPreviewFontFile(
+        fontId: String,
+        subset: String = "latin",
+        weight: Int = 400,
+        isVariable: Boolean = false
+    ): File? = fontRepository?.getOrDownloadPreviewFile(fontId, subset, weight, isVariable)?.getOrNull()
+
+    fun downloadInternetFont(
+        fontId: String,
+        familyDisplayName: String? = null,
+        weights: List<Int> = listOf(400, 700),
+        includeItalic: Boolean = false,
+        subset: String = "latin"
+    ) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.downloadInternetFont(
+                fontId = fontId,
+                familyDisplayName = familyDisplayName,
+                weights = weights,
+                includeItalic = includeItalic,
+                subset = subset
+            ).onSuccess { rec ->
+                _fontFeedback.value = "${rec.displayName} instalada offline (${rec.weights.size} variante(s))."
+            }.onFailure { err ->
+                _fontFeedback.value = err.message ?: "Error al descargar la fuente."
+            }
+        }
+    }
+
+    fun applyFontToZone(zone: FontZone, font: FontFamilyRecord) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.applyFontToZone(zone, font)
+            _fontFeedback.value = "'${font.displayName}' aplicada en ${zone.label}."
+        }
+    }
+
+    fun setUseSameFontForAll(useSame: Boolean) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.setUseSameForAll(useSame)
+        }
+    }
+
+    fun updateZoneTypographyStyle(zone: FontZone, transform: (ZoneTypographyStyle) -> ZoneTypographyStyle) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.updateZoneStyle(zone, transform)
+        }
+    }
+
+    fun setGlobalFontScalePercent(percent: Int) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.setGlobalScalePercent(percent)
+        }
+    }
+
+    fun setFollowSystemFontScale(follow: Boolean) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.setFollowSystemFontScale(follow)
+        }
+    }
+
+    fun applyTypographyPreset(preset: TypographyPreset) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.applyPreset(preset)
+            _fontFeedback.value = "Preset '${preset.name}' aplicado."
+        }
+    }
+
+    fun saveCustomTypographyPreset(name: String) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.saveCustomPreset(name)
+                .onSuccess { p -> _fontFeedback.value = "Preset '${p.name}' guardado." }
+                .onFailure { err -> _fontFeedback.value = err.message ?: "No se pudo guardar el preset." }
+        }
+    }
+
+    fun deleteCustomTypographyPreset(name: String) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.deleteCustomPreset(name)
+        }
+    }
+
+    fun resetTypography() {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.resetTypography()
+            _fontFeedback.value = "Tipografía restablecida a la fuente del sistema."
+        }
+    }
+
+    fun exportTypographyPackageToUri(uri: Uri) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.exportTypographyPackageToUri(uri)
+                .onSuccess { _fontFeedback.value = it }
+                .onFailure { _fontFeedback.value = it.message ?: "No se pudo exportar el paquete JSON." }
+        }
+    }
+
+    fun importTypographyPackageFromUri(uri: Uri) {
+        val repo = fontRepository ?: return
+        viewModelScope.launch {
+            repo.importTypographyPackageFromUri(uri)
+                .onSuccess { _fontFeedback.value = it }
+                .onFailure { _fontFeedback.value = it.message ?: "No se pudo importar el paquete JSON." }
+        }
+    }
+
+    fun clearFontFeedback() {
+        _fontFeedback.value = null
     }
 }

@@ -84,6 +84,8 @@ object CapabilityIds {
     const val CUSTOM_ICONS_CORE = "custom_icons_core"
     const val CUSTOM_ICONS_ADVANCED = "custom_icons_advanced"
     const val ONLINE_LYRICS_AUTO = "online_lyrics_auto"
+    const val TYPOGRAPHY_BASIC = "typography_basic"
+    const val TYPOGRAPHY_ADVANCED = "typography_advanced"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

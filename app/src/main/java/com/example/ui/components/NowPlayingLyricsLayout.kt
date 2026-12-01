@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.LyricsResolutionResult
+import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
@@ -78,6 +79,7 @@ import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.ZephyrMotion
 import com.example.ui.theme.resolveLyricsFontFamily
 import kotlinx.coroutines.flow.StateFlow
@@ -712,7 +714,14 @@ fun SyncedLyricsPanel(
         primaryAccent = MaterialTheme.colorScheme.primary,
         albumAccentColor = albumAccentColor
     )
-    val fontFamily = resolveLyricsFontFamily(lyricsSettings.fontOption, appFontStyle)
+    val typographyConfig = LocalTypographyConfig.current
+    val canAdvancedFonts = LocalCapabilities.current.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
+    val fontFamily = resolveLyricsFontFamily(
+        option = lyricsSettings.fontOption,
+        appFontStyle = appFontStyle,
+        typography = typographyConfig,
+        advancedZonesEnabled = canAdvancedFonts
+    )
     val baseWeight = if (lyricsSettings.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
     val textAlign = when (lyricsSettings.alignment) {
         LyricsAlignment.LEFT -> TextAlign.Start

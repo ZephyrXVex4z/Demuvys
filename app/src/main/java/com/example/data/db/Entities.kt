@@ -1,15 +1,20 @@
 package com.example.data.db
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.Relation
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
 import com.example.model.BiquadFilterType
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
 import com.example.model.EqPreset
+import com.example.model.FontFamilyRecord
+import com.example.model.FontOrigin
+import com.example.model.FontVariantInfo
 import com.example.model.GenreSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
@@ -21,6 +26,7 @@ import com.example.model.SmartSortBy
 import com.example.model.Song
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import com.example.model.TypographySettingsCodec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -957,3 +963,137 @@ data class HiddenSongEntity(
         )
     }
 }
+
+/**
+ * Familia tipográfica registrada en Room (Sistema, Incluida, Importada o Descargada de Fontsource).
+ */
+@Entity(
+    tableName = "font_families",
+    indices = [
+        Index("originKey"),
+        Index("isFavorite"),
+        Index("createdAt")
+    ]
+)
+data class FontFamilyEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val familyName: String,
+    val originKey: String,
+    val category: String = "sans-serif",
+    val subsetsCsv: String = "latin",
+    val weightsCsv: String = "400",
+    val supportsItalic: Boolean = false,
+    val isVariable: Boolean = false,
+    val axesJson: String = "[]",
+    val isFavorite: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val sizeBytes: Long = 0L,
+    val sourceUrl: String = "",
+    val licenseName: String = "SIL OFL 1.1",
+    val licenseUrl: String = ""
+) {
+    fun toDomain(variants: List<FontVariantEntity> = emptyList()): FontFamilyRecord = FontFamilyRecord(
+        id = id,
+        displayName = displayName,
+        familyName = familyName,
+        origin = FontOrigin.fromKey(originKey),
+        category = category,
+        subsets = subsetsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("latin") },
+        weights = weightsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.sorted().ifEmpty { listOf(400) },
+        supportsItalic = supportsItalic,
+        isVariable = isVariable,
+        axes = TypographySettingsCodec.decodeAxes(axesJson),
+        isFavorite = isFavorite,
+        createdAt = createdAt,
+        sizeBytes = sizeBytes,
+        sourceUrl = sourceUrl,
+        licenseName = licenseName,
+        licenseUrl = licenseUrl,
+        variants = variants.map { it.toDomain() }
+    )
+
+    companion object {
+        fun fromDomain(record: FontFamilyRecord): FontFamilyEntity = FontFamilyEntity(
+            id = record.id,
+            displayName = record.displayName,
+            familyName = record.familyName,
+            originKey = record.origin.key,
+            category = record.category,
+            subsetsCsv = record.subsets.joinToString(","),
+            weightsCsv = record.weights.distinct().sorted().joinToString(",").ifBlank { "400" },
+            supportsItalic = record.supportsItalic,
+            isVariable = record.isVariable,
+            axesJson = TypographySettingsCodec.encodeAxes(record.axes),
+            isFavorite = record.isFavorite,
+            createdAt = record.createdAt,
+            sizeBytes = record.sizeBytes,
+            sourceUrl = record.sourceUrl,
+            licenseName = record.licenseName,
+            licenseUrl = record.licenseUrl
+        )
+    }
+}
+
+/**
+ * Variante individual (.ttf / .otf / .ttc o recurso res/font) perteneciente a una familia tipográfica.
+ */
+@Entity(
+    tableName = "font_variants",
+    foreignKeys = [
+        ForeignKey(
+            entity = FontFamilyEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["familyId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index("familyId"),
+        Index(value = ["familyId", "weight", "isItalic", "subset"], unique = false)
+    ]
+)
+data class FontVariantEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val familyId: String,
+    val weight: Int = 400,
+    val isItalic: Boolean = false,
+    val subset: String = "latin",
+    val filePath: String? = null,
+    val assetResName: String? = null,
+    val sizeBytes: Long = 0L
+) {
+    fun toDomain(): FontVariantInfo = FontVariantInfo(
+        id = id,
+        familyId = familyId,
+        weight = weight,
+        isItalic = isItalic,
+        subset = subset,
+        filePath = filePath,
+        assetResName = assetResName,
+        sizeBytes = sizeBytes
+    )
+
+    companion object {
+        fun fromDomain(v: FontVariantInfo): FontVariantEntity = FontVariantEntity(
+            id = v.id,
+            familyId = v.familyId,
+            weight = v.weight,
+            isItalic = v.isItalic,
+            subset = v.subset,
+            filePath = v.filePath,
+            assetResName = v.assetResName,
+            sizeBytes = v.sizeBytes
+        )
+    }
+}
+
+data class FontFamilyWithVariants(
+    @Embedded val family: FontFamilyEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "familyId"
+    )
+    val variants: List<FontVariantEntity>
+)
+

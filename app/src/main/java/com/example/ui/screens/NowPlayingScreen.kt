@@ -121,6 +121,7 @@ import com.example.model.AppThemeMode
 import com.example.model.EffectsLevel
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
+import com.example.model.FontZone
 import com.example.model.LrcDocument
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsPanelSize
@@ -149,7 +150,9 @@ import com.example.ui.components.formatDurationMs
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
+import com.example.ui.theme.LocalFontResolver
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.LocalUserSettings
 import com.example.ui.theme.ZephyrMotion
 import com.example.ui.viewmodel.PlayerViewModel
@@ -200,6 +203,9 @@ fun NowPlayingScreen(
     val canLabVis = caps.isEnabled(CapabilityIds.LAB_VISUALIZERS)
     val canLabLufs = caps.isEnabled(CapabilityIds.LAB_LUFS)
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
+    val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
+    val typographyConfig = LocalTypographyConfig.current
+    val fontResolver = LocalFontResolver.current
 
     val effectivePersonalization = if (canFullCustom) settings.personalization else PersonalizationSettings()
     val effectivePlayerStyle = if (canFullCustom) settings.playerStyle else PlayerStyle.MODERN
@@ -735,18 +741,37 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val playerZoneConfig = typographyConfig.styleForZone(FontZone.PLAYER)
+                        val titleTextStyle = fontResolver.resolveZoneTextStyle(
+                            baseStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            zone = FontZone.PLAYER,
+                            settings = typographyConfig,
+                            advancedZonesEnabled = canAdvancedFonts,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            fallbackColor = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
-                            text = song.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
+                            text = fontResolver.applyTransform(song.title, playerZoneConfig.textTransform),
+                            style = titleTextStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
+                        val subtitleBase = if (canSingles && song.isSingle) {
+                            "${song.artist} • Sencillo"
+                        } else {
+                            "${song.artist} — ${song.album}"
+                        }
                         Text(
-                            text = if (canSingles && song.isSingle) "${song.artist} • Sencillo" else "${song.artist} — ${song.album}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = subtitleBase,
+                            style = fontResolver.resolveZoneTextStyle(
+                                baseStyle = MaterialTheme.typography.bodyMedium,
+                                zone = FontZone.PLAYER,
+                                settings = typographyConfig,
+                                advancedZonesEnabled = canAdvancedFonts,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1283,19 +1308,28 @@ private fun NowPlayingWaveformAndTimeSection(
 
     Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
 
+    val typographyConfig = LocalTypographyConfig.current
+    val fontResolver = LocalFontResolver.current
+    val canAdvancedFonts = LocalCapabilities.current.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
+    val timeTextStyle = fontResolver.resolveZoneTextStyle(
+        baseStyle = MaterialTheme.typography.labelMedium,
+        zone = FontZone.NUMBERS,
+        settings = typographyConfig,
+        advancedZonesEnabled = canAdvancedFonts,
+        accentColor = MaterialTheme.colorScheme.primary,
+        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
             text = formatDurationMs(positionMs),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = timeTextStyle
         )
         Text(
             text = formatDurationMs(durationMs),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = timeTextStyle
         )
     }
 }

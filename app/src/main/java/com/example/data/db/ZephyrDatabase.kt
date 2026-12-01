@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.model.BuiltInFontCatalog
 import com.example.model.DefaultEqPresets
 import com.example.model.DefaultSmartPlaylists
 
@@ -29,9 +30,11 @@ import com.example.model.DefaultSmartPlaylists
         DjTrackAnalysisEntity::class,
         MixProjectEntity::class,
         PendingLyricsJobEntity::class,
-        HiddenSongEntity::class
+        HiddenSongEntity::class,
+        FontFamilyEntity::class,
+        FontVariantEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -47,6 +50,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun djDao(): DjDao
     abstract fun pendingLyricsDao(): PendingLyricsDao
     abstract fun hiddenSongDao(): HiddenSongDao
+    abstract fun fontDao(): FontDao
 
     companion object {
         /**
@@ -397,6 +401,60 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v11 a v12:
+         * - Crea tablas `font_families` y `font_variants` para el gestor completo de fuentes
+         *   (Sistema, Incluidas, Importadas por SAF y Descargadas offline de Fontsource).
+         */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `font_families` (
+                        `id` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `familyName` TEXT NOT NULL,
+                        `originKey` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `subsetsCsv` TEXT NOT NULL,
+                        `weightsCsv` TEXT NOT NULL,
+                        `supportsItalic` INTEGER NOT NULL,
+                        `isVariable` INTEGER NOT NULL,
+                        `axesJson` TEXT NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `licenseName` TEXT NOT NULL,
+                        `licenseUrl` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_font_families_originKey` ON `font_families` (`originKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_font_families_isFavorite` ON `font_families` (`isFavorite`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_font_families_createdAt` ON `font_families` (`createdAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `font_variants` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `familyId` TEXT NOT NULL,
+                        `weight` INTEGER NOT NULL,
+                        `isItalic` INTEGER NOT NULL,
+                        `subset` TEXT NOT NULL,
+                        `filePath` TEXT,
+                        `assetResName` TEXT,
+                        `sizeBytes` INTEGER NOT NULL,
+                        FOREIGN KEY(`familyId`) REFERENCES `font_families`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_font_variants_familyId` ON `font_variants` (`familyId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_font_variants_familyId_weight_isItalic_subset` ON `font_variants` (`familyId`, `weight`, `isItalic`, `subset`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -413,7 +471,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
-                    MIGRATION_10_11
+                    MIGRATION_10_11,
+                    MIGRATION_11_12
                 )
                 .build()
         }
@@ -428,6 +487,18 @@ abstract class ZephyrDatabase : RoomDatabase() {
         suspend fun ensureDefaultSmartPlaylistsSeeded(smartPlaylistDao: SmartPlaylistDao) {
             val entities = DefaultSmartPlaylists.builtIn.map { SmartPlaylistEntity.fromDomain(it) }
             smartPlaylistDao.insertIgnore(entities)
+        }
+
+        /** Garantiza que la fuente del sistema y las fuentes incluidas existan en Room. */
+        suspend fun ensureBuiltInFontsSeeded(fontDao: FontDao) {
+            val families = BuiltInFontCatalog.entries.map { FontFamilyEntity.fromDomain(it) }
+            fontDao.insertFamiliesIgnore(families)
+            BuiltInFontCatalog.entries.forEach { rec ->
+                val existing = fontDao.getVariantsForFamily(rec.id)
+                if (existing.isEmpty() && rec.variants.isNotEmpty()) {
+                    fontDao.insertVariants(rec.variants.map { FontVariantEntity.fromDomain(it) })
+                }
+            }
         }
     }
 }

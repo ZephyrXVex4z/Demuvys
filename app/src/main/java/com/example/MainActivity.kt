@@ -304,6 +304,21 @@ private fun ZephyrRootApp(
         }
     }
 
+    val terminalImportFontsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            settingsViewModel.importLocalFonts(uris)
+        }
+    }
+    LaunchedEffect(settingsViewModel.fontSafImportRequests) {
+        settingsViewModel.fontSafImportRequests?.collect {
+            terminalImportFontsLauncher.launch(
+                arrayOf("font/*", "application/x-font-ttf", "application/vnd.ms-opentype", "*/*")
+            )
+        }
+    }
+
     RequestAudioAndNotificationPermissions()
 
     ZephyrTheme(

@@ -320,6 +320,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = false
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.TYPOGRAPHY_BASIC,
+                    title = "Fuentes esenciales y del sistema",
+                    description = "Selector base de fuente del sistema y fuentes integradas open source.",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = false
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(
@@ -406,6 +414,14 @@ class CapabilityManager(
                     id = CapabilityIds.ONLINE_LYRICS_AUTO,
                     title = "Letras online automáticas y auto-mejora",
                     description = "Auto-búsqueda en segundo plano, cola de reintento, reemplazo solo por mayor calidad y mejora masiva.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.TYPOGRAPHY_ADVANCED,
+                    title = "Sistema avanzado de fuentes y zonas",
+                    description = "Importación SAF, buscador opcional Fontsource, fuentes por zona, ejes variables, presets y paquetes JSON.",
                     minimumMode = ExperienceMode.ADVANCED,
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true

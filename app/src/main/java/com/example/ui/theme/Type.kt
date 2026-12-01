@@ -1,14 +1,13 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.FontStyle
 import com.example.model.LyricsFontOption
+import com.example.model.TypographySystemSettings
 
 /**
  * Familias tipográficas locales instaladas con font-util en res/font/.
@@ -18,9 +17,14 @@ val SpaceGroteskFamily = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal
 val PlusJakartaFamily = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
 val PlayfairDisplayFamily = FontFamily(Font(R.font.playfair_display, FontWeight.Normal))
 val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
+val InterFamily = FontFamily(Font(R.font.inter, FontWeight.Normal))
+val PoppinsFamily = FontFamily(Font(R.font.poppins, FontWeight.Normal))
+val NunitoFamily = FontFamily(Font(R.font.nunito, FontWeight.Normal))
+val LoraFamily = FontFamily(Font(R.font.lora, FontWeight.Normal))
+val FiraCodeFamily = FontFamily(Font(R.font.fira_code, FontWeight.Normal))
 
 /**
- * Resuelve la familia tipográfica para la pantalla de letras sincronizadas.
+ * Resuelve la familia tipográfica para la pantalla de letras sincronizadas (sobrecarga compatible).
  */
 fun resolveLyricsFontFamily(option: LyricsFontOption, appFontStyle: FontStyle): FontFamily {
     val effective = when (option) {
@@ -38,89 +42,28 @@ fun resolveLyricsFontFamily(option: LyricsFontOption, appFontStyle: FontStyle): 
     }
 }
 
-/**
- * Construye el sistema tipográfico Material 3 adaptado a la preferencia del usuario.
- */
-fun buildZephyrTypography(fontStyle: FontStyle): Typography {
-    val (displayFamily, bodyFamily) = when (fontStyle) {
-        FontStyle.DEFAULT -> RobotoFlexFamily to RobotoFlexFamily
-        FontStyle.GEOMETRIC -> SpaceGroteskFamily to PlusJakartaFamily
-        FontStyle.EDITORIAL -> PlayfairDisplayFamily to PlusJakartaFamily
-        FontStyle.MONO -> JetBrainsMonoFamily to JetBrainsMonoFamily
-    }
+fun resolveLyricsFontFamily(
+    option: LyricsFontOption,
+    appFontStyle: FontStyle,
+    typography: TypographySystemSettings,
+    advancedZonesEnabled: Boolean = true
+): FontFamily = ZephyrFontResolver.resolveLyricsFontFamily(
+    lyricsFontOption = option,
+    legacyAppFontStyle = appFontStyle,
+    typography = typography,
+    advancedZonesEnabled = advancedZonesEnabled
+)
 
-    return Typography(
-        displaySmall = TextStyle(
-            fontFamily = displayFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 32.sp,
-            lineHeight = 38.sp
-        ),
-        headlineMedium = TextStyle(
-            fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 24.sp,
-            lineHeight = 30.sp
-        ),
-        headlineSmall = TextStyle(
-            fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 20.sp,
-            lineHeight = 26.sp
-        ),
-        titleLarge = TextStyle(
-            fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 19.sp,
-            lineHeight = 25.sp
-        ),
-        titleMedium = TextStyle(
-            fontFamily = displayFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 16.sp,
-            lineHeight = 22.sp
-        ),
-        titleSmall = TextStyle(
-            fontFamily = bodyFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
-        ),
-        bodyLarge = TextStyle(
-            fontFamily = bodyFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 15.sp,
-            lineHeight = 22.sp
-        ),
-        bodyMedium = TextStyle(
-            fontFamily = bodyFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 13.sp,
-            lineHeight = 19.sp
-        ),
-        bodySmall = TextStyle(
-            fontFamily = bodyFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 12.sp,
-            lineHeight = 16.sp
-        ),
-        labelLarge = TextStyle(
-            fontFamily = bodyFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
-            lineHeight = 18.sp
-        ),
-        labelMedium = TextStyle(
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 11.sp,
-            lineHeight = 15.sp
-        ),
-        labelSmall = TextStyle(
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.sp,
-            lineHeight = 14.sp
-        )
-    )
-}
+/**
+ * Construye el sistema tipográfico Material 3 adaptado al sistema de fuentes y zonas.
+ */
+fun buildZephyrTypography(
+    fontStyle: FontStyle,
+    typography: TypographySystemSettings = TypographySystemSettings.fromLegacyFontStyle(fontStyle),
+    advancedZonesEnabled: Boolean = true
+): Typography = ZephyrFontResolver.buildZephyrTypography(
+    typography = typography,
+    legacyFontStyle = fontStyle,
+    advancedZonesEnabled = advancedZonesEnabled
+)
+

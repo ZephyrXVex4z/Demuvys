@@ -97,11 +97,14 @@ import com.example.model.AppThemeMode
 import com.example.model.DetailCoverStyle
 import com.example.model.DetailSortOption
 import com.example.model.EffectsLevel
+import com.example.model.FontZone
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
+import com.example.ui.theme.LocalFontResolver
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.LocalUserSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -1513,11 +1516,19 @@ private fun DetailTrackRow(
                                 size = 20.dp
                             )
                         } else {
+                            val typographyCfg = LocalTypographyConfig.current
+                            val fontResolver = LocalFontResolver.current
+                            val canAdvFonts = LocalCapabilities.current.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
                             Text(
                                 text = displayIndex.toString(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = fontResolver.resolveZoneTextStyle(
+                                    baseStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    zone = FontZone.NUMBERS,
+                                    settings = typographyCfg,
+                                    advancedZonesEnabled = canAdvFonts,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             )
                         }
                     }

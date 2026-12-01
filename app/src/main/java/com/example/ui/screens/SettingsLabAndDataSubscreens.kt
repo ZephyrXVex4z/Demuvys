@@ -42,6 +42,7 @@ import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
 import com.example.model.AppIcon
+import com.example.model.BuiltInFontCatalog
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
@@ -1057,7 +1058,24 @@ internal fun AboutSettingsSubscreen(
         ) {
             AppVectorIcon(AppIcon.GAVEL, contentDescription = null, size = 18.dp)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Licencia Open Source (GNU GPL-3.0)")
+            Text("Licencia Open Source (GNU GPL-3.0) y Fuentes")
+        }
+    }
+
+    SettingsSectionCard(title = "Licencias de fuentes incluidas") {
+        BuiltInFontCatalog.licenseNotices.forEach { notice ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "${notice.familyName} — ${notice.licenseName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = notice.notes,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

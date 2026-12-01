@@ -759,3 +759,46 @@ interface HiddenSongDao {
     @Query("DELETE FROM hidden_songs")
     suspend fun clearAll()
 }
+
+@Dao
+interface FontDao {
+    @Transaction
+    @Query("SELECT * FROM font_families ORDER BY isFavorite DESC, CASE originKey WHEN 'system' THEN 0 WHEN 'builtin' THEN 1 WHEN 'imported' THEN 2 ELSE 3 END ASC, displayName COLLATE NOCASE ASC")
+    fun observeAllWithVariants(): Flow<List<FontFamilyWithVariants>>
+
+    @Transaction
+    @Query("SELECT * FROM font_families ORDER BY displayName COLLATE NOCASE ASC")
+    suspend fun getAllWithVariantsSnapshot(): List<FontFamilyWithVariants>
+
+    @Transaction
+    @Query("SELECT * FROM font_families WHERE id = :familyId LIMIT 1")
+    suspend fun getWithVariantsById(familyId: String): FontFamilyWithVariants?
+
+    @Query("SELECT * FROM font_families WHERE id = :familyId LIMIT 1")
+    suspend fun getFamilyById(familyId: String): FontFamilyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFamiliesIgnore(families: List<FontFamilyEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFamily(family: FontFamilyEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVariants(variants: List<FontVariantEntity>)
+
+    @Query("DELETE FROM font_variants WHERE familyId = :familyId")
+    suspend fun deleteVariantsForFamily(familyId: String)
+
+    @Query("SELECT * FROM font_variants WHERE familyId = :familyId")
+    suspend fun getVariantsForFamily(familyId: String): List<FontVariantEntity>
+
+    @Query("UPDATE font_families SET isFavorite = :isFavorite WHERE id = :familyId")
+    suspend fun setFavorite(familyId: String, isFavorite: Boolean)
+
+    @Query("UPDATE font_families SET displayName = :newName WHERE id = :familyId")
+    suspend fun renameFamily(familyId: String, newName: String)
+
+    @Query("DELETE FROM font_families WHERE id = :familyId")
+    suspend fun deleteFamilyById(familyId: String)
+}
+

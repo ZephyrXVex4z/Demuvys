@@ -74,6 +74,7 @@ import com.example.experience.CapabilityIds
 import com.example.model.AppIcon
 import com.example.model.DefaultLyricsPresets
 import com.example.model.EffectsLevel
+import com.example.model.FontZone
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
@@ -91,6 +92,7 @@ import com.example.model.UserSettings
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.AmoledBackground
 import com.example.ui.theme.LocalEffectsLevel
+import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.SettingsViewModel
@@ -264,8 +266,14 @@ fun LyricsLivePreviewCard(
     val lyrics = settings.lyrics
     val fxLevel = LocalEffectsLevel.current
     val allowBlur = (fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED) && lyrics.inactiveBlurDp > 0.1f
+    val canAdvancedFonts = LocalCapabilities.current.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
     val colors = resolveLyricsColors(lyrics, MaterialTheme.colorScheme.primary, albumAccentColor)
-    val fontFamily = resolveLyricsFontFamily(lyrics.fontOption, settings.fontStyle)
+    val fontFamily = resolveLyricsFontFamily(
+        option = lyrics.fontOption,
+        appFontStyle = settings.fontStyle,
+        typography = settings.typography,
+        advancedZonesEnabled = canAdvancedFonts
+    )
     val weight = if (lyrics.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
     val textAlign = when (lyrics.alignment) {
         LyricsAlignment.LEFT -> TextAlign.Start
@@ -632,6 +640,14 @@ fun LyricsCustomizationContent(
                             label = { Text(option.label) }
                         )
                     }
+                }
+                if (lyrics.fontOption == LyricsFontOption.APP) {
+                    val activeLyricsFont = LocalTypographyConfig.current.styleForZone(FontZone.LYRICS).fontName
+                    Text(
+                        text = "Usando fuente de la zona Letras: $activeLyricsFont (ajustable en Temas y apariencia).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Text("Peso de fuente", style = MaterialTheme.typography.labelLarge)

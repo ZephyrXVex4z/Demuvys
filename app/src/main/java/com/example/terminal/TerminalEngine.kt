@@ -10,6 +10,7 @@ import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
+import com.example.data.repository.FontRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
@@ -83,7 +84,8 @@ data class CommandExecutionContext(
     val autoDjPlanner: AutoDjPlanner? = null,
     val djDao: DjDao? = null,
     val mixRenderCoordinator: MixRenderCoordinator? = null,
-    val onlineLyricsRepository: OnlineLyricsRepository? = null
+    val onlineLyricsRepository: OnlineLyricsRepository? = null,
+    val fontRepository: FontRepository? = null
 )
 
 /**
@@ -201,9 +203,10 @@ class TerminalEngine(
     private val appContext: Context? = null,
     private val djAudioEngine: DjAudioEngine? = null,
     private val autoDjPlanner: AutoDjPlanner? = null,
-    private val djDao: DjDao? = null,
+    val djDao: DjDao? = null,
     private val mixRenderCoordinator: MixRenderCoordinator? = null,
-    private val onlineLyricsRepository: OnlineLyricsRepository? = null
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null,
+    private val fontRepository: FontRepository? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -246,7 +249,8 @@ class TerminalEngine(
             autoDjPlanner = autoDjPlanner,
             djDao = djDao,
             mixRenderCoordinator = mixRenderCoordinator,
-            onlineLyricsRepository = onlineLyricsRepository
+            onlineLyricsRepository = onlineLyricsRepository,
+            fontRepository = fontRepository
         )
     }
 

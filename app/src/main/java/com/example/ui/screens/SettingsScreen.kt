@@ -71,6 +71,7 @@ import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
+import com.example.model.BuiltInFontCatalog
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LastFmCredentialStatus
 import com.example.model.LastFmQueueSummary
@@ -110,6 +111,7 @@ fun SettingsScreen(
 
     val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
     val canCustomIconsAdvanced = canFullCustom && caps.isEnabled(CapabilityIds.CUSTOM_ICONS_ADVANCED)
+    val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canDspPro = caps.isEnabled(CapabilityIds.AUDIO_DSP_PRO)
     val canBackup = caps.isEnabled(CapabilityIds.BACKUP_RESTORE)
@@ -278,6 +280,24 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) settingsViewModel.exportActiveIconPackToUri(uri)
+    }
+
+    val importLocalFontsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) settingsViewModel.importLocalFonts(uris)
+    }
+
+    val exportTypographyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) settingsViewModel.exportTypographyPackageToUri(uri)
+    }
+
+    val importTypographyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) settingsViewModel.importTypographyPackageFromUri(uri)
     }
 
     AnimatedContent(
@@ -518,6 +538,7 @@ fun SettingsScreen(
                             settings = settings,
                             canFullCustom = canFullCustom,
                             canCustomIconsAdvanced = canCustomIconsAdvanced,
+                            canAdvancedFonts = canAdvancedFonts,
                             activeIconPack = activeIconPack,
                             installedIconPacks = installedIconPacks,
                             currentSong = playbackMeta.currentSong,
@@ -528,6 +549,17 @@ fun SettingsScreen(
                             },
                             onExportIconJsonPack = {
                                 exportIconJsonLauncher.launch("muzicbit_icons.json")
+                            },
+                            onImportLocalFonts = {
+                                importLocalFontsLauncher.launch(
+                                    arrayOf("font/*", "application/x-font-ttf", "application/vnd.ms-opentype", "*/*")
+                                )
+                            },
+                            onExportTypographyJson = {
+                                exportTypographyLauncher.launch("muzicbit_typography.json")
+                            },
+                            onImportTypographyJson = {
+                                importTypographyLauncher.launch(arrayOf("application/json", "text/plain"))
                             }
                         )
 
@@ -629,23 +661,33 @@ fun SettingsScreen(
     }
 
     if (showLicenseDialog) {
+        val fontLicensesText = remember {
+            BuiltInFontCatalog.licenseNotices.joinToString("\n") { n ->
+                "• ${n.familyName}: ${n.licenseName}"
+            }
+        }
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
-            title = { Text("Licencia GNU GPL-3.0") },
+            title = { Text("Licencia GNU GPL-3.0 y Fuentes") },
             text = {
-                Text(
-                    """
-                    MuZicBit — Maked by: Zephyr • Open Source
-                    Licencia: GNU General Public License v3.0 (GPL-3.0)
-                    https://www.gnu.org/licenses/gpl-3.0.html
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        """
+                        MuZicBit — Maked by: Zephyr • Open Source
+                        Licencia: GNU General Public License v3.0 (GPL-3.0)
+                        https://www.gnu.org/licenses/gpl-3.0.html
 
-                    Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia, o cualquier versión posterior.
+                        Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia, o cualquier versión posterior.
 
-                    Este programa se distribuye sin garantía alguna. Es offline por defecto salvo búsqueda opcional de letras (LRCLIB) o Last.fm.
-                    $LASTFM_PRIVACY_DISCLOSURE.
-                    """.trimIndent(),
-                    style = MaterialTheme.typography.bodySmall
-                )
+                        Este programa se distribuye sin garantía alguna. Es offline por defecto salvo búsqueda opcional de letras (LRCLIB), Last.fm o Fontsource.
+                        $LASTFM_PRIVACY_DISCLOSURE.
+
+                        Licencias tipográficas incluidas (FONT_LICENSES.md):
+                        $fontLicensesText
+                        """.trimIndent(),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showLicenseDialog = false }) { Text("Cerrar") }
@@ -845,7 +887,12 @@ private fun categorySubtitle(
     hiddenSongsCount: Int = 0
 ): String = when (category) {
     SettingsCategory.EXPERIENCE -> "Modo actual: $experienceLabel (Simple, Avanzado, Experimental)"
-    SettingsCategory.APPEARANCE -> "${settings.themeMode.label} • ${settings.accentMode.label} • ${settings.fontStyle.label}"
+    SettingsCategory.APPEARANCE -> buildString {
+        append(settings.themeMode.label)
+        append(" • ")
+        append(settings.typography.allStyle.fontName)
+        if (!settings.typography.useSameForAll) append(" • Zonas")
+    }
     SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"
     SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}"
     SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • DSP 32-bit"

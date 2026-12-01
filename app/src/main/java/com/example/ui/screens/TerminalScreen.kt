@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.CapabilityIds
 import com.example.experience.FeatureStability
 import com.example.model.AppIcon
+import com.example.model.FontZone
 import com.example.terminal.TerminalOutputType
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.MacrosAndCustomCommandsPanel
@@ -60,6 +61,8 @@ import com.example.ui.components.StabilityBadge
 import com.example.ui.components.ZxScriptEditorPanel
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFontResolver
+import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalCyan
@@ -90,6 +93,22 @@ fun TerminalScreen(
     val canScripts = caps.isEnabled(CapabilityIds.ZX_SCRIPTING)
     val canMacros = caps.isEnabled(CapabilityIds.MACROS_CUSTOM_COMMANDS)
     val canLogs = caps.isEnabled(CapabilityIds.LOGS_VIEWER)
+    val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
+    val typographyConfig = LocalTypographyConfig.current
+    val fontResolver = LocalFontResolver.current
+    val terminalLineStyle = remember(typographyConfig, canAdvancedFonts) {
+        fontResolver.resolveZoneTextStyle(
+            baseStyle = androidx.compose.ui.text.TextStyle(
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp
+            ),
+            zone = FontZone.TERMINAL,
+            settings = typographyConfig,
+            advancedZonesEnabled = canAdvancedFonts
+        )
+    }
+    val terminalFamily = terminalLineStyle.fontFamily ?: JetBrainsMonoFamily
 
     val lines by terminalViewModel.lines.collectAsStateWithLifecycle()
     val history by terminalViewModel.history.collectAsStateWithLifecycle()
@@ -317,10 +336,7 @@ fun TerminalScreen(
                             }
                             Text(
                                 text = line.text,
-                                color = color,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp
+                                style = terminalLineStyle.copy(color = color)
                             )
                         }
                     }
@@ -342,7 +358,7 @@ fun TerminalScreen(
                                 label = {
                                     Text(
                                         text = hint,
-                                        fontFamily = JetBrainsMonoFamily,
+                                        fontFamily = terminalFamily,
                                         fontSize = 11.sp
                                     )
                                 }
@@ -363,13 +379,13 @@ fun TerminalScreen(
                         onValueChange = { terminalViewModel.onInputChanged(it) },
                         placeholder = {
                             Text(
-                                "Ej: macro list | logs tail | plugin list | snapshot list",
-                                fontFamily = JetBrainsMonoFamily,
+                                "Ej: font list | macro list | logs tail | plugin list",
+                                fontFamily = terminalFamily,
                                 fontSize = 12.sp
                             )
                         },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = terminalFamily),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { terminalViewModel.submitCommand() }),
                         modifier = Modifier

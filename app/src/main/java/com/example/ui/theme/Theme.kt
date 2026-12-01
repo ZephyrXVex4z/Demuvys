@@ -19,7 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.coil.AlbumThemePalette
@@ -55,6 +57,7 @@ fun ZephyrTheme(
 ) {
     val fullCustomization = capabilities?.isEnabled(CapabilityIds.CUSTOMIZATION_FULL) ?: true
     val customIconsAdvanced = capabilities?.isEnabled(CapabilityIds.CUSTOM_ICONS_ADVANCED) ?: true
+    val typographyAdvanced = capabilities?.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED) ?: true
     val effectiveThemeMode = if (fullCustomization) {
         settings.themeMode
     } else if (settings.themeMode == AppThemeMode.AMOLED) {
@@ -145,6 +148,16 @@ fun ZephyrTheme(
     }
     val effectiveIconPack = if (fullCustomization && customIconsAdvanced) activeIconPack else null
 
+    val currentDensity = LocalDensity.current
+    val baseSystemScale = if (settings.typography.followSystemFontScale) currentDensity.fontScale else 1.0f
+    val globalScaleFactor = if (typographyAdvanced) {
+        (settings.typography.globalScalePercent / 100f).coerceIn(0.80f, 1.50f)
+    } else {
+        1.0f
+    }
+    val effectiveFontScale = (baseSystemScale * globalScaleFactor).coerceIn(0.65f, 2.20f)
+    val scaledDensity = Density(density = currentDensity.density, fontScale = effectiveFontScale)
+
     CompositionLocalProvider(
         LocalUserSettings provides settings,
         LocalCapabilities provides (capabilities ?: CapabilitySnapshot()),
@@ -152,11 +165,18 @@ fun ZephyrTheme(
         LocalEffectsLevel provides effectiveEffectsLevel,
         LocalHapticsEnabled provides effectiveHaptics,
         LocalIconSettings provides effectiveIconSettings,
-        LocalIconPack provides effectiveIconPack
+        LocalIconPack provides effectiveIconPack,
+        LocalTypographyConfig provides settings.typography,
+        LocalFontResolver provides ZephyrFontResolver,
+        LocalDensity provides scaledDensity
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildZephyrTypography(effectiveFontStyle),
+            typography = buildZephyrTypography(
+                fontStyle = effectiveFontStyle,
+                typography = settings.typography,
+                advancedZonesEnabled = typographyAdvanced
+            ),
             shapes = shapes,
             content = content
         )

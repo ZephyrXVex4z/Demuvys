@@ -63,6 +63,8 @@ import com.example.model.ReplayGainMode
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
 import com.example.model.SmartSortBy
+import com.example.model.TypographySettingsCodec
+import com.example.model.TypographySystemSettings
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
@@ -550,6 +552,7 @@ class ZephyrBackupManager(
         put("customCommands", JSONArray(MacroAndCommandCodec.encodeCustomCommands(s.customCommands)))
         put("lastFm", LastFmSettingsCodec.encode(s.lastFm))
         put("icons", IconSettingsCodec.encode(s.icons))
+        put("typography", JSONObject(TypographySettingsCodec.encodeSettings(s.typography)))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -576,6 +579,10 @@ class ZephyrBackupManager(
         val customCommands = MacroAndCommandCodec.decodeCustomCommands(obj.optJSONArray("customCommands")?.toString())
         val lastFm = obj.optJSONObject("lastFm")?.let { LastFmSettingsCodec.decode(it) } ?: LastFmSettings()
         val icons = obj.optJSONObject("icons")?.let { IconSettingsCodec.decode(it) } ?: IconCustomizationSettings()
+        val fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.DEFAULT.key))
+        val typography = obj.optJSONObject("typography")?.let {
+            TypographySettingsCodec.decodeSettings(it.toString())
+        } ?: TypographySystemSettings.fromLegacyFontStyle(fontStyle)
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -597,7 +604,7 @@ class ZephyrBackupManager(
             viewMode = ViewMode.fromKey(obj.optString("viewMode", ViewMode.LIST.key)),
             gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),
-            fontStyle = FontStyle.fromKey(obj.optString("fontStyle", FontStyle.DEFAULT.key)),
+            fontStyle = fontStyle,
             animationsEnabled = animLevel != AnimationLevel.OFF,
             animationLevel = animLevel,
             effectsLevel = fxLevel,
@@ -627,7 +634,8 @@ class ZephyrBackupManager(
             macros = macros,
             customCommands = customCommands,
             lastFm = lastFm,
-            icons = icons
+            icons = icons,
+            typography = typography
         )
     }
 

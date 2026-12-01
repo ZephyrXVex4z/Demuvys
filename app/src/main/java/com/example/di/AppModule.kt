@@ -12,8 +12,10 @@ import com.example.data.explorer.FileExplorerRepository
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.FontsourceApiClient
 import com.example.data.remote.LastFmApiClient
 import com.example.data.repository.EqRepository
+import com.example.data.repository.FontRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
@@ -21,6 +23,7 @@ import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.data.security.LastFmCredentialStore
+import java.io.File
 import com.example.dj.audio.DjAudioEngine
 import com.example.dj.audio.DjAudioRecorder
 import com.example.dj.mix.AutoDjPlanner
@@ -59,6 +62,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().lastFmDao() }
     single { get<ZephyrDatabase>().djDao() }
     single { get<ZephyrDatabase>().hiddenSongDao() }
+    single { get<ZephyrDatabase>().fontDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -68,6 +72,8 @@ val appModule = module {
     single { LastFmApiClient() }
     single { LastFmRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { IconPackManager(androidContext(), get(), get()) }
+    single { FontsourceApiClient(File(androidContext().filesDir, "fonts/catalog_cache.json")) }
+    single { FontRepository(androidContext(), get(), get(), get()) }
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
@@ -146,6 +152,7 @@ val appModule = module {
             djDao = get(),
             mixRenderCoordinator = get(),
             onlineLyricsRepository = get(),
+            fontRepository = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -162,6 +169,6 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

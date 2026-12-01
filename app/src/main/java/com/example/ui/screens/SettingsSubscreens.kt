@@ -80,6 +80,7 @@ import com.example.ui.components.CavaCustomizationSection
 import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.IconCustomizationSection
 import com.example.ui.components.LyricsCustomizationContent
+import com.example.ui.components.TypographySettingsSection
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
@@ -232,15 +233,25 @@ internal fun AppearanceSettingsSubscreen(
     settings: UserSettings,
     canFullCustom: Boolean,
     canCustomIconsAdvanced: Boolean,
+    canAdvancedFonts: Boolean,
     activeIconPack: IconPackData?,
     installedIconPacks: List<String>,
     currentSong: Song?,
     settingsViewModel: SettingsViewModel,
     onImportSvgFolder: () -> Unit,
     onImportIconJsonPack: () -> Unit,
-    onExportIconJsonPack: () -> Unit
+    onExportIconJsonPack: () -> Unit,
+    onImportLocalFonts: () -> Unit,
+    onExportTypographyJson: () -> Unit,
+    onImportTypographyJson: () -> Unit
 ) {
     var hexInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
+    val installedFonts by settingsViewModel.installedFonts.collectAsStateWithLifecycle()
+    val fontsourceCatalog by settingsViewModel.fontsourceCatalog.collectAsStateWithLifecycle()
+    val isFontCatalogLoading by settingsViewModel.isFontCatalogLoading.collectAsStateWithLifecycle()
+    val fontCatalogError by settingsViewModel.fontCatalogError.collectAsStateWithLifecycle()
+    val fontDownloadState by settingsViewModel.fontDownloadState.collectAsStateWithLifecycle()
+    val fontFeedback by settingsViewModel.fontFeedback.collectAsStateWithLifecycle()
 
     // Vista previa en vivo de Tema, Tipografía, Esquinas y Acento
     SettingsSectionCard(title = "Vista previa en vivo") {
@@ -285,7 +296,7 @@ internal fun AppearanceSettingsSubscreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${settings.themeMode.label} • ${settings.fontStyle.label}",
+                        text = "${settings.themeMode.label} • ${settings.typography.allStyle.fontName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -461,6 +472,42 @@ internal fun AppearanceSettingsSubscreen(
             }
         }
     }
+
+    TypographySettingsSection(
+        typography = settings.typography,
+        installedFonts = installedFonts,
+        fontsourceCatalog = fontsourceCatalog,
+        isCatalogLoading = isFontCatalogLoading,
+        catalogError = fontCatalogError,
+        downloadState = fontDownloadState,
+        fontFeedback = fontFeedback,
+        canAdvancedFonts = canAdvancedFonts,
+        onDismissFeedback = { settingsViewModel.clearFontFeedback() },
+        onImportLocalFonts = onImportLocalFonts,
+        onToggleFavorite = { settingsViewModel.toggleFontFavorite(it) },
+        onRenameFont = { id, newName -> settingsViewModel.renameFont(id, newName) },
+        onDeleteFont = { settingsViewModel.deleteFont(it) },
+        onApplyFontToZone = { zone, font -> settingsViewModel.applyFontToZone(zone, font) },
+        onSetInternetSearchEnabled = { settingsViewModel.setFontInternetSearchEnabled(it) },
+        onRefreshCatalog = { settingsViewModel.refreshFontCatalog(forceRefresh = true) },
+        onLoadPreviewFile = { id, sub, w, isVar ->
+            settingsViewModel.loadPreviewFontFile(id, sub, w, isVar)
+        },
+        onFetchFontDetail = { settingsViewModel.fetchInternetFontDetail(it) },
+        onDownloadFont = { fontId, familyName, weights, includeItalic, subset ->
+            settingsViewModel.downloadInternetFont(fontId, familyName, weights, includeItalic, subset)
+        },
+        onSetUseSameForAll = { settingsViewModel.setUseSameFontForAll(it) },
+        onUpdateZoneStyle = { zone, transform -> settingsViewModel.updateZoneTypographyStyle(zone, transform) },
+        onSetGlobalScalePercent = { settingsViewModel.setGlobalFontScalePercent(it) },
+        onSetFollowSystemFontScale = { settingsViewModel.setFollowSystemFontScale(it) },
+        onApplyPreset = { settingsViewModel.applyTypographyPreset(it) },
+        onSaveCustomPreset = { settingsViewModel.saveCustomTypographyPreset(it) },
+        onDeleteCustomPreset = { settingsViewModel.deleteCustomTypographyPreset(it) },
+        onExportTypographyJson = onExportTypographyJson,
+        onImportTypographyJson = onImportTypographyJson,
+        onResetTypography = { settingsViewModel.resetTypography() }
+    )
 
     IconCustomizationSection(
         iconSettings = settings.icons,

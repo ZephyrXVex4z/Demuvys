@@ -782,6 +782,11 @@ enum class AppIcon(
         key = "speed",
         label = "Tempo / Velocidad",
         outlinePath = "M4,15 A8,8 0 1,1 20,15 M12,14 L16.5,9.5 M10.5,15 A1.5,1.5 0 1,0 13.5,15 A1.5,1.5 0 1,0 10.5,15 Z"
+    ),
+    TYPOGRAPHY(
+        key = "typography",
+        label = "Tipografía",
+        outlinePath = "M4,6 H14 M9,6 V19 M14,12 H20 M17,12 V19"
     );
 
     companion object {

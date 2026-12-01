@@ -64,6 +64,8 @@ import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
 import com.example.model.ReplayGainMode
+import com.example.model.TypographySettingsCodec
+import com.example.model.TypographySystemSettings
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
@@ -230,6 +232,7 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
         val LASTFM_SETTINGS_JSON = stringPreferencesKey("lastfm_settings_json")
         val ICONS_JSON = stringPreferencesKey("icons_json")
+        val TYPOGRAPHY_JSON = stringPreferencesKey("typography_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -348,6 +351,10 @@ class SettingsRepository(private val context: Context) {
         val icons = runCatching {
             prefs[Keys.ICONS_JSON]?.let { IconSettingsCodec.decode(JSONObject(it)) }
         }.getOrNull() ?: IconCustomizationSettings()
+        val fontStyle = FontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: FontStyle.DEFAULT.key)
+        val typography = prefs[Keys.TYPOGRAPHY_JSON]?.let { raw ->
+            TypographySettingsCodec.decodeSettings(raw)
+        } ?: TypographySystemSettings.fromLegacyFontStyle(fontStyle)
 
         val legacyAnimations = prefs[Keys.ANIMATIONS_ENABLED] ?: true
         val resolvedAnimationLevel = prefs[Keys.ANIMATION_LEVEL]?.let { AnimationLevel.fromKey(it) }
@@ -365,7 +372,7 @@ class SettingsRepository(private val context: Context) {
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
-            fontStyle = FontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: FontStyle.DEFAULT.key),
+            fontStyle = fontStyle,
             animationsEnabled = resolvedAnimationLevel != AnimationLevel.OFF,
             animationLevel = resolvedAnimationLevel,
             effectsLevel = resolvedEffectsLevel,
@@ -395,7 +402,8 @@ class SettingsRepository(private val context: Context) {
             macros = macros,
             customCommands = customCommands,
             lastFm = lastFm,
-            icons = icons
+            icons = icons,
+            typography = typography
         )
     }
 
@@ -484,7 +492,29 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setFontStyle(fontStyle: FontStyle) {
-        context.zephyrDataStore.edit { it[Keys.FONT_STYLE] = fontStyle.key }
+        val currentTypo = getCurrentSettings().typography
+        val legacyFontId = com.example.model.BuiltInFontCatalog.resolveLegacyFontId(fontStyle)
+        val updatedTypo = currentTypo.copy(
+            useSameForAll = true,
+            allStyle = currentTypo.allStyle.copy(
+                fontId = legacyFontId,
+                fontName = fontStyle.label
+            ),
+            activePresetName = fontStyle.label
+        )
+        context.zephyrDataStore.edit {
+            it[Keys.FONT_STYLE] = fontStyle.key
+            it[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(updatedTypo)
+        }
+    }
+
+    suspend fun updateTypographySettings(transform: (TypographySystemSettings) -> TypographySystemSettings) {
+        val next = transform(getCurrentSettings().typography)
+        val compatStyle = com.example.model.BuiltInFontCatalog.resolveLegacyFontStyle(next.allStyle.fontId)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(next)
+            prefs[Keys.FONT_STYLE] = compatStyle.key
+        }
     }
 
     suspend fun setAnimationsEnabled(enabled: Boolean) {
@@ -971,6 +1001,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(s.customCommands)
             prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(s.lastFm).toString()
             prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(s.icons).toString()
+            prefs[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(s.typography)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)

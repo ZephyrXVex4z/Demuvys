@@ -719,5 +719,6 @@ data class UserSettings(
     val macros: List<ZephyrMacro> = emptyList(),
     val customCommands: List<CustomTerminalCommandDef> = emptyList(),
     val lastFm: LastFmSettings = LastFmSettings(),
-    val icons: IconCustomizationSettings = IconCustomizationSettings()
+    val icons: IconCustomizationSettings = IconCustomizationSettings(),
+    val typography: TypographySystemSettings = TypographySystemSettings()
 )

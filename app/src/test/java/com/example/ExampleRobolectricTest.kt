@@ -171,7 +171,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
                 ZephyrDatabase.MIGRATION_9_10,
-                ZephyrDatabase.MIGRATION_10_11
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -1423,7 +1424,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
                 ZephyrDatabase.MIGRATION_9_10,
-                ZephyrDatabase.MIGRATION_10_11
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -1759,7 +1761,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
                 ZephyrDatabase.MIGRATION_9_10,
-                ZephyrDatabase.MIGRATION_10_11
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -2200,7 +2203,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_7_8,
                 ZephyrDatabase.MIGRATION_8_9,
                 ZephyrDatabase.MIGRATION_9_10,
-                ZephyrDatabase.MIGRATION_10_11
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -2416,7 +2420,12 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_8_9, ZephyrDatabase.MIGRATION_9_10, ZephyrDatabase.MIGRATION_10_11)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_8_9,
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -2790,7 +2799,11 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_9_10, ZephyrDatabase.MIGRATION_10_11)
+            .addMigrations(
+                ZephyrDatabase.MIGRATION_9_10,
+                ZephyrDatabase.MIGRATION_10_11,
+                ZephyrDatabase.MIGRATION_11_12
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -3500,7 +3513,7 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_10_11)
+            .addMigrations(ZephyrDatabase.MIGRATION_10_11, ZephyrDatabase.MIGRATION_11_12)
             .allowMainThreadQueries()
             .build()
         val migrated = roomDb.songDao().getAllSongsSnapshot()
@@ -3510,6 +3523,414 @@ class ExampleRobolectricTest {
 
         roomDb.close()
         dbFile.delete()
+    }
+
+    @Test
+    fun `fontFileParser validates sfnt ttf headers os2 weight fvar axis and rejects invalid payloads`() {
+        val htmlInvalid = com.example.data.fonts.FontFileParser.inspectBytes("<html>404</html>".toByteArray(), "bad.ttf")
+        assertTrue(htmlInvalid is com.example.data.fonts.FontParseResult.Invalid)
+
+        val validBytes = buildSyntheticSfntTtf(
+            familyName = "Aurora Sans",
+            subfamilyName = "SemiBold Italic",
+            weight = 600,
+            isItalic = true,
+            includeWghtAxis = true
+        )
+        val parsed = com.example.data.fonts.FontFileParser.inspectBytes(validBytes, "aurora.ttf")
+        assertTrue(parsed is com.example.data.fonts.FontParseResult.Success)
+        val meta = (parsed as com.example.data.fonts.FontParseResult.Success).metadata
+        assertEquals("Aurora Sans", meta.familyName)
+        assertEquals(600, meta.weight)
+        assertTrue(meta.isItalic)
+        assertTrue(meta.isVariable)
+        assertEquals("wght", meta.axes.first().tag)
+        assertEquals(100f, meta.axes.first().minValue, 0.01f)
+        assertEquals(900f, meta.axes.first().maxValue, 0.01f)
+    }
+
+    @Test
+    fun `fontsourceApiClient blocks network when disabled and caches plus downloads ttf when allowed`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cacheFile = File(context.cacheDir, "test_fontsource_catalog.json").apply { delete() }
+        val previewOut = File(context.cacheDir, "test_preview_roboto.ttf").apply { delete() }
+        var requestsMade = 0
+
+        val syntheticTtf = buildSyntheticSfntTtf("Roboto Mono", "Regular", weight = 400, isItalic = false, includeWghtAxis = false)
+        val client = com.example.data.remote.FontsourceApiClient(cacheFile) { url ->
+            requestsMade++
+            when {
+                url.endsWith("/fonts") -> com.example.data.remote.FontsourceHttpResponse(
+                    code = 200,
+                    bodyBytes = """
+                        [
+                          {"id":"roboto-mono","family":"Roboto Mono","category":"monospace","subsets":["latin","latin-ext"],"weights":[400,700],"styles":["normal","italic"],"variable":false,"license":"Apache-2.0","lastModified":"2026-01-10"},
+                          {"id":"lora","family":"Lora","category":"serif","subsets":["latin"],"weights":[400,700],"styles":["normal"],"variable":true,"license":"OFL-1.1","lastModified":"2026-02-01"}
+                        ]
+                    """.trimIndent().toByteArray()
+                )
+                url.endsWith(".ttf") -> com.example.data.remote.FontsourceHttpResponse(
+                    code = 200,
+                    bodyBytes = syntheticTtf
+                )
+                else -> com.example.data.remote.FontsourceHttpResponse(code = 404, bodyBytes = ByteArray(0))
+            }
+        }
+
+        // Con red apagada y sin caché: cero llamadas HTTP
+        val blockedCatalog = client.fetchCatalog(forceRefresh = true, allowNetwork = false)
+        assertTrue(blockedCatalog.isFailure)
+        assertEquals(0, requestsMade)
+
+        val blockedDl = client.downloadTtfFile("roboto-mono", "latin", 400, "normal", false, previewOut, allowNetwork = false)
+        assertTrue(blockedDl.isFailure)
+        assertEquals(0, requestsMade)
+
+        // Con red habilitada: descarga catálogo, guarda caché y filtra localmente
+        val fetched = client.fetchCatalog(forceRefresh = true, allowNetwork = true)
+        assertTrue(fetched.isSuccess)
+        assertTrue(cacheFile.exists())
+        val entries = fetched.getOrThrow().entries
+        assertEquals(2, entries.size)
+        val filtered = com.example.data.remote.FontsourceApiClient.filterCatalog(
+            entries = entries,
+            query = "lora",
+            category = "serif",
+            variableOnly = true,
+            sort = com.example.model.FontCatalogSort.RECENT
+        )
+        assertEquals(listOf("lora"), filtered.map { it.id })
+
+        // Descarga TTF válida
+        val dlOk = client.downloadTtfFile("roboto-mono", "latin", 400, "normal", false, previewOut, allowNetwork = true)
+        assertTrue(dlOk.isSuccess)
+        assertTrue(previewOut.exists() && previewOut.length() >= syntheticTtf.size)
+
+        cacheFile.delete()
+        previewOut.delete()
+    }
+
+    @Test
+    fun `fontRepository seeds builtin catalog manages favorites renames deletes and roundtrips presets and json`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val fontDao = koin.get<com.example.data.db.FontDao>()
+        val fontRepo = koin.get<com.example.data.repository.FontRepository>()
+        val settingsRepo = koin.get<SettingsRepository>()
+
+        val seeded = fontRepo.ensureSeeded()
+        assertTrue(seeded.any { it.id == com.example.model.FontIds.SYSTEM_DEFAULT && it.origin == com.example.model.FontOrigin.SYSTEM })
+        assertTrue(seeded.any { it.id == com.example.model.FontIds.INTER && it.origin == com.example.model.FontOrigin.BUILT_IN })
+        assertTrue(seeded.any { it.id == com.example.model.FontIds.JETBRAINS_MONO })
+
+        // Insertar fuente de usuario en disco + Room y verificar rename/favorite/delete
+        val customDir = File(context.filesDir, "fonts/imported/test_custom").apply { mkdirs() }
+        val customFile = File(customDir, "test_custom_w400.ttf").apply {
+            writeBytes(buildSyntheticSfntTtf("Test Custom", "Regular", 400, false, false))
+        }
+        val customId = com.example.model.FontIds.importedId("test_custom")
+        val customRecord = com.example.model.FontFamilyRecord(
+            id = customId,
+            displayName = "Test Custom",
+            familyName = "Test Custom",
+            origin = com.example.model.FontOrigin.IMPORTED,
+            variants = listOf(com.example.model.FontVariantInfo(familyId = customId, weight = 400, filePath = customFile.absolutePath, sizeBytes = customFile.length())),
+            sizeBytes = customFile.length()
+        )
+        fontDao.upsertFamily(com.example.data.db.FontFamilyEntity.fromDomain(customRecord))
+        fontDao.deleteVariantsForFamily(customId)
+        fontDao.insertVariants(customRecord.variants.map { com.example.data.db.FontVariantEntity.fromDomain(it) })
+
+        fontRepo.applyFontToZone(com.example.model.FontZone.TITLES, customRecord)
+        assertEquals(customId, settingsRepo.getCurrentSettings().typography.styleForZone(com.example.model.FontZone.TITLES).fontId)
+
+        assertTrue(fontRepo.toggleFavorite(customId))
+        assertTrue(fontRepo.renameFont(customId, "Mi Fuente Custom").isSuccess)
+        assertEquals("Mi Fuente Custom", settingsRepo.getCurrentSettings().typography.styleForZone(com.example.model.FontZone.TITLES).fontName)
+
+        // Borrado elimina archivo del disco y revierte la zona
+        assertTrue(fontRepo.deleteFont(customId).isSuccess)
+        assertFalse(customFile.exists())
+        assertEquals(
+            com.example.model.FontZone.TITLES.defaultFontId,
+            settingsRepo.getCurrentSettings().typography.styleForZone(com.example.model.FontZone.TITLES).fontId
+        )
+
+        // Paquete JSON + Presets
+        val editorial = com.example.model.DefaultTypographyPresets.findByName("Editorial", emptyList())!!
+        fontRepo.applyPreset(editorial)
+        assertTrue(fontRepo.saveCustomPreset("Mi Editorial").isSuccess)
+        val pkgJson = com.example.model.TypographySettingsCodec.encodeTypographyPackage(
+            settingsRepo.getCurrentSettings().typography.copy(internetSearchEnabled = true)
+        )
+        val decodedPkg = com.example.model.TypographySettingsCodec.decodeTypographyPackage(pkgJson)
+        org.junit.Assert.assertNotNull(decodedPkg)
+        assertFalse(decodedPkg!!.internetSearchEnabled)
+        assertEquals(com.example.model.FontIds.PLAYFAIR_DISPLAY, decodedPkg.styleForZone(com.example.model.FontZone.TITLES).fontId)
+        assertTrue(decodedPkg.customPresets.any { it.name == "Mi Editorial" })
+    }
+
+    @Test
+    fun `zephyrFontResolver applies text transform tabular numbers and font command executes cleanly`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val capManager: com.example.experience.CapabilityManager = koin.get()
+        val settingsRepo: SettingsRepository = koin.get()
+        val engine: TerminalEngine = koin.get()
+
+        capManager.resetForTesting()
+        capManager.completeInitialSelection(com.example.experience.ExperienceMode.ADVANCED)
+        val snap = capManager.getCurrentSnapshot()
+        val basicDesc = snap.descriptor(com.example.experience.CapabilityIds.TYPOGRAPHY_BASIC)!!
+        val advDesc = snap.descriptor(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED)!!
+        assertFalse(basicDesc.canBeDisabledIndividually)
+        assertTrue(advDesc.canBeDisabledIndividually)
+        assertTrue(snap.isEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_BASIC))
+        assertTrue(snap.isEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED))
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_BASIC, false).isFailure)
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED, false).isSuccess)
+        assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED, true).isSuccess)
+
+        assertEquals("MUZICBIT", com.example.ui.theme.ZephyrFontResolver.applyTransform("MuZicBit", com.example.model.ZoneTextTransform.UPPERCASE))
+        assertEquals("muzicbit", com.example.ui.theme.ZephyrFontResolver.applyTransform("MuZicBit", com.example.model.ZoneTextTransform.LOWERCASE))
+
+        val listRes = engine.executeCommand("font list")
+        assertFalse(listRes.isError)
+        assertTrue(listRes.message.contains("Fuente del sistema"))
+
+        assertFalse(engine.executeCommand("font set titles \"Playfair Display\"").isError)
+        assertFalse(engine.executeCommand("font size numbers 120").isError)
+        assertFalse(engine.executeCommand("font color player #FF4081").isError)
+        assertFalse(engine.executeCommand("font weight titles 700").isError)
+
+        val curTyp = settingsRepo.getCurrentSettings().typography
+        assertEquals(com.example.model.FontIds.PLAYFAIR_DISPLAY, curTyp.styleForZone(com.example.model.FontZone.TITLES).fontId)
+        assertEquals(120, curTyp.styleForZone(com.example.model.FontZone.NUMBERS).sizeScalePercent)
+        assertEquals("#FF4081", curTyp.styleForZone(com.example.model.FontZone.PLAYER).customColorHex)
+        assertEquals(700, curTyp.styleForZone(com.example.model.FontZone.TITLES).weight)
+
+        val resolvedNumbers = com.example.ui.theme.ZephyrFontResolver.resolveZoneTextStyle(
+            baseStyle = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp)),
+            zone = com.example.model.FontZone.NUMBERS,
+            settings = curTyp,
+            advancedZonesEnabled = true
+        )
+        assertEquals("tnum", resolvedNumbers.fontFeatureSettings)
+
+        // Búsqueda online bloqueada por defecto
+        val offlineSearch = engine.executeCommand("font search inter")
+        assertTrue(offlineSearch.isError)
+        assertTrue(offlineSearch.message.contains("desactivada"))
+
+        assertFalse(engine.executeCommand("font preset \"Código\"").isError)
+        assertEquals("Código", settingsRepo.getCurrentSettings().typography.activePresetName)
+
+        assertFalse(engine.executeCommand("font reset").isError)
+        assertEquals(com.example.model.FontIds.SYSTEM_DEFAULT, settingsRepo.getCurrentSettings().typography.allStyle.fontId)
+    }
+
+    @Test
+    fun `room migration 11 to 12 creates font_families and font_variants and seeds builtin fonts`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("migration_test_v11_v12.db")
+        if (dbFile.exists()) dbFile.delete()
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `uri` TEXT NOT NULL, `fileName` TEXT NOT NULL,
+                `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL,
+                `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `year` INTEGER NOT NULL, `genre` TEXT NOT NULL,
+                `composer` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL,
+                `bitDepth` INTEGER NOT NULL, `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL,
+                `channels` INTEGER NOT NULL, `lrcUri` TEXT, `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `playCount` INTEGER NOT NULL,
+                `lastPlayedAt` INTEGER NOT NULL, `totalPlayedMs` INTEGER NOT NULL, `fileHash` TEXT NOT NULL,
+                `containerFormat` TEXT NOT NULL, `codecName` TEXT NOT NULL, `isPlayable` INTEGER NOT NULL,
+                `unsupportedReason` TEXT
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_songs_uri` ON `songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_album` ON `songs` (`album`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_artist` ON `songs` (`artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isSingle` ON `songs` (`isSingle`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_isFavorite` ON `songs` (`isFavorite`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderUri` ON `songs` (`folderUri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_title` ON `songs` (`title`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_playCount` ON `songs` (`playCount`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` ON `songs` (`lastPlayedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `folders` (`treeUri` TEXT NOT NULL PRIMARY KEY, `displayName` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `coverImagePath` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `songId`), FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_presets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isBuiltIn` INTEGER NOT NULL, `modeKey` TEXT NOT NULL, `bandCount` INTEGER NOT NULL, `bandsJson` TEXT NOT NULL, `basicBassDb` REAL NOT NULL, `basicMidDb` REAL NOT NULL, `basicTrebleDb` REAL NOT NULL, `bassBoostPercent` INTEGER NOT NULL, `virtualizerPercent` INTEGER NOT NULL, `preampDb` REAL NOT NULL, `limiterEnabled` INTEGER NOT NULL, `balanceLr` REAL NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_eq_presets_name` ON `eq_presets` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `eq_assignments` (`targetKey` TEXT NOT NULL PRIMARY KEY, `presetName` TEXT NOT NULL)"
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `playback_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `listenedMs` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_playedAt` ON `playback_history` (`playedAt`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_history_songId` ON `playback_history` (`songId`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `smart_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `matchAll` INTEGER NOT NULL, `rulesJson` TEXT NOT NULL, `sortBy` TEXT NOT NULL, `limitCount` INTEGER NOT NULL, `isBuiltIn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_smart_playlists_name` ON `smart_playlists` (`name`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scrobbles` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `title` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `playedAtEpochSec` INTEGER NOT NULL, `rating` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL, `syncedAtEpochSec` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_playedAtEpochSec` ON `scrobbles` (`playedAtEpochSec`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_scrobbles_syncStatus` ON `scrobbles` (`syncStatus`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_lyrics` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `rawLrc` TEXT NOT NULL, `source` TEXT NOT NULL, `isSynced` INTEGER NOT NULL, `hasWordTiming` INTEGER NOT NULL, `hasTranslation` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `qualityRank` INTEGER NOT NULL, `activeVersion` TEXT NOT NULL, `previousRawLrc` TEXT NOT NULL, `previousSource` TEXT NOT NULL, `previousQualityRank` INTEGER NOT NULL, `onlineRawLrc` TEXT NOT NULL, `onlineSource` TEXT NOT NULL, `onlineQualityRank` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_title_artist` ON `saved_lyrics` (`title`, `artist`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_lyrics_updatedAt` ON `saved_lyrics` (`updatedAt`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lyrics_jobs` (`songUri` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `reason` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `lastAttemptAtMs` INTEGER NOT NULL, `nextRetryAtMs` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lyrics_jobs_nextRetryAtMs` ON `pending_lyrics_jobs` (`nextRetryAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pending_lastfm_actions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `actionType` TEXT NOT NULL, `artist` TEXT NOT NULL, `track` TEXT NOT NULL, `createdAtEpochSec` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_lastfm_actions_createdAtEpochSec` ON `pending_lastfm_actions` (`createdAtEpochSec`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `lastfm_metadata_cache` (`cacheKey` TEXT NOT NULL PRIMARY KEY, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_kind` ON `lastfm_metadata_cache` (`kind`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_lastfm_metadata_cache_updatedAtMs` ON `lastfm_metadata_cache` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `dj_track_analysis` (`songUri` TEXT NOT NULL PRIMARY KEY, `bpm` REAL NOT NULL, `firstBeatMs` INTEGER NOT NULL, `beatGridJson` TEXT NOT NULL, `musicalKey` TEXT NOT NULL, `energyScore` REAL NOT NULL, `waveformPeaksJson` TEXT NOT NULL, `hotCuesJson` TEXT NOT NULL, `analyzedSampleRate` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_bpm` ON `dj_track_analysis` (`bpm`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_dj_track_analysis_updatedAtMs` ON `dj_track_analysis` (`updatedAtMs`)")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `mix_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `tracksJson` TEXT NOT NULL, `targetSampleRateHz` INTEGER NOT NULL, `exportFormatKey` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)"
+        )
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_mix_projects_updatedAtMs` ON `mix_projects` (`updatedAtMs`)")
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `hidden_songs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `originalSongId` INTEGER NOT NULL, `uri` TEXT NOT NULL,
+                `fileName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL,
+                `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `year` INTEGER NOT NULL,
+                `genre` TEXT NOT NULL, `composer` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `format` TEXT NOT NULL, `bitDepth` INTEGER NOT NULL,
+                `sampleRate` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL, `channels` INTEGER NOT NULL, `lrcUri` TEXT,
+                `isSingle` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL, `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL,
+                `playCount` INTEGER NOT NULL, `lastPlayedAt` INTEGER NOT NULL, `totalPlayedMs` INTEGER NOT NULL, `fileHash` TEXT NOT NULL,
+                `containerFormat` TEXT NOT NULL, `codecName` TEXT NOT NULL, `isPlayable` INTEGER NOT NULL, `unsupportedReason` TEXT,
+                `playlistRefsJson` TEXT NOT NULL, `historyRefsJson` TEXT NOT NULL, `hiddenAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_hidden_songs_uri` ON `hidden_songs` (`uri`)")
+        sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_hidden_songs_hiddenAt` ON `hidden_songs` (`hiddenAt`)")
+        sqlite.version = 11
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
+            .addMigrations(ZephyrDatabase.MIGRATION_11_12)
+            .allowMainThreadQueries()
+            .build()
+        ZephyrDatabase.ensureBuiltInFontsSeeded(roomDb.fontDao())
+        val fonts = roomDb.fontDao().getAllWithVariantsSnapshot()
+        assertTrue(fonts.size >= com.example.model.BuiltInFontCatalog.entries.size)
+        assertTrue(fonts.any { it.family.id == com.example.model.FontIds.SYSTEM_DEFAULT })
+        assertTrue(fonts.any { it.family.id == com.example.model.FontIds.INTER })
+
+        roomDb.close()
+        dbFile.delete()
+    }
+
+    private fun buildSyntheticSfntTtf(
+        familyName: String,
+        subfamilyName: String,
+        weight: Int,
+        isItalic: Boolean,
+        includeWghtAxis: Boolean
+    ): ByteArray {
+        val tables = mutableListOf<Pair<String, ByteArray>>()
+        tables += "head" to ByteArray(54)
+
+        // Tabla OS/2 mínima de 64 bytes con usWeightClass y fsSelection
+        val os2 = ByteBuffer.allocate(64).order(ByteOrder.BIG_ENDIAN).apply {
+            putShort(4, weight.toShort())
+            putShort(62, (if (isItalic) 0x0001 else 0x0040).toShort())
+        }.array()
+        tables += "OS/2" to os2
+
+        // Tabla name UTF-16BE platform=3 language=0x0409 (nameId 1=family, 2=subfamily)
+        val famUtf16 = familyName.toByteArray(Charsets.UTF_16BE)
+        val subUtf16 = subfamilyName.toByteArray(Charsets.UTF_16BE)
+        val nameHeaderSize = 6 + 2 * 12
+        val nameBuf = ByteBuffer.allocate(nameHeaderSize + famUtf16.size + subUtf16.size).order(ByteOrder.BIG_ENDIAN).apply {
+            putShort(0) // format
+            putShort(2) // count
+            putShort(nameHeaderSize.toShort()) // stringOffset
+            // Rec 0: family (id=1)
+            putShort(3); putShort(1); putShort(0x0409); putShort(1); putShort(famUtf16.size.toShort()); putShort(0)
+            // Rec 1: subfamily (id=2)
+            putShort(3); putShort(1); putShort(0x0409); putShort(2); putShort(subUtf16.size.toShort()); putShort(famUtf16.size.toShort())
+            put(famUtf16)
+            put(subUtf16)
+        }.array()
+        tables += "name" to nameBuf
+
+        if (includeWghtAxis) {
+            val fvar = ByteBuffer.allocate(36).order(ByteOrder.BIG_ENDIAN).apply {
+                putShort(1); putShort(0) // version 1.0
+                putShort(16) // axesArrayOffset
+                putShort(2)  // reserved
+                putShort(1)  // axisCount
+                putShort(20) // axisSize
+                putShort(0); putShort(0)
+                // Axis record (20 bytes)
+                put("wght".toByteArray(Charsets.ISO_8859_1))
+                putInt(100 shl 16)
+                putInt(400 shl 16)
+                putInt(900 shl 16)
+                putShort(0); putShort(256)
+            }.array()
+            tables += "fvar" to fvar
+        }
+
+        val numTables = tables.size
+        val dirSize = 12 + numTables * 16
+        val totalPayload = tables.sumOf { it.second.size }
+        val out = ByteBuffer.allocate(dirSize + totalPayload).order(ByteOrder.BIG_ENDIAN)
+        out.putInt(0x00010000)
+        out.putShort(numTables.toShort())
+        out.putShort(16); out.putShort(0); out.putShort(0)
+        var cursor = dirSize
+        tables.forEach { (tag, payload) ->
+            out.put(tag.toByteArray(Charsets.ISO_8859_1))
+            out.putInt(0) // checkSum
+            out.putInt(cursor)
+            out.putInt(payload.size)
+            cursor += payload.size
+        }
+        tables.forEach { (_, payload) -> out.put(payload) }
+        return out.array()
     }
 
     private fun buildFlacHeaderBytes(sampleRate: Int, channels: Int, bitsPerSample: Int, totalSamples: Long): ByteArray {

@@ -32,12 +32,16 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
    - **Modo Avanzado**: 10 a 31 bandas paramétricas (Frecuencia, Ganancia y Factor Q), Preamp, Limitador anti-clipping, Balance L/R y gráfica de respuesta en tiempo real.
    - 13 presets integrados + creación, edición, borrado, importación/exportación JSON y asignación automática por canción o álbum.
 
-5. **Interfaz Material 3 Expressive + Terminal integrada `.zx`**
-   - Tipografía principal **Roboto Flex**, botones morfables, retroalimentación háptica opcional y selector de **Nivel de efectos** (Máximo / Equilibrado / Mínimo / Desactivado) con ajuste automático para dispositivos con poca RAM.
+5. **Sistema completo de Tipografía, Interfaz Material 3 Expressive + Terminal `.zx`**
+   - **Fuente del sistema** por defecto (`FontFamily.Default`) + fuentes ligeras de código abierto incluidas (`Roboto Flex`, `Plus Jakarta Sans`, `Space Grotesk`, `Playfair Display`, `JetBrains Mono`, `Inter`, `Poppins`, `Nunito`, `Lora`, `Fira Code`), documentadas en `FONT_LICENSES.md`.
+   - **Importación local (SAF)**: admite `.ttf`, `.otf` y `.ttc` con validación binaria OpenType/TrueType (`FontFileParser`), ejes variables (`wght`/`slnt`), favoritas, renombrado y borrado físico seguro.
+   - **Buscador opcional Fontsource**: desactivado por defecto (0 peticiones de red); al activarse permite explorar el catálogo público, previsualizar y descargar TTF offline vía CDN jsDelivr.
+   - **Zonas, escalas, colores y presets**: zonas independientes (`Toda la app`, `Títulos`, `Cuerpo`, `Reproductor`, `Letras`, `Terminal`, `Números y tiempos` con dígitos tabulares `tnum`), escala global (`80–150%`), seguir tamaño del sistema, 5 presets incluidos (`Sistema`, `Moderno`, `Minimalista`, `Editorial`, `Código`), presets propios y paquetes portables JSON.
    - Consola dentro de la app (`MuZicBit Shell`) con autocompletado, macros, alias, scripts `.zx` y sincronización en vivo con DataStore.
    - Ejemplos:
      - `theme set amoled`
      - `accent set #FF4081`
+     - `font list` / `font set titles "Playfair Display"` / `font size numbers 110` / `font preset "Editorial"`
      - `ui effects balanced`
      - `lyrics preset "Pixel"`
      - `lyrics panel full` / `lyrics online auto-upgrade` / `lyrics online upgrade`
