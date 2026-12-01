@@ -4161,4 +4161,258 @@ class ExampleRobolectricTest {
         }
         return -1
     }
+
+    @Test
+    fun `lyricsFormatParser parses ttml richsync plain qrc yrc krc and rejects encrypted files`() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body>
+                <div>
+                  <p begin="00:01.000" end="00:03.500">
+                    <span begin="00:01.000" end="00:01.500">Hello</span>
+                    <span begin="00:01.600" end="00:02.400">world</span>
+                    <span ttm:role="x-translation">Hola mundo</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val ttmlRes = com.example.lyrics.LyricsFormatParser.parseBytes(ttml.toByteArray(), "song.ttml")
+        assertTrue(ttmlRes is com.example.lyrics.LyricsParseResult.Success)
+        ttmlRes as com.example.lyrics.LyricsParseResult.Success
+        assertEquals(com.example.lyrics.LyricsFileFormat.TTML, ttmlRes.format)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, ttmlRes.qualityType)
+        assertEquals(1, ttmlRes.document.lines.size)
+        assertEquals(2, ttmlRes.document.lines[0].words.size)
+        assertEquals("Hola mundo", ttmlRes.document.lines[0].secondaryText)
+
+        val richSyncJson = """
+            {
+              "lines": [
+                {
+                  "ts": 2000,
+                  "te": 4200,
+                  "t": "Brilla fuerte",
+                  "l": [
+                    { "c": "Shine", "o": 0, "d": 500 },
+                    { "c": " bright", "o": 500, "d": 700 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val richRes = com.example.lyrics.LyricsFormatParser.parseBytes(richSyncJson.toByteArray(), "track.json")
+        assertTrue(richRes is com.example.lyrics.LyricsParseResult.Success)
+        richRes as com.example.lyrics.LyricsParseResult.Success
+        assertEquals(com.example.lyrics.LyricsFileFormat.RICHSYNC_JSON, richRes.format)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, richRes.qualityType)
+        assertEquals(2000L, richRes.document.lines[0].words[0].startMs)
+        assertEquals(2500L, richRes.document.lines[0].words[1].startMs)
+        assertEquals("Brilla fuerte", richRes.document.lines[0].secondaryText)
+
+        val plainQrc = "[1000,1500]Hello(1000,400) World(1400,600)"
+        val qrcRes = com.example.lyrics.LyricsFormatParser.parseBytes(plainQrc.toByteArray(), "plain.qrc")
+        assertTrue(qrcRes is com.example.lyrics.LyricsParseResult.Success)
+        assertEquals(com.example.lyrics.LyricsFileFormat.QRC, (qrcRes as com.example.lyrics.LyricsParseResult.Success).format)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, qrcRes.qualityType)
+
+        val plainYrc = "[2000,1200](2000,300)Shine(2300,500) on"
+        val yrcRes = com.example.lyrics.LyricsFormatParser.parseBytes(plainYrc.toByteArray(), "plain.yrc")
+        assertTrue(yrcRes is com.example.lyrics.LyricsParseResult.Success)
+        assertEquals(com.example.lyrics.LyricsFileFormat.YRC, (yrcRes as com.example.lyrics.LyricsParseResult.Success).format)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, yrcRes.qualityType)
+
+        val plainKrc = "[3000,1500]<0,500,0>Echo <500,700,0>here"
+        val krcRes = com.example.lyrics.LyricsFormatParser.parseBytes(plainKrc.toByteArray(), "plain.krc")
+        assertTrue(krcRes is com.example.lyrics.LyricsParseResult.Success)
+        krcRes as com.example.lyrics.LyricsParseResult.Success
+        assertEquals(com.example.lyrics.LyricsFileFormat.KRC, krcRes.format)
+        assertEquals(3000L, krcRes.document.lines[0].words[0].startMs)
+        assertEquals(3500L, krcRes.document.lines[0].words[1].startMs)
+
+        // Rechazo estricto sin descifrado de KRC binario, hex QRC y JSON marcado como cifrado
+        val krcBinary = "krc1".toByteArray() + byteArrayOf(0x01, 0x02, 0x03, 0x04)
+        val krcErr = com.example.lyrics.LyricsFormatParser.parseBytes(krcBinary, "encrypted.krc")
+        assertTrue(krcErr is com.example.lyrics.LyricsParseResult.Error)
+        assertTrue((krcErr as com.example.lyrics.LyricsParseResult.Error).isEncrypted)
+        assertEquals(com.example.lyrics.LyricsFormatParser.ENCRYPTED_LYRICS_ERROR, krcErr.message)
+
+        val hexQrc = "A1B2C3D4".repeat(16)
+        val qrcErr = com.example.lyrics.LyricsFormatParser.parseBytes(hexQrc.toByteArray(), "encrypted.qrc")
+        assertTrue(qrcErr is com.example.lyrics.LyricsParseResult.Error && qrcErr.isEncrypted)
+
+        val encryptedJson = """{"encrypted":true,"payload":"abc"}"""
+        val jsonErr = com.example.lyrics.LyricsFormatParser.parseBytes(encryptedJson.toByteArray(), "locked.json")
+        assertTrue(jsonErr is com.example.lyrics.LyricsParseResult.Error && jsonErr.isEncrypted)
+    }
+
+    @Test
+    fun `lyrics batch import provider preferences terminal commands and backup roundtrip work end to end`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZephyrDatabase::class.java).allowMainThreadQueries().build()
+        val settingsRepo = SettingsRepository(context)
+        val scanner = com.example.data.scanner.LibraryScanner(context, db.songDao(), db.folderDao())
+        val tagEditor = AudioTagEditor(context)
+
+        val providerA = object : com.example.lyrics.LyricsProvider {
+            override val id = "provider_a"
+            override val displayName = "Provider A"
+            override val priority = 90
+            override suspend fun getBestMatch(query: com.example.lyrics.LyricsSearchQuery): com.example.lyrics.LyricsProviderResult? {
+                return search(query).firstOrNull()
+            }
+            override suspend fun search(query: com.example.lyrics.LyricsSearchQuery): List<com.example.lyrics.LyricsProviderResult> {
+                return listOf(
+                    com.example.lyrics.LyricsProviderResult(
+                        providerId = id,
+                        providerName = displayName,
+                        remoteId = 1L,
+                        title = query.title,
+                        artist = query.artist,
+                        album = query.album,
+                        durationSec = (query.durationMs / 1000.0),
+                        instrumental = false,
+                        syncedLyrics = "[00:01.00] Line from A",
+                        plainLyrics = "",
+                        qualityType = com.example.model.LyricsQualityType.LINE_BY_LINE
+                    )
+                )
+            }
+        }
+        val providerB = object : com.example.lyrics.LyricsProvider {
+            override val id = "provider_b"
+            override val displayName = "Provider B"
+            override val priority = 50
+            override suspend fun getBestMatch(query: com.example.lyrics.LyricsSearchQuery): com.example.lyrics.LyricsProviderResult? {
+                return search(query).firstOrNull()
+            }
+            override suspend fun search(query: com.example.lyrics.LyricsSearchQuery): List<com.example.lyrics.LyricsProviderResult> {
+                return listOf(
+                    com.example.lyrics.LyricsProviderResult(
+                        providerId = id,
+                        providerName = displayName,
+                        remoteId = 2L,
+                        title = query.title,
+                        artist = query.artist,
+                        album = query.album,
+                        durationSec = (query.durationMs / 1000.0),
+                        instrumental = false,
+                        syncedLyrics = "[00:01.00] <00:01.00>Word <00:01.50>from <00:02.00>B",
+                        plainLyrics = "",
+                        qualityType = com.example.model.LyricsQualityType.WORD_BY_WORD
+                    )
+                )
+            }
+        }
+
+        val onlineRepo = com.example.data.repository.OnlineLyricsRepository(
+            context = context,
+            settingsRepository = settingsRepo,
+            savedLyricsDao = db.savedLyricsDao(),
+            songDao = db.songDao(),
+            pendingLyricsDao = db.pendingLyricsDao(),
+            providers = listOf(providerA, providerB),
+            networkAvailabilityChecker = { true },
+            minRequestIntervalMs = 0L
+        )
+        val libRepo = com.example.data.repository.LibraryRepository(
+            context = context,
+            songDao = db.songDao(),
+            folderDao = db.folderDao(),
+            playlistDao = db.playlistDao(),
+            playbackHistoryDao = db.playbackHistoryDao(),
+            smartPlaylistDao = db.smartPlaylistDao(),
+            scanner = scanner,
+            tagEditor = tagEditor,
+            scrobbleDao = db.scrobbleDao(),
+            savedLyricsDao = db.savedLyricsDao(),
+            onlineLyricsRepository = onlineRepo,
+            settingsRepository = settingsRepo
+        )
+
+        db.songDao().insertSongsIgnore(
+            listOf(
+                SongEntity(
+                    uri = "content://imp/1", fileName = "01 - Starlight.flac", folderPath = "/music", folderUri = "tree://m",
+                    title = "Starlight", artist = "Muse", album = "Black Holes", albumArtist = "Muse",
+                    year = 2006, genre = "Rock", trackNumber = 1, discNumber = 1,
+                    durationMs = 240_000L, sizeBytes = 10_000_000L, format = "FLAC", bitDepth = 24, sampleRate = 96_000,
+                    bitrateKbps = 2500, channels = 2, isSingle = false, isFavorite = false, dateAdded = 10L, dateModified = 10L
+                )
+            )
+        )
+        val song = db.songDao().getAllSongsSnapshot().first().toDomain()
+
+        // Matcher & importación por lotes SAF (incluyendo rechazo de archivo cifrado sin interrumpir lote)
+        val matched = com.example.lyrics.LyricsFilenameMatcher.findBestSongMatch("01 - Muse - Starlight.ttml", listOf(song))
+        assertEquals(song.uri, matched?.uri)
+
+        val tempDir = File(context.cacheDir, "lyrics_batch_test").apply { mkdirs() }
+        val okFile = File(tempDir, "01 - Muse - Starlight.ttml").apply {
+            writeText("""<tt><body><div><p begin="00:01.000" end="00:03.000"><span begin="00:01.000" end="00:02.000">Far</span> <span begin="00:02.000" end="00:03.000">away</span></p></div></body></tt>""")
+        }
+        val encFile = File(tempDir, "secret.krc").apply {
+            writeBytes("krc1".toByteArray() + byteArrayOf(0x05, 0x06, 0x07))
+        }
+        val unmatchedFile = File(tempDir, "Unknown Song.lrc").apply {
+            writeText("[00:02.00] Unmatched lyric line")
+        }
+
+        val batchReport = libRepo.importLyricsBatch(
+            listOf(
+                android.net.Uri.fromFile(okFile),
+                android.net.Uri.fromFile(encFile),
+                android.net.Uri.fromFile(unmatchedFile)
+            )
+        )
+        assertEquals(3, batchReport.totalFiles)
+        assertEquals(1, batchReport.importedCount)
+        assertEquals(1, batchReport.encryptedCount)
+        assertEquals(1, batchReport.noMatchCount)
+
+        val resolved = libRepo.resolveLyricsForSong(song, triggerBackgroundAuto = false)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, resolved.qualityType)
+        assertEquals(com.example.model.LyricsVersionChoice.LOCAL, resolved.activeVersion)
+        assertTrue(resolved.sourceLabel.startsWith("import:ttml"))
+
+        // Proveedores configurables y ranking estricto (WORD_BY_WORD gana aunque provider_a tenga prioridad 90)
+        settingsRepo.setOnlineLyricsSearchEnabled(true)
+        val bestWord = onlineRepo.fetchBestForSong(song)
+        assertEquals("provider_b", bestWord?.providerId)
+        assertEquals(com.example.model.LyricsQualityType.WORD_BY_WORD, bestWord?.qualityType)
+
+        // Desactivar provider_b deja solo provider_a
+        settingsRepo.setLyricsProviderEnabled("provider_b", enabled = false)
+        val bestAfterDisable = onlineRepo.fetchBestForSong(song)
+        assertEquals("provider_a", bestAfterDisable?.providerId)
+
+        // Comandos de terminal y round-trip en Backup JSON
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val engine: TerminalEngine = koin.get()
+        val koinSettings: SettingsRepository = koin.get()
+        val backupManager: ZephyrBackupManager = koin.get()
+
+        assertFalse(engine.executeCommand("lyrics providers disable lrclib").isError)
+        assertFalse(engine.executeCommand("lyrics providers priority lrclib 220").isError)
+        val prefBeforeBackup = koinSettings.getCurrentSettings().lyricsProviderPrefs.find { it.id == "lrclib" }!!
+        assertFalse(prefBeforeBackup.enabled)
+        assertEquals(220, prefBeforeBackup.priority)
+
+        val json = backupManager.exportBackupJson()
+        assertFalse(engine.executeCommand("lyrics providers enable lrclib").isError)
+        assertFalse(engine.executeCommand("lyrics providers priority lrclib 100").isError)
+        assertTrue(koinSettings.getCurrentSettings().lyricsProviderPrefs.find { it.id == "lrclib" }!!.enabled)
+
+        val restore = backupManager.importBackupJson(json)
+        assertTrue(restore.success)
+        val prefRestored = koinSettings.getCurrentSettings().lyricsProviderPrefs.find { it.id == "lrclib" }!!
+        assertFalse(prefRestored.enabled)
+        assertEquals(220, prefRestored.priority)
+
+        tempDir.deleteRecursively()
+        db.close()
+    }
 }

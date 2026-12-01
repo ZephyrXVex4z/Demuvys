@@ -455,7 +455,9 @@ fun LyricsCustomizationSheet(
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
     pendingJobsCount: Int = 0,
     onOpenSavedLyricsManager: (() -> Unit)? = null,
-    onOpenOnlineSearch: (() -> Unit)? = null
+    onOpenOnlineSearch: (() -> Unit)? = null,
+    onOpenLyricsProviders: (() -> Unit)? = null,
+    onImportBatchLyrics: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -513,7 +515,9 @@ fun LyricsCustomizationSheet(
                     savedLyricsCount = savedLyricsCount,
                     bulkProgress = bulkProgress,
                     pendingJobsCount = pendingJobsCount,
-                    onOpenSavedLyricsManager = onOpenSavedLyricsManager ?: {}
+                    onOpenSavedLyricsManager = onOpenSavedLyricsManager ?: {},
+                    onOpenLyricsProviders = onOpenLyricsProviders,
+                    onImportBatchLyrics = onImportBatchLyrics
                 )
             }
         }
@@ -532,7 +536,9 @@ fun LyricsCustomizationContent(
     savedLyricsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
     pendingJobsCount: Int = 0,
-    onOpenSavedLyricsManager: () -> Unit = {}
+    onOpenSavedLyricsManager: () -> Unit = {},
+    onOpenLyricsProviders: (() -> Unit)? = null,
+    onImportBatchLyrics: (() -> Unit)? = null
 ) {
     val lyrics = settings.lyrics
     val autoLyricsAllowed = LocalCapabilities.current.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
@@ -1081,6 +1087,37 @@ fun LyricsCustomizationContent(
                         AppVectorIcon(AppIcon.FOLDER_SPECIAL, null, size = 16.dp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Gestionar letras guardadas ($savedLyricsCount)")
+                    }
+                    if (onOpenLyricsProviders != null || onImportBatchLyrics != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (onOpenLyricsProviders != null) {
+                                OutlinedButton(
+                                    onClick = onOpenLyricsProviders,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("open_lyrics_providers_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.PUBLIC, null, size = 16.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Proveedores de letras", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (onImportBatchLyrics != null) {
+                                OutlinedButton(
+                                    onClick = onImportBatchLyrics,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lyrics_batch_import_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.UPLOAD_FILE, null, size = 16.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Importar letras (lote)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
                     }
                     if (bulkProgress.finished && bulkProgress.statusMessage.isNotBlank()) {
                         Text(

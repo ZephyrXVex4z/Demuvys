@@ -19,6 +19,7 @@ import com.example.lyrics.LyricsProvider
 import com.example.lyrics.LyricsProviderResult
 import com.example.lyrics.LyricsSearchQuery
 import com.example.model.LrcParser
+import com.example.model.LyricsProviderPref
 import com.example.model.LyricsQualityType
 import com.example.model.OnlineLyricsMode
 import com.example.model.Song
@@ -155,6 +156,16 @@ class OnlineLyricsDisabledException :
 
 class OnlineLyricsNetworkBlockedException(message: String) : IllegalStateException(message)
 
+data class LyricsProviderConfigUiState(
+    val id: String,
+    val displayName: String,
+    val description: String,
+    val supportedFormatsLabel: String,
+    val enabled: Boolean,
+    val priority: Int,
+    val isBuiltInOfficial: Boolean
+)
+
 /**
  * Repositorio extensible de búsqueda de letras online con:
  * - Proveedores múltiples (`LyricsProvider`), con `LrclibLyricsProvider` por defecto
@@ -211,6 +222,44 @@ class OnlineLyricsRepository(
         registeredProviders.sortedByDescending { it.priority }
     }
 
+    fun getConfiguredProvidersUiState(
+        prefs: List<LyricsProviderPref>
+    ): List<LyricsProviderConfigUiState> {
+        val prefMap = prefs.associateBy { it.id.trim().lowercase() }
+        val raw = synchronized(registeredProviders) { registeredProviders.toList() }
+        return raw.map { provider ->
+            val p = prefMap[provider.id.trim().lowercase()]
+            LyricsProviderConfigUiState(
+                id = provider.id,
+                displayName = provider.displayName,
+                description = provider.description,
+                supportedFormatsLabel = provider.supportedFormatsLabel,
+                enabled = p?.enabled ?: true,
+                priority = p?.priority ?: provider.priority,
+                isBuiltInOfficial = provider.isBuiltInOfficial
+            )
+        }.sortedWith(
+            compareByDescending<LyricsProviderConfigUiState> { it.enabled }
+                .thenByDescending { it.priority }
+                .thenBy { it.displayName }
+        )
+    }
+
+    private fun resolveActiveProvidersAndPriorities(
+        prefs: List<LyricsProviderPref>
+    ): Pair<List<LyricsProvider>, Map<String, Int>> {
+        val prefMap = prefs.associateBy { it.id.trim().lowercase() }
+        val raw = synchronized(registeredProviders) { registeredProviders.toList() }
+        val priorityMap = raw.associate { provider ->
+            val effectivePriority = prefMap[provider.id.trim().lowercase()]?.priority ?: provider.priority
+            provider.id to effectivePriority
+        }
+        val active = raw
+            .filter { provider -> prefMap[provider.id.trim().lowercase()]?.enabled ?: true }
+            .sortedByDescending { provider -> priorityMap[provider.id] ?: provider.priority }
+        return active to priorityMap
+    }
+
     suspend fun isOnlineSearchEnabled(): Boolean =
         settingsRepository.getCurrentSettings().onlineLyricsSearchEnabled
 
@@ -262,8 +311,8 @@ class OnlineLyricsRepository(
             durationMs = song.durationMs
         )
 
-        val providers = getProvidersSnapshot()
-        val priorityMap = providers.associate { it.id to it.priority }
+        val (providers, priorityMap) = resolveActiveProvidersAndPriorities(settings.lyricsProviderPrefs)
+        if (providers.isEmpty()) return@withContext null
         val allResults = mutableListOf<LyricsProviderResult>()
 
         for (provider in providers) {
@@ -315,8 +364,12 @@ class OnlineLyricsRepository(
             freeTextQuery = if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) "$cleanArtist $cleanTitle".trim() else null
         )
 
-        val providers = getProvidersSnapshot()
-        val priorityMap = providers.associate { it.id to it.priority }
+        val (providers, priorityMap) = resolveActiveProvidersAndPriorities(settings.lyricsProviderPrefs)
+        if (providers.isEmpty()) {
+            throw OnlineLyricsNetworkBlockedException(
+                "Todos los proveedores de letras están desactivados. Activa al menos uno en Proveedores de letras."
+            )
+        }
         val allResults = mutableListOf<LyricsProviderResult>()
         var lastNetworkError: Exception? = null
 

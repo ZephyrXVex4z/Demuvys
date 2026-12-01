@@ -51,6 +51,8 @@ import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsProviderCodec
+import com.example.model.LyricsProviderPref
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
@@ -233,6 +235,7 @@ class SettingsRepository(private val context: Context) {
         val LASTFM_SETTINGS_JSON = stringPreferencesKey("lastfm_settings_json")
         val ICONS_JSON = stringPreferencesKey("icons_json")
         val TYPOGRAPHY_JSON = stringPreferencesKey("typography_json")
+        val LYRICS_PROVIDERS_JSON = stringPreferencesKey("lyrics_providers_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -403,7 +406,8 @@ class SettingsRepository(private val context: Context) {
             customCommands = customCommands,
             lastFm = lastFm,
             icons = icons,
-            typography = typography
+            typography = typography,
+            lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON])
         )
     }
 
@@ -1002,6 +1006,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LASTFM_SETTINGS_JSON] = LastFmSettingsCodec.encode(s.lastFm).toString()
             prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(s.icons).toString()
             prefs[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(s.typography)
+            prefs[Keys.LYRICS_PROVIDERS_JSON] = LyricsProviderCodec.encode(s.lyricsProviderPrefs)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
@@ -1264,5 +1269,42 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CUSTOM_COMMANDS_JSON] = MacroAndCommandCodec.encodeCustomCommands(next)
         }
         return true
+    }
+
+    // ==========================================
+    // Proveedores de letras (habilitación y prioridad)
+    // ==========================================
+
+    suspend fun setLyricsProviderPrefs(list: List<LyricsProviderPref>) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_PROVIDERS_JSON] = LyricsProviderCodec.encode(list)
+        }
+    }
+
+    suspend fun setLyricsProviderEnabled(providerId: String, enabled: Boolean, defaultPriority: Int = 100) {
+        val cleanId = providerId.trim().lowercase()
+        if (cleanId.isBlank()) return
+        val current = getCurrentSettings().lyricsProviderPrefs.toMutableList()
+        val idx = current.indexOfFirst { it.id.equals(cleanId, ignoreCase = true) }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(enabled = enabled)
+        } else {
+            current += LyricsProviderPref(id = cleanId, enabled = enabled, priority = defaultPriority)
+        }
+        setLyricsProviderPrefs(current)
+    }
+
+    suspend fun setLyricsProviderPriority(providerId: String, priority: Int, defaultEnabled: Boolean = true) {
+        val cleanId = providerId.trim().lowercase()
+        if (cleanId.isBlank()) return
+        val clamped = priority.coerceIn(-999, 9999)
+        val current = getCurrentSettings().lyricsProviderPrefs.toMutableList()
+        val idx = current.indexOfFirst { it.id.equals(cleanId, ignoreCase = true) }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(priority = clamped)
+        } else {
+            current += LyricsProviderPref(id = cleanId, enabled = defaultEnabled, priority = clamped)
+        }
+        setLyricsProviderPrefs(current)
     }
 }

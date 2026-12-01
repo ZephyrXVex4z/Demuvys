@@ -22,6 +22,7 @@ import com.example.data.repository.OnlineLyricsNetworkBlockedException
 import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
+import com.example.lyrics.LyricsImportPreview
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
@@ -120,6 +121,12 @@ class PlayerViewModel(
 
     private val _onlineLyricsError = MutableStateFlow<String?>(null)
     val onlineLyricsError: StateFlow<String?> = _onlineLyricsError.asStateFlow()
+
+    private val _lyricsImportPreview = MutableStateFlow<LyricsImportPreview?>(null)
+    val lyricsImportPreview: StateFlow<LyricsImportPreview?> = _lyricsImportPreview.asStateFlow()
+
+    private val _lyricsImportError = MutableStateFlow<String?>(null)
+    val lyricsImportError: StateFlow<String?> = _lyricsImportError.asStateFlow()
 
     private val _albumAccentColor = MutableStateFlow<Color?>(null)
     val albumAccentColor: StateFlow<Color?> = _albumAccentColor.asStateFlow()
@@ -441,6 +448,45 @@ class PlayerViewModel(
                 _editorFeedback.tryEmit("Archivo .lrc guardado junto a la canción.")
             }.onFailure { err ->
                 _editorFeedback.tryEmit(err.message ?: "No se pudo guardar el archivo .lrc.")
+            }
+        }
+    }
+
+    fun inspectLyricsImport(uri: Uri) {
+        viewModelScope.launch {
+            _lyricsImportError.value = null
+            val res = libraryRepository.inspectLyricsUri(uri)
+            res.onSuccess { preview ->
+                _lyricsImportPreview.value = preview
+            }.onFailure { err ->
+                _lyricsImportPreview.value = null
+                _lyricsImportError.value = err.message ?: "No se pudo leer el archivo de letras."
+            }
+        }
+    }
+
+    fun dismissLyricsImportPreview() {
+        _lyricsImportPreview.value = null
+    }
+
+    fun clearLyricsImportError() {
+        _lyricsImportError.value = null
+    }
+
+    fun confirmLyricsImport(preview: LyricsImportPreview, alsoSaveLrcBesideSong: Boolean = false) {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            val res = libraryRepository.applyImportedLyricsToSong(current, preview, alsoSaveLrcBesideSong)
+            _lyricsImportPreview.value = null
+            res.onSuccess {
+                val resolution = libraryRepository.resolveLyricsForSong(current, triggerBackgroundAuto = false)
+                _lyricsResolution.value = resolution
+                _lyrics.value = resolution.document
+                _lyricsRawText.value = resolution.rawText
+                val extra = if (alsoSaveLrcBesideSong) " y exportada como .lrc" else ""
+                _editorFeedback.tryEmit("Letra (${preview.format.displayLabel}) asociada a '${current.title}'$extra.")
+            }.onFailure { err ->
+                _lyricsImportError.value = err.message ?: "No se pudo aplicar la letra importada."
             }
         }
     }

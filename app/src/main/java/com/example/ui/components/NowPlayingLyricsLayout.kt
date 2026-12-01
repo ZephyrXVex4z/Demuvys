@@ -84,12 +84,29 @@ import com.example.ui.theme.ZephyrMotion
 import com.example.ui.theme.resolveLyricsFontFamily
 import kotlinx.coroutines.flow.StateFlow
 
-fun formatLyricsSourceName(rawSource: String): String = when (rawSource.trim().lowercase()) {
-    "local" -> "Local"
-    "lrclib" -> "LRCLIB"
-    "manual" -> "Editada"
-    "" -> "Sin fuente"
-    else -> rawSource.uppercase()
+fun formatLyricsSourceName(rawSource: String): String {
+    val clean = rawSource.trim().lowercase()
+    return when {
+        clean == "local" -> "Local"
+        clean == "lrclib" -> "LRCLIB"
+        clean == "manual" -> "Editada"
+        clean.startsWith("import:") -> {
+            val fmt = when (clean.removePrefix("import:")) {
+                "enhanced_lrc" -> "LRC+"
+                "lrc" -> "LRC"
+                "ttml" -> "TTML"
+                "richsync_json" -> "RichSync"
+                "qrc" -> "QRC"
+                "yrc" -> "YRC"
+                "krc" -> "KRC"
+                "plain_text" -> "TXT"
+                else -> clean.removePrefix("import:").uppercase()
+            }
+            "Importada ($fmt)"
+        }
+        clean.isEmpty() -> "Sin fuente"
+        else -> rawSource.uppercase()
+    }
 }
 
 @Composable
@@ -123,6 +140,7 @@ fun NowPlayingLyricsLayout(
     onAdjustOffset: (Long) -> Unit,
     onOpenOptions: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
+    onImportLyrics: () -> Unit = {},
     onSaveLrcBesideSong: () -> Unit,
     onSelectVersion: (LyricsVersionChoice) -> Unit,
     onOpenQueue: () -> Unit,
@@ -266,6 +284,7 @@ fun NowPlayingLyricsLayout(
                     onSetFullscreen = onSetLyricsFullscreen,
                     onOpenOptions = onOpenOptions,
                     onOpenOnlineSearch = onOpenOnlineSearch,
+                    onImportLyrics = onImportLyrics,
                     onSaveLrcBesideSong = onSaveLrcBesideSong,
                     onSelectVersion = onSelectVersion,
                     onAdjustOffset = onAdjustOffset,
@@ -345,6 +364,7 @@ fun NowPlayingLyricsLayout(
                     onSetFullscreen = onSetLyricsFullscreen,
                     onOpenOptions = onOpenOptions,
                     onOpenOnlineSearch = onOpenOnlineSearch,
+                    onImportLyrics = onImportLyrics,
                     onSaveLrcBesideSong = onSaveLrcBesideSong,
                     onSelectVersion = onSelectVersion,
                     onAdjustOffset = onAdjustOffset,
@@ -498,6 +518,7 @@ fun NowPlayingLyricsLayout(
                     onSetFullscreen = onSetLyricsFullscreen,
                     onOpenOptions = onOpenOptions,
                     onOpenOnlineSearch = onOpenOnlineSearch,
+                    onImportLyrics = onImportLyrics,
                     onSaveLrcBesideSong = onSaveLrcBesideSong,
                     onSelectVersion = onSelectVersion,
                     onAdjustOffset = onAdjustOffset,
@@ -686,6 +707,7 @@ fun SyncedLyricsPanel(
     onSetFullscreen: (Boolean) -> Unit = {},
     onOpenOptions: () -> Unit,
     onOpenOnlineSearch: () -> Unit = {},
+    onImportLyrics: () -> Unit = {},
     onSaveLrcBesideSong: () -> Unit = {},
     onSelectVersion: (LyricsVersionChoice) -> Unit = {},
     onAdjustOffset: (Long) -> Unit,
@@ -845,6 +867,19 @@ fun SyncedLyricsPanel(
                                     size = 18.dp
                                 )
                             }
+                            IconButton(
+                                onClick = onImportLyrics,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("lyrics_import_button")
+                            ) {
+                                AppVectorIcon(
+                                    icon = AppIcon.UPLOAD_FILE,
+                                    contentDescription = "Importar letra",
+                                    tint = Color.White,
+                                    size = 18.dp
+                                )
+                            }
                             if (hasLyricsToSave) {
                                 IconButton(
                                     onClick = onSaveLrcBesideSong,
@@ -970,13 +1005,26 @@ fun SyncedLyricsPanel(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        FilledTonalButton(
-                            onClick = onOpenOnlineSearch,
-                            modifier = Modifier.testTag("lyrics_empty_search_button")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            AppVectorIcon(AppIcon.SEARCH, null, size = 18.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Buscar letra")
+                            FilledTonalButton(
+                                onClick = onOpenOnlineSearch,
+                                modifier = Modifier.testTag("lyrics_empty_search_button")
+                            ) {
+                                AppVectorIcon(AppIcon.SEARCH, null, size = 18.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Buscar letra")
+                            }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onImportLyrics,
+                                modifier = Modifier.testTag("lyrics_empty_import_button")
+                            ) {
+                                AppVectorIcon(AppIcon.UPLOAD_FILE, null, size = 18.dp, tint = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Importar archivo", color = Color.White)
+                            }
                         }
                     }
                 } else {

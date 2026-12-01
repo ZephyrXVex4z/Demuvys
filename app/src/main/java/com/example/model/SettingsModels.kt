@@ -676,6 +676,53 @@ object LyricsPresetCodec {
     }
 }
 
+data class LyricsProviderPref(
+    val id: String,
+    val enabled: Boolean = true,
+    val priority: Int = 100
+)
+
+object LyricsProviderCodec {
+    fun defaultPrefs(): List<LyricsProviderPref> = listOf(
+        LyricsProviderPref(id = "lrclib", enabled = true, priority = 100)
+    )
+
+    fun encode(prefs: List<LyricsProviderPref>): String {
+        val arr = JSONArray()
+        prefs.distinctBy { it.id.trim().lowercase() }
+            .filter { it.id.isNotBlank() }
+            .forEach { item ->
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id.trim().lowercase())
+                        .put("enabled", item.enabled)
+                        .put("priority", item.priority)
+                )
+            }
+        return arr.toString()
+    }
+
+    fun decode(rawJson: String?): List<LyricsProviderPref> {
+        if (rawJson.isNullOrBlank()) return defaultPrefs()
+        val list = mutableListOf<LyricsProviderPref>()
+        runCatching {
+            val arr = JSONArray(rawJson)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim().lowercase()
+                if (id.isNotEmpty()) {
+                    list += LyricsProviderPref(
+                        id = id,
+                        enabled = obj.optBoolean("enabled", true),
+                        priority = obj.optInt("priority", 100)
+                    )
+                }
+            }
+        }
+        return list.ifEmpty { defaultPrefs() }
+    }
+}
+
 /**
  * Todas las preferencias persistidas en DataStore y sincronizadas en vivo entre UI y Terminal.
  */
@@ -720,5 +767,6 @@ data class UserSettings(
     val customCommands: List<CustomTerminalCommandDef> = emptyList(),
     val lastFm: LastFmSettings = LastFmSettings(),
     val icons: IconCustomizationSettings = IconCustomizationSettings(),
-    val typography: TypographySystemSettings = TypographySystemSettings()
+    val typography: TypographySystemSettings = TypographySystemSettings(),
+    val lyricsProviderPrefs: List<LyricsProviderPref> = LyricsProviderCodec.defaultPrefs()
 )

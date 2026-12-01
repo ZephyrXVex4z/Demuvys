@@ -25,7 +25,9 @@ import com.example.data.repository.BatchDeleteResult
 import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.FontRepository
 import com.example.data.repository.LibraryRepository
+import com.example.data.repository.LyricsProviderConfigUiState
 import com.example.data.repository.OnlineLyricsRepository
+import com.example.lyrics.BatchLyricsImportReport
 import java.io.File
 import com.example.experience.CapabilityManager
 import com.example.experience.CapabilitySnapshot
@@ -93,6 +95,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -159,6 +162,34 @@ class SettingsViewModel(
     val pendingLyricsJobsCount: StateFlow<Int> =
         (onlineLyricsRepository?.observePendingJobsCount() ?: flowOf(0))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val lyricsProvidersUiState: StateFlow<List<LyricsProviderConfigUiState>> =
+        settingsRepository.settingsFlow
+            .map { s ->
+                onlineLyricsRepository?.getConfiguredProvidersUiState(s.lyricsProviderPrefs)
+                    ?: s.lyricsProviderPrefs.map {
+                        LyricsProviderConfigUiState(
+                            id = it.id,
+                            displayName = if (it.id == "lrclib") "LRCLIB" else it.id.uppercase(),
+                            description = "Proveedor de letras online configurable.",
+                            supportedFormatsLabel = "Línea (.lrc), Texto",
+                            enabled = it.enabled,
+                            priority = it.priority,
+                            isBuiltInOfficial = true
+                        )
+                    }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = onlineLyricsRepository?.getConfiguredProvidersUiState(emptyList()) ?: emptyList()
+            )
+
+    private val _batchLyricsImportReport = MutableStateFlow<BatchLyricsImportReport?>(null)
+    val batchLyricsImportReport: StateFlow<BatchLyricsImportReport?> = _batchLyricsImportReport.asStateFlow()
+
+    private val _isBatchImportingLyrics = MutableStateFlow(false)
+    val isBatchImportingLyrics: StateFlow<Boolean> = _isBatchImportingLyrics.asStateFlow()
 
     val lastFmCredentialStatus: StateFlow<LastFmCredentialStatus> =
         lastFmRepository?.credentialStatus ?: MutableStateFlow(LastFmCredentialStatus())
@@ -650,6 +681,56 @@ class SettingsViewModel(
             )
             _backupStatus.value = "Letra de '${entry.title}' restaurada a su versión original."
         }
+    }
+
+    fun setLyricsProviderEnabled(providerId: String, enabled: Boolean) {
+        val item = lyricsProvidersUiState.value.find { it.id == providerId }
+        viewModelScope.launch {
+            settingsRepository.setLyricsProviderEnabled(
+                providerId = providerId,
+                enabled = enabled,
+                defaultPriority = item?.priority ?: 100
+            )
+        }
+    }
+
+    fun setLyricsProviderPriority(providerId: String, priority: Int) {
+        val item = lyricsProvidersUiState.value.find { it.id == providerId }
+        viewModelScope.launch {
+            settingsRepository.setLyricsProviderPriority(
+                providerId = providerId,
+                priority = priority,
+                defaultEnabled = item?.enabled ?: true
+            )
+        }
+    }
+
+    fun moveLyricsProviderPriority(providerId: String, delta: Int) {
+        val current = lyricsProvidersUiState.value.find { it.id == providerId } ?: return
+        viewModelScope.launch {
+            settingsRepository.setLyricsProviderPriority(
+                providerId = providerId,
+                priority = current.priority + delta,
+                defaultEnabled = current.enabled
+            )
+        }
+    }
+
+    fun importBatchLyrics(uris: List<Uri>) {
+        if (uris.isEmpty() || _isBatchImportingLyrics.value) return
+        viewModelScope.launch {
+            _isBatchImportingLyrics.value = true
+            val report = libraryRepository.importLyricsBatch(uris)
+            _batchLyricsImportReport.value = report
+            _isBatchImportingLyrics.value = false
+            _backupStatus.value =
+                "Importación de letras: ${report.importedCount}/${report.totalFiles} aplicadas" +
+                    if (report.encryptedCount > 0) " (${report.encryptedCount} cifrada(s) rechazada(s))" else "."
+        }
+    }
+
+    fun dismissBatchLyricsReport() {
+        _batchLyricsImportReport.value = null
     }
 
     // Respaldo y restauración JSON

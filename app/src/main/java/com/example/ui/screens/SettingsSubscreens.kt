@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -37,6 +40,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +85,7 @@ import com.example.ui.components.CavaCustomizationSection
 import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.IconCustomizationSection
 import com.example.ui.components.LyricsCustomizationContent
+import com.example.ui.components.LyricsProvidersContent
 import com.example.ui.components.TypographySettingsSection
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -950,9 +956,11 @@ internal fun LyricsSettingsSubscreen(
     savedLyricsCount: Int = 0,
     pendingJobsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
-    onOpenSavedLyricsManager: () -> Unit = {}
+    onOpenSavedLyricsManager: () -> Unit = {},
+    onOpenLyricsProviders: (() -> Unit)? = null,
+    onImportBatchLyrics: (() -> Unit)? = null
 ) {
-    SettingsSectionCard(title = "Letras Sincronizadas (.lrc)") {
+    SettingsSectionCard(title = "Letras Sincronizadas (.lrc, .ttml, RichSync)") {
         LyricsCustomizationContent(
             settings = settings,
             settingsViewModel = settingsViewModel,
@@ -962,7 +970,63 @@ internal fun LyricsSettingsSubscreen(
             savedLyricsCount = savedLyricsCount,
             pendingJobsCount = pendingJobsCount,
             bulkProgress = bulkProgress,
-            onOpenSavedLyricsManager = onOpenSavedLyricsManager
+            onOpenSavedLyricsManager = onOpenSavedLyricsManager,
+            onOpenLyricsProviders = onOpenLyricsProviders,
+            onImportBatchLyrics = onImportBatchLyrics
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LyricsProvidersSubscreen(
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val providers by settingsViewModel.lyricsProvidersUiState.collectAsStateWithLifecycle()
+
+    Column(modifier = modifier) {
+        TopAppBar(
+            title = {
+                Text(
+                    text = "Proveedores de letras",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("lyrics_providers_back_button")
+                ) {
+                    AppVectorIcon(
+                        icon = AppIcon.ARROW_BACK,
+                        contentDescription = "Volver a Letras y fuentes"
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(bottom = 120.dp)
+        ) {
+            LyricsProvidersContent(
+                providers = providers,
+                onlineSearchEnabled = settings.onlineLyricsSearchEnabled,
+                onToggleOnlineSearch = { settingsViewModel.setOnlineLyricsSearchEnabled(it) },
+                onToggleProviderEnabled = { id, enabled -> settingsViewModel.setLyricsProviderEnabled(id, enabled) },
+                onMovePriority = { id, delta -> settingsViewModel.moveLyricsProviderPriority(id, delta) }
+            )
+        }
     }
 }

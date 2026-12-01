@@ -90,13 +90,16 @@ data class LyricsProviderResult(
 }
 
 /**
- * Interfaz extensible para proveedores legítimos de letras.
+ * Interfaz extensible para proveedores legítimos de letras (APIs públicas/oficiales abiertas).
  * Nuevos proveedores pueden registrarse en `OnlineLyricsRepository` sin cambiar la UI ni el ranking.
  */
 interface LyricsProvider {
     val id: String
     val displayName: String
     val priority: Int get() = 0
+    val description: String get() = ""
+    val supportedFormatsLabel: String get() = "Línea (.lrc), Texto"
+    val isBuiltInOfficial: Boolean get() = true
 
     suspend fun getBestMatch(query: LyricsSearchQuery): LyricsProviderResult?
 
@@ -112,7 +115,11 @@ class LrclibLyricsProvider(
 ) : LyricsProvider {
     override val id: String = PROVIDER_ID
     override val displayName: String = PROVIDER_NAME
-    override val priority: Int = 10
+    override val priority: Int = 100
+    override val description: String =
+        "Base de datos comunitaria abierta y gratuita. Activable opcionalmente sin telemetría."
+    override val supportedFormatsLabel: String = "Palabra (LRC mejorado), Línea (.lrc), Texto"
+    override val isBuiltInOfficial: Boolean = true
 
     override suspend fun getBestMatch(query: LyricsSearchQuery): LyricsProviderResult? {
         val exact = fetchExact(query)

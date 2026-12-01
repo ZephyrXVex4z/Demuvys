@@ -342,15 +342,15 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo letras palabra por palabra, tamaño del panel, modos online (manual/auto-buscar/auto-mejorar/preferir local), reloj 60fps, colores y presets."
+            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | providers <list|enable <id>|disable <id>|priority <id> <num|up|down>> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, tamaño del panel, modos online, proveedores (list/enable/disable/priority), reloj 60fps, colores y presets."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "panel", "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
                 "offset", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
                 "spacing", "inactive", "past", "opacity", "scale", "anim", "transition", "karaoke",
-                "wordeffect", "wordintensity", "wordduration", "translated", "online", "bg",
+                "wordeffect", "wordintensity", "wordduration", "translated", "online", "providers", "bg",
                 "bgcolor", "tap", "keepon", "reset"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
@@ -372,6 +372,7 @@ object BuiltInCommands {
                 "wordintensity" -> listOf("0.4", "0.7", "1.0")
                 "wordduration" -> listOf("180", "260", "400")
                 "online" -> listOf("on", "off", "manual", "auto-search", "auto-upgrade", "prefer-local", "wifi", "upgrade", "status")
+                "providers" -> listOf("list", "enable", "disable", "priority")
                 "karaoke", "wordhighlight", "translated", "autoscroll", "smooth", "stagger", "tap", "keepon" ->
                     listOf("on", "off")
                 "scroll" -> LyricsScrollSpeed.entries.map { it.key }
@@ -381,10 +382,13 @@ object BuiltInCommands {
                 "preset" -> DefaultLyricsPresets.builtInPresets.map { "\"${it.name}\"" } + listOf("save", "delete", "list")
                 else -> emptyList()
             }
-            3 -> if (args[0].equals("online", ignoreCase = true) && args[1].equals("wifi", ignoreCase = true)) {
-                listOf("on", "off")
-            } else {
-                emptyList()
+            3 -> when {
+                args[0].equals("online", ignoreCase = true) && args[1].equals("wifi", ignoreCase = true) ->
+                    listOf("on", "off")
+                args[0].equals("providers", ignoreCase = true) &&
+                    args[1].lowercase() in setOf("enable", "disable", "priority") ->
+                    listOf("lrclib")
+                else -> emptyList()
             }
             else -> emptyList()
         }
@@ -648,6 +652,64 @@ object BuiltInCommands {
                                 CommandResult("Modo de letras online fijado en ${mode.label} (${mode.key}).")
                             }
                         }
+                    }
+                }
+                "providers" -> {
+                    val repo = ctx.onlineLyricsRepository
+                    val s = ctx.settingsRepository.getCurrentSettings()
+                    val configured = repo?.getConfiguredProvidersUiState(s.lyricsProviderPrefs)
+                        ?: s.lyricsProviderPrefs.map {
+                            com.example.data.repository.LyricsProviderConfigUiState(
+                                id = it.id,
+                                displayName = it.id.uppercase(),
+                                description = "",
+                                supportedFormatsLabel = "LRC / Texto",
+                                enabled = it.enabled,
+                                priority = it.priority,
+                                isBuiltInOfficial = true
+                            )
+                        }
+                    val action = arg1?.lowercase() ?: "list"
+                    when (action) {
+                        "list" -> {
+                            if (configured.isEmpty()) {
+                                return CommandResult("No hay proveedores de letras registrados.")
+                            }
+                            val lines = configured.mapIndexed { idx, p ->
+                                val status = if (p.enabled) "ON" else "OFF"
+                                "${idx + 1}. [${p.id}] ${p.displayName} • $status • Prioridad=${p.priority} (${p.supportedFormatsLabel})"
+                            }
+                            CommandResult("Proveedores de letras (ranking estricto Palabra > Línea > Texto):\n" + lines.joinToString("\n"))
+                        }
+                        "enable", "disable" -> {
+                            val targetId = args.getOrNull(2)?.trim()?.lowercase()
+                                ?: return CommandResult("Usa: lyrics providers $action <id>", isError = true)
+                            val target = configured.find { it.id.equals(targetId, ignoreCase = true) }
+                                ?: return CommandResult("Proveedor '$targetId' no encontrado. Usa 'lyrics providers list'.", isError = true)
+                            val enable = (action == "enable")
+                            ctx.settingsRepository.setLyricsProviderEnabled(target.id, enable, defaultPriority = target.priority)
+                            CommandResult("Proveedor '${target.displayName}' (${target.id}) ${if (enable) "ACTIVADO" else "DESACTIVADO"}.")
+                        }
+                        "priority" -> {
+                            val targetId = args.getOrNull(2)?.trim()?.lowercase()
+                                ?: return CommandResult("Usa: lyrics providers priority <id> <número|up|down>", isError = true)
+                            val target = configured.find { it.id.equals(targetId, ignoreCase = true) }
+                                ?: return CommandResult("Proveedor '$targetId' no encontrado. Usa 'lyrics providers list'.", isError = true)
+                            val valueArg = args.getOrNull(3)?.trim()?.lowercase()
+                                ?: return CommandResult("Indica prioridad numérica, 'up' o 'down'. Ej: lyrics providers priority ${target.id} 120", isError = true)
+                            val nextPriority = when (valueArg) {
+                                "up", "+" -> (target.priority + 10).coerceAtMost(9999)
+                                "down", "-" -> (target.priority - 10).coerceAtLeast(-999)
+                                else -> valueArg.toIntOrNull()?.coerceIn(-999, 9999)
+                                    ?: return CommandResult("Prioridad inválida '$valueArg'. Usa un entero, 'up' o 'down'.", isError = true)
+                            }
+                            ctx.settingsRepository.setLyricsProviderPriority(target.id, nextPriority, defaultEnabled = target.enabled)
+                            CommandResult("Prioridad de '${target.displayName}' (${target.id}) fijada en $nextPriority.")
+                        }
+                        else -> CommandResult(
+                            "Usa: lyrics providers <list|enable <id>|disable <id>|priority <id> <número|up|down>>",
+                            isError = true
+                        )
                     }
                 }
                 "karaoke", "wordhighlight" -> {

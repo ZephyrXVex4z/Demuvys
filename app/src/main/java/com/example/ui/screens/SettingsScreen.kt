@@ -77,6 +77,7 @@ import com.example.model.LastFmCredentialStatus
 import com.example.model.LastFmQueueSummary
 import com.example.model.UserSettings
 import com.example.ui.components.AudioDiagnosticsSheet
+import com.example.ui.components.BatchLyricsImportReportDialog
 import com.example.ui.components.BetaFeatureWarningDialog
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
@@ -152,10 +153,13 @@ fun SettingsScreen(
     val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
     val pendingLyricsJobsCount by settingsViewModel.pendingLyricsJobsCount.collectAsStateWithLifecycle()
     val hiddenSongsCount by settingsViewModel.hiddenSongsCount.collectAsStateWithLifecycle()
+    val batchLyricsImportReport by settingsViewModel.batchLyricsImportReport.collectAsStateWithLifecycle()
+    val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
+    var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
 
@@ -188,21 +192,33 @@ fun SettingsScreen(
         if (activeCategoryId != null && activeCategory == null) {
             activeCategoryId = null
             showHiddenSongsPage = false
-        } else if (activeCategory != SettingsCategory.LIBRARY) {
-            showHiddenSongsPage = false
+            showLyricsProvidersPage = false
+        } else {
+            if (activeCategory != SettingsCategory.LIBRARY) {
+                showHiddenSongsPage = false
+            }
+            if (activeCategory != SettingsCategory.LYRICS) {
+                showLyricsProvidersPage = false
+            }
         }
     }
 
-    PredictiveBackHandler(enabled = showHiddenSongsPage || activeCategory != null) { progressFlow ->
+    LaunchedEffect(batchLyricsImportReport) {
+        if (batchLyricsImportReport != null) {
+            playerViewModel.reloadCurrentLyrics()
+        }
+    }
+
+    PredictiveBackHandler(enabled = showHiddenSongsPage || showLyricsProvidersPage || activeCategory != null) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
                 backPreviewProgress = backEvent.progress
             }
             backPreviewProgress = 0f
-            if (showHiddenSongsPage) {
-                showHiddenSongsPage = false
-            } else {
-                activeCategoryId = null
+            when {
+                showHiddenSongsPage -> showHiddenSongsPage = false
+                showLyricsProvidersPage -> showLyricsProvidersPage = false
+                else -> activeCategoryId = null
             }
         } catch (e: CancellationException) {
             backPreviewProgress = 0f
@@ -300,15 +316,26 @@ fun SettingsScreen(
         if (uri != null) settingsViewModel.importTypographyPackageFromUri(uri)
     }
 
+    val importBatchLyricsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) settingsViewModel.importBatchLyrics(uris)
+    }
+
     AnimatedContent(
-        targetState = activeCategory to (showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY),
+        targetState = Triple(
+            activeCategory,
+            showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY,
+            showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS
+        ),
         transitionSpec = {
             when (animLevel) {
                 AnimationLevel.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())
                 AnimationLevel.REDUCED -> fadeIn(tween(150)) togetherWith fadeOut(tween(120))
                 AnimationLevel.NORMAL -> {
                     val forward = (initialState.first == null && targetState.first != null) ||
-                        (!initialState.second && targetState.second)
+                        (!initialState.second && targetState.second) ||
+                        (!initialState.third && targetState.third)
                     if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
                             (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(160)))
@@ -321,7 +348,7 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { (selectedCategory, showingHiddenSongs) ->
+    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders) ->
         if (selectedCategory == null) {
             val filteredCategories = remember(
                 searchQuery,
@@ -482,6 +509,20 @@ fun SettingsScreen(
                         }
                     }
             )
+        } else if (showingLyricsProviders && selectedCategory == SettingsCategory.LYRICS) {
+            LyricsProvidersSubscreen(
+                settings = settings,
+                settingsViewModel = settingsViewModel,
+                onBack = { showLyricsProvidersPage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -585,7 +626,9 @@ fun SettingsScreen(
                             savedLyricsCount = savedLyricsCount,
                             bulkProgress = bulkLyricsProgress,
                             pendingJobsCount = pendingLyricsJobsCount,
-                            onOpenSavedLyricsManager = { showSavedLyricsManager = true }
+                            onOpenSavedLyricsManager = { showSavedLyricsManager = true },
+                            onOpenLyricsProviders = { showLyricsProvidersPage = true },
+                            onImportBatchLyrics = { importBatchLyricsLauncher.launch(arrayOf("*/*")) }
                         )
 
                         SettingsCategory.AUDIO_EQ -> AudioEqSettingsSubscreen(
@@ -799,7 +842,21 @@ fun SettingsScreen(
             onChangeOnlineMode = { settingsViewModel.setOnlineLyricsMode(it) },
             onToggleWifiOnly = { settingsViewModel.setOnlineLyricsWifiOnly(it) },
             onStartBulkUpgrade = { settingsViewModel.startBulkLyricsUpgrade() },
-            onRevertToOriginal = { entry -> settingsViewModel.revertSavedLyricsToOriginal(entry) }
+            onRevertToOriginal = { entry -> settingsViewModel.revertSavedLyricsToOriginal(entry) },
+            isBatchImportingLyrics = isBatchImportingLyrics,
+            onImportBatchLyrics = { importBatchLyricsLauncher.launch(arrayOf("*/*")) },
+            onOpenProviders = {
+                showSavedLyricsManager = false
+                activeCategoryId = SettingsCategory.LYRICS.id
+                showLyricsProvidersPage = true
+            }
+        )
+    }
+
+    batchLyricsImportReport?.let { report ->
+        BatchLyricsImportReportDialog(
+            report = report,
+            onDismiss = { settingsViewModel.dismissBatchLyricsReport() }
         )
     }
 

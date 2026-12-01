@@ -20,11 +20,28 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
    - Pestañas personalizables en orden y visibilidad: **Reproduciendo ahora, Canciones, Álbumes, Artistas, Sencillos, Carpetas, Playlists, Favoritos**.
    - Función **Sencillos**: marca/desmarca pistas individuales para mostrarlas en su sección y excluirlas automáticamente de la vista de Álbumes.
 
-3. **Letras palabra por palabra (.lrc, LRC mejorado, TTML y proveedores con ranking de calidad)**
-   - Parser para `.lrc` estándar, LRC mejorado (`<mm:ss.xx>`), spans estilo Metrolist/Apple Music y **TTML** (`<tt>/<p>/<span>` con protección XXE y exportación `.lrc`), además de segunda línea traducida o romanizada y relleno progresivo palabra por palabra con efectos y transiciones suaves.
-   - Presets integrados (**Pixel, Apple, Neón, Karaoke, Minimal**) + personalización total de fuentes, colores, degradados y **tamaño del panel de letras** (50%, 64% o Pantalla completa estilo Metrolist + vista apaisada en 2 columnas).
-   - Interfaz extensible `LyricsProvider` (**LRCLIB** por defecto) con ranking estricto de calidad (`Palabra > Línea > Texto`) y desempate por duración (`±3 s`), título, artista y álbum.
-   - Modos online configurables (`Manual`, `Auto-buscar`, `Auto-mejorar` sin sobrescribir la versión previa, `Preferir local`), restricción **Solo Wi-Fi**, cola offline persistente (`pending_lyrics_jobs`) al recuperar conexión, selector por canción (`Local` / `Online` / `Original`) y mejora masiva de la biblioteca con progreso cancelable.
+3. **Letras palabra por palabra (.lrc, LRC+, TTML, RichSync JSON, QRC/YRC/KRC plano y proveedores)**
+   - **Formatos locales e importados (`LyricsFormatParser`)**: `.lrc` estándar, LRC mejorado (`<mm:ss.xx>`), spans estilo Metrolist/Apple Music, **TTML** (`<tt>/<p>/<span>` con tiempos por palabra/línea y segunda línea traducida o romanizada con protección XXE), **RichSync JSON** (sincronía por palabra) y versiones en **texto plano** sin cifrado de **QRC, YRC y KRC** (`.qrc`, `.yrc`, `.krc`, `.txt`). MuZicBit no implementa descifrado ni ofuscación de formatos propietarios: si un archivo está cifrado o binario protegido, lo rechaza con un aviso claro.
+   - **Importación segura (SAF)**: botón **Importar letra** en la pantalla de letras con vista previa de formato, tipo (`Palabra` / `Línea` / `Texto`), conteo de líneas y opción de exportar `.lrc` junto a la canción; además de **importación por lotes** asociando nombres de archivo con la biblioteca y reporte detallado.
+   - **Personalización y reloj suave a 60 FPS**: presets integrados (**Pixel, Apple, Neón, Karaoke, Minimal**) + fuentes, colores, degradados y **tamaño del panel de letras** (50%, 64% o Pantalla completa estilo Metrolist + vista apaisada en 2 columnas).
+   - **Proveedores configurables (`LyricsProvider`)**: incluye **LRCLIB** por defecto (únicamente APIs abiertas/oficiales), permite activar, desactivar y priorizar proveedores desde **Ajustes → Letras y fuentes → Proveedores de letras** o por terminal (`lyrics providers list`, `lyrics providers enable <id>`, `lyrics providers disable <id>`, `lyrics providers priority <id> <num|up|down>`). El ranking estricto prioriza `Palabra > Línea > Texto` y desempata por duración (`±3 s`), título, artista, álbum y prioridad configurada.
+   - **Modos online y caché offline**: modos (`Manual`, `Auto-buscar`, `Auto-mejorar` sin sobrescribir la versión previa, `Preferir local`), restricción **Solo Wi-Fi**, cola offline persistente (`pending_lyrics_jobs`) y selector por canción (`Local` / `Online` / `Original`).
+   - **Cómo añadir otro proveedor oficial/abierto (`LyricsProvider`)**:
+     ```kotlin
+     class MyOfficialProvider : LyricsProvider {
+         override val id = "my_provider"
+         override val displayName = "Mi Proveedor Oficial"
+         override val priority = 80
+         override suspend fun getBestMatch(query: LyricsSearchQuery): LyricsProviderResult? {
+             return search(query).firstOrNull()
+         }
+         override suspend fun search(query: LyricsSearchQuery): List<LyricsProviderResult> {
+             // Consultar únicamente APIs abiertas/oficiales y mapear resultados a LyricsProviderResult
+             return emptyList()
+         }
+     }
+     onlineLyricsRepository.registerProvider(MyOfficialProvider())
+     ```
 
 4. **Ecualizador DSP propio en 32-bit Float**
    - Implementado con `ZephyrEqualizerAudioProcessor` (`Media3 BaseAudioProcessor`) usando filtros **Biquad IIR** en coma flotante de 32 bits.

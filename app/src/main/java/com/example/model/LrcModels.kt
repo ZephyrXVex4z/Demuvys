@@ -1,5 +1,6 @@
 package com.example.model
 
+import com.example.lyrics.LyricsFormatParser
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
@@ -29,7 +30,8 @@ enum class LyricsQualityType(
 
 /**
  * Segmento o palabra individual con sincronización precisa (inicio y fin en ms)
- * compatible con LRC mejorado (<mm:ss.xx>), TTML (<span begin end>) y formatos Metrolist / Apple Music.
+ * compatible con LRC mejorado (<mm:ss.xx>), TTML (<span begin end>), RichSync JSON,
+ * QRC/YRC/KRC en texto plano y formatos Metrolist / Apple Music.
  */
 data class LrcWordSpan(
     val startMs: Long,
@@ -48,8 +50,8 @@ data class LrcWordSpan(
 }
 
 /**
- * Línea individual de letra sincronizada (.lrc / TTML) o texto plano, con soporte opcional
- * de segunda línea traducida / romanizada.
+ * Línea individual de letra sincronizada (.lrc / TTML / RichSync / QRC / YRC / KRC) o texto plano,
+ * con soporte opcional de segunda línea traducida / romanizada.
  */
 data class LrcLine(
     val timestampMs: Long,
@@ -61,7 +63,7 @@ data class LrcLine(
 }
 
 /**
- * Documento LRC/TTML parseado con soporte estándar, mejorado palabra por palabra (LRC / TTML / Metrolist / Apple Music),
+ * Documento LRC/TTML/RichSync/QRC/YRC/KRC parseado con soporte estándar, palabra por palabra,
  * líneas traducidas/romanizadas y respaldo en texto plano.
  */
 data class LrcDocument(
@@ -106,6 +108,7 @@ data class LrcDocument(
  * - LRC estándar: `[mm:ss.xx] Línea` y múltiples marcas `[mm:ss.xx][mm:ss.yy] Coro`
  * - LRC mejorado: `[mm:ss.xx] <mm:ss.xx>Palabra <mm:ss.yy>otra`
  * - TTML (`<tt> ... <p begin="..." end="..."><span begin="..." end="...">palabra</span></p>`)
+ * - RichSync JSON y QRC/YRC/KRC en texto plano (sin descifrado)
  * - Metrolist / Apple Music rango explícito: `<mm:ss.xx-mm:ss.yy>Palabra`, `[mm:ss.xx-mm:ss.yy]Palabra`,
  *   `<mm:ss.xx,mm:ss.yy>Palabra` o `<mm:ss.xx>Palabra</mm:ss.yy>`
  * - Pares consecutivos de palabra: `[mm:ss.xx]Palabra[mm:ss.yy] [mm:ss.yy]otra[mm:ss.zz]`
@@ -135,16 +138,37 @@ object LrcParser {
 
     fun detectQualityType(rawContent: String?): LyricsQualityType {
         if (rawContent.isNullOrBlank()) return LyricsQualityType.NONE
+        if (LyricsFormatParser.looksEncryptedText(rawContent)) return LyricsQualityType.NONE
         val doc = parseOrPlain(rawContent, sourceLabel = "detect")
         return doc.qualityType()
     }
 
     fun parse(rawContent: String, sourceLabel: String = "local"): LrcDocument {
         if (rawContent.isBlank()) return LrcDocument(sourceLabel = sourceLabel)
+        if (LyricsFormatParser.looksEncryptedText(rawContent)) {
+            return LrcDocument(sourceLabel = sourceLabel)
+        }
         if (looksLikeTtml(rawContent)) {
             val ttmlDoc = parseTtml(rawContent, sourceLabel = sourceLabel)
             if (!ttmlDoc.isEmpty) return ttmlDoc
         }
+        if (LyricsFormatParser.looksLikeRichSyncJson(rawContent)) {
+            LyricsFormatParser.parseRichSyncJson(rawContent, sourceLabel = sourceLabel)?.let { return it }
+        }
+        if (LyricsFormatParser.looksLikePlainKrc(rawContent)) {
+            LyricsFormatParser.parsePlainKrc(rawContent, sourceLabel = sourceLabel)?.let { return it }
+        }
+        if (LyricsFormatParser.looksLikePlainYrc(rawContent)) {
+            LyricsFormatParser.parsePlainYrc(rawContent, sourceLabel = sourceLabel)?.let { return it }
+        }
+        if (LyricsFormatParser.looksLikePlainQrc(rawContent)) {
+            LyricsFormatParser.parsePlainQrc(rawContent, sourceLabel = sourceLabel)?.let { return it }
+        }
+        return parseLrcOnly(rawContent, sourceLabel)
+    }
+
+    internal fun parseLrcOnly(rawContent: String, sourceLabel: String = "local"): LrcDocument {
+        if (rawContent.isBlank()) return LrcDocument(sourceLabel = sourceLabel)
         var offsetMs = 0L
         val parsedLines = mutableListOf<LrcLine>()
 

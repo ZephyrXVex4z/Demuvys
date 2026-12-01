@@ -51,6 +51,7 @@ import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsProviderCodec
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
@@ -553,6 +554,7 @@ class ZephyrBackupManager(
         put("lastFm", LastFmSettingsCodec.encode(s.lastFm))
         put("icons", IconSettingsCodec.encode(s.icons))
         put("typography", JSONObject(TypographySettingsCodec.encodeSettings(s.typography)))
+        put("lyricsProviderPrefs", JSONArray(LyricsProviderCodec.encode(s.lyricsProviderPrefs)))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -583,6 +585,7 @@ class ZephyrBackupManager(
         val typography = obj.optJSONObject("typography")?.let {
             TypographySettingsCodec.decodeSettings(it.toString())
         } ?: TypographySystemSettings.fromLegacyFontStyle(fontStyle)
+        val providerPrefs = LyricsProviderCodec.decode(obj.optJSONArray("lyricsProviderPrefs")?.toString())
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -635,7 +638,8 @@ class ZephyrBackupManager(
             customCommands = customCommands,
             lastFm = lastFm,
             icons = icons,
-            typography = typography
+            typography = typography,
+            lyricsProviderPrefs = providerPrefs
         )
     }
 

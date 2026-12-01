@@ -5,6 +5,8 @@ package com.example.ui.screens
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -136,9 +138,13 @@ import com.example.model.WaveformConfig
 import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.BatchLyricsImportReportDialog
 import com.example.ui.components.CavaVisualizer
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsCustomizationSheet
+import com.example.ui.components.LyricsImportErrorDialog
+import com.example.ui.components.LyricsImportPreviewDialog
+import com.example.ui.components.LyricsProvidersSheet
 import com.example.ui.components.NowPlayingLyricsLayout
 import com.example.ui.components.OnlineLyricsSearchSheet
 import com.example.ui.components.SavedLyricsManagerSheet
@@ -235,6 +241,11 @@ fun NowPlayingScreen(
     val savedLyricsCount by settingsViewModel.savedLyricsCount.collectAsStateWithLifecycle()
     val bulkLyricsProgress by settingsViewModel.bulkLyricsProgress.collectAsStateWithLifecycle()
     val pendingLyricsJobsCount by settingsViewModel.pendingLyricsJobsCount.collectAsStateWithLifecycle()
+    val lyricsImportPreview by playerViewModel.lyricsImportPreview.collectAsStateWithLifecycle()
+    val lyricsImportError by playerViewModel.lyricsImportError.collectAsStateWithLifecycle()
+    val lyricsProvidersUiState by settingsViewModel.lyricsProvidersUiState.collectAsStateWithLifecycle()
+    val batchLyricsImportReport by settingsViewModel.batchLyricsImportReport.collectAsStateWithLifecycle()
+    val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
     var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
@@ -243,12 +254,35 @@ fun NowPlayingScreen(
     var showLyricsOptionsSheet by remember { mutableStateOf(false) }
     var showOnlineLyricsSearchSheet by remember { mutableStateOf(false) }
     var showSavedLyricsManagerSheet by remember { mutableStateOf(false) }
+    var showLyricsProvidersSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.QUEUE) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showTechInfoDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
+
+    val importSingleLyricsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            playerViewModel.inspectLyricsImport(uri)
+        }
+    }
+
+    val importBatchLyricsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            settingsViewModel.importBatchLyrics(uris)
+        }
+    }
+
+    LaunchedEffect(batchLyricsImportReport) {
+        if (batchLyricsImportReport != null) {
+            playerViewModel.reloadCurrentLyrics()
+        }
+    }
 
     LaunchedEffect(launchTrigger, launchMode) {
         if (launchTrigger > 0) {
@@ -535,6 +569,7 @@ fun NowPlayingScreen(
                     onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
                     onOpenOptions = { showLyricsOptionsSheet = true },
                     onOpenOnlineSearch = { showOnlineLyricsSearchSheet = true },
+                    onImportLyrics = { importSingleLyricsLauncher.launch(arrayOf("*/*")) },
                     onSaveLrcBesideSong = { playerViewModel.saveCurrentLyricsBesideSong() },
                     onSelectVersion = { choice -> playerViewModel.switchLyricsVersion(choice) },
                     onOpenQueue = { showQueueSheet = true },
@@ -1057,6 +1092,13 @@ fun NowPlayingScreen(
             },
             onOpenOnlineSearch = {
                 showOnlineLyricsSearchSheet = true
+            },
+            onOpenLyricsProviders = {
+                showLyricsOptionsSheet = false
+                showLyricsProvidersSheet = true
+            },
+            onImportBatchLyrics = {
+                importBatchLyricsLauncher.launch(arrayOf("*/*"))
             }
         )
     }
@@ -1113,7 +1155,51 @@ fun NowPlayingScreen(
             onRevertToOriginal = { entry ->
                 settingsViewModel.revertSavedLyricsToOriginal(entry)
                 playerViewModel.reloadCurrentLyrics()
+            },
+            isBatchImportingLyrics = isBatchImportingLyrics,
+            onImportBatchLyrics = { importBatchLyricsLauncher.launch(arrayOf("*/*")) },
+            onOpenProviders = {
+                showSavedLyricsManagerSheet = false
+                showLyricsProvidersSheet = true
             }
+        )
+    }
+
+    if (showLyricsProvidersSheet) {
+        LyricsProvidersSheet(
+            providers = lyricsProvidersUiState,
+            onlineSearchEnabled = settings.onlineLyricsSearchEnabled,
+            onToggleOnlineSearch = { settingsViewModel.setOnlineLyricsSearchEnabled(it) },
+            onToggleProviderEnabled = { id, enabled -> settingsViewModel.setLyricsProviderEnabled(id, enabled) },
+            onMovePriority = { id, delta -> settingsViewModel.moveLyricsProviderPriority(id, delta) },
+            onDismiss = { showLyricsProvidersSheet = false }
+        )
+    }
+
+    lyricsImportPreview?.let { preview ->
+        if (song != null) {
+            LyricsImportPreviewDialog(
+                preview = preview,
+                songTitle = song.title,
+                onConfirm = { alsoSave ->
+                    playerViewModel.confirmLyricsImport(preview, alsoSaveLrcBesideSong = alsoSave)
+                },
+                onDismiss = { playerViewModel.dismissLyricsImportPreview() }
+            )
+        }
+    }
+
+    lyricsImportError?.let { errorMsg ->
+        LyricsImportErrorDialog(
+            message = errorMsg,
+            onDismiss = { playerViewModel.clearLyricsImportError() }
+        )
+    }
+
+    batchLyricsImportReport?.let { report ->
+        BatchLyricsImportReportDialog(
+            report = report,
+            onDismiss = { settingsViewModel.dismissBatchLyricsReport() }
         )
     }
 

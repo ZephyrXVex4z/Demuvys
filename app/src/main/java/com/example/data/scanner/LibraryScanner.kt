@@ -249,6 +249,11 @@ class LibraryScanner(
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         if (name.endsWith(".lrc", ignoreCase = true)) {
                             lrcFilesByBaseName[name.substringBeforeLast('.').lowercase()] = docUri.toString()
+                        } else if (name.endsWith(".ttml", ignoreCase = true)) {
+                            val base = name.substringBeforeLast('.').lowercase()
+                            if (!lrcFilesByBaseName.containsKey(base)) {
+                                lrcFilesByBaseName[base] = docUri.toString()
+                            }
                         } else if (AudioHeaderParser.isSupportedAudioFile(name, mime)) {
                             audioFiles += FoundEntry(docId, name, mime, size, modified, docUri)
                         }

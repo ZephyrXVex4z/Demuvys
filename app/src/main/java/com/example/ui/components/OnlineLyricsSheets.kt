@@ -364,7 +364,10 @@ fun SavedLyricsManagerSheet(
     onChangeOnlineMode: ((OnlineLyricsMode) -> Unit)? = null,
     onToggleWifiOnly: ((Boolean) -> Unit)? = null,
     onStartBulkUpgrade: (() -> Unit)? = null,
-    onRevertToOriginal: ((SavedLyricsEntity) -> Unit)? = null
+    onRevertToOriginal: ((SavedLyricsEntity) -> Unit)? = null,
+    isBatchImportingLyrics: Boolean = false,
+    onImportBatchLyrics: (() -> Unit)? = null,
+    onOpenProviders: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var filterQuery by remember { mutableStateOf("") }
@@ -520,6 +523,47 @@ fun SavedLyricsManagerSheet(
                         }
                     }
 
+                    if (onImportBatchLyrics != null || onOpenProviders != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (onImportBatchLyrics != null) {
+                                OutlinedButton(
+                                    onClick = onImportBatchLyrics,
+                                    enabled = !isBatchImportingLyrics,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sheet_import_batch_lyrics_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.UPLOAD_FILE, null, size = 18.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isBatchImportingLyrics) "Importando..." else "Importar varias",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (onOpenProviders != null) {
+                                OutlinedButton(
+                                    onClick = onOpenProviders,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sheet_open_lyrics_providers_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.PUBLIC, null, size = 18.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Proveedores", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+
+                    if (isBatchImportingLyrics) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
                     if (bulkProgress.isRunning || bulkProgress.finished) {
                         val frac = if (bulkProgress.total > 0) {
                             (bulkProgress.processed.toFloat() / bulkProgress.total.toFloat()).coerceIn(0f, 1f)
@@ -614,7 +658,10 @@ fun SavedLyricsManagerSheet(
                                         text = entryQuality.badgeLabel,
                                         isHiRes = entryQuality == LyricsQualityType.WORD_BY_WORD
                                     )
-                                    AudioQualityBadge(text = entry.source.uppercase(), isHiRes = entry.isSynced)
+                                    AudioQualityBadge(
+                                        text = formatLyricsSourceName(entry.source),
+                                        isHiRes = entry.isSynced
+                                    )
                                     if (entry.hasTranslation) AudioQualityBadge(text = "Bilingüe", isHiRes = true)
                                     if (entry.previousRawLrc.isNotBlank()) {
                                         AudioQualityBadge(text = "Original guardada", isHiRes = false)

@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -49,6 +50,14 @@ import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
 import com.example.model.GenreSummary
 import com.example.model.ListeningStatsSummary
+import com.example.lyrics.BatchLyricsImportItem
+import com.example.lyrics.BatchLyricsImportReport
+import com.example.lyrics.BatchLyricsImportStatus
+import com.example.lyrics.LyricsFileFormat
+import com.example.lyrics.LyricsFilenameMatcher
+import com.example.lyrics.LyricsFormatParser
+import com.example.lyrics.LyricsImportPreview
+import com.example.lyrics.LyricsParseResult
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
 import com.example.model.MusicFolder
@@ -1121,6 +1130,11 @@ class LibraryRepository(
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    private fun isLocalOrImportedSource(source: String): Boolean {
+        val clean = source.trim().lowercase()
+        return clean == "local" || clean == "manual" || clean.startsWith("import:")
+    }
+
     /**
      * Resuelve las letras activas para [song] respetando el modo online (`MANUAL`, `AUTO_SEARCH`,
      * `AUTO_UPGRADE`, `PREFER_LOCAL`), las versiones guardadas (`Local`, `Online`, `Original`)
@@ -1130,22 +1144,31 @@ class LibraryRepository(
         song: Song,
         triggerBackgroundAuto: Boolean = true
     ): LyricsResolutionResult = withContext(Dispatchers.IO) {
-        val localRaw = readLocalLrcRaw(song)
-        val localDoc = localRaw?.let { LrcParser.parseOrPlain(it, sourceLabel = "local") }?.takeIf { !it.isEmpty }
-        val localQuality = localDoc?.qualityType() ?: LyricsQualityType.NONE
-
         val cached = savedLyricsDao?.getBySongUri(song.uri)
             ?: savedLyricsDao?.findByMetadata(song.title, song.artist)
+
+        val sidecarRaw = readLocalLrcRaw(song)
+        val importedLocalEntry = cached?.takeIf { isLocalOrImportedSource(it.source) && it.rawLrc.isNotBlank() }
+        val localRaw = when {
+            importedLocalEntry != null -> importedLocalEntry.rawLrc
+            else -> sidecarRaw
+        }
+        val localSource = when {
+            importedLocalEntry != null -> importedLocalEntry.source
+            else -> "local"
+        }
+        val localDoc = localRaw?.let { LrcParser.parseOrPlain(it, sourceLabel = localSource) }?.takeIf { !it.isEmpty }
+        val localQuality = localDoc?.qualityType() ?: LyricsQualityType.NONE
 
         val onlineRaw: String?
         val onlineSource: String
         if (cached != null) {
             val candidateOnline = cached.onlineRawLrc.ifBlank {
-                if (cached.source != "local") cached.rawLrc else ""
+                if (!isLocalOrImportedSource(cached.source)) cached.rawLrc else ""
             }
             onlineRaw = candidateOnline.takeIf { it.isNotBlank() }
             onlineSource = cached.onlineSource.ifBlank {
-                cached.source.takeIf { it != "local" } ?: "lrclib"
+                cached.source.takeIf { !isLocalOrImportedSource(it) } ?: "lrclib"
             }
         } else {
             onlineRaw = null
@@ -1185,7 +1208,7 @@ class LibraryRepository(
             explicitFlag == "LOCAL" && localDoc != null -> {
                 chosenDoc = localDoc
                 chosenRaw = localRaw
-                chosenSource = "local"
+                chosenSource = localSource
                 chosenVersion = LyricsVersionChoice.LOCAL
             }
             explicitFlag == "ONLINE_PINNED" && onlineDoc != null -> {
@@ -1199,7 +1222,7 @@ class LibraryRepository(
                     localDoc != null -> {
                         chosenDoc = localDoc
                         chosenRaw = localRaw
-                        chosenSource = "local"
+                        chosenSource = localSource
                         chosenVersion = LyricsVersionChoice.LOCAL
                     }
                     onlineDoc != null -> {
@@ -1222,7 +1245,7 @@ class LibraryRepository(
                         if (localDoc != null && localQuality.rank > onlineQuality.rank && mode == OnlineLyricsMode.AUTO_UPGRADE) {
                             chosenDoc = localDoc
                             chosenRaw = localRaw
-                            chosenSource = "local"
+                            chosenSource = localSource
                             chosenVersion = LyricsVersionChoice.LOCAL
                         } else {
                             chosenDoc = onlineDoc
@@ -1240,14 +1263,14 @@ class LibraryRepository(
                         } else {
                             chosenDoc = localDoc
                             chosenRaw = localRaw
-                            chosenSource = "local"
+                            chosenSource = localSource
                             chosenVersion = LyricsVersionChoice.LOCAL
                         }
                     }
                     localDoc != null -> {
                         chosenDoc = localDoc
                         chosenRaw = localRaw
-                        chosenSource = "local"
+                        chosenSource = localSource
                         chosenVersion = LyricsVersionChoice.LOCAL
                     }
                     onlineDoc != null -> {
@@ -1325,6 +1348,7 @@ class LibraryRepository(
             when (choice) {
                 LyricsVersionChoice.LOCAL -> {
                     val localRaw = readLocalLrcRaw(song)
+                        ?: cached?.takeIf { isLocalOrImportedSource(it.source) }?.rawLrc?.takeIf { it.isNotBlank() }
                     if (localRaw != null && cached != null) {
                         savedLyricsDao?.updateActiveVersion(cached.songUri, "LOCAL")
                     }
@@ -1332,11 +1356,11 @@ class LibraryRepository(
                 LyricsVersionChoice.ONLINE -> {
                     if (cached != null) {
                         val onlineRaw = cached.onlineRawLrc.ifBlank {
-                            if (cached.source != "local") cached.rawLrc else ""
+                            if (!isLocalOrImportedSource(cached.source)) cached.rawLrc else ""
                         }
                         if (onlineRaw.isNotBlank()) {
                             val onlineSrc = cached.onlineSource.ifBlank {
-                                cached.source.takeIf { it != "local" } ?: "lrclib"
+                                cached.source.takeIf { !isLocalOrImportedSource(it) } ?: "lrclib"
                             }
                             val parsed = LrcParser.parseOrPlain(onlineRaw, sourceLabel = onlineSrc)
                             val flag = if (mode == OnlineLyricsMode.PREFER_LOCAL) "ONLINE_PINNED" else "ONLINE"
@@ -1420,7 +1444,8 @@ class LibraryRepository(
             existing != null && existing.rawLrc.isNotBlank() && existing.rawLrc != rawLrc -> existing.qualityRank
             else -> 0
         }
-        val keepExistingOnline = source == "local" && existing != null && existing.onlineRawLrc.isNotBlank()
+        val isLocalSource = isLocalOrImportedSource(source)
+        val keepExistingOnline = isLocalSource && existing != null && existing.onlineRawLrc.isNotBlank()
         val entity = SavedLyricsEntity(
             songUri = songUri,
             title = title,
@@ -1434,13 +1459,13 @@ class LibraryRepository(
             hasTranslation = parsed.hasBilingualLines,
             updatedAt = System.currentTimeMillis(),
             qualityRank = newRank,
-            activeVersion = if (source == "local") "LOCAL" else "ONLINE",
+            activeVersion = if (isLocalSource) "LOCAL" else "ONLINE",
             previousRawLrc = prevRaw,
             previousSource = prevSource,
             previousQualityRank = prevRank,
-            onlineRawLrc = if (keepExistingOnline) existing!!.onlineRawLrc else if (source != "local") rawLrc else "",
-            onlineSource = if (keepExistingOnline) existing!!.onlineSource else if (source != "local") source else "",
-            onlineQualityRank = if (keepExistingOnline) existing!!.onlineQualityRank else if (source != "local") newRank else 0
+            onlineRawLrc = if (keepExistingOnline) existing!!.onlineRawLrc else if (!isLocalSource) rawLrc else "",
+            onlineSource = if (keepExistingOnline) existing!!.onlineSource else if (!isLocalSource) source else "",
+            onlineQualityRank = if (keepExistingOnline) existing!!.onlineQualityRank else if (!isLocalSource) newRank else 0
         )
         savedLyricsDao?.upsert(entity)
         entity
@@ -1448,6 +1473,185 @@ class LibraryRepository(
 
     suspend fun deleteSavedLyrics(songUri: String) = withContext(Dispatchers.IO) {
         savedLyricsDao?.deleteBySongUri(songUri)
+    }
+
+    /**
+     * Inspecciona un archivo de letras seleccionado mediante SAF (sin modificar la carpeta de música),
+     * detecta su formato real por contenido/extensión, rechaza formatos cifrados y devuelve una vista previa.
+     */
+    suspend fun inspectLyricsUri(uri: Uri): Result<LyricsImportPreview> = withContext(Dispatchers.IO) {
+        val displayName = resolveDocumentDisplayName(uri)
+        val bytesResult = readSafFileBytes(uri, maxBytes = 2 * 1024 * 1024)
+        val bytes = bytesResult.getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+        when (val parsed = LyricsFormatParser.parseBytes(bytes, fileName = displayName)) {
+            is LyricsParseResult.Success -> {
+                Result.success(
+                    LyricsImportPreview(
+                        uriString = uri.toString(),
+                        fileName = displayName,
+                        format = parsed.format,
+                        qualityType = parsed.qualityType,
+                        document = parsed.document,
+                        rawNormalizedText = parsed.rawNormalizedText,
+                        lineCount = parsed.document.lines.size,
+                        hasBilingualLines = parsed.document.hasBilingualLines,
+                        previewLines = parsed.previewLines
+                    )
+                )
+            }
+            is LyricsParseResult.Error -> {
+                Result.failure(IllegalArgumentException(parsed.message))
+            }
+        }
+    }
+
+    /**
+     * Asocia una letra importada y previsualizada a [song] guardándola en Room (`saved_lyrics`)
+     * sin alterar archivos de música salvo que [alsoSaveLrcBesideSong] sea true.
+     */
+    suspend fun applyImportedLyricsToSong(
+        song: Song,
+        preview: LyricsImportPreview,
+        alsoSaveLrcBesideSong: Boolean = false
+    ): Result<SavedLyricsEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourceTag = "import:${preview.format.key}"
+            val saved = saveSavedLyrics(
+                songUri = song.uri,
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs,
+                rawLrc = preview.rawNormalizedText,
+                source = sourceTag
+            )
+            if (alsoSaveLrcBesideSong) {
+                val exportLrc = LrcParser.toEnhancedLrc(preview.document)
+                if (exportLrc.isNotBlank()) {
+                    saveLyricsBesideSong(song, exportLrc).getOrThrow()
+                }
+            }
+            saved
+        }
+    }
+
+    /**
+     * Importa múltiples archivos de letras elegidos mediante SAF (`OpenMultipleDocuments`),
+     * emparejando cada archivo por nombre/título/artista contra la biblioteca en Room y
+     * rechazando archivos cifrados sin interrumpir el lote.
+     */
+    suspend fun importLyricsBatch(uris: List<Uri>): BatchLyricsImportReport = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext BatchLyricsImportReport()
+        val allSongs = songDao.getAllSongsSnapshot().map { it.toDomain() }
+        val items = mutableListOf<BatchLyricsImportItem>()
+        var imported = 0
+        var encrypted = 0
+        var noMatch = 0
+        var errors = 0
+
+        for (uri in uris) {
+            val displayName = resolveDocumentDisplayName(uri)
+            val bytes = readSafFileBytes(uri, maxBytes = 2 * 1024 * 1024).getOrElse { err ->
+                errors++
+                items += BatchLyricsImportItem(
+                    uriString = uri.toString(),
+                    fileName = displayName,
+                    status = BatchLyricsImportStatus.ERROR,
+                    message = err.message ?: "No se pudo leer el archivo."
+                )
+                continue
+            }
+            when (val parsed = LyricsFormatParser.parseBytes(bytes, fileName = displayName)) {
+                is LyricsParseResult.Error -> {
+                    if (parsed.isEncrypted) {
+                        encrypted++
+                        items += BatchLyricsImportItem(
+                            uriString = uri.toString(),
+                            fileName = displayName,
+                            status = BatchLyricsImportStatus.ENCRYPTED,
+                            message = parsed.message
+                        )
+                    } else {
+                        errors++
+                        items += BatchLyricsImportItem(
+                            uriString = uri.toString(),
+                            fileName = displayName,
+                            status = BatchLyricsImportStatus.ERROR,
+                            message = parsed.message
+                        )
+                    }
+                }
+                is LyricsParseResult.Success -> {
+                    val matched = LyricsFilenameMatcher.findBestSongMatch(displayName, allSongs)
+                    if (matched == null) {
+                        noMatch++
+                        items += BatchLyricsImportItem(
+                            uriString = uri.toString(),
+                            fileName = displayName,
+                            format = parsed.format,
+                            qualityType = parsed.qualityType,
+                            status = BatchLyricsImportStatus.NO_MATCH,
+                            message = "Sin coincidencia clara con una canción de la biblioteca."
+                        )
+                    } else {
+                        saveSavedLyrics(
+                            songUri = matched.uri,
+                            title = matched.title,
+                            artist = matched.artist,
+                            album = matched.album,
+                            durationMs = matched.durationMs,
+                            rawLrc = parsed.rawNormalizedText,
+                            source = "import:${parsed.format.key}"
+                        )
+                        imported++
+                        items += BatchLyricsImportItem(
+                            uriString = uri.toString(),
+                            fileName = displayName,
+                            matchedSongTitle = matched.title,
+                            matchedSongArtist = matched.artist,
+                            matchedSongUri = matched.uri,
+                            format = parsed.format,
+                            qualityType = parsed.qualityType,
+                            status = BatchLyricsImportStatus.IMPORTED,
+                            message = "Asignada a '${matched.title}' (${parsed.format.displayLabel})."
+                        )
+                    }
+                }
+            }
+        }
+
+        BatchLyricsImportReport(
+            totalFiles = uris.size,
+            importedCount = imported,
+            encryptedCount = encrypted,
+            noMatchCount = noMatch,
+            errorCount = errors,
+            items = items
+        )
+    }
+
+    private fun resolveDocumentDisplayName(uri: Uri): String {
+        val fromCursor = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        return fromCursor ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "letra.txt"
+    }
+
+    private fun readSafFileBytes(uri: Uri, maxBytes: Int): Result<ByteArray> = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val raw = input.readBytes()
+            if (raw.size > maxBytes) {
+                error("El archivo supera el límite máximo permitido (${maxBytes / 1024} KB).")
+            }
+            raw
+        } ?: error("No se pudo abrir el archivo seleccionado.")
     }
 
     /**
