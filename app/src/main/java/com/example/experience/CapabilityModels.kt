@@ -68,6 +68,7 @@ object CapabilityIds {
     const val THEME_BASIC = "theme_basic"
     const val SETTINGS_BASIC = "settings_basic"
     const val LYRICS_VIEW = "lyrics_view"
+    const val RATINGS_CORE = "ratings_core"
 
     // Avanzado (Simple + todo lo avanzado)
     const val EQ_PARAMETRIC = "eq_parametric"
@@ -86,6 +87,7 @@ object CapabilityIds {
     const val ONLINE_LYRICS_AUTO = "online_lyrics_auto"
     const val TYPOGRAPHY_BASIC = "typography_basic"
     const val TYPOGRAPHY_ADVANCED = "typography_advanced"
+    const val RATINGS_ADVANCED = "ratings_advanced"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

@@ -58,6 +58,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -102,6 +103,8 @@ import com.example.model.ArtistSummary
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab
 import com.example.model.PlaylistSummary
+import com.example.model.RatingFilter
+import com.example.model.RatingLookup
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
@@ -120,6 +123,9 @@ import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SmartPlaylistBuilderDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongListRow
+import com.example.ui.components.SongRatingBadge
+import com.example.ui.components.SongRatingPickerDialog
+import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.components.StatsAndHistorySheet
 import com.example.ui.icons.AppVectorIcon
@@ -167,10 +173,15 @@ fun LibraryScreen(
     val canSinglesSmart = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
     val canFullCustom = caps.isEnabled(CapabilityIds.CUSTOMIZATION_FULL)
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
+    val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
+    val canRatingsAdvanced = caps.isEnabled(CapabilityIds.RATINGS_ADVANCED)
 
     val searchQuery by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
     val sortField by libraryViewModel.sortField.collectAsStateWithLifecycle()
     val sortOrder by libraryViewModel.sortOrder.collectAsStateWithLifecycle()
+    val ratingFilter by libraryViewModel.ratingFilter.collectAsStateWithLifecycle()
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     val scanState by libraryViewModel.scanState.collectAsStateWithLifecycle()
     val songCount by libraryViewModel.songCount.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
@@ -249,6 +260,8 @@ fun LibraryScreen(
     var showToolsSheet by remember { mutableStateOf(false) }
     var songForMetadataEditor by remember { mutableStateOf<Song?>(null) }
     var showBatchMetadataSheet by remember { mutableStateOf(false) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
+    var showBatchRatingDialog by remember { mutableStateOf(false) }
     var smartBuilderTarget by remember { mutableStateOf<SmartPlaylist?>(null) }
     var showSmartBuilder by remember { mutableStateOf(false) }
     var pendingDeleteRequest by remember { mutableStateOf<Pair<List<Song>, String?>?>(null) }
@@ -365,7 +378,10 @@ fun LibraryScreen(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
-                    SortField.entries.forEach { field ->
+                    val allowedSortFields = SortField.entries.filter {
+                        canRatingsAdvanced || it != SortField.RATING
+                    }
+                    allowedSortFields.forEach { field ->
                         val selected = field == sortField
                         DropdownMenuItem(
                             text = {
@@ -425,58 +441,70 @@ fun LibraryScreen(
                             AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cancelar selección")
                         }
                     }
-                    Row(
+                    LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilledTonalButton(
-                            onClick = { libraryViewModel.hideSelectedSongs() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("batch_hide_button")
-                        ) {
-                            AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 16.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Ocultar", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val idsSnapshot = selectedSongIds
-                                coroutineScope.launch {
-                                    val resolved = libraryViewModel.resolveSongsByIds(idsSnapshot)
-                                    if (resolved.isNotEmpty()) {
-                                        pendingDeleteRequest = resolved to null
-                                    }
+                        if (canRatings) {
+                            item {
+                                FilledTonalButton(
+                                    onClick = { showBatchRatingDialog = true },
+                                    modifier = Modifier.testTag("batch_rate_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.STAR, null, size = 16.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Calificar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("batch_delete_button")
-                        ) {
-                            AppVectorIcon(
-                                AppIcon.DELETE,
-                                null,
-                                tint = MaterialTheme.colorScheme.error,
-                                size = 16.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "Eliminar",
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            }
+                        }
+                        item {
+                            FilledTonalButton(
+                                onClick = { libraryViewModel.hideSelectedSongs() },
+                                modifier = Modifier.testTag("batch_hide_button")
+                            ) {
+                                AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 16.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Ocultar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = {
+                                    val idsSnapshot = selectedSongIds
+                                    coroutineScope.launch {
+                                        val resolved = libraryViewModel.resolveSongsByIds(idsSnapshot)
+                                        if (resolved.isNotEmpty()) {
+                                            pendingDeleteRequest = resolved to null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("batch_delete_button")
+                            ) {
+                                AppVectorIcon(
+                                    AppIcon.DELETE,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    size = 16.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Eliminar",
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         if (canEditMeta) {
-                            FilledTonalButton(
-                                onClick = { showBatchMetadataSheet = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("batch_edit_button")
-                            ) {
-                                AppVectorIcon(AppIcon.EDIT, null, size = 16.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Editar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            item {
+                                FilledTonalButton(
+                                    onClick = { showBatchMetadataSheet = true },
+                                    modifier = Modifier.testTag("batch_edit_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.EDIT, null, size = 16.dp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Editar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
@@ -617,8 +645,14 @@ fun LibraryScreen(
                             viewMode = effectiveViewMode,
                             gridColumns = effectiveGridColumns,
                             canTechInfo = canTechInfo && settings.showQualityBadges,
+                            canRatings = canRatings,
+                            canRatingsAdvanced = canRatingsAdvanced,
+                            ratingFilter = ratingFilter,
+                            ratingLookup = ratingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            onRatingFilterChange = { libraryViewModel.setRatingFilter(it) },
+                            onRateSong = { songToRate = it },
                             onShuffleAll = { libraryViewModel.shuffleAll() },
                             onRescan = { libraryViewModel.rescanAll() },
                             onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
@@ -738,8 +772,10 @@ fun LibraryScreen(
                             emptyMessage = "No hay canciones marcadas como Sencillo.\nUsa el menú (⋮) de cualquier canción para marcarla como Sencillo y excluirla de Álbumes.",
                             songs = singles,
                             currentSongId = playbackState.currentSong?.id,
+                            ratingLookup = ratingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            onRateSong = { songToRate = it },
                             onPlayIndex = { idx ->
                                 val s = singles[idx]
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
@@ -895,8 +931,10 @@ fun LibraryScreen(
                             emptyMessage = "Aún no tienes canciones favoritas.\nToca el corazón en cualquier canción.",
                             songs = favorites,
                             currentSongId = playbackState.currentSong?.id,
+                            ratingLookup = ratingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            onRateSong = { songToRate = it },
                             onPlayIndex = { idx ->
                                 val s = favorites[idx]
                                 if (selectionMode) libraryViewModel.toggleSongSelection(s.id)
@@ -1121,6 +1159,29 @@ fun LibraryScreen(
             onDismiss = { libraryViewModel.dismissBatchDeleteResult() }
         )
     }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
+        )
+    }
+
+    if (showBatchRatingDialog && selectedSongIds.isNotEmpty()) {
+        SongRatingPickerDialog(
+            title = "Calificar ${selectedSongIds.size} canción(es)",
+            subtitle = "Se aplicará la misma calificación con estrellas a todas las pistas seleccionadas.",
+            initialRating = 0f,
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { newRating ->
+                libraryViewModel.rateSelectedSongs(newRating)
+            },
+            onDismiss = { showBatchRatingDialog = false }
+        )
+    }
 }
 
 private fun initialLetterFor(text: String): String {
@@ -1203,8 +1264,14 @@ private fun SongsTabContent(
     viewMode: ViewMode,
     gridColumns: Int,
     canTechInfo: Boolean,
+    canRatings: Boolean,
+    canRatingsAdvanced: Boolean,
+    ratingFilter: RatingFilter,
+    ratingLookup: RatingLookup,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
+    onRatingFilterChange: (RatingFilter) -> Unit,
+    onRateSong: (Song) -> Unit,
     onShuffleAll: () -> Unit,
     onRescan: () -> Unit,
     onOpenGenre: (String) -> Unit,
@@ -1220,6 +1287,7 @@ private fun SongsTabContent(
     onHideFromApp: (Song) -> Unit,
     onDeleteFile: (Song) -> Unit
 ) {
+    val settings = LocalUserSettings.current
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -1228,8 +1296,8 @@ private fun SongsTabContent(
     val (letters, alphaIndex) = remember(allSongsSnapshot) {
         buildAlphaIndex(allSongsSnapshot.map { it.title })
     }
-    val hasRecentStrip = recentlyPlayed.isNotEmpty() && !selectionMode
-    val hasGenresStrip = genres.isNotEmpty() && !selectionMode
+    val hasRecentStrip = recentlyPlayed.isNotEmpty() && !selectionMode && ratingFilter == RatingFilter.ALL
+    val hasGenresStrip = genres.isNotEmpty() && !selectionMode && ratingFilter == RatingFilter.ALL
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1253,6 +1321,25 @@ private fun SongsTabContent(
                 AppVectorIcon(AppIcon.REFRESH, contentDescription = null, size = 18.dp)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Reescanear")
+            }
+        }
+
+        if (canRatingsAdvanced && !selectionMode) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+            ) {
+                items(RatingFilter.entries, key = { it.key }) { filter ->
+                    FilterChip(
+                        selected = ratingFilter == filter,
+                        onClick = { onRatingFilterChange(filter) },
+                        label = { Text(filter.label) },
+                        modifier = Modifier.testTag("rating_filter_${filter.key}_chip")
+                    )
+                }
             }
         }
 
@@ -1299,7 +1386,9 @@ private fun SongsTabContent(
                             onAddToPlaylist = { onAddToPlaylist(song) },
                             onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } },
                             onHideFromApp = { onHideFromApp(song) },
-                            onDeleteFile = { onDeleteFile(song) }
+                            onDeleteFile = { onDeleteFile(song) },
+                            songRating = ratingLookup.ratingFor(song),
+                            onRateSong = { onRateSong(song) }
                         )
                     }
                 }
@@ -1410,6 +1499,16 @@ private fun SongsTabContent(
                                                         onAddToPlaylist(song)
                                                     }
                                                 )
+                                                if (canRatings) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Calificar...") },
+                                                        leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 20.dp) },
+                                                        onClick = {
+                                                            cardMenuExpanded = false
+                                                            onRateSong(song)
+                                                        }
+                                                    )
+                                                }
                                                 if (onEditMetadata != null) {
                                                     DropdownMenuItem(
                                                         text = { Text("Editar metadatos") },
@@ -1464,12 +1563,25 @@ private fun SongsTabContent(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
-                                } else if (canTechInfo) {
+                                } else if (canTechInfo || canRatings) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    AudioQualityBadge(
-                                        text = "${song.format} ${if (song.sampleRate > 0) "${song.sampleRate / 1000}kHz" else ""}".trim(),
-                                        isHiRes = song.formatInfo().isHiRes
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (canTechInfo) {
+                                            AudioQualityBadge(
+                                                text = "${song.format} ${if (song.sampleRate > 0) "${song.sampleRate / 1000}kHz" else ""}".trim(),
+                                                isHiRes = song.formatInfo().isHiRes
+                                            )
+                                        }
+                                        if (canRatings) {
+                                            SongRatingBadge(
+                                                rating = ratingLookup.ratingFor(song),
+                                                displayMode = settings.ratingSettings.rowDisplayMode
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1833,8 +1945,10 @@ private fun SimpleSongsList(
     emptyMessage: String,
     songs: List<Song>,
     currentSongId: Long?,
+    ratingLookup: RatingLookup,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
+    onRateSong: (Song) -> Unit,
     onPlayIndex: (Int) -> Unit,
     onLongClickSong: (Song) -> Unit,
     onToggleSingle: (Song) -> Unit,
@@ -1880,7 +1994,9 @@ private fun SimpleSongsList(
                 onAddToPlaylist = { onAddToPlaylist(song) },
                 onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } },
                 onHideFromApp = { onHideFromApp(song) },
-                onDeleteFile = { onDeleteFile(song) }
+                onDeleteFile = { onDeleteFile(song) },
+                songRating = ratingLookup.ratingFor(song),
+                onRateSong = { onRateSong(song) }
             )
         }
     }

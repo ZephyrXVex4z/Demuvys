@@ -50,6 +50,7 @@ import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LufsTelemetry
+import com.example.model.RatingDisplayMode
 import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.components.CapabilityDeveloperInspectorCard
@@ -350,6 +351,45 @@ internal fun LibrarySettingsSubscreen(
         )
     }
 
+    SettingsSectionCard(title = "Calificaciones con estrellas") {
+        SettingSwitchRow(
+            title = "Permitir medias estrellas",
+            subtitle = "Habilita pasos de 0.5 ★ (ej. 3.5, 4.5) al tocar la mitad izquierda de cada estrella",
+            checked = settings.ratingSettings.allowHalfStars,
+            onCheckedChange = { settingsViewModel.setAllowHalfStars(it) },
+            modifier = Modifier.testTag("rating_half_stars_switch")
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Mostrar en filas de canciones",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "Elige si las estrellas se ocultan, se ven de forma discreta o completas en las listas.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RatingDisplayMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.ratingSettings.rowDisplayMode == mode,
+                    onClick = { settingsViewModel.setRatingDisplayMode(mode) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("rating_display_${mode.key}_chip")
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingSwitchRow(
+            title = "Escribir calificación en etiquetas",
+            subtitle = "Desactivado por defecto. Si se activa, guarda POPM (MP3) o RATING (FLAC) en el archivo sin alterar el resto de etiquetas",
+            checked = settings.ratingSettings.writeRatingToFileTags,
+            onCheckedChange = { settingsViewModel.setWriteRatingToFileTags(it) },
+            modifier = Modifier.testTag("rating_write_tags_switch")
+        )
+    }
+
     SettingsSectionCard(title = "Memoria y Caché de Portadas") {
         val cacheMb = String.format(Locale.US, "%.1f MB", artworkCacheBytes / (1024.0 * 1024.0))
         Text(
@@ -440,7 +480,8 @@ internal fun TerminalSettingsSubscreen(
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
                 "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export\n" +
                 "• dj status|load|play|sync|rec|auto ... — consola y mezclas DJ BETA\n" +
-                "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm",
+                "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm\n" +
+                "• rate <1-5|0.5..5|clear|status> / ratings top|stats|export — estrellas offline",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

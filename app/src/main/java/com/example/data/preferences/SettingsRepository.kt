@@ -64,6 +64,9 @@ import com.example.model.PersonalizationSettings
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
+import com.example.model.RatingDisplayMode
+import com.example.model.RatingSettings
+import com.example.model.RatingSettingsCodec
 import com.example.model.RepeatMode
 import com.example.model.ReplayGainMode
 import com.example.model.TypographySettingsCodec
@@ -236,6 +239,7 @@ class SettingsRepository(private val context: Context) {
         val ICONS_JSON = stringPreferencesKey("icons_json")
         val TYPOGRAPHY_JSON = stringPreferencesKey("typography_json")
         val LYRICS_PROVIDERS_JSON = stringPreferencesKey("lyrics_providers_json")
+        val RATING_SETTINGS_JSON = stringPreferencesKey("rating_settings_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -407,7 +411,8 @@ class SettingsRepository(private val context: Context) {
             lastFm = lastFm,
             icons = icons,
             typography = typography,
-            lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON])
+            lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON]),
+            ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON])
         )
     }
 
@@ -1007,10 +1012,30 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ICONS_JSON] = IconSettingsCodec.encode(s.icons).toString()
             prefs[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(s.typography)
             prefs[Keys.LYRICS_PROVIDERS_JSON] = LyricsProviderCodec.encode(s.lyricsProviderPrefs)
+            prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(s.ratingSettings)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun updateRatingSettings(transform: (RatingSettings) -> RatingSettings) {
+        val next = transform(getCurrentSettings().ratingSettings)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(next)
+        }
+    }
+
+    suspend fun setAllowHalfStars(enabled: Boolean) = updateRatingSettings {
+        it.copy(allowHalfStars = enabled)
+    }
+
+    suspend fun setRatingDisplayMode(mode: RatingDisplayMode) = updateRatingSettings {
+        it.copy(rowDisplayMode = mode)
+    }
+
+    suspend fun setWriteRatingToFileTags(enabled: Boolean) = updateRatingSettings {
+        it.copy(writeRatingToFileTags = enabled)
     }
 
     suspend fun updateLastFmSettings(transform: (LastFmSettings) -> LastFmSettings) {

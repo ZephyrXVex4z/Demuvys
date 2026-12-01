@@ -768,5 +768,6 @@ data class UserSettings(
     val lastFm: LastFmSettings = LastFmSettings(),
     val icons: IconCustomizationSettings = IconCustomizationSettings(),
     val typography: TypographySystemSettings = TypographySystemSettings(),
-    val lyricsProviderPrefs: List<LyricsProviderPref> = LyricsProviderCodec.defaultPrefs()
+    val lyricsProviderPrefs: List<LyricsProviderPref> = LyricsProviderCodec.defaultPrefs(),
+    val ratingSettings: RatingSettings = RatingSettings()
 )

@@ -32,9 +32,10 @@ import com.example.model.DefaultSmartPlaylists
         PendingLyricsJobEntity::class,
         HiddenSongEntity::class,
         FontFamilyEntity::class,
-        FontVariantEntity::class
+        FontVariantEntity::class,
+        SongRatingEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -51,6 +52,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun pendingLyricsDao(): PendingLyricsDao
     abstract fun hiddenSongDao(): HiddenSongDao
     abstract fun fontDao(): FontDao
+    abstract fun songRatingDao(): SongRatingDao
 
     companion object {
         /**
@@ -455,6 +457,34 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v12 a v13:
+         * - Crea tabla `song_ratings` para calificaciones offline con clave estable (SHA-256)
+         *   y respaldo por URI.
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `song_ratings` (
+                        `stableKey` TEXT NOT NULL,
+                        `fallbackUri` TEXT NOT NULL,
+                        `rating` REAL NOT NULL,
+                        `ratedAtMs` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`stableKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_ratings_fallbackUri` ON `song_ratings` (`fallbackUri`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_ratings_rating` ON `song_ratings` (`rating`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_ratings_ratedAtMs` ON `song_ratings` (`ratedAtMs`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -472,7 +502,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
-                    MIGRATION_11_12
+                    MIGRATION_11_12,
+                    MIGRATION_12_13
                 )
                 .build()
         }

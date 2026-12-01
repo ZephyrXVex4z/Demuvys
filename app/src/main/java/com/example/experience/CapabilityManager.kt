@@ -328,6 +328,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = false
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.RATINGS_CORE,
+                    title = "Calificaciones con estrellas",
+                    description = "Estrellas tocables, calificación en lote y promedio por álbum, artista o playlist.",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = false
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(
@@ -422,6 +430,14 @@ class CapabilityManager(
                     id = CapabilityIds.TYPOGRAPHY_ADVANCED,
                     title = "Sistema avanzado de fuentes y zonas",
                     description = "Importación SAF, buscador opcional Fontsource, fuentes por zona, ejes variables, presets y paquetes JSON.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.RATINGS_ADVANCED,
+                    title = "Filtros, orden y estadísticas de estrellas",
+                    description = "Filtros por calificación, orden por estrellas, distribución y mejores canciones.",
                     minimumMode = ExperienceMode.ADVANCED,
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true

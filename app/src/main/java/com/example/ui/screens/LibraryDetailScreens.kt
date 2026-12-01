@@ -54,6 +54,7 @@ import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
 import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SquareImageCropDialog
 import com.example.ui.components.buildDetailStatsLine
 import com.example.ui.viewmodel.LibraryViewModel
@@ -79,9 +80,12 @@ fun AlbumDetailScreen(
 ) {
     val songs by libraryViewModel.observeAlbumSongs(albumSummary.albumName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
 
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var showBatchEditForAlbum by remember { mutableStateOf(false) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     val resolvedArtist = remember(songs, albumSummary) {
         albumSummary.albumArtist.ifBlank {
@@ -190,6 +194,9 @@ fun AlbumDetailScreen(
             onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, albumSummary.albumName) } },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it },
+        showCollectionRatingHeader = true,
         extraHeaderContent = if (lastFmSettings.enabled && (lastFmAlbumLoading || lastFmAlbumInfo != null)) {
             {
                 val info = lastFmAlbumInfo
@@ -229,6 +236,16 @@ fun AlbumDetailScreen(
             }
         )
     }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
+        )
+    }
 }
 
 @Composable
@@ -256,10 +273,13 @@ fun PlaylistDetailScreen(
 
     val songs by libraryViewModel.observePlaylistSongs(playlist.id)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
 
     var showEditDetailsDialog by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     // Android Photo Picker (cero permisos de almacenamiento)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -378,7 +398,10 @@ fun PlaylistDetailScreen(
         },
         onRestoreSongToPlaylist = { song, originalIdx ->
             libraryViewModel.restoreSongToPlaylist(playlist.id, song.id, originalIdx)
-        }
+        },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it },
+        showCollectionRatingHeader = true
     )
 
     if (showEditDetailsDialog) {
@@ -415,6 +438,16 @@ fun PlaylistDetailScreen(
             onDismiss = { showAddCollectionToPlaylist = null }
         )
     }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
+        )
+    }
 }
 
 @Composable
@@ -434,7 +467,10 @@ fun SmartPlaylistDetailScreen(
 ) {
     val songs by libraryViewModel.observeSmartPlaylistSongs(smartPlaylist)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     val mosaicUris = remember(songs) {
         val byAlbum = songs.distinctBy { it.album.ifBlank { it.uri } }.map { it.uri }
@@ -500,7 +536,10 @@ fun SmartPlaylistDetailScreen(
         onHideCollection = { list ->
             onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
         },
-        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, smartPlaylist.name) } }
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, smartPlaylist.name) } },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it },
+        showCollectionRatingHeader = true
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -512,6 +551,16 @@ fun SmartPlaylistDetailScreen(
                 showAddCollectionToPlaylist = null
             },
             onDismiss = { showAddCollectionToPlaylist = null }
+        )
+    }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
         )
     }
 }
@@ -534,7 +583,10 @@ fun ArtistDetailScreen(
 ) {
     val songs by libraryViewModel.observeArtistSongs(artistName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     val artistAlbums = remember(songs, artistName) {
         songs.filter { !it.isSingle && it.album.isNotBlank() }
@@ -631,6 +683,9 @@ fun ArtistDetailScreen(
             onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, artistName) } },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it },
+        showCollectionRatingHeader = true,
         extraHeaderContent = if (artistAlbums.isNotEmpty() || showArtistBioCard) {
             {
                 Column(
@@ -718,6 +773,16 @@ fun ArtistDetailScreen(
             onDismiss = { showAddCollectionToPlaylist = null }
         )
     }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
+        )
+    }
 }
 
 @Composable
@@ -736,7 +801,10 @@ fun GenreDetailScreen(
 ) {
     val songs by libraryViewModel.observeGenreSongs(genreName)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     val mosaicUris = remember(songs) {
         val byAlbum = songs.distinctBy { it.album.ifBlank { it.uri } }.map { it.uri }
@@ -794,7 +862,9 @@ fun GenreDetailScreen(
         onHideCollection = { list ->
             onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
         },
-        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, genreName) } }
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, genreName) } },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it }
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -806,6 +876,16 @@ fun GenreDetailScreen(
                 showAddCollectionToPlaylist = null
             },
             onDismiss = { showAddCollectionToPlaylist = null }
+        )
+    }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
         )
     }
 }
@@ -827,7 +907,10 @@ fun FolderDetailScreen(
 ) {
     val songs by libraryViewModel.observeFolderSongs(folderPath)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
+    val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
+    var songToRate by remember { mutableStateOf<Song?>(null) }
 
     val mosaicUris = remember(songs) {
         val byAlbum = songs.distinctBy { it.album.ifBlank { it.uri } }.map { it.uri }
@@ -894,7 +977,9 @@ fun FolderDetailScreen(
         onHideCollection = { list ->
             onRequestHideSongs?.invoke(list) ?: libraryViewModel.hideSongs(list)
         },
-        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, folderTitle) } }
+        onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, folderTitle) } },
+        ratingLookup = ratingLookup,
+        onRateSong = { songToRate = it }
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -906,6 +991,16 @@ fun FolderDetailScreen(
                 showAddCollectionToPlaylist = null
             },
             onDismiss = { showAddCollectionToPlaylist = null }
+        )
+    }
+
+    songToRate?.let { target ->
+        SongRatingPickerForSongDialog(
+            song = target,
+            currentRating = ratingLookup.ratingFor(target),
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { libraryViewModel.rateSong(target, it) },
+            onDismiss = { songToRate = null }
         )
     }
 }

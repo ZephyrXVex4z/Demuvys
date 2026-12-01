@@ -151,7 +151,9 @@ import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SkeuomorphicPlayerView
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SongTechnicalInfoDialog
+import com.example.ui.components.StarRatingBar
 import com.example.ui.components.formatDurationMs
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -210,6 +212,7 @@ fun NowPlayingScreen(
     val canLabLufs = caps.isEnabled(CapabilityIds.LAB_LUFS)
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
+    val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     val typographyConfig = LocalTypographyConfig.current
     val fontResolver = LocalFontResolver.current
 
@@ -246,6 +249,8 @@ fun NowPlayingScreen(
     val lyricsProvidersUiState by settingsViewModel.lyricsProvidersUiState.collectAsStateWithLifecycle()
     val batchLyricsImportReport by settingsViewModel.batchLyricsImportReport.collectAsStateWithLifecycle()
     val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
+    val ratingSettings by playerViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val currentSongRating by playerViewModel.currentSongRating.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
     var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
@@ -261,6 +266,7 @@ fun NowPlayingScreen(
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showTechInfoDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
+    var showRatingDialog by remember { mutableStateOf(false) }
 
     val importSingleLyricsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -585,6 +591,16 @@ fun NowPlayingScreen(
                         )
                     },
                     moreMenuItems = { onDismiss ->
+                        if (canRatings) {
+                            DropdownMenuItem(
+                                text = { Text("Calificar canción...") },
+                                leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 20.dp) },
+                                onClick = {
+                                    onDismiss()
+                                    showRatingDialog = true
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 val timerLabel = when {
@@ -682,19 +698,35 @@ fun NowPlayingScreen(
                             onOpenDiagnostics = { showDiagnosticsSheet = true },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (canEditMeta) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                        if (canRatings || canEditMeta) {
+                            Spacer(modifier = Modifier.height(6.dp))
                             Row(
-                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                TextButton(
-                                    onClick = { showMetadataEditor = true },
-                                    modifier = Modifier.testTag("now_playing_edit_metadata_button")
-                                ) {
-                                    AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Editar metadatos")
+                                if (canRatings) {
+                                    StarRatingBar(
+                                        rating = currentSongRating,
+                                        allowHalfStars = ratingSettings.allowHalfStars,
+                                        onRatingChange = { playerViewModel.rateCurrentSong(it) },
+                                        starSize = 22.dp,
+                                        touchTargetSize = 42.dp,
+                                        showNumericLabel = true,
+                                        testTagPrefix = "now_playing_skeuo"
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.width(1.dp))
+                                }
+                                if (canEditMeta) {
+                                    TextButton(
+                                        onClick = { showMetadataEditor = true },
+                                        modifier = Modifier.testTag("now_playing_edit_metadata_button")
+                                    ) {
+                                        AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Editar")
+                                    }
                                 }
                             }
                         }
@@ -861,7 +893,21 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (canRatings) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    StarRatingBar(
+                        rating = currentSongRating,
+                        allowHalfStars = ratingSettings.allowHalfStars,
+                        onRatingChange = { playerViewModel.rateCurrentSong(it) },
+                        starSize = 24.dp,
+                        touchTargetSize = 48.dp,
+                        showNumericLabel = true,
+                        testTagPrefix = "now_playing",
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Barra de forma de onda gruesa y táctil aislada de recomposiciones globales
                 NowPlayingWaveformAndTimeSection(
@@ -998,6 +1044,16 @@ fun NowPlayingScreen(
                             expanded = showMoreActionsMenu,
                             onDismissRequest = { showMoreActionsMenu = false }
                         ) {
+                            if (canRatings) {
+                                DropdownMenuItem(
+                                    text = { Text("Calificar canción...") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 20.dp) },
+                                    onClick = {
+                                        showMoreActionsMenu = false
+                                        showRatingDialog = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     val timerLabel = when {
@@ -1072,6 +1128,16 @@ fun NowPlayingScreen(
                 playerViewModel.editCurrentSongMetadata(edit)
                 showMetadataEditor = false
             }
+        )
+    }
+
+    if (showRatingDialog && song != null) {
+        SongRatingPickerForSongDialog(
+            song = song,
+            currentRating = currentSongRating,
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onSelectRating = { playerViewModel.rateCurrentSong(it) },
+            onDismiss = { showRatingDialog = false }
         )
     }
 

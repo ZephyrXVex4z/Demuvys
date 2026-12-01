@@ -237,7 +237,9 @@ fun SongListRow(
     onEditMetadata: (() -> Unit)? = null,
     onHideFromApp: (() -> Unit)? = null,
     onDeleteFile: (() -> Unit)? = null,
-    onShowInfo: (() -> Unit)? = null
+    onShowInfo: (() -> Unit)? = null,
+    songRating: Float = 0f,
+    onRateSong: (() -> Unit)? = null
 ) {
     val settings = LocalUserSettings.current
     val caps = LocalCapabilities.current
@@ -245,6 +247,7 @@ fun SongListRow(
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
     val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
+    val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     var menuExpanded by remember { mutableStateOf(false) }
     var showFallbackTechInfo by remember { mutableStateOf(false) }
 
@@ -452,6 +455,12 @@ fun SongListRow(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        if (canRatings) {
+                            SongRatingBadge(
+                                rating = songRating,
+                                displayMode = settings.ratingSettings.rowDisplayMode
+                            )
+                        }
                     }
                 }
 
@@ -508,6 +517,16 @@ fun SongListRow(
                                 onAddToPlaylist()
                             }
                         )
+                        if (canRatings && onRateSong != null) {
+                            DropdownMenuItem(
+                                text = { Text("Calificar...") },
+                                leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 20.dp) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRateSong()
+                                }
+                            )
+                        }
                         if (canSingles) {
                             DropdownMenuItem(
                                 text = {

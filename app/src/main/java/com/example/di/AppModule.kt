@@ -63,6 +63,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().djDao() }
     single { get<ZephyrDatabase>().hiddenSongDao() }
     single { get<ZephyrDatabase>().fontDao() }
+    single { get<ZephyrDatabase>().songRatingDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
@@ -108,14 +109,15 @@ val appModule = module {
             settingsRepository = get(),
             hiddenSongDao = get(),
             eqPresetDao = get(),
-            pendingLyricsDao = get()
+            pendingLyricsDao = get(),
+            songRatingDao = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
-    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     // Motor DJ BETA completamente aislado del reproductor principal
     single { DjAudioRecorder(androidContext(), get(), get()) }

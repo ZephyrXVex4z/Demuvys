@@ -98,6 +98,8 @@ import com.example.model.DetailCoverStyle
 import com.example.model.DetailSortOption
 import com.example.model.EffectsLevel
 import com.example.model.FontZone
+import com.example.model.RatingKeyHelper
+import com.example.model.RatingLookup
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -200,7 +202,8 @@ fun groupAlbumTracksByDisc(songs: List<Song>): List<DiscTrackGroup> {
 fun sortDetailSongs(
     songs: List<Song>,
     sortOption: DetailSortOption,
-    preserveDefaultOrder: Boolean
+    preserveDefaultOrder: Boolean,
+    ratingLookup: RatingLookup = RatingLookup.EMPTY
 ): List<Song> {
     if (songs.size <= 1) return songs
     return when (sortOption) {
@@ -226,6 +229,11 @@ fun sortDetailSongs(
         )
         DetailSortOption.DURATION -> songs.sortedByDescending { it.durationMs }
         DetailSortOption.DATE_ADDED -> songs.sortedByDescending { it.dateAdded }
+        DetailSortOption.RATING_DESC -> songs.sortedWith(
+            compareByDescending<Song> { ratingLookup.ratingFor(it) }
+                .thenByDescending { it.playCount }
+                .thenBy { it.title.lowercase() }
+        )
     }
 }
 
@@ -303,6 +311,9 @@ fun MediaDetailScaffold(
     onReorderPlaylist: ((List<Long>) -> Unit)? = null,
     onRemoveSongFromPlaylist: ((song: Song, originalIndex: Int) -> Unit)? = null,
     onRestoreSongToPlaylist: ((song: Song, originalIndex: Int) -> Unit)? = null,
+    ratingLookup: RatingLookup = RatingLookup.EMPTY,
+    onRateSong: ((Song) -> Unit)? = null,
+    showCollectionRatingHeader: Boolean = false,
     modifier: Modifier = Modifier,
     extraHeaderContent: (@Composable () -> Unit)? = null
 ) {
@@ -318,6 +329,8 @@ fun MediaDetailScaffold(
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canEditMeta = caps.isEnabled(CapabilityIds.METADATA_EDITOR)
     val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
+    val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
+    val canRatingsAdvanced = caps.isEnabled(CapabilityIds.RATINGS_ADVANCED)
     val animationsActive = animLevel != AnimationLevel.OFF && fxLevel != EffectsLevel.OFF
     val isCompactCover = settings.detailCoverStyle == DetailCoverStyle.COMPACT
 
@@ -408,8 +421,8 @@ fun MediaDetailScaffold(
         songs
     }
 
-    val sortedSongs = remember(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort) {
-        sortDetailSongs(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort)
+    val sortedSongs = remember(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort, ratingLookup) {
+        sortDetailSongs(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort, ratingLookup)
     }
 
     val displayedSongs = remember(sortedSongs, searchFilter) {
@@ -615,6 +628,16 @@ fun MediaDetailScaffold(
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    if (canRatings && showCollectionRatingHeader) {
+                        val ratingSummary = remember(songs, ratingLookup) {
+                            ratingLookup.summarizeCollection(songs)
+                        }
+                        if (ratingSummary.hasRatings) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CollectionRatingHeaderPill(summary = ratingSummary)
+                        }
                     }
 
                     if (config.genreTags.isNotEmpty() && onGenreClick != null) {
@@ -825,7 +848,9 @@ fun MediaDetailScaffold(
                             onAddToQueue = { onAddSongToQueue(song) },
                             onAddToPlaylist = { onAddSongToPlaylist(song) },
                             onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } },
-                            onShowInfo = { songForTechInfo = song }
+                            onShowInfo = { songForTechInfo = song },
+                            songRating = ratingLookup.ratingFor(song),
+                            onRateSong = onRateSong?.let { cb -> { cb(song) } }
                         )
                     }
                     globalOffset += group.tracks.size
@@ -917,6 +942,8 @@ fun MediaDetailScaffold(
                         onHideFromApp = onHideSong?.let { cb -> { cb(song) } },
                         onDeleteFile = onDeleteSongFile?.let { cb -> { cb(song) } },
                         onShowInfo = { songForTechInfo = song },
+                        songRating = ratingLookup.ratingFor(song),
+                        onRateSong = onRateSong?.let { cb -> { cb(song) } },
                         onRemoveFromPlaylistAction = if (config.isPlaylistEditable && onRemoveSongFromPlaylist != null) {
                             {
                                 val originalIdx = localOrderedSongs.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: idx
@@ -1180,7 +1207,10 @@ fun MediaDetailScaffold(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
-                    DetailSortOption.entries.forEach { option ->
+                    val sortOptions = DetailSortOption.entries.filter {
+                        canRatingsAdvanced || it != DetailSortOption.RATING_DESC
+                    }
+                    sortOptions.forEach { option ->
                         val label = if (option == DetailSortOption.ALBUM_ORDER) config.defaultSortLabel else option.label
                         val selected = sortOption == option
                         DropdownMenuItem(
@@ -1349,8 +1379,12 @@ private fun DetailTrackRow(
     onHideFromApp: (() -> Unit)? = null,
     onDeleteFile: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
+    songRating: Float = 0f,
+    onRateSong: (() -> Unit)? = null,
     onRemoveFromPlaylistAction: (() -> Unit)? = null
 ) {
+    val detailSettings = LocalUserSettings.current
+    val detailCanRatings = LocalCapabilities.current.isEnabled(CapabilityIds.RATINGS_CORE)
     var menuExpanded by remember { mutableStateOf(false) }
 
     // Animación de entrada escalonada suave sin jank (solo cuando animaciones están activas)
@@ -1600,6 +1634,12 @@ private fun DetailTrackRow(
                                 isHiRes = song.formatInfo().isHiRes
                             )
                         }
+                        if (detailCanRatings) {
+                            SongRatingBadge(
+                                rating = songRating,
+                                displayMode = detailSettings.ratingSettings.rowDisplayMode
+                            )
+                        }
                     }
                 }
 
@@ -1668,6 +1708,16 @@ private fun DetailTrackRow(
                                     onAddToPlaylist()
                                 }
                             )
+                            if (detailCanRatings && onRateSong != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Calificar...") },
+                                    leadingIcon = { AppVectorIcon(AppIcon.STAR, null, size = 20.dp) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRateSong()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (song.isFavorite) "Quitar de favoritos" else "Marcar favorito") },
                                 onClick = {

@@ -705,6 +705,7 @@ object SongQueryBuilder {
             com.example.model.SortField.DURATION -> "ORDER BY durationMs $dir"
             com.example.model.SortField.DATE_ADDED -> "ORDER BY dateAdded $dir"
             com.example.model.SortField.QUALITY -> "ORDER BY sampleRate $dir, bitDepth $dir, bitrateKbps $dir"
+            com.example.model.SortField.RATING -> "ORDER BY title COLLATE NOCASE ASC"
         }
 
         val sql = "SELECT * FROM songs $whereClause $orderBy"
@@ -802,3 +803,32 @@ interface FontDao {
     suspend fun deleteFamilyById(familyId: String)
 }
 
+@Dao
+interface SongRatingDao {
+    @Query("SELECT * FROM song_ratings ORDER BY ratedAtMs DESC")
+    fun observeAll(): Flow<List<SongRatingEntity>>
+
+    @Query("SELECT * FROM song_ratings ORDER BY ratedAtMs DESC")
+    suspend fun getAllSnapshot(): List<SongRatingEntity>
+
+    @Query("SELECT * FROM song_ratings WHERE stableKey = :stableKey LIMIT 1")
+    suspend fun getByStableKey(stableKey: String): SongRatingEntity?
+
+    @Query("SELECT * FROM song_ratings WHERE fallbackUri = :uri LIMIT 1")
+    suspend fun getByFallbackUri(uri: String): SongRatingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SongRatingEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<SongRatingEntity>)
+
+    @Query("DELETE FROM song_ratings WHERE stableKey = :stableKey")
+    suspend fun deleteByStableKey(stableKey: String)
+
+    @Query("DELETE FROM song_ratings WHERE fallbackUri = :uri")
+    suspend fun deleteByFallbackUri(uri: String)
+
+    @Query("DELETE FROM song_ratings")
+    suspend fun deleteAll()
+}

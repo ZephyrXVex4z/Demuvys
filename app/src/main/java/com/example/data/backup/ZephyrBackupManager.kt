@@ -12,6 +12,8 @@ import com.example.data.db.PlaylistSongCrossRef
 import com.example.data.db.SmartPlaylistDao
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
+import com.example.data.db.SongRatingDao
+import com.example.data.db.SongRatingEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.EqRepository
 import com.example.experience.CapabilityManager
@@ -60,6 +62,9 @@ import com.example.model.NotificationCustomizationSettings
 import com.example.model.OnlineLyricsMode
 import com.example.model.OutputEncodingPreference
 import com.example.model.PlayerStyle
+import com.example.model.RatingKeyHelper
+import com.example.model.RatingSettings
+import com.example.model.RatingSettingsCodec
 import com.example.model.ReplayGainMode
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
@@ -100,7 +105,8 @@ class ZephyrBackupManager(
     private val playlistDao: PlaylistDao,
     private val smartPlaylistDao: SmartPlaylistDao,
     private val songDao: SongDao,
-    private val logManager: ZephyrLogManager? = null
+    private val logManager: ZephyrLogManager? = null,
+    private val songRatingDao: SongRatingDao? = null
 ) {
 
     private val backupsDir: File
@@ -179,6 +185,22 @@ class ZephyrBackupManager(
             })
             put("singlesUris", JSONArray().apply {
                 allSongs.filter { it.isSingle }.forEach { put(it.uri) }
+            })
+            val ratings = songRatingDao?.getAllSnapshot() ?: emptyList()
+            put("songRatings", JSONArray().apply {
+                ratings.forEach { r ->
+                    put(
+                        JSONObject()
+                            .put("stableKey", r.stableKey)
+                            .put("fallbackUri", r.fallbackUri)
+                            .put("rating", r.rating.toDouble())
+                            .put("ratedAtMs", r.ratedAtMs)
+                            .put("title", r.title)
+                            .put("artist", r.artist)
+                            .put("album", r.album)
+                            .put("durationMs", r.durationMs)
+                    )
+                }
             })
         }
         root.toString(2)
@@ -315,13 +337,100 @@ class ZephyrBackupManager(
             }
         }
 
+        // 6. Combinar calificaciones con estrellas sin duplicar (gana fecha más reciente)
+        var ratingsMerged = 0
+        if (songRatingDao != null) {
+            val ratingsArr = root.optJSONArray("songRatings")
+            if (ratingsArr != null && ratingsArr.length() > 0) {
+                val existingList = songRatingDao.getAllSnapshot()
+                val existingByKey = existingList.associateBy { it.stableKey }.toMutableMap()
+                val existingByUri = existingList
+                    .filter { it.fallbackUri.isNotBlank() }
+                    .associateBy { it.fallbackUri }
+                    .toMutableMap()
+
+                for (i in 0 until ratingsArr.length()) {
+                    val rObj = ratingsArr.optJSONObject(i) ?: continue
+                    val rawRating = rObj.optDouble("rating", 0.0).toFloat()
+                    if (rawRating <= 0.05f) continue
+                    val clampedRating = RatingKeyHelper.normalizeRatingValue(rawRating, allowHalfStars = true)
+                    val rTitle = rObj.optString("title", "")
+                    val rArtist = rObj.optString("artist", "")
+                    val rAlbum = rObj.optString("album", "")
+                    val rDuration = rObj.optLong("durationMs", 0L).coerceAtLeast(0L)
+                    val rUri = rObj.optString("fallbackUri", "")
+                    val rawKey = rObj.optString("stableKey", "").trim()
+                    val matchedSong = byUri[rUri]
+                        ?: byTitleArtist["${rTitle.lowercase()}|${rArtist.lowercase()}"]
+                    val resolvedKey = rawKey.ifBlank {
+                        if (matchedSong != null) {
+                            RatingKeyHelper.computeStableKey(
+                                matchedSong.title,
+                                matchedSong.artist,
+                                matchedSong.album,
+                                matchedSong.durationMs
+                            )
+                        } else {
+                            RatingKeyHelper.computeStableKey(rTitle, rArtist, rAlbum, rDuration)
+                        }
+                    }
+                    val ratedAt = rObj.optLong("ratedAtMs", System.currentTimeMillis())
+
+                    val existingMatch = existingByKey[resolvedKey]
+                        ?: rUri.takeIf { it.isNotBlank() }?.let { existingByUri[it] }
+                        ?: matchedSong?.let { ms ->
+                            val songKey = RatingKeyHelper.computeStableKey(ms.title, ms.artist, ms.album, ms.durationMs)
+                            existingByKey[songKey] ?: existingByUri[ms.uri]
+                        }
+
+                    if (existingMatch != null) {
+                        if (ratedAt > existingMatch.ratedAtMs) {
+                            val updated = existingMatch.copy(
+                                fallbackUri = rUri.ifBlank { existingMatch.fallbackUri },
+                                rating = clampedRating,
+                                ratedAtMs = ratedAt,
+                                title = rTitle.ifBlank { existingMatch.title },
+                                artist = rArtist.ifBlank { existingMatch.artist },
+                                album = rAlbum.ifBlank { existingMatch.album },
+                                durationMs = if (rDuration > 0L) rDuration else existingMatch.durationMs
+                            )
+                            songRatingDao.upsert(updated)
+                            existingByKey[updated.stableKey] = updated
+                            if (updated.fallbackUri.isNotBlank()) {
+                                existingByUri[updated.fallbackUri] = updated
+                            }
+                            ratingsMerged++
+                        }
+                    } else {
+                        val fresh = SongRatingEntity(
+                            stableKey = resolvedKey,
+                            fallbackUri = rUri.ifBlank { matchedSong?.uri ?: "" },
+                            rating = clampedRating,
+                            ratedAtMs = ratedAt,
+                            title = rTitle.ifBlank { matchedSong?.title ?: "" },
+                            artist = rArtist.ifBlank { matchedSong?.artist ?: "" },
+                            album = rAlbum.ifBlank { matchedSong?.album ?: "" },
+                            durationMs = if (rDuration > 0L) rDuration else (matchedSong?.durationMs ?: 0L)
+                        )
+                        songRatingDao.upsert(fresh)
+                        existingByKey[fresh.stableKey] = fresh
+                        if (fresh.fallbackUri.isNotBlank()) {
+                            existingByUri[fresh.fallbackUri] = fresh
+                        }
+                        ratingsMerged++
+                    }
+                }
+            }
+        }
+
+        val ratingsNote = if (ratingsMerged > 0) ", $ratingsMerged calificaciones" else ""
         BackupRestoreReport(
             success = true,
             playlistsRestored = playlistsRestored,
             smartPlaylistsRestored = smartRestored,
             eqPresetsRestored = eqRestored,
             songsMatched = tracksMatched,
-            message = "Restauración completa: $playlistsRestored playlists ($tracksMatched pistas), $smartRestored inteligentes, $eqRestored presets EQ."
+            message = "Restauración completa: $playlistsRestored playlists ($tracksMatched pistas), $smartRestored inteligentes, $eqRestored presets EQ$ratingsNote."
         )
     }
 
@@ -555,6 +664,7 @@ class ZephyrBackupManager(
         put("icons", IconSettingsCodec.encode(s.icons))
         put("typography", JSONObject(TypographySettingsCodec.encodeSettings(s.typography)))
         put("lyricsProviderPrefs", JSONArray(LyricsProviderCodec.encode(s.lyricsProviderPrefs)))
+        put("ratingSettings", JSONObject(RatingSettingsCodec.encode(s.ratingSettings)))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -586,6 +696,9 @@ class ZephyrBackupManager(
             TypographySettingsCodec.decodeSettings(it.toString())
         } ?: TypographySystemSettings.fromLegacyFontStyle(fontStyle)
         val providerPrefs = LyricsProviderCodec.decode(obj.optJSONArray("lyricsProviderPrefs")?.toString())
+        val ratingSettings = obj.optJSONObject("ratingSettings")?.let {
+            RatingSettingsCodec.decode(it.toString())
+        } ?: RatingSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -639,7 +752,8 @@ class ZephyrBackupManager(
             lastFm = lastFm,
             icons = icons,
             typography = typography,
-            lyricsProviderPrefs = providerPrefs
+            lyricsProviderPrefs = providerPrefs,
+            ratingSettings = ratingSettings
         )
     }
 

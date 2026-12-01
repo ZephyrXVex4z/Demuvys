@@ -84,6 +84,7 @@ import com.example.model.OnlineLyricsMode
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
+import com.example.model.RatingDisplayMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
@@ -1259,5 +1260,23 @@ class SettingsViewModel(
 
     fun clearFontFeedback() {
         _fontFeedback.value = null
+    }
+
+    fun setAllowHalfStars(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAllowHalfStars(enabled)
+        }
+    }
+
+    fun setRatingDisplayMode(mode: RatingDisplayMode) {
+        viewModelScope.launch {
+            settingsRepository.setRatingDisplayMode(mode)
+        }
+    }
+
+    fun setWriteRatingToFileTags(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setWriteRatingToFileTags(enabled)
+        }
     }
 }

@@ -32,6 +32,8 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
 import com.example.data.db.SongEntity
 import com.example.data.db.SongQueryBuilder
+import com.example.data.db.SongRatingDao
+import com.example.data.db.SongRatingEntity
 import com.example.data.db.ZephyrDatabase
 import com.example.model.ScrobbleEntry
 import com.example.model.ScrobblerLogFormatter
@@ -63,13 +65,25 @@ import com.example.model.LrcParser
 import com.example.model.MusicFolder
 import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.RatingActionResult
+import com.example.model.RatingBatchResult
+import com.example.model.RatingFilter
+import com.example.model.RatingKeyHelper
+import com.example.model.RatingLookup
+import com.example.model.RatingSettings
+import com.example.model.RatingStatsSummary
 import com.example.model.SmartPlaylist
 import com.example.model.SmartPlaylistEvaluator
 import com.example.model.Song
+import com.example.model.SongRating
 import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import kotlinx.coroutines.flow.flowOf
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -148,7 +162,8 @@ class LibraryRepository(
     private val settingsRepository: SettingsRepository? = null,
     private val hiddenSongDao: HiddenSongDao? = null,
     private val eqPresetDao: EqPresetDao? = null,
-    private val pendingLyricsDao: PendingLyricsDao? = null
+    private val pendingLyricsDao: PendingLyricsDao? = null,
+    private val songRatingDao: SongRatingDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -188,6 +203,43 @@ class LibraryRepository(
     ): Flow<List<Song>> {
         val query = SongQueryBuilder.buildQuery(searchQuery, sortField, sortOrder)
         return songDao.observeSongsSorted(query).map { list -> list.map { it.toDomain() } }
+    }
+
+    fun observeAllRatings(): Flow<List<SongRating>> =
+        songRatingDao?.observeAll()?.map { list -> list.map { it.toDomain() } }
+            ?: flowOf(emptyList())
+
+    fun observeRatingLookup(): Flow<RatingLookup> =
+        observeAllRatings().map { RatingLookup(it) }
+
+    suspend fun getRatingLookupSnapshot(): RatingLookup = withContext(Dispatchers.IO) {
+        RatingLookup(songRatingDao?.getAllSnapshot()?.map { it.toDomain() } ?: emptyList())
+    }
+
+    fun filterAndSortSongsByRating(
+        songs: List<Song>,
+        sortField: SortField,
+        sortOrder: SortOrder,
+        ratingFilter: RatingFilter,
+        ratingLookup: RatingLookup
+    ): List<Song> {
+        val filtered = if (ratingFilter == RatingFilter.ALL) {
+            songs
+        } else {
+            songs.filter { ratingFilter.matches(ratingLookup.ratingFor(it)) }
+        }
+        if (sortField != SortField.RATING) return filtered
+        return if (sortOrder == SortOrder.DESC) {
+            filtered.sortedWith(
+                compareByDescending<Song> { ratingLookup.ratingFor(it) }
+                    .thenBy { it.title.lowercase() }
+            )
+        } else {
+            filtered.sortedWith(
+                compareBy<Song> { ratingLookup.ratingFor(it) }
+                    .thenBy { it.title.lowercase() }
+            )
+        }
     }
 
     fun observeAlbums(searchQuery: String): Flow<List<AlbumSummary>> =
@@ -339,27 +391,44 @@ class LibraryRepository(
         smartPlaylistDao.observeSmartPlaylists().map { list -> list.map { it.toDomain() } }
 
     fun observeSmartPlaylistSongs(smartPlaylist: SmartPlaylist): Flow<List<Song>> =
-        songDao.observeAllSongs().map { entities ->
+        combine(
+            songDao.observeAllSongs(),
+            observeRatingLookup()
+        ) { entities, lookup ->
             val domain = entities.map { it.toDomain() }
-            SmartPlaylistEvaluator.evaluate(smartPlaylist, domain)
+            SmartPlaylistEvaluator.evaluate(
+                playlist = smartPlaylist,
+                songs = domain,
+                ratingProvider = { lookup.ratingFor(it) }
+            )
         }
 
     fun observeSmartPlaylistCounts(): Flow<Map<Long, Int>> =
         combine(
             smartPlaylistDao.observeSmartPlaylists(),
-            songDao.observeAllSongs()
-        ) { smartEntities, songEntities ->
+            songDao.observeAllSongs(),
+            observeRatingLookup()
+        ) { smartEntities, songEntities, lookup ->
             val songs = songEntities.map { it.toDomain() }
             smartEntities.associate { spEntity ->
                 val sp = spEntity.toDomain()
-                sp.id to SmartPlaylistEvaluator.evaluate(sp, songs).size
+                sp.id to SmartPlaylistEvaluator.evaluate(
+                    playlist = sp,
+                    songs = songs,
+                    ratingProvider = { lookup.ratingFor(it) }
+                ).size
             }
         }
 
     suspend fun evaluateSmartPlaylistNow(smartPlaylist: SmartPlaylist): List<Song> =
         withContext(Dispatchers.IO) {
             val all = songDao.getAllSongsSnapshot().map { it.toDomain() }
-            SmartPlaylistEvaluator.evaluate(smartPlaylist, all)
+            val lookup = getRatingLookupSnapshot()
+            SmartPlaylistEvaluator.evaluate(
+                playlist = smartPlaylist,
+                songs = all,
+                ratingProvider = { lookup.ratingFor(it) }
+            )
         }
 
     suspend fun saveSmartPlaylist(playlist: SmartPlaylist): Long = withContext(Dispatchers.IO) {
@@ -425,6 +494,8 @@ class LibraryRepository(
             edit = normalizedEdit
         )
 
+        val oldStableKey = RatingKeyHelper.computeStableKey(song)
+
         songDao.updateSongMetadata(
             songId = song.id,
             title = cleanTitle,
@@ -443,6 +514,26 @@ class LibraryRepository(
         }
 
         val updated = songDao.getSongById(song.id)?.toDomain()
+        if (updated != null && songRatingDao != null) {
+            val existingRating = songRatingDao.getByStableKey(oldStableKey)
+                ?: songRatingDao.getByFallbackUri(song.uri)
+            if (existingRating != null) {
+                val newStableKey = RatingKeyHelper.computeStableKey(updated)
+                if (existingRating.stableKey != newStableKey) {
+                    songRatingDao.deleteByStableKey(existingRating.stableKey)
+                }
+                songRatingDao.upsert(
+                    existingRating.copy(
+                        stableKey = newStableKey,
+                        fallbackUri = updated.uri,
+                        title = updated.title,
+                        artist = updated.artist,
+                        album = updated.album,
+                        durationMs = updated.durationMs
+                    )
+                )
+            }
+        }
         updated to outcome
     }
 
@@ -1710,5 +1801,189 @@ class LibraryRepository(
             )
             lrcUriStr
         }
+    }
+
+    // ==========================================
+    // Calificaciones locales con estrellas (100% offline)
+    // ==========================================
+
+    suspend fun rateSong(song: Song, rawStars: Float): RatingActionResult = withContext(Dispatchers.IO) {
+        val dao = songRatingDao ?: return@withContext RatingActionResult(
+            success = false,
+            rating = 0f,
+            message = "Almacenamiento de calificaciones no disponible."
+        )
+        val ratingSettings = settingsRepository?.getCurrentSettings()?.ratingSettings ?: RatingSettings()
+        val normalized = RatingKeyHelper.normalizeRatingValue(rawStars, ratingSettings.allowHalfStars)
+        val stableKey = RatingKeyHelper.computeStableKey(song)
+        val existingByKey = dao.getByStableKey(stableKey)
+        val existingByUri = if (existingByKey == null && song.uri.isNotBlank()) {
+            dao.getByFallbackUri(song.uri)
+        } else null
+        val existing = existingByKey ?: existingByUri
+
+        if (normalized <= 0f) {
+            dao.deleteByStableKey(stableKey)
+            if (existing != null && existing.stableKey != stableKey) {
+                dao.deleteByStableKey(existing.stableKey)
+            }
+            if (song.uri.isNotBlank()) {
+                dao.deleteByFallbackUri(song.uri)
+            }
+            var tagUpdated = false
+            var suffix = ""
+            if (ratingSettings.writeRatingToFileTags && song.uri.isNotBlank()) {
+                val outcome = tagEditor.writeRatingToUri(
+                    uri = Uri.parse(song.uri),
+                    fileName = song.fileName,
+                    format = song.format,
+                    ratingStars = 0f
+                )
+                tagUpdated = outcome.fileUpdated
+                if (outcome.fileUpdated) suffix = " (etiqueta de archivo limpiada)"
+            }
+            return@withContext RatingActionResult(
+                success = true,
+                rating = 0f,
+                message = "Calificación quitada de '${song.title}'$suffix.",
+                fileTagUpdated = tagUpdated
+            )
+        }
+
+        if (existingByUri != null && existingByUri.stableKey != stableKey) {
+            dao.deleteByStableKey(existingByUri.stableKey)
+        }
+        dao.upsert(
+            SongRatingEntity(
+                stableKey = stableKey,
+                fallbackUri = song.uri,
+                rating = normalized,
+                ratedAtMs = System.currentTimeMillis(),
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs
+            )
+        )
+
+        var tagUpdated = false
+        var tagNote = ""
+        if (ratingSettings.writeRatingToFileTags && song.uri.isNotBlank()) {
+            val outcome = tagEditor.writeRatingToUri(
+                uri = Uri.parse(song.uri),
+                fileName = song.fileName,
+                format = song.format,
+                ratingStars = normalized
+            )
+            tagUpdated = outcome.fileUpdated
+            tagNote = if (outcome.fileUpdated) {
+                " · etiqueta escrita"
+            } else {
+                " · solo en app"
+            }
+        }
+        val label = RatingKeyHelper.formatStars(normalized)
+        RatingActionResult(
+            success = true,
+            rating = normalized,
+            message = "'${song.title}' calificada con $label ★$tagNote.",
+            fileTagUpdated = tagUpdated
+        )
+    }
+
+    suspend fun rateSongs(songs: List<Song>, rawStars: Float): RatingBatchResult = withContext(Dispatchers.IO) {
+        if (songs.isEmpty()) {
+            return@withContext RatingBatchResult(0, 0, 0, "Sin canciones seleccionadas.")
+        }
+        val ratingSettings = settingsRepository?.getCurrentSettings()?.ratingSettings ?: RatingSettings()
+        val normalized = RatingKeyHelper.normalizeRatingValue(rawStars, ratingSettings.allowHalfStars)
+        var savedCount = 0
+        var tagUpdatedCount = 0
+        for (song in songs) {
+            val res = rateSong(song, normalized)
+            if (res.success) savedCount++
+            if (res.fileTagUpdated) tagUpdatedCount++
+        }
+        val message = if (normalized <= 0f) {
+            "Calificación quitada en $savedCount canciones."
+        } else {
+            val label = RatingKeyHelper.formatStars(normalized)
+            val tagExtra = if (tagUpdatedCount > 0) " ($tagUpdatedCount etiquetas en archivo)" else ""
+            "$savedCount canciones calificadas con $label ★$tagExtra."
+        }
+        RatingBatchResult(
+            totalCount = songs.size,
+            savedCount = savedCount,
+            fileTagUpdatedCount = tagUpdatedCount,
+            message = message
+        )
+    }
+
+    fun buildRatingStats(songs: List<Song>, lookup: RatingLookup): RatingStatsSummary {
+        val buckets = (1..5).associateWith { 0 }.toMutableMap()
+        val exactBuckets = linkedMapOf<Float, Int>()
+        val ratedPairs = mutableListOf<Pair<Song, SongRating>>()
+        var sum = 0f
+
+        for (song in songs) {
+            val entry = lookup.entryFor(song)
+            if (entry != null && entry.rating > 0f) {
+                ratedPairs += song to entry
+                sum += entry.rating
+                val wholeBucket = entry.rating.toInt().coerceIn(1, 5)
+                buckets[wholeBucket] = (buckets[wholeBucket] ?: 0) + 1
+                val roundedHalf = (entry.rating * 2f).roundToInt() / 2f
+                exactBuckets[roundedHalf] = (exactBuckets[roundedHalf] ?: 0) + 1
+            }
+        }
+        val ratedCount = ratedPairs.size
+        val unratedCount = (songs.size - ratedCount).coerceAtLeast(0)
+        val avg = if (ratedCount == 0) 0f else sum / ratedCount.toFloat()
+        val topRated = ratedPairs.sortedWith(
+            compareByDescending<Pair<Song, SongRating>> { it.second.rating }
+                .thenByDescending { it.second.ratedAtMs }
+                .thenByDescending { it.first.playCount }
+        ).take(25)
+
+        return RatingStatsSummary(
+            totalSongs = songs.size,
+            ratedCount = ratedCount,
+            unratedCount = unratedCount,
+            averageRating = avg,
+            starBuckets = buckets,
+            exactBuckets = exactBuckets,
+            topRatedSongs = topRated
+        )
+    }
+
+    suspend fun getRatingStatsSnapshot(): RatingStatsSummary = withContext(Dispatchers.IO) {
+        val songs = songDao.getAllSongsSnapshot().map { it.toDomain() }
+        val lookup = getRatingLookupSnapshot()
+        buildRatingStats(songs, lookup)
+    }
+
+    suspend fun exportRatingsJson(): String = withContext(Dispatchers.IO) {
+        val entries = songRatingDao?.getAllSnapshot()?.map { it.toDomain() } ?: emptyList()
+        val root = JSONObject().apply {
+            put("app", "MuZicBit")
+            put("exportedAtMs", System.currentTimeMillis())
+            put("count", entries.size)
+            put("songRatings", JSONArray().apply {
+                entries.forEach { item ->
+                    put(
+                        JSONObject()
+                            .put("stableKey", item.stableKey)
+                            .put("fallbackUri", item.fallbackUri)
+                            .put("rating", item.rating.toDouble())
+                            .put("ratedAtMs", item.ratedAtMs)
+                            .put("title", item.title)
+                            .put("artist", item.artist)
+                            .put("album", item.album)
+                            .put("durationMs", item.durationMs)
+                    )
+                }
+            })
+        }
+        root.toString(2)
     }
 }

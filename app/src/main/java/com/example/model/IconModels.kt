@@ -252,8 +252,22 @@ enum class AppIcon(
     ),
     STAR(
         key = "star",
-        label = "Destacado",
-        outlinePath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z"
+        label = "Estrella llena",
+        outlinePath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z",
+        filledPath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z"
+    ),
+    STAR_BORDER(
+        key = "star_border",
+        label = "Estrella vacía",
+        outlinePath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z",
+        filledPath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z"
+    ),
+    STAR_HALF(
+        key = "star_half",
+        label = "Media estrella",
+        outlinePath = "M12,3 L14.8,8.8 L21,9.7 L16.5,14.1 L17.6,20.3 L12,17.4 L6.4,20.3 L7.5,14.1 L3,9.7 L9.2,8.8 Z",
+        filledPath = "M12,3 L9.2,8.8 L3,9.7 L7.5,14.1 L6.4,20.3 L12,17.4 Z",
+        accentPath = "M12,3 L9.2,8.8 L3,9.7 L7.5,14.1 L6.4,20.3 L12,17.4 Z"
     ),
     ALBUM(
         key = "album",

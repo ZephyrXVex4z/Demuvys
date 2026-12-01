@@ -63,7 +63,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.experience.CapabilityIds
 import com.example.model.AppIcon
+import com.example.model.RatingKeyHelper
 import com.example.model.SmartField
 import com.example.model.SmartOperator
 import com.example.model.SmartPlaylist
@@ -97,6 +99,8 @@ fun StatsAndHistorySheet(
     val history by libraryViewModel.recentHistory.collectAsStateWithLifecycle()
     val scrobbleCount by libraryViewModel.scrobbleCount.collectAsStateWithLifecycle()
     val recentScrobbles by libraryViewModel.recentScrobbles.collectAsStateWithLifecycle()
+    val ratingStats by libraryViewModel.ratingStats.collectAsStateWithLifecycle()
+    val canRatingsAdvanced = LocalCapabilities.current.isEnabled(CapabilityIds.RATINGS_ADVANCED)
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -163,16 +167,24 @@ fun StatsAndHistorySheet(
                 )
             }
 
+            val sectionTabs = buildList {
+                add(0 to "Resumen y Top")
+                add(1 to "Top Canciones")
+                if (canRatingsAdvanced) {
+                    add(4 to "Calificaciones (${ratingStats.ratedCount})")
+                }
+                add(2 to "Historial (${history.size})")
+                add(3 to "Scrobbles ($scrobbleCount)")
+            }
+            if (!canRatingsAdvanced && selectedSection == 4) {
+                selectedSection = 0
+            }
+
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "Resumen y Top",
-                    "Top Canciones",
-                    "Historial (${history.size})",
-                    "Scrobbles ($scrobbleCount)"
-                ).forEachIndexed { idx, label ->
+                sectionTabs.forEach { (sectionId, label) ->
                     FilterChip(
-                        selected = selectedSection == idx,
-                        onClick = { selectedSection = idx },
+                        selected = selectedSection == sectionId,
+                        onClick = { selectedSection = sectionId },
                         label = { Text(label) }
                     )
                 }
@@ -402,6 +414,109 @@ fun StatsAndHistorySheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    4 -> {
+                        item {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                StatHighlightCard(
+                                    label = "Calificadas",
+                                    value = "${ratingStats.ratedCount}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StatHighlightCard(
+                                    label = "Sin calificar",
+                                    value = "${ratingStats.unratedCount}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StatHighlightCard(
+                                    label = "Media global",
+                                    value = if (ratingStats.ratedCount > 0) {
+                                        "${String.format(Locale.US, "%.1f", ratingStats.averageRating)} ★"
+                                    } else "—",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        item {
+                            Text(
+                                text = "Distribución por estrellas",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        item {
+                            val totalRated = ratingStats.ratedCount.coerceAtLeast(1)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                                ) {
+                                    for (star in 5 downTo 1) {
+                                        val bucketCount = ratingStats.starBuckets[star] ?: 0
+                                        val frac = (bucketCount.toFloat() / totalRated.toFloat()).coerceIn(0f, 1f)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "$star ★",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.width(34.dp)
+                                            )
+                                            LinearProgressIndicator(
+                                                progress = { if (ratingStats.ratedCount > 0) frac else 0f },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "$bucketCount",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(28.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Mejor calificadas",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (ratingStats.topRatedSongs.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "Toca las estrellas en cualquier canción para ver tu ranking y distribución local.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            }
+                        } else {
+                            val topSongsList = ratingStats.topRatedSongs.map { it.first }
+                            itemsIndexed(
+                                items = ratingStats.topRatedSongs,
+                                key = { _, pair -> "rated_${pair.first.id}_${pair.second.stableKey}" }
+                            ) { idx, (song, ratingEntry) ->
+                                CompactPlayableRow(
+                                    title = "${idx + 1}. ${song.title}",
+                                    subtitle = "${song.artist} • ${RatingKeyHelper.formatStars(ratingEntry.rating)} ★",
+                                    uri = song.uri,
+                                    onClick = { libraryViewModel.playSongFromList(topSongsList, idx) }
+                                )
                             }
                         }
                     }
@@ -760,6 +875,15 @@ fun SmartPlaylistBuilderDialog(
                         },
                         label = { Text("Sin reproducir") }
                     )
+                    AssistChip(
+                        onClick = {
+                            if (name.isBlank()) name = "Mejor calificadas (4+ ★)"
+                            rules.clear()
+                            rules += SmartRule(SmartField.RATING, SmartOperator.GREATER_OR_EQUAL, "4")
+                            sortBy = SmartSortBy.RATING_DESC
+                        },
+                        label = { Text("4+ estrellas") }
+                    )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -775,6 +899,7 @@ fun SmartPlaylistBuilderDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
                         SmartSortBy.PLAY_COUNT_DESC,
+                        SmartSortBy.RATING_DESC,
                         SmartSortBy.QUALITY_DESC,
                         SmartSortBy.LAST_PLAYED_DESC,
                         SmartSortBy.DATE_ADDED_DESC,
@@ -933,9 +1058,13 @@ private fun SmartRuleRowEditor(
                 OutlinedTextField(
                     value = rule.value,
                     onValueChange = { onUpdate(rule.copy(value = it)) },
-                    label = { Text("Valor") },
+                    label = { Text(if (rule.field == SmartField.RATING) "Valor (ej. 4 o 4.5)" else "Valor") },
                     singleLine = true,
-                    keyboardOptions = if (rule.field.isNumeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+                    keyboardOptions = when {
+                        rule.field == SmartField.RATING -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        rule.field.isNumeric -> KeyboardOptions(keyboardType = KeyboardType.Number)
+                        else -> KeyboardOptions.Default
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

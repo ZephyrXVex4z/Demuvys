@@ -33,6 +33,8 @@ import com.example.model.LufsTelemetry
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsVersionChoice
 import com.example.model.PlaybackUiState
+import com.example.model.RatingLookup
+import com.example.model.RatingSettings
 import com.example.model.Song
 import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -100,6 +103,17 @@ class PlayerViewModel(
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
     val deviceEvents: SharedFlow<String> = playbackController.deviceEvents
+
+    val ratingSettings: StateFlow<RatingSettings> = settingsRepository.settingsFlow
+        .map { it.ratingSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingSettings())
+
+    val currentSongRating: StateFlow<Float> = combine(
+        playbackMetaState.map { it.currentSong },
+        libraryRepository.observeRatingLookup()
+    ) { song, lookup ->
+        if (song == null) 0f else lookup.ratingFor(song)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0f)
 
     private val _editorFeedback = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val editorFeedback: SharedFlow<String> = _editorFeedback.asSharedFlow()
@@ -301,6 +315,14 @@ class PlayerViewModel(
         viewModelScope.launch {
             val updated = libraryRepository.setSingleStatus(current.id, !current.isSingle)
             if (updated != null) playbackController.updateSongInQueue(updated)
+        }
+    }
+
+    fun rateCurrentSong(stars: Float) {
+        val current = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            val res = libraryRepository.rateSong(current, stars)
+            _editorFeedback.tryEmit(res.message)
         }
     }
 

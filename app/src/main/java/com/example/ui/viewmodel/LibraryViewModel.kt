@@ -29,6 +29,10 @@ import com.example.data.repository.LastFmRepository
 import com.example.model.LastFmAlbumInfo
 import com.example.model.LastFmArtistInfo
 import com.example.model.LastFmSettings
+import com.example.model.RatingFilter
+import com.example.model.RatingLookup
+import com.example.model.RatingSettings
+import com.example.model.RatingStatsSummary
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
@@ -99,26 +103,81 @@ class LibraryViewModel(
     private val _isAnalyzingHealth = MutableStateFlow(false)
     val isAnalyzingHealth: StateFlow<Boolean> = _isAnalyzingHealth.asStateFlow()
 
+    private val _ratingFilter = MutableStateFlow(RatingFilter.ALL)
+    val ratingFilter: StateFlow<RatingFilter> = _ratingFilter.asStateFlow()
+
     val lastFmSettings: StateFlow<LastFmSettings> = settingsRepository.settingsFlow
         .map { it.lastFm }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LastFmSettings())
+
+    val ratingSettings: StateFlow<RatingSettings> = settingsRepository.settingsFlow
+        .map { it.ratingSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingSettings())
+
+    val ratingLookup: StateFlow<RatingLookup> = libraryRepository.observeRatingLookup()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingLookup.EMPTY)
 
     val scanState: StateFlow<ScanProgressState> = libraryRepository.scanState
 
     val songCount: StateFlow<Int> = libraryRepository.observeSongCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val pagedSongs: Flow<PagingData<Song>> = combine(_searchQuery, _sortField, _sortOrder) { q, f, o ->
-        Triple(q, f, o)
-    }.flatMapLatest { (q, f, o) ->
-        libraryRepository.pagingSongs(q, f, o)
+    val pagedSongs: Flow<PagingData<Song>> = combine(
+        _searchQuery,
+        _sortField,
+        _sortOrder,
+        _ratingFilter
+    ) { q, f, o, rf ->
+        listOf(q, f, o, rf)
+    }.flatMapLatest { params ->
+        val q = params[0] as String
+        val f = params[1] as SortField
+        val o = params[2] as SortOrder
+        val rf = params[3] as RatingFilter
+        if (f != SortField.RATING && rf == RatingFilter.ALL) {
+            libraryRepository.pagingSongs(q, f, o)
+        } else {
+            val baseField = if (f == SortField.RATING) SortField.TITLE else f
+            combine(
+                libraryRepository.observeSongsSorted(q, baseField, o),
+                libraryRepository.observeRatingLookup()
+            ) { list, lookup ->
+                PagingData.from(libraryRepository.filterAndSortSongsByRating(list, f, o, rf, lookup))
+            }
+        }
     }.cachedIn(viewModelScope)
 
-    val allSongsForQueue: StateFlow<List<Song>> = combine(_searchQuery, _sortField, _sortOrder) { q, f, o ->
-        Triple(q, f, o)
-    }.flatMapLatest { (q, f, o) ->
-        libraryRepository.observeSongsSorted(q, f, o)
+    val allSongsForQueue: StateFlow<List<Song>> = combine(
+        _searchQuery,
+        _sortField,
+        _sortOrder,
+        _ratingFilter
+    ) { q, f, o, rf ->
+        listOf(q, f, o, rf)
+    }.flatMapLatest { params ->
+        val q = params[0] as String
+        val f = params[1] as SortField
+        val o = params[2] as SortOrder
+        val rf = params[3] as RatingFilter
+        val baseField = if (f == SortField.RATING) SortField.TITLE else f
+        if (f != SortField.RATING && rf == RatingFilter.ALL) {
+            libraryRepository.observeSongsSorted(q, f, o)
+        } else {
+            combine(
+                libraryRepository.observeSongsSorted(q, baseField, o),
+                libraryRepository.observeRatingLookup()
+            ) { list, lookup ->
+                libraryRepository.filterAndSortSongsByRating(list, f, o, rf, lookup)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val ratingStats: StateFlow<RatingStatsSummary> = combine(
+        libraryRepository.observeSongsSorted("", SortField.TITLE, SortOrder.ASC),
+        libraryRepository.observeRatingLookup()
+    ) { allSongs, lookup ->
+        libraryRepository.buildRatingStats(allSongs, lookup)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingStatsSummary())
 
     val albums: StateFlow<List<AlbumSummary>> = _searchQuery
         .flatMapLatest { libraryRepository.observeAlbums(it) }
@@ -201,6 +260,38 @@ class LibraryViewModel(
 
     fun toggleSortOrder() {
         _sortOrder.value = if (_sortOrder.value == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
+    }
+
+    fun setRatingFilter(filter: RatingFilter) {
+        _ratingFilter.value = filter
+    }
+
+    fun rateSong(song: Song, stars: Float) {
+        viewModelScope.launch {
+            val res = libraryRepository.rateSong(song, stars)
+            _statusMessages.tryEmit(res.message)
+        }
+    }
+
+    fun rateSongs(songs: List<Song>, stars: Float) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val res = libraryRepository.rateSongs(songs, stars)
+            _statusMessages.tryEmit(res.message)
+        }
+    }
+
+    fun rateSelectedSongs(stars: Float) {
+        val ids = _selectedSongIds.value
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val resolved = libraryRepository.getSongsByIds(ids)
+            if (resolved.isNotEmpty()) {
+                val res = libraryRepository.rateSongs(resolved, stars)
+                _statusMessages.tryEmit(res.message)
+            }
+            _selectedSongIds.value = emptySet()
+        }
     }
 
     fun addFolderAndScan(treeUri: Uri) {

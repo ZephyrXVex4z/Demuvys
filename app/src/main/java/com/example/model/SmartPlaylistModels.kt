@@ -22,7 +22,8 @@ enum class SmartField(val key: String, val label: String, val isNumeric: Boolean
     PLAYED_WITHIN_DAYS("played_days", "Reproducida hace (días)", isNumeric = true),
     IS_FAVORITE("favorite", "Favorita", isBoolean = true),
     IS_SINGLE("single", "Sencillo", isBoolean = true),
-    IS_HIRES("hires", "Calidad Hi-Res", isBoolean = true);
+    IS_HIRES("hires", "Calidad Hi-Res", isBoolean = true),
+    RATING("rating", "Calificación (estrellas)", isNumeric = true);
 
     companion object {
         fun fromKey(key: String): SmartField = when (key.trim().lowercase()) {
@@ -42,6 +43,7 @@ enum class SmartField(val key: String, val label: String, val isNumeric: Boolean
             "favorite", "favorita", "is_favorite" -> IS_FAVORITE
             "single", "sencillo", "is_single" -> IS_SINGLE
             "hires", "hi_res", "is_hires" -> IS_HIRES
+            "rating", "stars", "estrellas", "calificacion", "calificación" -> RATING
             else -> TITLE
         }
     }
@@ -86,6 +88,7 @@ enum class SmartSortBy(val key: String, val label: String) {
     TITLE_ASC("title_asc", "Título (A-Z)"),
     ARTIST_ASC("artist_asc", "Artista (A-Z)"),
     YEAR_DESC("year_desc", "Año (reciente primero)"),
+    RATING_DESC("rating_desc", "Mejor calificadas"),
     RANDOM("random", "Aleatorio");
 
     companion object {
@@ -209,6 +212,30 @@ object DefaultSmartPlaylists {
             sortBy = SmartSortBy.QUALITY_DESC,
             limitCount = 300,
             isBuiltIn = true
+        ),
+        SmartPlaylist(
+            name = "4+ estrellas",
+            matchAll = true,
+            rules = listOf(SmartRule(SmartField.RATING, SmartOperator.GREATER_OR_EQUAL, "4")),
+            sortBy = SmartSortBy.RATING_DESC,
+            limitCount = 200,
+            isBuiltIn = true
+        ),
+        SmartPlaylist(
+            name = "5 estrellas",
+            matchAll = true,
+            rules = listOf(SmartRule(SmartField.RATING, SmartOperator.GREATER_OR_EQUAL, "5")),
+            sortBy = SmartSortBy.PLAY_COUNT_DESC,
+            limitCount = 200,
+            isBuiltIn = true
+        ),
+        SmartPlaylist(
+            name = "Sin calificar",
+            matchAll = true,
+            rules = listOf(SmartRule(SmartField.RATING, SmartOperator.LESS_OR_EQUAL, "0")),
+            sortBy = SmartSortBy.DATE_ADDED_DESC,
+            limitCount = 200,
+            isBuiltIn = true
         )
     )
 }
@@ -223,16 +250,17 @@ object SmartPlaylistEvaluator {
     fun evaluate(
         playlist: SmartPlaylist,
         songs: List<Song>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        ratingProvider: (Song) -> Float = { 0f }
     ): List<Song> {
         val filtered = if (playlist.rules.isEmpty()) {
             songs
         } else {
             songs.filter { song ->
                 if (playlist.matchAll) {
-                    playlist.rules.all { matchesRule(song, it, nowMs) }
+                    playlist.rules.all { matchesRule(song, it, nowMs, ratingProvider) }
                 } else {
-                    playlist.rules.any { matchesRule(song, it, nowMs) }
+                    playlist.rules.any { matchesRule(song, it, nowMs, ratingProvider) }
                 }
             }
         }
@@ -255,13 +283,23 @@ object SmartPlaylistEvaluator {
                     .thenBy { it.trackNumber }
             )
             SmartSortBy.YEAR_DESC -> filtered.sortedByDescending { it.year }
+            SmartSortBy.RATING_DESC -> filtered.sortedWith(
+                compareByDescending<Song> { ratingProvider(it) }
+                    .thenByDescending { it.playCount }
+                    .thenBy { it.title.lowercase() }
+            )
             SmartSortBy.RANDOM -> filtered.shuffled()
         }
 
         return sorted.take(playlist.limitCount.coerceIn(1, 1000))
     }
 
-    fun matchesRule(song: Song, rule: SmartRule, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun matchesRule(
+        song: Song,
+        rule: SmartRule,
+        nowMs: Long = System.currentTimeMillis(),
+        ratingProvider: (Song) -> Float = { 0f }
+    ): Boolean {
         val field = rule.field
         val op = rule.operator
         val rawVal = rule.value.trim()
@@ -279,6 +317,21 @@ object SmartPlaylistEvaluator {
                 else -> !rawVal.equals("false", ignoreCase = true)
             }
             return actual == expected
+        }
+
+        if (field == SmartField.RATING) {
+            val targetRating = rawVal.replace(',', '.').toDoubleOrNull() ?: 0.0
+            val actualRating = ratingProvider(song).toDouble()
+            val eps = 0.01
+            return when (op) {
+                SmartOperator.EQUALS -> kotlin.math.abs(actualRating - targetRating) < eps
+                SmartOperator.NOT_EQUALS -> kotlin.math.abs(actualRating - targetRating) >= eps
+                SmartOperator.GREATER_THAN -> actualRating > targetRating + eps
+                SmartOperator.GREATER_OR_EQUAL -> actualRating >= targetRating - eps
+                SmartOperator.LESS_THAN -> actualRating < targetRating - eps
+                SmartOperator.LESS_OR_EQUAL -> actualRating <= targetRating + eps
+                else -> actualRating >= targetRating - eps
+            }
         }
 
         if (field.isNumeric) {

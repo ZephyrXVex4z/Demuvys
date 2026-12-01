@@ -131,6 +131,253 @@ class AudioTagEditor(private val context: Context) {
         }
     }
 
+    /**
+     * Escribe o limpia la calificación en estrellas dentro de las etiquetas del archivo cuando el formato
+     * lo permite (MP3: ID3v2.3 POPM; FLAC: Vorbis Comment `RATING`), conservando todos los demás tags.
+     */
+    suspend fun writeRatingToUri(
+        uri: Uri,
+        fileName: String,
+        format: String,
+        ratingStars: Float
+    ): TagEditOutcome = withContext(Dispatchers.IO) {
+        val extGuess = fileName.substringAfterLast('.', "").lowercase()
+        val f = format.uppercase()
+        val potentiallySupported = extGuess in setOf("mp3", "flac") || f in setOf("MP3", "FLAC")
+        if (!potentiallySupported) {
+            return@withContext TagEditOutcome(
+                fileUpdated = false,
+                formatSupported = false,
+                message = "Formato '$format': calificación guardada en la app."
+            )
+        }
+
+        val inputTmp = File.createTempFile("zephyr_rate_in_", ".tmp", context.cacheDir)
+        val outputTmp = File.createTempFile("zephyr_rate_out_", ".tmp", context.cacheDir)
+        try {
+            if (!copyUriToTemp(uri, inputTmp) || inputTmp.length() < 4L) {
+                return@withContext TagEditOutcome(
+                    fileUpdated = false,
+                    formatSupported = true,
+                    message = "No se pudo leer el archivo para escribir etiqueta; calificación guardada en la app."
+                )
+            }
+            val detected = detectFormat(inputTmp, fileName, format)
+            val transformed = when (detected) {
+                "FLAC" -> writeFlacRating(inputTmp, outputTmp, ratingStars)
+                "MP3" -> writeMp3PopmRating(inputTmp, outputTmp, ratingStars)
+                else -> false
+            }
+            if (!transformed || outputTmp.length() < 4L) {
+                return@withContext TagEditOutcome(
+                    fileUpdated = false,
+                    formatSupported = false,
+                    message = "Formato '$detected' sin soporte de etiqueta; calificación guardada en la app."
+                )
+            }
+            val wroteBack = writeTempToUri(outputTmp, uri)
+            if (wroteBack) {
+                TagEditOutcome(
+                    fileUpdated = true,
+                    formatSupported = true,
+                    message = if (ratingStars > 0f) {
+                        "Etiqueta de calificación escrita en $detected."
+                    } else {
+                        "Etiqueta de calificación limpiada en $detected."
+                    }
+                )
+            } else {
+                TagEditOutcome(
+                    fileUpdated = false,
+                    formatSupported = true,
+                    message = "Carpeta SAF sin permiso de escritura; calificación guardada solo en MuZicBit."
+                )
+            }
+        } catch (e: Exception) {
+            TagEditOutcome(
+                fileUpdated = false,
+                formatSupported = true,
+                message = "Solo guardado en MuZicBit (${e.message ?: "error de escritura"})."
+            )
+        } finally {
+            inputTmp.delete()
+            outputTmp.delete()
+        }
+    }
+
+    fun writeFlacRating(inputFile: File, outputFile: File, ratingStars: Float): Boolean {
+        RandomAccessFile(inputFile, "r").use { raf ->
+            val magic = ByteArray(4)
+            if (raf.read(magic) != 4 || String(magic, Charsets.ISO_8859_1) != "fLaC") {
+                return false
+            }
+            data class FlacBlock(val type: Int, val payload: ByteArray)
+            val preservedBlocks = mutableListOf<FlacBlock>()
+            var existingComments = LinkedHashMap<String, String>()
+            var audioOffset = 4L
+
+            while (raf.filePointer + 4 <= raf.length()) {
+                val hdr = ByteArray(4)
+                raf.readFully(hdr)
+                val b0 = hdr[0].toInt() and 0xFF
+                val isLast = (b0 and 0x80) != 0
+                val blockType = b0 and 0x7F
+                val len = ((hdr[1].toInt() and 0xFF) shl 16) or
+                    ((hdr[2].toInt() and 0xFF) shl 8) or
+                    (hdr[3].toInt() and 0xFF)
+                if (len < 0 || raf.filePointer + len > raf.length()) return false
+                val payload = ByteArray(len)
+                raf.readFully(payload)
+                if (blockType == 4) {
+                    existingComments = parseVorbisCommentPayload(payload)
+                } else {
+                    preservedBlocks += FlacBlock(blockType, payload)
+                }
+                audioOffset = raf.filePointer
+                if (isLast) break
+            }
+
+            val updatedComments = LinkedHashMap(existingComments)
+            if (ratingStars > 0.05f) {
+                val pct = kotlin.math.round(ratingStars * 20f).toInt().coerceIn(10, 100)
+                updatedComments["RATING"] = pct.toString()
+            } else {
+                updatedComments.remove("RATING")
+            }
+
+            val finalBlocks = mutableListOf<FlacBlock>()
+            preservedBlocks.filter { it.type == 0 }.forEach { finalBlocks += it }
+            if (finalBlocks.isEmpty()) return false
+            preservedBlocks.filter { it.type != 0 && it.type != 6 }.forEach { finalBlocks += it }
+            finalBlocks += FlacBlock(4, buildVorbisCommentPayload(updatedComments))
+            preservedBlocks.filter { it.type == 6 }.forEach { finalBlocks += it }
+
+            FileOutputStream(outputFile).use { out ->
+                out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
+                finalBlocks.forEachIndexed { idx, block ->
+                    val isLast = idx == finalBlocks.lastIndex
+                    val firstByte = (if (isLast) 0x80 else 0x00) or (block.type and 0x7F)
+                    val len = block.payload.size
+                    out.write(firstByte)
+                    out.write((len ushr 16) and 0xFF)
+                    out.write((len ushr 8) and 0xFF)
+                    out.write(len and 0xFF)
+                    out.write(block.payload)
+                }
+                raf.seek(audioOffset)
+                val buffer = ByteArray(65_536)
+                while (true) {
+                    val r = raf.read(buffer)
+                    if (r <= 0) break
+                    out.write(buffer, 0, r)
+                }
+                out.flush()
+            }
+            return true
+        }
+    }
+
+    fun writeMp3PopmRating(inputFile: File, outputFile: File, ratingStars: Float): Boolean {
+        data class Id3Frame(val id: String, val flags: ByteArray, val data: ByteArray)
+        RandomAccessFile(inputFile, "r").use { raf ->
+            var audioOffset = 0L
+            val preservedFrames = mutableListOf<Id3Frame>()
+
+            if (raf.length() >= 10) {
+                val hdr = ByteArray(10)
+                raf.readFully(hdr)
+                if (hdr[0] == 'I'.code.toByte() && hdr[1] == 'D'.code.toByte() && hdr[2] == '3'.code.toByte()) {
+                    val major = hdr[3].toInt() and 0xFF
+                    val tagSize = decodeSynchsafe(hdr, 6)
+                    val tagEnd = (10L + tagSize).coerceAtMost(raf.length())
+                    audioOffset = tagEnd
+
+                    if (major == 3 || major == 4) {
+                        val tagBytes = ByteArray((tagEnd - 10L).toInt())
+                        raf.readFully(tagBytes)
+                        var pos = 0
+                        while (pos + 10 <= tagBytes.size) {
+                            val id = String(tagBytes, pos, 4, Charsets.ISO_8859_1)
+                            if (id[0] == '\u0000') break
+                            val frameSize = if (major == 4) {
+                                decodeSynchsafe(tagBytes, pos + 4)
+                            } else {
+                                ((tagBytes[pos + 4].toInt() and 0xFF) shl 24) or
+                                    ((tagBytes[pos + 5].toInt() and 0xFF) shl 16) or
+                                    ((tagBytes[pos + 6].toInt() and 0xFF) shl 8) or
+                                    (tagBytes[pos + 7].toInt() and 0xFF)
+                            }
+                            if (frameSize <= 0 || pos + 10 + frameSize > tagBytes.size) break
+                            val flags = byteArrayOf(tagBytes[pos + 8], tagBytes[pos + 9])
+                            val payload = tagBytes.copyOfRange(pos + 10, pos + 10 + frameSize)
+                            pos += 10 + frameSize
+                            if (id != "POPM") {
+                                preservedFrames += Id3Frame(id, flags, payload)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (audioOffset == 0L && ratingStars <= 0.05f) {
+                FileInputStream(inputFile).use { input ->
+                    FileOutputStream(outputFile).use { out ->
+                        input.copyTo(out, 65_536)
+                        out.flush()
+                    }
+                }
+                return true
+            }
+
+            val framesOut = ByteArrayOutputStream()
+            preservedFrames.forEach { frame ->
+                writeId3v23Frame(framesOut, frame.id, frame.flags, frame.data)
+            }
+
+            if (ratingStars > 0.05f) {
+                val popmOut = ByteArrayOutputStream()
+                popmOut.write("MuZicBit".toByteArray(Charsets.ISO_8859_1))
+                popmOut.write(0x00)
+                popmOut.write(ratingStarsToPopmByte(ratingStars))
+                popmOut.write(byteArrayOf(0, 0, 0, 0))
+                writeId3v23Frame(framesOut, "POPM", byteArrayOf(0, 0), popmOut.toByteArray())
+            }
+
+            val allFramesBytes = framesOut.toByteArray()
+            FileOutputStream(outputFile).use { out ->
+                out.write(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0))
+                out.write(encodeSynchsafe(allFramesBytes.size))
+                out.write(allFramesBytes)
+
+                raf.seek(audioOffset)
+                val buffer = ByteArray(65_536)
+                while (true) {
+                    val r = raf.read(buffer)
+                    if (r <= 0) break
+                    out.write(buffer, 0, r)
+                }
+                out.flush()
+            }
+            return true
+        }
+    }
+
+    private fun ratingStarsToPopmByte(ratingStars: Float): Int {
+        val halfSteps = kotlin.math.round(ratingStars.coerceIn(0.5f, 5.0f) * 2f).toInt()
+        return when (halfSteps) {
+            1 -> 16
+            2 -> 1
+            3 -> 32
+            4 -> 64
+            5 -> 96
+            6 -> 128
+            7 -> 160
+            8 -> 196
+            9 -> 224
+            else -> 255
+        }
+    }
+
     private fun copyUriToTemp(uri: Uri, dest: File): Boolean {
         return runCatching {
             if (uri.scheme == "file") {

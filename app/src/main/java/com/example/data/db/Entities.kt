@@ -24,6 +24,7 @@ import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
 import com.example.model.SmartSortBy
 import com.example.model.Song
+import com.example.model.SongRating
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
 import com.example.model.TypographySettingsCodec
@@ -1097,3 +1098,49 @@ data class FontFamilyWithVariants(
     val variants: List<FontVariantEntity>
 )
 
+/**
+ * Calificación offline por canción identificada mediante clave estable (SHA-256 de metadatos+duración)
+ * y respaldada por URI para sobrevivir reescaneos, movimientos de archivo y ocultamiento.
+ */
+@Entity(
+    tableName = "song_ratings",
+    indices = [
+        Index(value = ["fallbackUri"]),
+        Index(value = ["rating"]),
+        Index(value = ["ratedAtMs"])
+    ]
+)
+data class SongRatingEntity(
+    @PrimaryKey val stableKey: String,
+    val fallbackUri: String,
+    val rating: Float,
+    val ratedAtMs: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long
+) {
+    fun toDomain(): SongRating = SongRating(
+        stableKey = stableKey,
+        fallbackUri = fallbackUri,
+        rating = rating,
+        ratedAtMs = ratedAtMs,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs
+    )
+
+    companion object {
+        fun fromDomain(domain: SongRating): SongRatingEntity = SongRatingEntity(
+            stableKey = domain.stableKey,
+            fallbackUri = domain.fallbackUri,
+            rating = domain.rating,
+            ratedAtMs = domain.ratedAtMs,
+            title = domain.title,
+            artist = domain.artist,
+            album = domain.album,
+            durationMs = domain.durationMs
+        )
+    }
+}
