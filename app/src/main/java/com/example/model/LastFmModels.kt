@@ -216,6 +216,18 @@ data class LastFmAlbumInfo(
     val updatedAtMs: Long = 0L
 )
 
+data class LastFmTrackInfo(
+    val name: String,
+    val artist: String,
+    val listeners: Long = 0L,
+    val playCount: Long = 0L,
+    val tags: List<String> = emptyList(),
+    val mbid: String = "",
+    val url: String = "",
+    val fromCache: Boolean = false,
+    val updatedAtMs: Long = 0L
+)
+
 data class LastFmSimilarArtist(
     val name: String,
     val matchScore: Float = 0f,

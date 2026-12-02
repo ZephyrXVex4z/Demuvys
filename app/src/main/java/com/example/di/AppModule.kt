@@ -12,16 +12,20 @@ import com.example.data.explorer.FileExplorerRepository
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.DiscogsApiClient
 import com.example.data.remote.FontsourceApiClient
 import com.example.data.remote.LastFmApiClient
+import com.example.data.remote.MusicBrainzApiClient
 import com.example.data.repository.EqRepository
 import com.example.data.repository.FontRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.OnlineLyricsRepository
+import com.example.data.repository.OnlineRatingsRepository
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.data.security.DiscogsCredentialStore
 import com.example.data.security.LastFmCredentialStore
 import java.io.File
 import com.example.dj.audio.DjAudioEngine
@@ -64,14 +68,32 @@ val appModule = module {
     single { get<ZephyrDatabase>().hiddenSongDao() }
     single { get<ZephyrDatabase>().fontDao() }
     single { get<ZephyrDatabase>().songRatingDao() }
+    single { get<ZephyrDatabase>().onlineRatingCacheDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { SettingsRepository(androidContext()) }
     single { ScriptRepository(androidContext()) }
     single { CapabilityManager(androidContext(), get()) }
     single { LastFmCredentialStore(androidContext()) }
+    single { DiscogsCredentialStore(androidContext()) }
     single { LastFmApiClient() }
+    single { MusicBrainzApiClient() }
+    single { DiscogsApiClient() }
     single { LastFmRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single {
+        OnlineRatingsRepository(
+            context = androidContext(),
+            cacheDao = get(),
+            songDao = get(),
+            settingsRepository = get(),
+            capabilityManager = get(),
+            musicBrainzApiClient = get(),
+            lastFmApiClient = get(),
+            lastFmCredentialStore = get(),
+            discogsApiClient = get(),
+            discogsCredentialStore = get()
+        )
+    }
     single { IconPackManager(androidContext(), get(), get()) }
     single { FontsourceApiClient(File(androidContext().filesDir, "fonts/catalog_cache.json")) }
     single { FontRepository(androidContext(), get(), get(), get()) }
@@ -155,6 +177,7 @@ val appModule = module {
             mixRenderCoordinator = get(),
             onlineLyricsRepository = get(),
             fontRepository = get(),
+            onlineRatingsRepository = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -166,11 +189,11 @@ val appModule = module {
         )
     }
 
-    viewModel { LibraryViewModel(get(), get(), get(), get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { FileExplorerViewModel(get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

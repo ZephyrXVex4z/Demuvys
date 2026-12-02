@@ -145,7 +145,9 @@ import com.example.ui.components.LyricsCustomizationSheet
 import com.example.ui.components.LyricsImportErrorDialog
 import com.example.ui.components.LyricsImportPreviewDialog
 import com.example.ui.components.LyricsProvidersSheet
+import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.NowPlayingLyricsLayout
+import com.example.ui.components.OnlineCommunityBadge
 import com.example.ui.components.OnlineLyricsSearchSheet
 import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
@@ -213,6 +215,7 @@ fun NowPlayingScreen(
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
     val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
+    val canRatingsOnline = caps.isEnabled(CapabilityIds.RATINGS_ONLINE)
     val typographyConfig = LocalTypographyConfig.current
     val fontResolver = LocalFontResolver.current
 
@@ -251,6 +254,9 @@ fun NowPlayingScreen(
     val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
     val ratingSettings by playerViewModel.ratingSettings.collectAsStateWithLifecycle()
     val currentSongRating by playerViewModel.currentSongRating.collectAsStateWithLifecycle()
+    val onlineRatingSettings by playerViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
+    val currentSongOnlineRating by playerViewModel.currentSongOnlineRating.collectAsStateWithLifecycle()
+    val isOnlineRatingLoading by playerViewModel.isOnlineRatingLoading.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
     var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
@@ -265,6 +271,7 @@ fun NowPlayingScreen(
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showTechInfoDialog by remember { mutableStateOf(false) }
+    var showManualOnlineMatchDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
 
@@ -309,6 +316,12 @@ fun NowPlayingScreen(
     }
 
     val song = playbackState.currentSong
+
+    LaunchedEffect(song?.id, onlineRatingSettings.enabled, canRatingsOnline) {
+        if (song != null && canRatingsOnline && onlineRatingSettings.enabled) {
+            playerViewModel.loadOrRefreshOnlineRating(song, forceRefresh = false)
+        }
+    }
 
     // Predictive Back y deslizamiento vertical interactivo para minimizar la pantalla
     val density = LocalDensity.current
@@ -893,18 +906,46 @@ fun NowPlayingScreen(
                     }
                 }
 
-                if (canRatings) {
+                if (canRatings || canRatingsOnline || currentSongOnlineRating != null) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    StarRatingBar(
-                        rating = currentSongRating,
-                        allowHalfStars = ratingSettings.allowHalfStars,
-                        onRatingChange = { playerViewModel.rateCurrentSong(it) },
-                        starSize = 24.dp,
-                        touchTargetSize = 48.dp,
-                        showNumericLabel = true,
-                        testTagPrefix = "now_playing",
-                        modifier = Modifier.align(Alignment.Start)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (canRatings) {
+                            StarRatingBar(
+                                rating = currentSongRating,
+                                allowHalfStars = ratingSettings.allowHalfStars,
+                                onRatingChange = { playerViewModel.rateCurrentSong(it) },
+                                starSize = 24.dp,
+                                touchTargetSize = 48.dp,
+                                showNumericLabel = true,
+                                testTagPrefix = "now_playing"
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        if (canRatingsOnline || currentSongOnlineRating != null) {
+                            val commRating = currentSongOnlineRating?.bestCommunityRating()
+                            TextButton(
+                                onClick = { showTechInfoDialog = true },
+                                modifier = Modifier.testTag("now_playing_online_ratings_button")
+                            ) {
+                                if (commRating != null && commRating > 0f) {
+                                    OnlineCommunityBadge(rating = commRating)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                } else {
+                                    AppVectorIcon(AppIcon.PUBLIC, contentDescription = null, size = 15.dp)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = "Comunidad",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1103,7 +1144,7 @@ fun NowPlayingScreen(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Información técnica") },
+                                text = { Text("Información y valoraciones") },
                                 leadingIcon = { AppVectorIcon(AppIcon.INFO, null, size = 20.dp) },
                                 onClick = {
                                     showMoreActionsMenu = false
@@ -1292,7 +1333,26 @@ fun NowPlayingScreen(
         SongTechnicalInfoDialog(
             song = song,
             activeDecoderName = dspTelemetry.activeDecoderName.ifBlank { null },
+            userRating = currentSongRating,
+            allowHalfStars = ratingSettings.allowHalfStars,
+            onlineRating = currentSongOnlineRating,
+            onlineSettings = onlineRatingSettings,
+            isOnlineLoading = isOnlineRatingLoading,
+            onRateSong = if (canRatings) { { playerViewModel.rateCurrentSong(it) } } else null,
+            onRefreshOnlineRating = { playerViewModel.loadOrRefreshOnlineRating(song, forceRefresh = true) },
+            onOpenManualMatch = { showManualOnlineMatchDialog = true },
             onDismiss = { showTechInfoDialog = false }
+        )
+    }
+
+    if (showManualOnlineMatchDialog && song != null) {
+        ManualOnlineMatchDialog(
+            initialQuery = song.title,
+            initialArtist = song.artist,
+            cachedCandidates = currentSongOnlineRating?.candidates.orEmpty(),
+            onSearch = { q -> playerViewModel.searchManualOnlineCandidates(song, customQuery = q) },
+            onSelectCandidate = { candidate -> playerViewModel.applyManualOnlineMatch(song, candidate) },
+            onDismiss = { showManualOnlineMatchDialog = false }
         )
     }
 

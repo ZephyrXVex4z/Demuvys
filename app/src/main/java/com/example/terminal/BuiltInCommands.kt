@@ -76,7 +76,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "font", "dj", "icons", "lastfm", "rate", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
+                "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"

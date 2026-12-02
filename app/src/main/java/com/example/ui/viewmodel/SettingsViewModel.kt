@@ -27,6 +27,7 @@ import com.example.data.repository.FontRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.LyricsProviderConfigUiState
 import com.example.data.repository.OnlineLyricsRepository
+import com.example.data.repository.OnlineRatingsRepository
 import com.example.lyrics.BatchLyricsImportReport
 import java.io.File
 import com.example.experience.CapabilityManager
@@ -79,6 +80,8 @@ import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPreset
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsWordEffect
+import com.example.model.DiscogsCredentialStatus
+import com.example.model.LibraryOnlineRefreshProgress
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OnlineLyricsMode
 import com.example.model.PersonalizationSettings
@@ -119,7 +122,8 @@ class SettingsViewModel(
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val lastFmRepository: LastFmRepository? = null,
     private val iconPackManager: IconPackManager? = null,
-    private val fontRepository: FontRepository? = null
+    private val fontRepository: FontRepository? = null,
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -136,6 +140,21 @@ class SettingsViewModel(
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
     val playbackUiState = playbackController.uiState
+
+    val discogsCredentialStatus: StateFlow<DiscogsCredentialStatus> =
+        onlineRatingsRepository?.discogsCredentialStatus
+            ?: MutableStateFlow(DiscogsCredentialStatus()).asStateFlow()
+
+    val onlineLibraryRefreshProgress: StateFlow<LibraryOnlineRefreshProgress> =
+        onlineRatingsRepository?.libraryRefreshProgress
+            ?: MutableStateFlow(LibraryOnlineRefreshProgress()).asStateFlow()
+
+    val onlineRatingsCachedCount: StateFlow<Int> =
+        (onlineRatingsRepository?.observeCachedCount() ?: flowOf(0))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val _onlineRatingsFeedback = MutableStateFlow<String?>(null)
+    val onlineRatingsFeedback: StateFlow<String?> = _onlineRatingsFeedback.asStateFlow()
 
     private val _backupStatus = MutableStateFlow<String?>(null)
     val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
@@ -1278,5 +1297,94 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.setWriteRatingToFileTags(enabled)
         }
+    }
+
+    fun setOnlineRatingsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setOnlineRatingsEnabled(enabled)
+            if (!enabled) {
+                onlineRatingsRepository?.cancelLibraryRefresh()
+            }
+            _onlineRatingsFeedback.value = if (enabled) {
+                "Valoraciones y popularidad online activadas (con caché local de ${settings.value.onlineRatingSettings.cacheTtlDays} días)."
+            } else {
+                "Valoraciones online desactivadas (0 peticiones de red)."
+            }
+        }
+    }
+
+    fun setOnlineRatingsMusicBrainzEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateOnlineRatingSettings { it.copy(musicBrainzEnabled = enabled) }
+        }
+    }
+
+    fun setOnlineRatingsLastFmEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateOnlineRatingSettings { it.copy(lastFmEnabled = enabled) }
+        }
+    }
+
+    fun setOnlineRatingsDiscogsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateOnlineRatingSettings { it.copy(discogsEnabled = enabled) }
+        }
+    }
+
+    fun setOnlineRatingsWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateOnlineRatingSettings { it.copy(wifiOnly = wifiOnly) }
+        }
+    }
+
+    fun setOnlineRatingsCacheTtlDays(days: Int) {
+        viewModelScope.launch {
+            settingsRepository.updateOnlineRatingSettings { it.copy(cacheTtlDays = days.coerceIn(1, 365)) }
+        }
+    }
+
+    fun saveDiscogsToken(token: String) {
+        val repo = onlineRatingsRepository ?: return
+        val clean = token.trim()
+        if (clean.isBlank()) {
+            _onlineRatingsFeedback.value = "Ingresa un token personal válido de Discogs."
+            return
+        }
+        repo.saveDiscogsToken(clean)
+        _onlineRatingsFeedback.value = "Token de Discogs guardado de forma cifrada."
+    }
+
+    fun clearDiscogsToken() {
+        val repo = onlineRatingsRepository ?: return
+        repo.clearDiscogsToken()
+        _onlineRatingsFeedback.value = "Token de Discogs eliminado."
+    }
+
+    fun startLibraryOnlineRatingsRefresh(onlyMissingOrExpired: Boolean = true) {
+        val repo = onlineRatingsRepository ?: return
+        if (!settings.value.onlineRatingSettings.enabled) {
+            _onlineRatingsFeedback.value = "Activa primero las valoraciones online en esta pantalla."
+            return
+        }
+        val started = repo.startLibraryBatchRefresh(viewModelScope, onlyMissingOrExpired = onlyMissingOrExpired)
+        if (!started) {
+            _onlineRatingsFeedback.value = "Ya hay una actualización en progreso."
+        }
+    }
+
+    fun cancelLibraryOnlineRatingsRefresh() {
+        onlineRatingsRepository?.cancelLibraryRefresh()
+    }
+
+    fun clearOnlineRatingsCache() {
+        val repo = onlineRatingsRepository ?: return
+        viewModelScope.launch {
+            repo.clearCache()
+            _onlineRatingsFeedback.value = "Caché local de valoraciones online vaciada."
+        }
+    }
+
+    fun clearOnlineRatingsFeedback() {
+        _onlineRatingsFeedback.value = null
     }
 }

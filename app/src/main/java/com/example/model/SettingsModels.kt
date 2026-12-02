@@ -769,5 +769,6 @@ data class UserSettings(
     val icons: IconCustomizationSettings = IconCustomizationSettings(),
     val typography: TypographySystemSettings = TypographySystemSettings(),
     val lyricsProviderPrefs: List<LyricsProviderPref> = LyricsProviderCodec.defaultPrefs(),
-    val ratingSettings: RatingSettings = RatingSettings()
+    val ratingSettings: RatingSettings = RatingSettings(),
+    val onlineRatingSettings: OnlineRatingSettings = OnlineRatingSettings()
 )

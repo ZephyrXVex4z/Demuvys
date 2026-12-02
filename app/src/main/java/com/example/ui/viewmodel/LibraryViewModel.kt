@@ -26,9 +26,19 @@ import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
 import com.example.model.ScrobbleEntry
 import com.example.data.repository.LastFmRepository
+import com.example.data.repository.OnlineRatingsRepository
+import com.example.model.CollectionCommunitySort
+import com.example.model.CommunityRatingFilter
 import com.example.model.LastFmAlbumInfo
 import com.example.model.LastFmArtistInfo
 import com.example.model.LastFmSettings
+import com.example.model.OnlineMatchCandidate
+import com.example.model.OnlineRatingKeyHelper
+import com.example.model.OnlineRatingLookup
+import com.example.model.OnlineRatingRecord
+import com.example.model.OnlineRatingSettings
+import com.example.model.OnlineRatingSource
+import com.example.model.OnlineRatingTargetType
 import com.example.model.RatingFilter
 import com.example.model.RatingLookup
 import com.example.model.RatingSettings
@@ -39,6 +49,7 @@ import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -67,7 +78,8 @@ class LibraryViewModel(
     private val playbackController: PlaybackController,
     private val settingsRepository: SettingsRepository,
     private val toolsAnalyzer: LibraryToolsAnalyzer,
-    private val lastFmRepository: LastFmRepository? = null
+    private val lastFmRepository: LastFmRepository? = null,
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -106,6 +118,18 @@ class LibraryViewModel(
     private val _ratingFilter = MutableStateFlow(RatingFilter.ALL)
     val ratingFilter: StateFlow<RatingFilter> = _ratingFilter.asStateFlow()
 
+    private val _communityRatingFilter = MutableStateFlow(CommunityRatingFilter.ALL)
+    val communityRatingFilter: StateFlow<CommunityRatingFilter> = _communityRatingFilter.asStateFlow()
+
+    private val _albumCollectionSort = MutableStateFlow(CollectionCommunitySort.NAME)
+    val albumCollectionSort: StateFlow<CollectionCommunitySort> = _albumCollectionSort.asStateFlow()
+
+    private val _artistCollectionSort = MutableStateFlow(CollectionCommunitySort.NAME)
+    val artistCollectionSort: StateFlow<CollectionCommunitySort> = _artistCollectionSort.asStateFlow()
+
+    private val _onlineLoadingKeys = MutableStateFlow<Set<String>>(emptySet())
+    val onlineLoadingKeys: StateFlow<Set<String>> = _onlineLoadingKeys.asStateFlow()
+
     val lastFmSettings: StateFlow<LastFmSettings> = settingsRepository.settingsFlow
         .map { it.lastFm }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LastFmSettings())
@@ -114,35 +138,68 @@ class LibraryViewModel(
         .map { it.ratingSettings }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingSettings())
 
+    val onlineRatingSettings: StateFlow<OnlineRatingSettings> = settingsRepository.settingsFlow
+        .map { it.onlineRatingSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineRatingSettings())
+
     val ratingLookup: StateFlow<RatingLookup> = libraryRepository.observeRatingLookup()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingLookup.EMPTY)
+
+    val onlineRatingLookup: StateFlow<OnlineRatingLookup> = (
+        onlineRatingsRepository?.observeAllCachedRatings()?.map { OnlineRatingLookup(it) }
+            ?: flowOf(OnlineRatingLookup.EMPTY)
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineRatingLookup.EMPTY)
 
     val scanState: StateFlow<ScanProgressState> = libraryRepository.scanState
 
     val songCount: StateFlow<Int> = libraryRepository.observeSongCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    private data class SongQueryParams(
+        val query: String,
+        val sortField: SortField,
+        val sortOrder: SortOrder,
+        val ratingFilter: RatingFilter,
+        val communityFilter: CommunityRatingFilter
+    )
+
     val pagedSongs: Flow<PagingData<Song>> = combine(
         _searchQuery,
         _sortField,
         _sortOrder,
-        _ratingFilter
-    ) { q, f, o, rf ->
-        listOf(q, f, o, rf)
+        _ratingFilter,
+        _communityRatingFilter
+    ) { q, f, o, rf, cf ->
+        SongQueryParams(q, f, o, rf, cf)
     }.flatMapLatest { params ->
-        val q = params[0] as String
-        val f = params[1] as SortField
-        val o = params[2] as SortOrder
-        val rf = params[3] as RatingFilter
-        if (f != SortField.RATING && rf == RatingFilter.ALL) {
-            libraryRepository.pagingSongs(q, f, o)
+        val needsInMemoryRatings = params.sortField == SortField.RATING ||
+            params.sortField == SortField.COMMUNITY_RATING ||
+            params.ratingFilter != RatingFilter.ALL ||
+            params.communityFilter != CommunityRatingFilter.ALL
+        if (!needsInMemoryRatings) {
+            libraryRepository.pagingSongs(params.query, params.sortField, params.sortOrder)
         } else {
-            val baseField = if (f == SortField.RATING) SortField.TITLE else f
+            val baseField = if (params.sortField == SortField.RATING || params.sortField == SortField.COMMUNITY_RATING) {
+                SortField.TITLE
+            } else {
+                params.sortField
+            }
             combine(
-                libraryRepository.observeSongsSorted(q, baseField, o),
-                libraryRepository.observeRatingLookup()
-            ) { list, lookup ->
-                PagingData.from(libraryRepository.filterAndSortSongsByRating(list, f, o, rf, lookup))
+                libraryRepository.observeSongsSorted(params.query, baseField, params.sortOrder),
+                libraryRepository.observeRatingLookup(),
+                onlineRatingLookup
+            ) { list, lookup, onlineLookup ->
+                PagingData.from(
+                    filterAndSortSongsCombined(
+                        songs = list,
+                        sortField = params.sortField,
+                        sortOrder = params.sortOrder,
+                        ratingFilter = params.ratingFilter,
+                        communityFilter = params.communityFilter,
+                        ratingLookup = lookup,
+                        onlineLookup = onlineLookup
+                    )
+                )
             }
         }
     }.cachedIn(viewModelScope)
@@ -151,23 +208,37 @@ class LibraryViewModel(
         _searchQuery,
         _sortField,
         _sortOrder,
-        _ratingFilter
-    ) { q, f, o, rf ->
-        listOf(q, f, o, rf)
+        _ratingFilter,
+        _communityRatingFilter
+    ) { q, f, o, rf, cf ->
+        SongQueryParams(q, f, o, rf, cf)
     }.flatMapLatest { params ->
-        val q = params[0] as String
-        val f = params[1] as SortField
-        val o = params[2] as SortOrder
-        val rf = params[3] as RatingFilter
-        val baseField = if (f == SortField.RATING) SortField.TITLE else f
-        if (f != SortField.RATING && rf == RatingFilter.ALL) {
-            libraryRepository.observeSongsSorted(q, f, o)
+        val needsInMemoryRatings = params.sortField == SortField.RATING ||
+            params.sortField == SortField.COMMUNITY_RATING ||
+            params.ratingFilter != RatingFilter.ALL ||
+            params.communityFilter != CommunityRatingFilter.ALL
+        if (!needsInMemoryRatings) {
+            libraryRepository.observeSongsSorted(params.query, params.sortField, params.sortOrder)
         } else {
+            val baseField = if (params.sortField == SortField.RATING || params.sortField == SortField.COMMUNITY_RATING) {
+                SortField.TITLE
+            } else {
+                params.sortField
+            }
             combine(
-                libraryRepository.observeSongsSorted(q, baseField, o),
-                libraryRepository.observeRatingLookup()
-            ) { list, lookup ->
-                libraryRepository.filterAndSortSongsByRating(list, f, o, rf, lookup)
+                libraryRepository.observeSongsSorted(params.query, baseField, params.sortOrder),
+                libraryRepository.observeRatingLookup(),
+                onlineRatingLookup
+            ) { list, lookup, onlineLookup ->
+                filterAndSortSongsCombined(
+                    songs = list,
+                    sortField = params.sortField,
+                    sortOrder = params.sortOrder,
+                    ratingFilter = params.ratingFilter,
+                    communityFilter = params.communityFilter,
+                    ratingLookup = lookup,
+                    onlineLookup = onlineLookup
+                )
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -179,13 +250,53 @@ class LibraryViewModel(
         libraryRepository.buildRatingStats(allSongs, lookup)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingStatsSummary())
 
-    val albums: StateFlow<List<AlbumSummary>> = _searchQuery
-        .flatMapLatest { libraryRepository.observeAlbums(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val albums: StateFlow<List<AlbumSummary>> = combine(
+        _searchQuery.flatMapLatest { libraryRepository.observeAlbums(it) },
+        _albumCollectionSort,
+        _communityRatingFilter,
+        onlineRatingLookup
+    ) { list, sort, filter, onlineLookup ->
+        val filtered = if (filter == CommunityRatingFilter.ALL) list else list.filter { alb ->
+            filter.matches(onlineLookup.forAlbum(alb.albumArtist, alb.albumName))
+        }
+        when (sort) {
+            CollectionCommunitySort.NAME -> filtered
+            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith(
+                compareByDescending<AlbumSummary> {
+                    onlineLookup.communityRatingForAlbum(it.albumArtist, it.albumName)
+                }.thenBy { it.albumName.lowercase() }
+            )
+            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith(
+                compareByDescending<AlbumSummary> {
+                    onlineLookup.popularityForAlbum(it.albumArtist, it.albumName)
+                }.thenBy { it.albumName.lowercase() }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val artists: StateFlow<List<ArtistSummary>> = _searchQuery
-        .flatMapLatest { libraryRepository.observeArtists(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val artists: StateFlow<List<ArtistSummary>> = combine(
+        _searchQuery.flatMapLatest { libraryRepository.observeArtists(it) },
+        _artistCollectionSort,
+        _communityRatingFilter,
+        onlineRatingLookup
+    ) { list, sort, filter, onlineLookup ->
+        val filtered = if (filter == CommunityRatingFilter.ALL) list else list.filter { art ->
+            filter.matches(onlineLookup.forArtist(art.artistName))
+        }
+        when (sort) {
+            CollectionCommunitySort.NAME -> filtered
+            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith(
+                compareByDescending<ArtistSummary> {
+                    onlineLookup.communityRatingForArtist(it.artistName)
+                }.thenBy { it.artistName.lowercase() }
+            )
+            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith(
+                compareByDescending<ArtistSummary> {
+                    onlineLookup.popularityForArtist(it.artistName)
+                }.thenBy { it.artistName.lowercase() }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val genres: StateFlow<List<GenreSummary>> = libraryRepository.observeGenres()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -264,6 +375,161 @@ class LibraryViewModel(
 
     fun setRatingFilter(filter: RatingFilter) {
         _ratingFilter.value = filter
+    }
+
+    fun setCommunityRatingFilter(filter: CommunityRatingFilter) {
+        _communityRatingFilter.value = filter
+    }
+
+    fun setAlbumCollectionSort(sort: CollectionCommunitySort) {
+        _albumCollectionSort.value = sort
+    }
+
+    fun setArtistCollectionSort(sort: CollectionCommunitySort) {
+        _artistCollectionSort.value = sort
+    }
+
+    private fun filterAndSortSongsCombined(
+        songs: List<Song>,
+        sortField: SortField,
+        sortOrder: SortOrder,
+        ratingFilter: RatingFilter,
+        communityFilter: CommunityRatingFilter,
+        ratingLookup: RatingLookup,
+        onlineLookup: OnlineRatingLookup
+    ): List<Song> {
+        val afterUser = libraryRepository.filterAndSortSongsByRating(
+            songs = songs,
+            sortField = if (sortField == SortField.COMMUNITY_RATING) SortField.TITLE else sortField,
+            sortOrder = sortOrder,
+            ratingFilter = ratingFilter,
+            ratingLookup = ratingLookup
+        )
+        val afterCommunity = if (communityFilter == CommunityRatingFilter.ALL) {
+            afterUser
+        } else {
+            afterUser.filter { s -> communityFilter.matches(onlineLookup.forSong(s)) }
+        }
+        return if (sortField == SortField.COMMUNITY_RATING) {
+            val comp = compareBy<Song>(
+                { onlineLookup.communityRatingForSong(it) },
+                { onlineLookup.popularityForSong(it) },
+                { it.title.lowercase() }
+            )
+            if (sortOrder == SortOrder.ASC) {
+                afterCommunity.sortedWith(comp)
+            } else {
+                afterCommunity.sortedWith(
+                    compareByDescending<Song> { onlineLookup.communityRatingForSong(it) }
+                        .thenByDescending { onlineLookup.popularityForSong(it) }
+                        .thenBy { it.title.lowercase() }
+                )
+            }
+        } else {
+            afterCommunity
+        }
+    }
+
+    fun loadOrRefreshSongOnlineRating(song: Song, forceRefresh: Boolean = false) {
+        val repo = onlineRatingsRepository ?: return
+        val key = OnlineRatingKeyHelper.songCacheKey(song)
+        viewModelScope.launch {
+            _onlineLoadingKeys.update { it + key }
+            try {
+                val res = repo.getOrFetchSongRating(song, forceRefresh = forceRefresh)
+                if (forceRefresh && res.message.isNotBlank()) {
+                    _statusMessages.tryEmit(res.message)
+                }
+            } finally {
+                _onlineLoadingKeys.update { it - key }
+            }
+        }
+    }
+
+    fun loadOrRefreshAlbumOnlineRating(artist: String, album: String, forceRefresh: Boolean = false) {
+        val repo = onlineRatingsRepository ?: return
+        val key = OnlineRatingKeyHelper.albumCacheKey(artist, album)
+        viewModelScope.launch {
+            _onlineLoadingKeys.update { it + key }
+            try {
+                val res = repo.getOrFetchAlbumRating(artist = artist, album = album, forceRefresh = forceRefresh)
+                if (forceRefresh && res.message.isNotBlank()) {
+                    _statusMessages.tryEmit(res.message)
+                }
+            } finally {
+                _onlineLoadingKeys.update { it - key }
+            }
+        }
+    }
+
+    fun loadOrRefreshArtistOnlineRating(artist: String, forceRefresh: Boolean = false) {
+        val repo = onlineRatingsRepository ?: return
+        val key = OnlineRatingKeyHelper.artistCacheKey(artist)
+        viewModelScope.launch {
+            _onlineLoadingKeys.update { it + key }
+            try {
+                val res = repo.getOrFetchArtistRating(artist = artist, forceRefresh = forceRefresh)
+                if (forceRefresh && res.message.isNotBlank()) {
+                    _statusMessages.tryEmit(res.message)
+                }
+            } finally {
+                _onlineLoadingKeys.update { it - key }
+            }
+        }
+    }
+
+    suspend fun searchManualOnlineCandidates(
+        targetType: OnlineRatingTargetType,
+        titleOrAlbum: String,
+        artist: String,
+        durationMs: Long = 0L,
+        customQuery: String = ""
+    ): Result<List<OnlineMatchCandidate>> {
+        val repo = onlineRatingsRepository
+            ?: return Result.failure(IllegalStateException("Repositorio de valoraciones online no disponible."))
+        return repo.searchManualCandidates(
+            targetType = targetType,
+            titleOrAlbum = titleOrAlbum,
+            artist = artist,
+            durationMs = durationMs,
+            customQuery = customQuery
+        )
+    }
+
+    fun applyManualOnlineMatch(
+        cacheKey: String,
+        targetType: OnlineRatingTargetType,
+        stableKey: String,
+        displayTitle: String,
+        displayArtist: String,
+        displayAlbum: String,
+        candidate: OnlineMatchCandidate
+    ) {
+        val repo = onlineRatingsRepository ?: return
+        viewModelScope.launch {
+            _onlineLoadingKeys.update { it + cacheKey }
+            try {
+                val res = repo.applyManualMatch(
+                    cacheKey = cacheKey,
+                    targetType = targetType,
+                    stableKey = stableKey,
+                    displayTitle = displayTitle,
+                    displayArtist = displayArtist,
+                    displayAlbum = displayAlbum,
+                    source = candidate.source,
+                    externalId = candidate.externalId,
+                    matchedLabel = listOfNotNull(
+                        candidate.title.takeIf { it.isNotBlank() },
+                        candidate.subtitle.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+                )
+                if (res.message.isNotBlank()) {
+                    _statusMessages.tryEmit(res.message)
+                }
+            } finally {
+                _onlineLoadingKeys.update { it - cacheKey }
+            }
+        }
     }
 
     fun rateSong(song: Song, stars: Float) {

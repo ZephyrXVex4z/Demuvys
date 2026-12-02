@@ -20,6 +20,7 @@ import com.example.data.repository.LyricsResolutionResult
 import com.example.data.repository.OnlineLyricsDisabledException
 import com.example.data.repository.OnlineLyricsNetworkBlockedException
 import com.example.data.repository.OnlineLyricsRepository
+import com.example.data.repository.OnlineRatingsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
 import com.example.lyrics.LyricsImportPreview
@@ -32,11 +33,19 @@ import com.example.model.LrcParser
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsVersionChoice
+import com.example.model.OnlineMatchCandidate
+import com.example.model.OnlineRatingKeyHelper
+import com.example.model.OnlineRatingLookup
+import com.example.model.OnlineRatingRecord
+import com.example.model.OnlineRatingSettings
+import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaybackUiState
+import com.example.model.RatingKeyHelper
 import com.example.model.RatingLookup
 import com.example.model.RatingSettings
 import com.example.model.Song
 import com.example.shortcut.ZephyrShortcutManager
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,7 +72,8 @@ class PlayerViewModel(
     private val settingsRepository: SettingsRepository,
     private val audioDeviceMonitor: AudioDeviceMonitor,
     private val dspCoordinator: ZephyrDspCoordinator,
-    private val onlineLyricsRepository: OnlineLyricsRepository? = null
+    private val onlineLyricsRepository: OnlineLyricsRepository? = null,
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -114,6 +124,24 @@ class PlayerViewModel(
     ) { song, lookup ->
         if (song == null) 0f else lookup.ratingFor(song)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0f)
+
+    val onlineRatingSettings: StateFlow<OnlineRatingSettings> = settingsRepository.settingsFlow
+        .map { it.onlineRatingSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineRatingSettings())
+
+    val currentSongOnlineRating: StateFlow<OnlineRatingRecord?> = combine(
+        playbackMetaState.map { it.currentSong },
+        onlineRatingsRepository?.observeAllCachedRatings() ?: flowOf(emptyList())
+    ) { song, records ->
+        if (song == null) null
+        else {
+            val key = OnlineRatingKeyHelper.songCacheKey(song)
+            records.firstOrNull { it.cacheKey == key }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _isOnlineRatingLoading = MutableStateFlow(false)
+    val isOnlineRatingLoading: StateFlow<Boolean> = _isOnlineRatingLoading.asStateFlow()
 
     private val _editorFeedback = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val editorFeedback: SharedFlow<String> = _editorFeedback.asSharedFlow()
@@ -509,6 +537,64 @@ class PlayerViewModel(
                 _editorFeedback.tryEmit("Letra (${preview.format.displayLabel}) asociada a '${current.title}'$extra.")
             }.onFailure { err ->
                 _lyricsImportError.value = err.message ?: "No se pudo aplicar la letra importada."
+            }
+        }
+    }
+
+    fun loadOrRefreshOnlineRating(song: Song, forceRefresh: Boolean = false) {
+        val repo = onlineRatingsRepository ?: return
+        viewModelScope.launch {
+            _isOnlineRatingLoading.value = true
+            try {
+                val res = repo.getOrFetchSongRating(song, forceRefresh = forceRefresh)
+                if (forceRefresh && res.message.isNotBlank()) {
+                    _editorFeedback.tryEmit(res.message)
+                }
+            } finally {
+                _isOnlineRatingLoading.value = false
+            }
+        }
+    }
+
+    suspend fun searchManualOnlineCandidates(
+        song: Song,
+        customQuery: String = ""
+    ): Result<List<OnlineMatchCandidate>> {
+        val repo = onlineRatingsRepository
+            ?: return Result.failure(IllegalStateException("Repositorio de valoraciones online no disponible."))
+        return repo.searchManualCandidates(
+            targetType = OnlineRatingTargetType.SONG,
+            titleOrAlbum = song.title,
+            artist = song.artist,
+            durationMs = song.durationMs,
+            customQuery = customQuery
+        )
+    }
+
+    fun applyManualOnlineMatch(song: Song, candidate: OnlineMatchCandidate) {
+        val repo = onlineRatingsRepository ?: return
+        viewModelScope.launch {
+            _isOnlineRatingLoading.value = true
+            try {
+                val res = repo.applyManualMatch(
+                    cacheKey = OnlineRatingKeyHelper.songCacheKey(song),
+                    targetType = OnlineRatingTargetType.SONG,
+                    stableKey = RatingKeyHelper.computeStableKey(song),
+                    displayTitle = song.title,
+                    displayArtist = song.artist,
+                    displayAlbum = song.album,
+                    source = candidate.source,
+                    externalId = candidate.externalId,
+                    matchedLabel = listOfNotNull(
+                        candidate.title.takeIf { it.isNotBlank() },
+                        candidate.subtitle.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+                )
+                if (res.message.isNotBlank()) {
+                    _editorFeedback.tryEmit(res.message)
+                }
+            } finally {
+                _isOnlineRatingLoading.value = false
             }
         }
     }

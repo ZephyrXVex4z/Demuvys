@@ -45,13 +45,17 @@ import com.example.model.AlbumSummary
 import com.example.model.AppIcon
 import com.example.model.LastFmAlbumInfo
 import com.example.model.LastFmArtistInfo
+import com.example.model.OnlineRatingKeyHelper
+import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaylistSummary
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.LastFmInfoCard
+import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
+import com.example.ui.components.OnlineRatingsSectionCard
 import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongRatingPickerForSongDialog
@@ -82,10 +86,14 @@ fun AlbumDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
+    val onlineRatingSettings by libraryViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
+    val onlineLoadingKeys by libraryViewModel.onlineLoadingKeys.collectAsStateWithLifecycle()
 
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var showBatchEditForAlbum by remember { mutableStateOf(false) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
+    var showManualMatchDialog by remember { mutableStateOf(false) }
 
     val resolvedArtist = remember(songs, albumSummary) {
         albumSummary.albumArtist.ifBlank {
@@ -156,6 +164,17 @@ fun AlbumDetailScreen(
         }
     }
 
+    val albumOnlineKey = OnlineRatingKeyHelper.albumCacheKey(resolvedArtist, albumSummary.albumName)
+    val albumOnlineRecord = onlineRatingLookup.forAlbum(resolvedArtist, albumSummary.albumName)
+    val isAlbumOnlineLoading = albumOnlineKey in onlineLoadingKeys
+    val albumUserSummary = remember(songs, ratingLookup) { ratingLookup.summarizeCollection(songs) }
+
+    LaunchedEffect(resolvedArtist, albumSummary.albumName, onlineRatingSettings.enabled) {
+        if (onlineRatingSettings.enabled && resolvedArtist.isNotBlank() && albumSummary.albumName.isNotBlank()) {
+            libraryViewModel.loadOrRefreshAlbumOnlineRating(resolvedArtist, albumSummary.albumName, forceRefresh = false)
+        }
+    }
+
     MediaDetailScaffold(
         config = config,
         songs = songs,
@@ -195,24 +214,73 @@ fun AlbumDetailScreen(
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, albumSummary.albumName) } },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true,
-        extraHeaderContent = if (lastFmSettings.enabled && (lastFmAlbumLoading || lastFmAlbumInfo != null)) {
-            {
-                val info = lastFmAlbumInfo
-                LastFmInfoCard(
-                    title = "Reseña del álbum (Last.fm)",
-                    summary = info?.summary.orEmpty(),
-                    fullText = info?.fullWiki.orEmpty(),
-                    listeners = info?.listeners ?: 0L,
-                    playCount = info?.playCount ?: 0L,
-                    tags = info?.tags.orEmpty(),
-                    fromCache = info?.fromCache ?: false,
-                    isLoading = lastFmAlbumLoading
+        extraHeaderContent = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OnlineRatingsSectionCard(
+                    title = "Valoraciones del álbum",
+                    userRating = albumUserSummary.averageRating,
+                    userRatingSubtitle = albumUserSummary.formattedSummary(),
+                    record = albumOnlineRecord,
+                    onlineSettings = onlineRatingSettings,
+                    isLoading = isAlbumOnlineLoading,
+                    onRefresh = {
+                        libraryViewModel.loadOrRefreshAlbumOnlineRating(
+                            artist = resolvedArtist,
+                            album = albumSummary.albumName,
+                            forceRefresh = true
+                        )
+                    },
+                    onOpenManualMatch = { showManualMatchDialog = true }
                 )
+                if (lastFmSettings.enabled && (lastFmAlbumLoading || lastFmAlbumInfo != null)) {
+                    val info = lastFmAlbumInfo
+                    LastFmInfoCard(
+                        title = "Reseña del álbum (Last.fm)",
+                        summary = info?.summary.orEmpty(),
+                        fullText = info?.fullWiki.orEmpty(),
+                        listeners = info?.listeners ?: 0L,
+                        playCount = info?.playCount ?: 0L,
+                        tags = info?.tags.orEmpty(),
+                        fromCache = info?.fromCache ?: false,
+                        isLoading = lastFmAlbumLoading
+                    )
+                }
             }
-        } else null
+        }
     )
+
+    if (showManualMatchDialog) {
+        ManualOnlineMatchDialog(
+            initialQuery = albumSummary.albumName,
+            initialArtist = resolvedArtist,
+            cachedCandidates = albumOnlineRecord?.candidates.orEmpty(),
+            onSearch = { q ->
+                libraryViewModel.searchManualOnlineCandidates(
+                    targetType = OnlineRatingTargetType.ALBUM,
+                    titleOrAlbum = q,
+                    artist = resolvedArtist
+                )
+            },
+            onSelectCandidate = { candidate ->
+                libraryViewModel.applyManualOnlineMatch(
+                    cacheKey = albumOnlineKey,
+                    targetType = OnlineRatingTargetType.ALBUM,
+                    stableKey = "${com.example.model.RatingKeyHelper.normalizePart(resolvedArtist)}|${com.example.model.RatingKeyHelper.normalizePart(albumSummary.albumName)}",
+                    displayTitle = albumSummary.albumName,
+                    displayArtist = resolvedArtist,
+                    displayAlbum = albumSummary.albumName,
+                    candidate = candidate
+                )
+            },
+            onDismiss = { showManualMatchDialog = false }
+        )
+    }
 
     showAddCollectionToPlaylist?.let { targetSongs ->
         CollectionAddToPlaylistDialog(
@@ -275,6 +343,7 @@ fun PlaylistDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
 
     var showEditDetailsDialog by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
@@ -400,6 +469,7 @@ fun PlaylistDetailScreen(
             libraryViewModel.restoreSongToPlaylist(playlist.id, song.id, originalIdx)
         },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true
     )
@@ -469,6 +539,7 @@ fun SmartPlaylistDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
 
@@ -538,6 +609,7 @@ fun SmartPlaylistDetailScreen(
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, smartPlaylist.name) } },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true
     )
@@ -585,8 +657,12 @@ fun ArtistDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
+    val onlineRatingSettings by libraryViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
+    val onlineLoadingKeys by libraryViewModel.onlineLoadingKeys.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
+    var showManualArtistMatchDialog by remember { mutableStateOf(false) }
 
     val artistAlbums = remember(songs, artistName) {
         songs.filter { !it.isSingle && it.album.isNotBlank() }
@@ -648,6 +724,16 @@ fun ArtistDetailScreen(
     }
 
     val showArtistBioCard = lastFmSettings.enabled && (lastFmArtistLoading || lastFmArtistInfo != null)
+    val artistOnlineKey = OnlineRatingKeyHelper.artistCacheKey(artistName)
+    val artistOnlineRecord = onlineRatingLookup.forArtist(artistName)
+    val isArtistOnlineLoading = artistOnlineKey in onlineLoadingKeys
+    val artistUserSummary = remember(songs, ratingLookup) { ratingLookup.summarizeCollection(songs) }
+
+    LaunchedEffect(artistName, onlineRatingSettings.enabled) {
+        if (onlineRatingSettings.enabled && artistName.isNotBlank()) {
+            libraryViewModel.loadOrRefreshArtistOnlineRating(artistName, forceRefresh = false)
+        }
+    }
 
     MediaDetailScaffold(
         config = config,
@@ -684,74 +770,89 @@ fun ArtistDetailScreen(
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, artistName) } },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true,
-        extraHeaderContent = if (artistAlbums.isNotEmpty() || showArtistBioCard) {
-            {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (showArtistBioCard) {
-                        val info = lastFmArtistInfo
-                        LastFmInfoCard(
-                            title = "Biografía del artista (Last.fm)",
-                            summary = info?.summary.orEmpty(),
-                            fullText = info?.fullBio.orEmpty(),
-                            listeners = info?.listeners ?: 0L,
-                            playCount = info?.playCount ?: 0L,
-                            tags = info?.tags.orEmpty(),
-                            fromCache = info?.fromCache ?: false,
-                            isLoading = lastFmArtistLoading
+        extraHeaderContent = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OnlineRatingsSectionCard(
+                    title = "Valoraciones del artista",
+                    userRating = artistUserSummary.averageRating,
+                    userRatingSubtitle = artistUserSummary.formattedSummary(),
+                    record = artistOnlineRecord,
+                    onlineSettings = onlineRatingSettings,
+                    isLoading = isArtistOnlineLoading,
+                    showArtistDiscogsHint = true,
+                    onRefresh = {
+                        libraryViewModel.loadOrRefreshArtistOnlineRating(
+                            artist = artistName,
+                            forceRefresh = true
                         )
-                    }
-                    if (artistAlbums.isNotEmpty()) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "Álbumes",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(end = 8.dp)
-                            ) {
-                                items(artistAlbums, key = { it.albumName }) { album ->
-                                    ElevatedCard(
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier
-                                            .width(122.dp)
-                                            .clickable { onOpenAlbum(album) }
-                                    ) {
-                                        Column(modifier = Modifier.padding(8.dp)) {
-                                            SongArtwork(
-                                                audioUri = album.representativeUri,
-                                                contentDescription = album.albumName,
-                                                targetDecodePx = 280,
-                                                seed = album.albumName,
-                                                fallbackIcon = AppIcon.ALBUM,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(1f)
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = album.albumName,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                    },
+                    onOpenManualMatch = { showManualArtistMatchDialog = true }
+                )
+                if (showArtistBioCard) {
+                    val info = lastFmArtistInfo
+                    LastFmInfoCard(
+                        title = "Biografía del artista (Last.fm)",
+                        summary = info?.summary.orEmpty(),
+                        fullText = info?.fullBio.orEmpty(),
+                        listeners = info?.listeners ?: 0L,
+                        playCount = info?.playCount ?: 0L,
+                        tags = info?.tags.orEmpty(),
+                        fromCache = info?.fromCache ?: false,
+                        isLoading = lastFmArtistLoading
+                    )
+                }
+                if (artistAlbums.isNotEmpty()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Álbumes",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(end = 8.dp)
+                        ) {
+                            items(artistAlbums, key = { it.albumName }) { album ->
+                                ElevatedCard(
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier
+                                        .width(122.dp)
+                                        .clickable { onOpenAlbum(album) }
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        SongArtwork(
+                                            audioUri = album.representativeUri,
+                                            contentDescription = album.albumName,
+                                            targetDecodePx = 280,
+                                            seed = album.albumName,
+                                            fallbackIcon = AppIcon.ALBUM,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = album.albumName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -759,8 +860,35 @@ fun ArtistDetailScreen(
                     }
                 }
             }
-        } else null
+        }
     )
+
+    if (showManualArtistMatchDialog) {
+        ManualOnlineMatchDialog(
+            initialQuery = artistName,
+            initialArtist = artistName,
+            cachedCandidates = artistOnlineRecord?.candidates.orEmpty(),
+            onSearch = { q ->
+                libraryViewModel.searchManualOnlineCandidates(
+                    targetType = OnlineRatingTargetType.ARTIST,
+                    titleOrAlbum = q,
+                    artist = artistName
+                )
+            },
+            onSelectCandidate = { candidate ->
+                libraryViewModel.applyManualOnlineMatch(
+                    cacheKey = artistOnlineKey,
+                    targetType = OnlineRatingTargetType.ARTIST,
+                    stableKey = com.example.model.RatingKeyHelper.normalizePart(artistName),
+                    displayTitle = artistName,
+                    displayArtist = artistName,
+                    displayAlbum = "",
+                    candidate = candidate
+                )
+            },
+            onDismiss = { showManualArtistMatchDialog = false }
+        )
+    }
 
     showAddCollectionToPlaylist?.let { targetSongs ->
         CollectionAddToPlaylistDialog(
@@ -803,6 +931,7 @@ fun GenreDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
 
@@ -864,6 +993,7 @@ fun GenreDetailScreen(
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, genreName) } },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it }
     )
 
@@ -909,6 +1039,7 @@ fun FolderDetailScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
 
@@ -979,6 +1110,7 @@ fun FolderDetailScreen(
         },
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, folderTitle) } },
         ratingLookup = ratingLookup,
+        onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it }
     )
 

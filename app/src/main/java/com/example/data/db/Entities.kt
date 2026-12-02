@@ -18,6 +18,9 @@ import com.example.model.FontVariantInfo
 import com.example.model.GenreSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
+import com.example.model.OnlineMatchCandidateCodec
+import com.example.model.OnlineRatingRecord
+import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaylistSummary
 import com.example.model.ScrobbleEntry
 import com.example.model.SmartPlaylist
@@ -1144,3 +1147,109 @@ data class SongRatingEntity(
         )
     }
 }
+
+/**
+ * Caché local en Room para valoraciones comunitarias (MusicBrainz/Discogs) y popularidad (Last.fm).
+ */
+@Entity(
+    tableName = "online_ratings_cache",
+    indices = [
+        Index(value = ["targetType"]),
+        Index(value = ["stableKey"]),
+        Index(value = ["fetchedAtMs"]),
+        Index(value = ["mbRating"]),
+        Index(value = ["discogsRating"])
+    ]
+)
+data class OnlineRatingCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val targetType: String,
+    val stableKey: String,
+    val displayTitle: String,
+    val displayArtist: String,
+    val displayAlbum: String = "",
+    val mbId: String = "",
+    val mbMatchedLabel: String = "",
+    val mbRating: Float? = null,
+    val mbVoteCount: Int = 0,
+    val mbTagsJson: String = "[]",
+    val mbGenresJson: String = "[]",
+    val mbAmbiguous: Boolean = false,
+    val lastFmListeners: Long? = null,
+    val lastFmPlayCount: Long? = null,
+    val lastFmTagsJson: String = "[]",
+    val lastFmUrl: String = "",
+    val discogsReleaseId: String = "",
+    val discogsMatchedLabel: String = "",
+    val discogsRating: Float? = null,
+    val discogsVoteCount: Int = 0,
+    val discogsAmbiguous: Boolean = false,
+    val candidatesJson: String = "[]",
+    val manualOverrideMbId: String = "",
+    val manualOverrideDiscogsId: String = "",
+    val fetchedAtMs: Long = 0L,
+    val lastError: String = ""
+) {
+    fun toDomain(): OnlineRatingRecord = OnlineRatingRecord(
+        cacheKey = cacheKey,
+        targetType = OnlineRatingTargetType.fromKey(targetType),
+        stableKey = stableKey,
+        displayTitle = displayTitle,
+        displayArtist = displayArtist,
+        displayAlbum = displayAlbum,
+        mbId = mbId,
+        mbMatchedLabel = mbMatchedLabel,
+        mbRating = mbRating,
+        mbVoteCount = mbVoteCount,
+        mbTags = OnlineMatchCandidateCodec.decodeStringList(mbTagsJson),
+        mbGenres = OnlineMatchCandidateCodec.decodeStringList(mbGenresJson),
+        mbAmbiguous = mbAmbiguous,
+        lastFmListeners = lastFmListeners,
+        lastFmPlayCount = lastFmPlayCount,
+        lastFmTags = OnlineMatchCandidateCodec.decodeStringList(lastFmTagsJson),
+        lastFmUrl = lastFmUrl,
+        discogsReleaseId = discogsReleaseId,
+        discogsMatchedLabel = discogsMatchedLabel,
+        discogsRating = discogsRating,
+        discogsVoteCount = discogsVoteCount,
+        discogsAmbiguous = discogsAmbiguous,
+        candidates = OnlineMatchCandidateCodec.decodeList(candidatesJson),
+        manualOverrideMbId = manualOverrideMbId,
+        manualOverrideDiscogsId = manualOverrideDiscogsId,
+        fetchedAtMs = fetchedAtMs,
+        lastError = lastError
+    )
+
+    companion object {
+        fun fromDomain(record: OnlineRatingRecord): OnlineRatingCacheEntity = OnlineRatingCacheEntity(
+            cacheKey = record.cacheKey,
+            targetType = record.targetType.key,
+            stableKey = record.stableKey,
+            displayTitle = record.displayTitle,
+            displayArtist = record.displayArtist,
+            displayAlbum = record.displayAlbum,
+            mbId = record.mbId,
+            mbMatchedLabel = record.mbMatchedLabel,
+            mbRating = record.mbRating,
+            mbVoteCount = record.mbVoteCount,
+            mbTagsJson = OnlineMatchCandidateCodec.encodeStringList(record.mbTags),
+            mbGenresJson = OnlineMatchCandidateCodec.encodeStringList(record.mbGenres),
+            mbAmbiguous = record.mbAmbiguous,
+            lastFmListeners = record.lastFmListeners,
+            lastFmPlayCount = record.lastFmPlayCount,
+            lastFmTagsJson = OnlineMatchCandidateCodec.encodeStringList(record.lastFmTags),
+            lastFmUrl = record.lastFmUrl,
+            discogsReleaseId = record.discogsReleaseId,
+            discogsMatchedLabel = record.discogsMatchedLabel,
+            discogsRating = record.discogsRating,
+            discogsVoteCount = record.discogsVoteCount,
+            discogsAmbiguous = record.discogsAmbiguous,
+            candidatesJson = OnlineMatchCandidateCodec.encodeList(record.candidates),
+            manualOverrideMbId = record.manualOverrideMbId,
+            manualOverrideDiscogsId = record.manualOverrideDiscogsId,
+            fetchedAtMs = record.fetchedAtMs,
+            lastError = record.lastError
+        )
+    }
+}
+

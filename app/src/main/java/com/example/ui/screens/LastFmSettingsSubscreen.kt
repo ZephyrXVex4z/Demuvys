@@ -50,6 +50,7 @@ import com.example.model.DEFAULT_LASTFM_AUTH_URL
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LastFmScrobbleSource
 import com.example.model.LastFmServerPreset
+import com.example.model.ONLINE_RATINGS_ATTRIBUTION_NOTICE
 import com.example.model.UserSettings
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
@@ -80,7 +81,13 @@ internal fun LastFmSettingsSubscreen(
     val feedback by settingsViewModel.lastFmFeedback.collectAsStateWithLifecycle()
     val authLaunchUrl by settingsViewModel.lastFmAuthLaunchUrl.collectAsStateWithLifecycle()
 
+    val discogsStatus by settingsViewModel.discogsCredentialStatus.collectAsStateWithLifecycle()
+    val onlineRefreshProgress by settingsViewModel.onlineLibraryRefreshProgress.collectAsStateWithLifecycle()
+    val onlineCachedCount by settingsViewModel.onlineRatingsCachedCount.collectAsStateWithLifecycle()
+    val onlineFeedback by settingsViewModel.onlineRatingsFeedback.collectAsStateWithLifecycle()
+
     val lfm = settings.lastFm
+    val onlineRatings = settings.onlineRatingSettings
 
     var apiKeyInput by rememberSaveable { mutableStateOf(settingsViewModel.getLastFmUserApiKeyForDisplay()) }
     var apiSecretInput by rememberSaveable { mutableStateOf("") }
@@ -564,5 +571,206 @@ internal fun LastFmSettingsSubscreen(
         ) {
             Text("Aplicar URLs del servidor")
         }
+    }
+
+    // 7. Valoraciones comunitarias y Popularidad online (opcional, apagado por defecto)
+    var discogsTokenInput by rememberSaveable { mutableStateOf("") }
+    SettingsSectionCard(title = "Valoraciones y Popularidad Online (Opcional)") {
+        Text(
+            text = "Consulta calificaciones comunitarias (MusicBrainz y Discogs) y popularidad (Last.fm) con caché local persistente. Apagado por defecto.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        onlineFeedback?.let { msg ->
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { settingsViewModel.clearOnlineRatingsFeedback() }) {
+                        Text("OK")
+                    }
+                }
+            }
+        }
+
+        SettingSwitchRow(
+            title = "Activar valoraciones online",
+            subtitle = "Si está desactivado, MuZicBit realiza cero peticiones de red para valoraciones",
+            checked = onlineRatings.enabled,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsEnabled(it) },
+            modifier = Modifier.testTag("online_ratings_master_switch")
+        )
+        SettingSwitchRow(
+            title = "Solo por Wi-Fi",
+            subtitle = "Evita consultar valoraciones online usando datos móviles",
+            checked = onlineRatings.wifiOnly,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsWifiOnly(it) },
+            modifier = Modifier.testTag("online_ratings_wifi_switch")
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text("Fuentes activas", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        SettingSwitchRow(
+            title = "MusicBrainz (Ratings y géneros)",
+            subtitle = "API pública JSON con límite estricto de 1 petición/segundo (sin API key)",
+            checked = onlineRatings.musicBrainzEnabled,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsMusicBrainzEnabled(it) }
+        )
+        SettingSwitchRow(
+            title = "Last.fm (Popularidad: oyentes y reproducciones)",
+            subtitle = "Usa la API key ya configurada de Last.fm (track.getInfo / album.getInfo / artist.getInfo)",
+            checked = onlineRatings.lastFmEnabled,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsLastFmEnabled(it) }
+        )
+        SettingSwitchRow(
+            title = "Discogs (Calificación comunitaria)",
+            subtitle = "Requiere tu token personal de Discogs guardado cifrado abajo",
+            checked = onlineRatings.discogsEnabled,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsDiscogsEnabled(it) }
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Token personal de Discogs (opcional, cifrado)",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = if (discogsStatus.hasToken) {
+                "Token guardado de forma segura (${discogsStatus.encryptionMethod}). Nunca se exporta ni se muestra."
+            } else {
+                "Sin token guardado. Puedes pegarlo aquí si deseas consultar puntuaciones comunitarias en Discogs."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = discogsTokenInput,
+            onValueChange = { discogsTokenInput = it },
+            label = { Text("Token personal de Discogs") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("discogs_token_input")
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Button(
+                onClick = {
+                    settingsViewModel.saveDiscogsToken(discogsTokenInput)
+                    discogsTokenInput = ""
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("save_discogs_token_button")
+            ) {
+                AppVectorIcon(AppIcon.KEY, contentDescription = null, size = 16.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Guardar cifrado")
+            }
+            if (discogsStatus.hasToken) {
+                OutlinedButton(
+                    onClick = {
+                        discogsTokenInput = ""
+                        settingsViewModel.clearDiscogsToken()
+                    },
+                    modifier = Modifier.testTag("clear_discogs_token_button")
+                ) {
+                    Text("Borrar")
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Vigencia de caché local (TTL): ${onlineRatings.cacheTtlDays} días • $onlineCachedCount entradas",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(7, 30, 90).forEach { days ->
+                FilterChip(
+                    selected = onlineRatings.cacheTtlDays == days,
+                    onClick = { settingsViewModel.setOnlineRatingsCacheTtlDays(days) },
+                    label = { Text("$days días") }
+                )
+            }
+        }
+
+        if (onlineRefreshProgress.isRunning) {
+            Spacer(modifier = Modifier.height(4.dp))
+            LinearProgressIndicator(
+                progress = { onlineRefreshProgress.progressFraction },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = onlineRefreshProgress.message.ifBlank {
+                    "Actualizando ${onlineRefreshProgress.processed}/${onlineRefreshProgress.total}..."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            OutlinedButton(
+                onClick = { settingsViewModel.cancelLibraryOnlineRatingsRefresh() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cancel_online_refresh_button")
+            ) {
+                Text("Cancelar actualización")
+            }
+        } else {
+            if (onlineRefreshProgress.message.isNotBlank()) {
+                Text(
+                    text = onlineRefreshProgress.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = { settingsViewModel.startLibraryOnlineRatingsRefresh(onlyMissingOrExpired = true) },
+                enabled = onlineRatings.enabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("refresh_library_online_ratings_button")
+            ) {
+                AppVectorIcon(AppIcon.SYNC, contentDescription = null, size = 16.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Actualizar valoraciones de toda la biblioteca")
+            }
+        }
+
+        OutlinedButton(
+            onClick = { settingsViewModel.clearOnlineRatingsCache() },
+            enabled = onlineCachedCount > 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("clear_online_ratings_cache_button")
+        ) {
+            AppVectorIcon(AppIcon.CLEANING_SERVICES, contentDescription = null, size = 16.dp)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Vaciar caché de valoraciones ($onlineCachedCount)")
+        }
+
+        Text(
+            text = ONLINE_RATINGS_ATTRIBUTION_NOTICE,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

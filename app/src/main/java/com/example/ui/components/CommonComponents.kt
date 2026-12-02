@@ -24,12 +24,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +74,8 @@ import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
+import com.example.model.OnlineRatingRecord
+import com.example.model.OnlineRatingSettings
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
@@ -239,7 +244,8 @@ fun SongListRow(
     onDeleteFile: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
     songRating: Float = 0f,
-    onRateSong: (() -> Unit)? = null
+    onRateSong: (() -> Unit)? = null,
+    communityRating: Float? = null
 ) {
     val settings = LocalUserSettings.current
     val caps = LocalCapabilities.current
@@ -461,6 +467,9 @@ fun SongListRow(
                                 displayMode = settings.ratingSettings.rowDisplayMode
                             )
                         }
+                        if (caps.isEnabled(CapabilityIds.RATINGS_ONLINE) && communityRating != null && communityRating > 0f) {
+                            OnlineCommunityBadge(rating = communityRating)
+                        }
                     }
                 }
 
@@ -619,6 +628,14 @@ fun SongListRow(
 fun SongTechnicalInfoDialog(
     song: Song,
     activeDecoderName: String? = null,
+    userRating: Float = 0f,
+    allowHalfStars: Boolean = false,
+    onlineRating: OnlineRatingRecord? = null,
+    onlineSettings: OnlineRatingSettings = OnlineRatingSettings(),
+    isOnlineLoading: Boolean = false,
+    onRateSong: ((Float) -> Unit)? = null,
+    onRefreshOnlineRating: (() -> Unit)? = null,
+    onOpenManualMatch: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val containerLabel = song.containerFormat.ifBlank { song.format.uppercase() }
@@ -640,6 +657,7 @@ fun SongTechnicalInfoDialog(
     }
     val sizeMb = song.sizeBytes / (1024.0 * 1024.0)
     val sizeLabel = if (song.sizeBytes > 0L) String.format("%.2f MB", sizeMb) else "Desconocido"
+    val showRatingsBlock = onRefreshOnlineRating != null || onlineRating != null || userRating > 0f || onRateSong != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -658,7 +676,13 @@ fun SongTechnicalInfoDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = song.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -703,6 +727,20 @@ fun SongTechnicalInfoDialog(
                             modifier = Modifier.padding(10.dp)
                         )
                     }
+                }
+                if (showRatingsBlock) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OnlineRatingsSectionCard(
+                        title = "Valoraciones de la canción",
+                        userRating = userRating,
+                        allowHalfStars = allowHalfStars,
+                        onUserRatingChange = onRateSong,
+                        record = onlineRating,
+                        onlineSettings = onlineSettings,
+                        isLoading = isOnlineLoading,
+                        onRefresh = { onRefreshOnlineRating?.invoke() },
+                        onOpenManualMatch = onOpenManualMatch
+                    )
                 }
             }
         },

@@ -388,6 +388,14 @@ internal fun LibrarySettingsSubscreen(
             onCheckedChange = { settingsViewModel.setWriteRatingToFileTags(it) },
             modifier = Modifier.testTag("rating_write_tags_switch")
         )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingSwitchRow(
+            title = "Valoraciones y popularidad online (Opcional)",
+            subtitle = "MusicBrainz, Discogs y Last.fm. Apagado por defecto; configura fuentes y caché en Ajustes → Servicios",
+            checked = settings.onlineRatingSettings.enabled,
+            onCheckedChange = { settingsViewModel.setOnlineRatingsEnabled(it) },
+            modifier = Modifier.testTag("library_online_ratings_switch")
+        )
     }
 
     SettingsSectionCard(title = "Memoria y Caché de Portadas") {

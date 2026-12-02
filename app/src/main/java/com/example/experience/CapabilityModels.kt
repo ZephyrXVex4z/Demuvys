@@ -88,6 +88,7 @@ object CapabilityIds {
     const val TYPOGRAPHY_BASIC = "typography_basic"
     const val TYPOGRAPHY_ADVANCED = "typography_advanced"
     const val RATINGS_ADVANCED = "ratings_advanced"
+    const val RATINGS_ONLINE = "ratings_online"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

@@ -33,9 +33,10 @@ import com.example.model.DefaultSmartPlaylists
         HiddenSongEntity::class,
         FontFamilyEntity::class,
         FontVariantEntity::class,
-        SongRatingEntity::class
+        SongRatingEntity::class,
+        OnlineRatingCacheEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -53,6 +54,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun hiddenSongDao(): HiddenSongDao
     abstract fun fontDao(): FontDao
     abstract fun songRatingDao(): SongRatingDao
+    abstract fun onlineRatingCacheDao(): OnlineRatingCacheDao
 
     companion object {
         /**
@@ -485,6 +487,55 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v13 a v14:
+         * - Crea tabla `online_ratings_cache` para caché local (TTL configurable, 30 días por defecto)
+         *   de valoraciones comunitarias (MusicBrainz/Discogs) y popularidad (Last.fm).
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `online_ratings_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `targetType` TEXT NOT NULL,
+                        `stableKey` TEXT NOT NULL,
+                        `displayTitle` TEXT NOT NULL,
+                        `displayArtist` TEXT NOT NULL,
+                        `displayAlbum` TEXT NOT NULL,
+                        `mbId` TEXT NOT NULL,
+                        `mbMatchedLabel` TEXT NOT NULL,
+                        `mbRating` REAL,
+                        `mbVoteCount` INTEGER NOT NULL,
+                        `mbTagsJson` TEXT NOT NULL,
+                        `mbGenresJson` TEXT NOT NULL,
+                        `mbAmbiguous` INTEGER NOT NULL,
+                        `lastFmListeners` INTEGER,
+                        `lastFmPlayCount` INTEGER,
+                        `lastFmTagsJson` TEXT NOT NULL,
+                        `lastFmUrl` TEXT NOT NULL,
+                        `discogsReleaseId` TEXT NOT NULL,
+                        `discogsMatchedLabel` TEXT NOT NULL,
+                        `discogsRating` REAL,
+                        `discogsVoteCount` INTEGER NOT NULL,
+                        `discogsAmbiguous` INTEGER NOT NULL,
+                        `candidatesJson` TEXT NOT NULL,
+                        `manualOverrideMbId` TEXT NOT NULL,
+                        `manualOverrideDiscogsId` TEXT NOT NULL,
+                        `fetchedAtMs` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_ratings_cache_targetType` ON `online_ratings_cache` (`targetType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_ratings_cache_stableKey` ON `online_ratings_cache` (`stableKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_ratings_cache_fetchedAtMs` ON `online_ratings_cache` (`fetchedAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_ratings_cache_mbRating` ON `online_ratings_cache` (`mbRating`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_ratings_cache_discogsRating` ON `online_ratings_cache` (`discogsRating`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -503,7 +554,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
-                    MIGRATION_12_13
+                    MIGRATION_12_13,
+                    MIGRATION_13_14
                 )
                 .build()
         }

@@ -220,7 +220,8 @@ enum class DetailSortOption(val key: String, val label: String) {
     ARTIST("artist", "Artista"),
     DURATION("duration", "Duración"),
     DATE_ADDED("date_added", "Fecha de agregado"),
-    RATING_DESC("rating_desc", "Mejor calificadas")
+    RATING_DESC("rating_desc", "Mejor calificadas"),
+    COMMUNITY_RATING_DESC("community_rating_desc", "Valoración comunidad")
 }
 
 /**
@@ -254,7 +255,8 @@ enum class SortField(val label: String) {
     DURATION("Duración"),
     DATE_ADDED("Fecha agregado"),
     QUALITY("Calidad (kHz)"),
-    RATING("Calificación")
+    RATING("Calificación"),
+    COMMUNITY_RATING("Valoración comunidad")
 }
 
 enum class SortOrder {

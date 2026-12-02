@@ -100,10 +100,18 @@ import com.example.model.AlbumSummary
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ArtistSummary
+import com.example.model.CollectionCommunitySort
+import com.example.model.CommunityRatingFilter
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab
+import com.example.model.OnlineMatchCandidate
+import com.example.model.OnlineRatingKeyHelper
+import com.example.model.OnlineRatingLookup
+import com.example.model.OnlineRatingSettings
+import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaylistSummary
 import com.example.model.RatingFilter
+import com.example.model.RatingKeyHelper
 import com.example.model.RatingLookup
 import com.example.model.SmartPlaylist
 import com.example.model.Song
@@ -117,6 +125,8 @@ import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.DeleteAudioFilesConfirmationDialog
 import com.example.ui.components.LibraryToolsSheet
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.ManualOnlineMatchDialog
+import com.example.ui.components.OnlineCommunityBadge
 import com.example.ui.components.PlaylistCardThumbnail
 import com.example.ui.components.ProceduralEmptyLibraryArtwork
 import com.example.ui.components.SingleMetadataEditorSheet
@@ -175,6 +185,7 @@ fun LibraryScreen(
     val canTechInfo = caps.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
     val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     val canRatingsAdvanced = caps.isEnabled(CapabilityIds.RATINGS_ADVANCED)
+    val canRatingsOnline = caps.isEnabled(CapabilityIds.RATINGS_ONLINE)
 
     val searchQuery by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
     val sortField by libraryViewModel.sortField.collectAsStateWithLifecycle()
@@ -182,6 +193,12 @@ fun LibraryScreen(
     val ratingFilter by libraryViewModel.ratingFilter.collectAsStateWithLifecycle()
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
+    val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
+    val onlineRatingSettings by libraryViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
+    val onlineLoadingKeys by libraryViewModel.onlineLoadingKeys.collectAsStateWithLifecycle()
+    val communityRatingFilter by libraryViewModel.communityRatingFilter.collectAsStateWithLifecycle()
+    val albumCollectionSort by libraryViewModel.albumCollectionSort.collectAsStateWithLifecycle()
+    val artistCollectionSort by libraryViewModel.artistCollectionSort.collectAsStateWithLifecycle()
     val scanState by libraryViewModel.scanState.collectAsStateWithLifecycle()
     val songCount by libraryViewModel.songCount.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
@@ -378,8 +395,12 @@ fun LibraryScreen(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
-                    val allowedSortFields = SortField.entries.filter {
-                        canRatingsAdvanced || it != SortField.RATING
+                    val allowedSortFields = SortField.entries.filter { field ->
+                        when (field) {
+                            SortField.RATING -> canRatingsAdvanced
+                            SortField.COMMUNITY_RATING -> canRatingsOnline
+                            else -> true
+                        }
                     }
                     allowedSortFields.forEach { field ->
                         val selected = field == sortField
@@ -647,12 +668,39 @@ fun LibraryScreen(
                             canTechInfo = canTechInfo && settings.showQualityBadges,
                             canRatings = canRatings,
                             canRatingsAdvanced = canRatingsAdvanced,
+                            canRatingsOnline = canRatingsOnline,
                             ratingFilter = ratingFilter,
+                            communityRatingFilter = communityRatingFilter,
                             ratingLookup = ratingLookup,
+                            onlineRatingLookup = onlineRatingLookup,
+                            onlineRatingSettings = onlineRatingSettings,
+                            onlineLoadingKeys = onlineLoadingKeys,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
                             onRatingFilterChange = { libraryViewModel.setRatingFilter(it) },
+                            onCommunityRatingFilterChange = { libraryViewModel.setCommunityRatingFilter(it) },
                             onRateSong = { songToRate = it },
+                            onRefreshSongOnlineRating = { libraryViewModel.loadOrRefreshSongOnlineRating(it, forceRefresh = true) },
+                            onSearchManualSongMatch = { target, customQ ->
+                                libraryViewModel.searchManualOnlineCandidates(
+                                    targetType = OnlineRatingTargetType.SONG,
+                                    titleOrAlbum = target.title,
+                                    artist = target.artist,
+                                    durationMs = target.durationMs,
+                                    customQuery = customQ
+                                )
+                            },
+                            onSelectManualSongMatch = { target, cand ->
+                                libraryViewModel.applyManualOnlineMatch(
+                                    cacheKey = OnlineRatingKeyHelper.songCacheKey(target),
+                                    targetType = OnlineRatingTargetType.SONG,
+                                    stableKey = RatingKeyHelper.computeStableKey(target),
+                                    displayTitle = target.title,
+                                    displayArtist = target.artist,
+                                    displayAlbum = target.album,
+                                    candidate = cand
+                                )
+                            },
                             onShuffleAll = { libraryViewModel.shuffleAll() },
                             onRescan = { libraryViewModel.rescanAll() },
                             onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
@@ -707,6 +755,10 @@ fun LibraryScreen(
                                     AlbumsGridOrList(
                                         albums = albums,
                                         gridColumns = effectiveGridColumns,
+                                        canRatingsOnline = canRatingsOnline,
+                                        onlineRatingLookup = onlineRatingLookup,
+                                        collectionSort = albumCollectionSort,
+                                        onCollectionSortChange = { libraryViewModel.setAlbumCollectionSort(it) },
                                         sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                         animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
                                         onAlbumClick = { selectedAlbum = it },
@@ -762,6 +814,10 @@ fun LibraryScreen(
                                 } else {
                                     ArtistsList(
                                         artists = artists,
+                                        canRatingsOnline = canRatingsOnline,
+                                        onlineRatingLookup = onlineRatingLookup,
+                                        collectionSort = artistCollectionSort,
+                                        onCollectionSortChange = { libraryViewModel.setArtistCollectionSort(it) },
                                         onArtistClick = { selectedArtist = it.artistName }
                                     )
                                 }
@@ -773,6 +829,7 @@ fun LibraryScreen(
                             songs = singles,
                             currentSongId = playbackState.currentSong?.id,
                             ratingLookup = ratingLookup,
+                            onlineRatingLookup = onlineRatingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
                             onRateSong = { songToRate = it },
@@ -932,6 +989,7 @@ fun LibraryScreen(
                             songs = favorites,
                             currentSongId = playbackState.currentSong?.id,
                             ratingLookup = ratingLookup,
+                            onlineRatingLookup = onlineRatingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
                             onRateSong = { songToRate = it },
@@ -1266,12 +1324,21 @@ private fun SongsTabContent(
     canTechInfo: Boolean,
     canRatings: Boolean,
     canRatingsAdvanced: Boolean,
+    canRatingsOnline: Boolean,
     ratingFilter: RatingFilter,
+    communityRatingFilter: CommunityRatingFilter,
     ratingLookup: RatingLookup,
+    onlineRatingLookup: OnlineRatingLookup,
+    onlineRatingSettings: OnlineRatingSettings,
+    onlineLoadingKeys: Set<String>,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     onRatingFilterChange: (RatingFilter) -> Unit,
+    onCommunityRatingFilterChange: (CommunityRatingFilter) -> Unit,
     onRateSong: (Song) -> Unit,
+    onRefreshSongOnlineRating: (Song) -> Unit,
+    onSearchManualSongMatch: suspend (Song, String) -> Result<List<OnlineMatchCandidate>>,
+    onSelectManualSongMatch: (Song, OnlineMatchCandidate) -> Unit,
     onShuffleAll: () -> Unit,
     onRescan: () -> Unit,
     onOpenGenre: (String) -> Unit,
@@ -1292,12 +1359,15 @@ private fun SongsTabContent(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     var songForTechInfo by remember { mutableStateOf<Song?>(null) }
+    var songForManualOnlineMatch by remember { mutableStateOf<Song?>(null) }
 
     val (letters, alphaIndex) = remember(allSongsSnapshot) {
         buildAlphaIndex(allSongsSnapshot.map { it.title })
     }
-    val hasRecentStrip = recentlyPlayed.isNotEmpty() && !selectionMode && ratingFilter == RatingFilter.ALL
-    val hasGenresStrip = genres.isNotEmpty() && !selectionMode && ratingFilter == RatingFilter.ALL
+    val hasRecentStrip = recentlyPlayed.isNotEmpty() && !selectionMode &&
+        ratingFilter == RatingFilter.ALL && communityRatingFilter == CommunityRatingFilter.ALL
+    val hasGenresStrip = genres.isNotEmpty() && !selectionMode &&
+        ratingFilter == RatingFilter.ALL && communityRatingFilter == CommunityRatingFilter.ALL
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1338,6 +1408,28 @@ private fun SongsTabContent(
                         onClick = { onRatingFilterChange(filter) },
                         label = { Text(filter.label) },
                         modifier = Modifier.testTag("rating_filter_${filter.key}_chip")
+                    )
+                }
+            }
+        }
+
+        if (canRatingsOnline && !selectionMode) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+            ) {
+                items(CommunityRatingFilter.entries, key = { it.key }) { filter ->
+                    FilterChip(
+                        selected = communityRatingFilter == filter,
+                        onClick = { onCommunityRatingFilterChange(filter) },
+                        leadingIcon = if (filter != CommunityRatingFilter.ALL) {
+                            { AppVectorIcon(AppIcon.PUBLIC, contentDescription = null, size = 14.dp) }
+                        } else null,
+                        label = { Text(filter.label) },
+                        modifier = Modifier.testTag("community_filter_${filter.key}_chip")
                     )
                 }
             }
@@ -1387,8 +1479,10 @@ private fun SongsTabContent(
                             onEditMetadata = onEditMetadata?.let { editCb -> { editCb(song) } },
                             onHideFromApp = { onHideFromApp(song) },
                             onDeleteFile = { onDeleteFile(song) },
+                            onShowInfo = { songForTechInfo = song },
                             songRating = ratingLookup.ratingFor(song),
-                            onRateSong = { onRateSong(song) }
+                            onRateSong = { onRateSong(song) },
+                            communityRating = onlineRatingLookup.forSong(song)?.bestCommunityRating()
                         )
                     }
                 }
@@ -1563,7 +1657,7 @@ private fun SongsTabContent(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
-                                } else if (canTechInfo || canRatings) {
+                                } else if (canTechInfo || canRatings || canRatingsOnline) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1579,6 +1673,11 @@ private fun SongsTabContent(
                                             SongRatingBadge(
                                                 rating = ratingLookup.ratingFor(song),
                                                 displayMode = settings.ratingSettings.rowDisplayMode
+                                            )
+                                        }
+                                        if (canRatingsOnline) {
+                                            OnlineCommunityBadge(
+                                                rating = onlineRatingLookup.forSong(song)?.bestCommunityRating()
                                             )
                                         }
                                     }
@@ -1612,9 +1711,30 @@ private fun SongsTabContent(
     }
 
     songForTechInfo?.let { target ->
+        val cacheKey = OnlineRatingKeyHelper.songCacheKey(target)
+        val onlineRecord = onlineRatingLookup.forSong(target)
         SongTechnicalInfoDialog(
             song = target,
+            userRating = ratingLookup.ratingFor(target),
+            allowHalfStars = settings.ratingSettings.allowHalfStars,
+            onlineRating = onlineRecord,
+            onlineSettings = onlineRatingSettings,
+            isOnlineLoading = cacheKey in onlineLoadingKeys,
+            onRefreshOnlineRating = { onRefreshSongOnlineRating(target) },
+            onOpenManualMatch = { songForManualOnlineMatch = target },
             onDismiss = { songForTechInfo = null }
+        )
+    }
+
+    songForManualOnlineMatch?.let { target ->
+        val onlineRecord = onlineRatingLookup.forSong(target)
+        ManualOnlineMatchDialog(
+            initialQuery = target.title,
+            initialArtist = target.artist,
+            cachedCandidates = onlineRecord?.candidates.orEmpty(),
+            onSearch = { q -> onSearchManualSongMatch(target, q) },
+            onSelectCandidate = { cand -> onSelectManualSongMatch(target, cand) },
+            onDismiss = { songForManualOnlineMatch = null }
         )
     }
 }
@@ -1721,222 +1841,280 @@ private fun GenresQuickStrip(
 private fun AlbumsGridOrList(
     albums: List<AlbumSummary>,
     gridColumns: Int,
+    canRatingsOnline: Boolean,
+    onlineRatingLookup: OnlineRatingLookup,
+    collectionSort: CollectionCommunitySort,
+    onCollectionSortChange: (CollectionCommunitySort) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onAlbumClick: (AlbumSummary) -> Unit,
     onHideAlbum: (AlbumSummary) -> Unit,
     onDeleteAlbumFiles: (AlbumSummary) -> Unit
 ) {
-    if (albums.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "No hay álbumes disponibles (los Sencillos se muestran en su propia pestaña).",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp)
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (canRatingsOnline) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(CollectionCommunitySort.entries, key = { it.key }) { opt ->
+                    FilterChip(
+                        selected = collectionSort == opt,
+                        onClick = { onCollectionSortChange(opt) },
+                        label = { Text(opt.label) },
+                        modifier = Modifier.testTag("albums_sort_${opt.key}_chip")
+                    )
+                }
+            }
         }
-        return
-    }
-    val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
-    val (letters, alphaIndex) = remember(albums) {
-        buildAlphaIndex(albums.map { it.albumName })
-    }
+        if (albums.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "No hay álbumes disponibles (los Sencillos se muestran en su propia pestaña).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp)
+                )
+            }
+            return
+        }
+        val gridState = rememberLazyGridState()
+        val scope = rememberCoroutineScope()
+        val (letters, alphaIndex) = remember(albums) {
+            buildAlphaIndex(albums.map { it.albumName })
+        }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(gridColumns.coerceAtLeast(2)),
-            contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 10.dp, bottom = 120.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(
-                items = albums,
-                key = { it.albumName },
-                contentType = { "album_card" }
-            ) { album ->
-                var albumMenuExpanded by remember(album.albumName) { mutableStateOf(false) }
-                val sharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            state = rememberSharedContentState(key = "album_art_${album.albumName}"),
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = { _, _ ->
-                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                            }
-                        )
-                    }
-                } else Modifier
-
-                ElevatedCard(
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onAlbumClick(album) }
-                ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
-                        SongArtwork(
-                            audioUri = album.representativeUri,
-                            contentDescription = album.albumName,
-                            targetDecodePx = 380,
-                            seed = album.albumName,
-                            fallbackIcon = AppIcon.ALBUM,
-                            modifier = sharedMod
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = album.albumName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${album.albumArtist} • ${album.trackCount} pistas",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Box {
-                                IconButton(
-                                    onClick = { albumMenuExpanded = true },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    AppVectorIcon(
-                                        icon = AppIcon.MORE_VERT,
-                                        contentDescription = "Opciones de ${album.albumName}",
-                                        size = 18.dp
-                                    )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(gridColumns.coerceAtLeast(2)),
+                contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 10.dp, bottom = 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(
+                    items = albums,
+                    key = { it.albumName },
+                    contentType = { "album_card" }
+                ) { album ->
+                    var albumMenuExpanded by remember(album.albumName) { mutableStateOf(false) }
+                    val albumCommunity = if (canRatingsOnline) {
+                        onlineRatingLookup.forAlbum(album.albumArtist, album.albumName)?.bestCommunityRating()
+                    } else null
+                    val sharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                        with(sharedTransitionScope) {
+                            Modifier.sharedElement(
+                                state = rememberSharedContentState(key = "album_art_${album.albumName}"),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ ->
+                                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
                                 }
-                                DropdownMenu(
-                                    expanded = albumMenuExpanded,
-                                    onDismissRequest = { albumMenuExpanded = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Quitar de la app") },
-                                        leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
-                                        onClick = {
-                                            albumMenuExpanded = false
-                                            onHideAlbum(album)
-                                        }
+                            )
+                        }
+                    } else Modifier
+
+                    ElevatedCard(
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onAlbumClick(album) }
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            SongArtwork(
+                                audioUri = album.representativeUri,
+                                contentDescription = album.albumName,
+                                targetDecodePx = 380,
+                                seed = album.albumName,
+                                fallbackIcon = AppIcon.ALBUM,
+                                modifier = sharedMod
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = album.albumName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Eliminar archivos", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = {
-                                            AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp)
-                                        },
-                                        onClick = {
-                                            albumMenuExpanded = false
-                                            onDeleteAlbumFiles(album)
-                                        }
+                                    Text(
+                                        text = "${album.albumArtist} • ${album.trackCount} pistas",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (albumCommunity != null && albumCommunity > 0f) {
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        OnlineCommunityBadge(rating = albumCommunity)
+                                    }
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { albumMenuExpanded = true },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        AppVectorIcon(
+                                            icon = AppIcon.MORE_VERT,
+                                            contentDescription = "Opciones de ${album.albumName}",
+                                            size = 18.dp
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = albumMenuExpanded,
+                                        onDismissRequest = { albumMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Quitar de la app") },
+                                            leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },
+                                            onClick = {
+                                                albumMenuExpanded = false
+                                                onHideAlbum(album)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Eliminar archivos", color = MaterialTheme.colorScheme.error) },
+                                            leadingIcon = {
+                                                AppVectorIcon(AppIcon.DELETE, null, tint = MaterialTheme.colorScheme.error, size = 20.dp)
+                                            },
+                                            onClick = {
+                                                albumMenuExpanded = false
+                                                onDeleteAlbumFiles(album)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        AlphabetFastScroller(
-            letters = letters,
-            onLetterSelected = { letter ->
-                val idx = alphaIndex[letter] ?: return@AlphabetFastScroller
-                scope.launch { gridState.scrollToItem(idx) }
-            },
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 4.dp, bottom = 72.dp)
-        )
+            AlphabetFastScroller(
+                letters = letters,
+                onLetterSelected = { letter ->
+                    val idx = alphaIndex[letter] ?: return@AlphabetFastScroller
+                    scope.launch { gridState.scrollToItem(idx) }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp, bottom = 72.dp)
+            )
+        }
     }
 }
 
 @Composable
 private fun ArtistsList(
     artists: List<ArtistSummary>,
+    canRatingsOnline: Boolean,
+    onlineRatingLookup: OnlineRatingLookup,
+    collectionSort: CollectionCommunitySort,
+    onCollectionSortChange: (CollectionCommunitySort) -> Unit,
     onArtistClick: (ArtistSummary) -> Unit
 ) {
-    if (artists.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Sin artistas indexados", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val (letters, alphaIndex) = remember(artists) {
-        buildAlphaIndex(artists.map { it.artistName })
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(start = 12.dp, end = 32.dp, top = 8.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(
-                items = artists,
-                key = { it.artistName },
-                contentType = { "artist_row" }
-            ) { artist ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onArtistClick(artist) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        SongArtwork(
-                            audioUri = artist.representativeUri,
-                            contentDescription = artist.artistName,
-                            size = 52.dp,
-                            seed = artist.artistName,
-                            fallbackIcon = AppIcon.ARTIST
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = artist.artistName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${artist.albumCount} álbumes • ${artist.trackCount} canciones",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        AppVectorIcon(AppIcon.ARTIST, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (canRatingsOnline) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(CollectionCommunitySort.entries, key = { it.key }) { opt ->
+                    FilterChip(
+                        selected = collectionSort == opt,
+                        onClick = { onCollectionSortChange(opt) },
+                        label = { Text(opt.label) },
+                        modifier = Modifier.testTag("artists_sort_${opt.key}_chip")
+                    )
                 }
             }
         }
+        if (artists.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("Sin artistas indexados", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return
+        }
+        val listState = rememberLazyListState()
+        val scope = rememberCoroutineScope()
+        val (letters, alphaIndex) = remember(artists) {
+            buildAlphaIndex(artists.map { it.artistName })
+        }
 
-        AlphabetFastScroller(
-            letters = letters,
-            onLetterSelected = { letter ->
-                val idx = alphaIndex[letter] ?: return@AlphabetFastScroller
-                scope.launch { listState.scrollToItem(idx) }
-            },
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 4.dp, bottom = 72.dp)
-        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(start = 12.dp, end = 32.dp, top = 8.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(
+                    items = artists,
+                    key = { it.artistName },
+                    contentType = { "artist_row" }
+                ) { artist ->
+                    val artistCommunity = if (canRatingsOnline) {
+                        onlineRatingLookup.forArtist(artist.artistName)?.bestCommunityRating()
+                    } else null
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onArtistClick(artist) }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            SongArtwork(
+                                audioUri = artist.representativeUri,
+                                contentDescription = artist.artistName,
+                                size = 52.dp,
+                                seed = artist.artistName,
+                                fallbackIcon = AppIcon.ARTIST
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = artist.artistName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${artist.albumCount} álbumes • ${artist.trackCount} canciones",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (artistCommunity != null && artistCommunity > 0f) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    OnlineCommunityBadge(rating = artistCommunity)
+                                }
+                            }
+                            AppVectorIcon(AppIcon.ARTIST, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+
+            AlphabetFastScroller(
+                letters = letters,
+                onLetterSelected = { letter ->
+                    val idx = alphaIndex[letter] ?: return@AlphabetFastScroller
+                    scope.launch { listState.scrollToItem(idx) }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp, bottom = 72.dp)
+            )
+        }
     }
 }
 
@@ -1946,6 +2124,7 @@ private fun SimpleSongsList(
     songs: List<Song>,
     currentSongId: Long?,
     ratingLookup: RatingLookup,
+    onlineRatingLookup: OnlineRatingLookup = OnlineRatingLookup.EMPTY,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
     onRateSong: (Song) -> Unit,
@@ -1996,7 +2175,8 @@ private fun SimpleSongsList(
                 onHideFromApp = { onHideFromApp(song) },
                 onDeleteFile = { onDeleteFile(song) },
                 songRating = ratingLookup.ratingFor(song),
-                onRateSong = { onRateSong(song) }
+                onRateSong = { onRateSong(song) },
+                communityRating = onlineRatingLookup.forSong(song)?.bestCommunityRating()
             )
         }
     }

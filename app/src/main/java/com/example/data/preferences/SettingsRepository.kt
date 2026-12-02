@@ -240,6 +240,7 @@ class SettingsRepository(private val context: Context) {
         val TYPOGRAPHY_JSON = stringPreferencesKey("typography_json")
         val LYRICS_PROVIDERS_JSON = stringPreferencesKey("lyrics_providers_json")
         val RATING_SETTINGS_JSON = stringPreferencesKey("rating_settings_json")
+        val ONLINE_RATING_SETTINGS_JSON = stringPreferencesKey("online_rating_settings_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -412,7 +413,8 @@ class SettingsRepository(private val context: Context) {
             icons = icons,
             typography = typography,
             lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON]),
-            ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON])
+            ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON]),
+            onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON])
         )
     }
 
@@ -1013,10 +1015,24 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.TYPOGRAPHY_JSON] = TypographySettingsCodec.encodeSettings(s.typography)
             prefs[Keys.LYRICS_PROVIDERS_JSON] = LyricsProviderCodec.encode(s.lyricsProviderPrefs)
             prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(s.ratingSettings)
+            prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun updateOnlineRatingSettings(
+        transform: (com.example.model.OnlineRatingSettings) -> com.example.model.OnlineRatingSettings
+    ) {
+        val next = transform(getCurrentSettings().onlineRatingSettings)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(next)
+        }
+    }
+
+    suspend fun setOnlineRatingsEnabled(enabled: Boolean) = updateOnlineRatingSettings {
+        it.copy(enabled = enabled)
     }
 
     suspend fun updateRatingSettings(transform: (RatingSettings) -> RatingSettings) {

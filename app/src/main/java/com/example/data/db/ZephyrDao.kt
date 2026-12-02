@@ -706,6 +706,7 @@ object SongQueryBuilder {
             com.example.model.SortField.DATE_ADDED -> "ORDER BY dateAdded $dir"
             com.example.model.SortField.QUALITY -> "ORDER BY sampleRate $dir, bitDepth $dir, bitrateKbps $dir"
             com.example.model.SortField.RATING -> "ORDER BY title COLLATE NOCASE ASC"
+            com.example.model.SortField.COMMUNITY_RATING -> "ORDER BY title COLLATE NOCASE ASC"
         }
 
         val sql = "SELECT * FROM songs $whereClause $orderBy"
@@ -831,4 +832,37 @@ interface SongRatingDao {
 
     @Query("DELETE FROM song_ratings")
     suspend fun deleteAll()
+}
+
+@Dao
+interface OnlineRatingCacheDao {
+    @Query("SELECT * FROM online_ratings_cache ORDER BY fetchedAtMs DESC")
+    fun observeAll(): Flow<List<OnlineRatingCacheEntity>>
+
+    @Query("SELECT * FROM online_ratings_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    fun observeByCacheKey(cacheKey: String): Flow<OnlineRatingCacheEntity?>
+
+    @Query("SELECT * FROM online_ratings_cache ORDER BY fetchedAtMs DESC")
+    suspend fun getAllSnapshot(): List<OnlineRatingCacheEntity>
+
+    @Query("SELECT * FROM online_ratings_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getByCacheKey(cacheKey: String): OnlineRatingCacheEntity?
+
+    @Query("SELECT * FROM online_ratings_cache WHERE targetType = :targetType ORDER BY fetchedAtMs DESC")
+    suspend fun getByTargetType(targetType: String): List<OnlineRatingCacheEntity>
+
+    @Query("SELECT COUNT(*) FROM online_ratings_cache")
+    fun observeCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: OnlineRatingCacheEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<OnlineRatingCacheEntity>)
+
+    @Query("DELETE FROM online_ratings_cache WHERE cacheKey = :cacheKey")
+    suspend fun deleteByCacheKey(cacheKey: String)
+
+    @Query("DELETE FROM online_ratings_cache")
+    suspend fun clearAll()
 }

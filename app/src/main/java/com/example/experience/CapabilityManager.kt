@@ -442,6 +442,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.RATINGS_ONLINE,
+                    title = "Valoraciones y popularidad online (opcional)",
+                    description = "Consulta puntuaciones comunitarias (MusicBrainz, Discogs) y popularidad (Last.fm) con caché local (apagado por defecto).",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
 
                 // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===
                 CapabilityDescriptor(

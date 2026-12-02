@@ -98,6 +98,7 @@ import com.example.model.DetailCoverStyle
 import com.example.model.DetailSortOption
 import com.example.model.EffectsLevel
 import com.example.model.FontZone
+import com.example.model.OnlineRatingLookup
 import com.example.model.RatingKeyHelper
 import com.example.model.RatingLookup
 import com.example.model.Song
@@ -203,7 +204,8 @@ fun sortDetailSongs(
     songs: List<Song>,
     sortOption: DetailSortOption,
     preserveDefaultOrder: Boolean,
-    ratingLookup: RatingLookup = RatingLookup.EMPTY
+    ratingLookup: RatingLookup = RatingLookup.EMPTY,
+    onlineRatingLookup: OnlineRatingLookup = OnlineRatingLookup.EMPTY
 ): List<Song> {
     if (songs.size <= 1) return songs
     return when (sortOption) {
@@ -232,6 +234,11 @@ fun sortDetailSongs(
         DetailSortOption.RATING_DESC -> songs.sortedWith(
             compareByDescending<Song> { ratingLookup.ratingFor(it) }
                 .thenByDescending { it.playCount }
+                .thenBy { it.title.lowercase() }
+        )
+        DetailSortOption.COMMUNITY_RATING_DESC -> songs.sortedWith(
+            compareByDescending<Song> { onlineRatingLookup.communityRatingForSong(it) }
+                .thenByDescending { onlineRatingLookup.popularityForSong(it) }
                 .thenBy { it.title.lowercase() }
         )
     }
@@ -312,6 +319,7 @@ fun MediaDetailScaffold(
     onRemoveSongFromPlaylist: ((song: Song, originalIndex: Int) -> Unit)? = null,
     onRestoreSongToPlaylist: ((song: Song, originalIndex: Int) -> Unit)? = null,
     ratingLookup: RatingLookup = RatingLookup.EMPTY,
+    onlineRatingLookup: OnlineRatingLookup = OnlineRatingLookup.EMPTY,
     onRateSong: ((Song) -> Unit)? = null,
     showCollectionRatingHeader: Boolean = false,
     modifier: Modifier = Modifier,
@@ -331,6 +339,7 @@ fun MediaDetailScaffold(
     val canSingles = caps.isEnabled(CapabilityIds.SINGLES_AND_SMART_PLAYLISTS)
     val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     val canRatingsAdvanced = caps.isEnabled(CapabilityIds.RATINGS_ADVANCED)
+    val canRatingsOnline = caps.isEnabled(CapabilityIds.RATINGS_ONLINE)
     val animationsActive = animLevel != AnimationLevel.OFF && fxLevel != EffectsLevel.OFF
     val isCompactCover = settings.detailCoverStyle == DetailCoverStyle.COMPACT
 
@@ -421,8 +430,14 @@ fun MediaDetailScaffold(
         songs
     }
 
-    val sortedSongs = remember(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort, ratingLookup) {
-        sortDetailSongs(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort, ratingLookup)
+    val sortedSongs = remember(workingSongs, sortOption, config.preserveManualOrderOnDefaultSort, ratingLookup, onlineRatingLookup) {
+        sortDetailSongs(
+            songs = workingSongs,
+            sortOption = sortOption,
+            preserveDefaultOrder = config.preserveManualOrderOnDefaultSort,
+            ratingLookup = ratingLookup,
+            onlineRatingLookup = onlineRatingLookup
+        )
     }
 
     val displayedSongs = remember(sortedSongs, searchFilter) {
@@ -850,6 +865,7 @@ fun MediaDetailScaffold(
                             onEditMetadata = onEditSongMetadata?.let { cb -> { cb(song) } },
                             onShowInfo = { songForTechInfo = song },
                             songRating = ratingLookup.ratingFor(song),
+                            communityRating = onlineRatingLookup.forSong(song)?.bestCommunityRating(),
                             onRateSong = onRateSong?.let { cb -> { cb(song) } }
                         )
                     }
@@ -943,6 +959,7 @@ fun MediaDetailScaffold(
                         onDeleteFile = onDeleteSongFile?.let { cb -> { cb(song) } },
                         onShowInfo = { songForTechInfo = song },
                         songRating = ratingLookup.ratingFor(song),
+                        communityRating = onlineRatingLookup.forSong(song)?.bestCommunityRating(),
                         onRateSong = onRateSong?.let { cb -> { cb(song) } },
                         onRemoveFromPlaylistAction = if (config.isPlaylistEditable && onRemoveSongFromPlaylist != null) {
                             {
@@ -1207,8 +1224,12 @@ fun MediaDetailScaffold(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
-                    val sortOptions = DetailSortOption.entries.filter {
-                        canRatingsAdvanced || it != DetailSortOption.RATING_DESC
+                    val sortOptions = DetailSortOption.entries.filter { option ->
+                        when (option) {
+                            DetailSortOption.RATING_DESC -> canRatingsAdvanced
+                            DetailSortOption.COMMUNITY_RATING_DESC -> canRatingsOnline
+                            else -> true
+                        }
                     }
                     sortOptions.forEach { option ->
                         val label = if (option == DetailSortOption.ALBUM_ORDER) config.defaultSortLabel else option.label
@@ -1269,6 +1290,10 @@ fun MediaDetailScaffold(
     songForTechInfo?.let { targetSong ->
         SongTechnicalInfoDialog(
             song = targetSong,
+            userRating = ratingLookup.ratingFor(targetSong),
+            allowHalfStars = settings.ratingSettings.allowHalfStars,
+            onlineRating = onlineRatingLookup.forSong(targetSong),
+            onlineSettings = settings.onlineRatingSettings,
             onDismiss = { songForTechInfo = null }
         )
     }
@@ -1380,11 +1405,13 @@ private fun DetailTrackRow(
     onDeleteFile: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
     songRating: Float = 0f,
+    communityRating: Float? = null,
     onRateSong: (() -> Unit)? = null,
     onRemoveFromPlaylistAction: (() -> Unit)? = null
 ) {
     val detailSettings = LocalUserSettings.current
     val detailCanRatings = LocalCapabilities.current.isEnabled(CapabilityIds.RATINGS_CORE)
+    val detailCanRatingsOnline = LocalCapabilities.current.isEnabled(CapabilityIds.RATINGS_ONLINE)
     var menuExpanded by remember { mutableStateOf(false) }
 
     // Animación de entrada escalonada suave sin jank (solo cuando animaciones están activas)
@@ -1639,6 +1666,9 @@ private fun DetailTrackRow(
                                 rating = songRating,
                                 displayMode = detailSettings.ratingSettings.rowDisplayMode
                             )
+                        }
+                        if (detailCanRatingsOnline && communityRating != null && communityRating > 0f) {
+                            OnlineCommunityBadge(rating = communityRating)
                         }
                     }
                 }

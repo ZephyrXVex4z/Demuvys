@@ -11,6 +11,7 @@ import com.example.model.LastFmSimilarTrack
 import com.example.model.LastFmTopAlbum
 import com.example.model.LastFmTopArtist
 import com.example.model.LastFmTopTrack
+import com.example.model.LastFmTrackInfo
 import com.example.model.LastFmUserInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -496,6 +497,44 @@ class LastFmApiClient(
             fullWiki = LastFmCacheCodec.stripHtmlLinks(wiki?.optString("content").orEmpty()),
             tags = tags.distinct(),
             url = al.optString("url"),
+            fromCache = false,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun getTrackInfo(
+        apiBaseUrl: String,
+        apiKey: String,
+        artist: String,
+        track: String
+    ): LastFmTrackInfo {
+        val json = executeUnsignedGet(
+            apiBaseUrl,
+            mapOf(
+                "method" to "track.getInfo",
+                "artist" to artist,
+                "track" to track,
+                "autocorrect" to "1",
+                "api_key" to apiKey
+            )
+        )
+        val tr = json.optJSONObject("track")
+            ?: throw LastFmApiException(-1, "Missing track", "No se encontró información de esta canción.")
+        val tagsArr = optJsonArray(tr.optJSONObject("toptags"), "tag")
+        val tags = buildList {
+            for (i in 0 until tagsArr.length()) {
+                tagsArr.optJSONObject(i)?.optString("name")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            }
+        }
+        val artistName = tr.optJSONObject("artist")?.optString("name")?.takeIf { it.isNotBlank() } ?: artist
+        return LastFmTrackInfo(
+            name = tr.optString("name", track),
+            artist = artistName,
+            listeners = tr.optString("listeners").toLongOrNull() ?: tr.optLong("listeners", 0L),
+            playCount = tr.optString("playcount").toLongOrNull() ?: tr.optLong("playcount", 0L),
+            tags = tags.distinct(),
+            mbid = tr.optString("mbid").trim(),
+            url = tr.optString("url"),
             fromCache = false,
             updatedAtMs = System.currentTimeMillis()
         )

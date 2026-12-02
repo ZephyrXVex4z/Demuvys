@@ -63,6 +63,12 @@ class LastFmCredentialStore(
         )
     }
 
+    fun getEffectiveApiKey(): String {
+        val userKey = readDecrypted(KEY_USER_API_KEY)
+        if (userKey.isNotBlank()) return userKey
+        return sanitizeEnvValue(runCatching { buildConfigApiKeyProvider() }.getOrDefault(""))
+    }
+
     fun saveUserCredentials(apiKey: String, apiSecret: String) {
         val cleanKey = sanitizeEnvValue(apiKey)
         val cleanSecret = sanitizeEnvValue(apiSecret)
