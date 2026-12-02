@@ -91,6 +91,9 @@ import com.example.model.AppIcon
 import com.example.model.LibraryTab
 import com.example.model.PlaybackUiState
 import com.example.shortcut.ZephyrShortcutManager
+import com.example.ui.components.CastCompatibilityDialog
+import com.example.ui.components.CastDevicePickerSheet
+import com.example.ui.components.CastRouteIconButton
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.icons.AppVectorIcon
@@ -181,6 +184,7 @@ private fun ZephyrRootApp(
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val playbackMeta by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
+    val castUiState by playerViewModel.castUiState.collectAsStateWithLifecycle()
     val pendingIntent by latestIntent.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
@@ -191,6 +195,7 @@ private fun ZephyrRootApp(
     var libraryTabTrigger by rememberSaveable { mutableIntStateOf(0) }
     var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
     var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCastSheetInRoot by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -272,6 +277,11 @@ private fun ZephyrRootApp(
     }
     LaunchedEffect(Unit) {
         playerViewModel.deviceEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.castEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
@@ -425,7 +435,14 @@ private fun ZephyrRootApp(
                                                 },
                                                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                                                 onNext = { playerViewModel.next() },
-                                                onPrevious = { playerViewModel.previous() }
+                                                onPrevious = { playerViewModel.previous() },
+                                                castButton = {
+                                                    CastRouteIconButton(
+                                                        castState = castUiState,
+                                                        onClick = { showCastSheetInRoot = true },
+                                                        testTagName = "mini_player_cast_button"
+                                                    )
+                                                }
                                             )
                                             AnimatedVisibility(
                                                 visible = !showNowPlaying,
@@ -564,7 +581,14 @@ private fun ZephyrRootApp(
                                                     },
                                                     onTogglePlayPause = { playerViewModel.togglePlayPause() },
                                                     onNext = { playerViewModel.next() },
-                                                    onPrevious = { playerViewModel.previous() }
+                                                    onPrevious = { playerViewModel.previous() },
+                                                    castButton = {
+                                                        CastRouteIconButton(
+                                                            castState = castUiState,
+                                                            onClick = { showCastSheetInRoot = true },
+                                                            testTagName = "mini_player_wide_cast_button"
+                                                        )
+                                                    }
                                                 )
                                             }
                                         }
@@ -632,6 +656,34 @@ private fun ZephyrRootApp(
                                 }
                             }
                         }
+
+                        if (showCastSheetInRoot && !showNowPlaying) {
+                            CastDevicePickerSheet(
+                                castState = castUiState,
+                                onRefreshDevices = { playerViewModel.refreshCastDevices() },
+                                onSelectDevice = { playerViewModel.connectToCastDevice(it) },
+                                onDisconnect = { playerViewModel.disconnectCast() },
+                                onVolumeChange = { playerViewModel.setCastVolume(it) },
+                                onToggleMute = { playerViewModel.toggleCastMute() },
+                                onRetryConnection = { playerViewModel.retryCastConnection() },
+                                onDismiss = { showCastSheetInRoot = false }
+                            )
+                        }
+
+                        if (!showNowPlaying) {
+                            castUiState.compatibilityPrompt?.let { prompt ->
+                                CastCompatibilityDialog(
+                                    prompt = prompt,
+                                    onTranscodeBeta = {
+                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
+                                    },
+                                    onSkipIncompatible = {
+                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
+                                    },
+                                    onCancel = { playerViewModel.dismissCastCompatibility() }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -649,7 +701,8 @@ private fun MiniPlayerTransitionHost(
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
-    onPrevious: () -> Unit
+    onPrevious: () -> Unit,
+    castButton: (@Composable () -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -684,7 +737,8 @@ private fun MiniPlayerTransitionHost(
             onNext = onNext,
             onPrevious = onPrevious,
             positionMsFlow = positionMsFlow,
-            artworkModifier = artworkMod
+            artworkModifier = artworkMod,
+            castButton = castButton
         )
     }
 }

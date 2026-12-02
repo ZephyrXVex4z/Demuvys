@@ -15,4 +15,11 @@
     <string name="shortcut_terminal_long">Abrir MuZicBit Shell</string>
     <string name="shortcut_search_short">Buscar</string>
     <string name="shortcut_search_long">Buscar en biblioteca</string>
+    <string name="cast_menu_title">Transmitir a dispositivo Cast</string>
+    <string name="cast_playing_on_device">Reproduciendo en %1$s</string>
+    <string name="cast_dsp_notice">Ecualizador, DSP, ReplayGain y crossfade no se aplican en Cast</string>
+    <string name="cast_no_devices">No se encontraron dispositivos Chromecast en esta red Wi-Fi.</string>
+    <string name="cast_wrong_wifi">Conéctate a la misma red Wi-Fi que tu dispositivo Cast para transmitir.</string>
+    <string name="cast_connection_lost">Se perdió la conexión con el dispositivo Cast.</string>
+    <string name="cast_server_blocked">El puerto del servidor HTTP local está bloqueado o no es accesible en esta red.</string>
 </resources>

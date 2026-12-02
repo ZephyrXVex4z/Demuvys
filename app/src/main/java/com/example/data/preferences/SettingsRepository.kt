@@ -241,6 +241,7 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_PROVIDERS_JSON = stringPreferencesKey("lyrics_providers_json")
         val RATING_SETTINGS_JSON = stringPreferencesKey("rating_settings_json")
         val ONLINE_RATING_SETTINGS_JSON = stringPreferencesKey("online_rating_settings_json")
+        val CAST_SETTINGS_JSON = stringPreferencesKey("cast_settings_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -414,7 +415,8 @@ class SettingsRepository(private val context: Context) {
             typography = typography,
             lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON]),
             ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON]),
-            onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON])
+            onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON]),
+            castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON])
         )
     }
 
@@ -1016,10 +1018,20 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LYRICS_PROVIDERS_JSON] = LyricsProviderCodec.encode(s.lyricsProviderPrefs)
             prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(s.ratingSettings)
             prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)
+            prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(s.castSettings).toString()
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun updateCastSettings(
+        transform: (com.example.model.CastSettings) -> com.example.model.CastSettings
+    ) {
+        val next = transform(getCurrentSettings().castSettings)
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(next).toString()
+        }
     }
 
     suspend fun updateOnlineRatingSettings(

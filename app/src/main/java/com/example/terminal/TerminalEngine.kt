@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
+import com.example.cast.ZephyrCastManager
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.DjDao
 import com.example.data.icons.IconPackManager
@@ -87,7 +88,8 @@ data class CommandExecutionContext(
     val mixRenderCoordinator: MixRenderCoordinator? = null,
     val onlineLyricsRepository: OnlineLyricsRepository? = null,
     val fontRepository: FontRepository? = null,
-    val onlineRatingsRepository: OnlineRatingsRepository? = null
+    val onlineRatingsRepository: OnlineRatingsRepository? = null,
+    val castManager: ZephyrCastManager? = null
 )
 
 /**
@@ -209,7 +211,8 @@ class TerminalEngine(
     private val mixRenderCoordinator: MixRenderCoordinator? = null,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val fontRepository: FontRepository? = null,
-    private val onlineRatingsRepository: OnlineRatingsRepository? = null
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null,
+    private val castManager: ZephyrCastManager? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -254,7 +257,8 @@ class TerminalEngine(
             mixRenderCoordinator = mixRenderCoordinator,
             onlineLyricsRepository = onlineLyricsRepository,
             fontRepository = fontRepository,
-            onlineRatingsRepository = onlineRatingsRepository
+            onlineRatingsRepository = onlineRatingsRepository,
+            castManager = castManager
         )
     }
 

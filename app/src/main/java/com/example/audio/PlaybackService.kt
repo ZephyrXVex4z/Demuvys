@@ -24,8 +24,13 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
 import com.example.MainActivity
 import com.example.R
+import com.example.cast.CastPrepareOutcome
+import com.example.cast.CastPreparedQueue
+import com.example.cast.ZephyrCastManager
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
 import com.example.model.DecoderPreference
@@ -39,18 +44,20 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
 /**
  * Servicio en segundo plano basado en Media3 MediaLibraryService:
- * - Configura ExoPlayer con cadena completa de AudioProcessors en 32-bit float.
+ * - Configura ExoPlayer con cadena completa de AudioProcessors en 32-bit float (sin alteraciones).
  * - Prioriza decodificador nativo (MediaCodec) y utiliza Jellyfin FFmpeg como respaldo según preferencia.
+ * - Integra CastPlayer de Media3 manteniendo sesión multimedia, notificación y pantalla de bloqueo.
  * - Provee árbol navegable y búsqueda offline para Android Auto.
- * - Soporta notificación multimedia personalizable con botones de Favorito, Aleatorio y formato Hi-Res.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -59,9 +66,28 @@ class PlaybackService : MediaLibraryService() {
     private val dspCoordinator: ZephyrDspCoordinator by inject()
     private val settingsRepository: SettingsRepository by inject()
     private val libraryRepository: LibraryRepository by inject()
+    private val castManager: ZephyrCastManager by inject()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var localExoPlayer: ExoPlayer? = null
+    private var castPlayer: CastPlayer? = null
+    private var castSnapshotJob: Job? = null
+
+    @Volatile
+    private var lastKnownCastIndex: Int = 0
+
+    @Volatile
+    private var lastKnownCastPositionMs: Long = 0L
+
+    @Volatile
+    private var lastKnownCastPlayWhenReady: Boolean = false
+
+    @Volatile
+    private var lastKnownCastShuffle: Boolean = false
+
+    @Volatile
+    private var lastKnownCastRepeat: Int = Player.REPEAT_MODE_OFF
 
     @Volatile
     private var currentNotifSettings: NotificationCustomizationSettings = NotificationCustomizationSettings()
@@ -77,6 +103,7 @@ class PlaybackService : MediaLibraryService() {
 
         activeDecoderPref = dspCoordinator.dspSettings.value.decoderPreference
         val player = buildConfiguredExoPlayer(activeDecoderPref)
+        localExoPlayer = player
 
         val notificationProvider = ZephyrMediaNotificationProvider(this) {
             currentNotifSettings
@@ -98,6 +125,8 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivityIntent)
             .build()
 
+        initializeCastIntegration()
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collect { userSettings ->
                 currentNotifSettings = userSettings.notificationSettings
@@ -110,6 +139,193 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+    }
+
+    private fun initializeCastIntegration() {
+        castManager.serviceBridge = object : ZephyrCastManager.CastServiceBridge {
+            override fun onExternalCastPreparedAndReady(prepared: CastPreparedQueue) {
+                val cast = castPlayer ?: return
+                if (mediaLibrarySession?.player === cast) {
+                    cast.setMediaItems(prepared.mediaItems, prepared.startIndex, prepared.startPositionMs)
+                    cast.prepare()
+                }
+            }
+
+            override fun onDisconnectCastRequested() {
+                if (mediaLibrarySession?.player === castPlayer) {
+                    transferFromCastToLocal()
+                }
+            }
+
+            override fun onQueueUpdatedWhileCasting(prepared: CastPreparedQueue) {
+                val cast = castPlayer ?: return
+                if (mediaLibrarySession?.player === cast) {
+                    val curPos = cast.currentPosition.coerceAtLeast(0L)
+                    val curIdx = cast.currentMediaItemIndex.coerceIn(0, prepared.mediaItems.lastIndex)
+                    val playing = cast.playWhenReady
+                    cast.setMediaItems(prepared.mediaItems, curIdx, curPos)
+                    cast.prepare()
+                    cast.playWhenReady = playing
+                }
+            }
+        }
+
+        castManager.ensureCastSdkInitialized { castContext ->
+            if (castContext == null || castPlayer != null) return@ensureCastSdkInitialized
+            runCatching {
+                val createdCastPlayer = CastPlayer(castContext)
+                createdCastPlayer.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        snapshotCastState(createdCastPlayer)
+                        refreshFavoriteAndLayout(createdCastPlayer)
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        snapshotCastState(createdCastPlayer)
+                        updateSessionCustomLayout(createdCastPlayer)
+                    }
+
+                    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                        lastKnownCastShuffle = shuffleModeEnabled
+                        updateSessionCustomLayout(createdCastPlayer)
+                    }
+
+                    override fun onRepeatModeChanged(repeatMode: Int) {
+                        lastKnownCastRepeat = repeatMode
+                    }
+                })
+                createdCastPlayer.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+                    override fun onCastSessionAvailable() {
+                        transferFromLocalToCast()
+                    }
+
+                    override fun onCastSessionUnavailable() {
+                        transferFromCastToLocal()
+                    }
+                })
+                castPlayer = createdCastPlayer
+                if (createdCastPlayer.isCastSessionAvailable) {
+                    transferFromLocalToCast()
+                }
+            }
+        }
+    }
+
+    private fun snapshotCastState(player: CastPlayer) {
+        if (player.mediaItemCount > 0) {
+            lastKnownCastIndex = player.currentMediaItemIndex.coerceAtLeast(0)
+            lastKnownCastPositionMs = player.currentPosition.coerceAtLeast(0L)
+            lastKnownCastPlayWhenReady = player.playWhenReady
+            lastKnownCastShuffle = player.shuffleModeEnabled
+            lastKnownCastRepeat = player.repeatMode
+        }
+    }
+
+    private fun startCastPositionSnapshotTicker(player: CastPlayer) {
+        castSnapshotJob?.cancel()
+        castSnapshotJob = serviceScope.launch {
+            while (mediaLibrarySession?.player === player) {
+                snapshotCastState(player)
+                delay(500L)
+            }
+        }
+    }
+
+    private fun transferFromLocalToCast() {
+        val session = mediaLibrarySession ?: return
+        val exo = localExoPlayer ?: return
+        val cast = castPlayer ?: return
+        if (session.player === cast) return
+
+        val savedIdx = exo.currentMediaItemIndex.coerceAtLeast(0)
+        val savedPos = exo.currentPosition.coerceAtLeast(0L)
+        val savedShuffle = exo.shuffleModeEnabled
+        val savedRepeat = exo.repeatMode
+        val wasPlaying = exo.playWhenReady
+
+        val activeSongs = castManager.activeQueue.value
+        serviceScope.launch {
+            val queueToCast = if (activeSongs.isNotEmpty()) {
+                activeSongs
+            } else {
+                // Reconstruir desde IDs si el servicio estaba aislado en segundo plano
+                (0 until exo.mediaItemCount).mapNotNull { i ->
+                    extractSongId(exo.getMediaItemAt(i).mediaId)?.let { libraryRepository.getSongById(it) }
+                }
+            }
+
+            if (queueToCast.isEmpty()) {
+                exo.pause()
+                session.player = cast
+                updateSessionCustomLayout(cast)
+                return@launch
+            }
+
+            when (val outcome = castManager.prepareQueueForCast(queueToCast, savedIdx, savedPos)) {
+                is CastPrepareOutcome.Ready -> {
+                    val prepared = outcome.prepared
+                    exo.pause()
+                    cast.shuffleModeEnabled = savedShuffle
+                    cast.repeatMode = savedRepeat
+                    cast.setMediaItems(prepared.mediaItems, prepared.startIndex, prepared.startPositionMs)
+                    cast.prepare()
+                    cast.playWhenReady = wasPlaying
+                    session.player = cast
+                    lastKnownCastIndex = prepared.startIndex
+                    lastKnownCastPositionMs = prepared.startPositionMs
+                    lastKnownCastPlayWhenReady = wasPlaying
+                    lastKnownCastShuffle = savedShuffle
+                    lastKnownCastRepeat = savedRepeat
+                    startCastPositionSnapshotTicker(cast)
+                    refreshFavoriteAndLayout(cast)
+                }
+                is CastPrepareOutcome.NeedsCompatibilityDecision -> {
+                    castManager.disconnect()
+                }
+                is CastPrepareOutcome.Failed -> {
+                    castManager.disconnect()
+                }
+            }
+        }
+    }
+
+    private fun transferFromCastToLocal() {
+        castSnapshotJob?.cancel()
+        val session = mediaLibrarySession ?: return
+        val exo = localExoPlayer ?: return
+        val cast = castPlayer
+
+        if (cast != null && cast.mediaItemCount > 0) {
+            snapshotCastState(cast)
+        }
+
+        castManager.localServer.stopSession()
+        castManager.transcoder.cleanupCache()
+
+        if (session.player === exo) return
+
+        val targetIdx = lastKnownCastIndex.coerceAtLeast(0)
+        val targetPos = lastKnownCastPositionMs.coerceAtLeast(0L)
+        val savedShuffle = lastKnownCastShuffle
+        val savedRepeat = lastKnownCastRepeat
+        val wasPlaying = lastKnownCastPlayWhenReady
+
+        val localSongs = castManager.activeQueue.value
+        if (localSongs.isNotEmpty()) {
+            val localItems = localSongs.map { it.toAutoPlayableMediaItem() }
+            val safeIdx = targetIdx.coerceIn(0, localItems.lastIndex)
+            exo.setMediaItems(localItems, safeIdx, targetPos)
+        } else if (exo.mediaItemCount > 0) {
+            val safeIdx = targetIdx.coerceIn(0, exo.mediaItemCount - 1)
+            exo.seekTo(safeIdx, targetPos)
+        }
+        exo.shuffleModeEnabled = savedShuffle
+        exo.repeatMode = savedRepeat
+        exo.prepare()
+        exo.playWhenReady = wasPlaying
+
+        session.player = exo
+        refreshFavoriteAndLayout(exo)
     }
 
     private fun buildConfiguredExoPlayer(decoderPref: DecoderPreference): ExoPlayer {
@@ -194,27 +410,32 @@ class PlaybackService : MediaLibraryService() {
 
     private fun rebuildPlayerWithDecoderPreference(newPref: DecoderPreference) {
         val session = mediaLibrarySession ?: return
-        val oldPlayer = session.player
-        val count = oldPlayer.mediaItemCount
-        val savedItems = if (count > 0) (0 until count).map { oldPlayer.getMediaItemAt(it) } else emptyList()
-        val savedIndex = if (savedItems.isNotEmpty()) oldPlayer.currentMediaItemIndex.coerceIn(0, savedItems.lastIndex) else 0
-        val savedPos = oldPlayer.currentPosition.coerceAtLeast(0L)
-        val savedShuffle = oldPlayer.shuffleModeEnabled
-        val savedRepeat = oldPlayer.repeatMode
-        val wasPlaying = oldPlayer.playWhenReady
+        val oldExo = localExoPlayer ?: return
+        val wasCasting = session.player === castPlayer
 
-        val newPlayer = buildConfiguredExoPlayer(newPref)
-        newPlayer.shuffleModeEnabled = savedShuffle
-        newPlayer.repeatMode = savedRepeat
+        val count = oldExo.mediaItemCount
+        val savedItems = if (count > 0) (0 until count).map { oldExo.getMediaItemAt(it) } else emptyList()
+        val savedIndex = if (savedItems.isNotEmpty()) oldExo.currentMediaItemIndex.coerceIn(0, savedItems.lastIndex) else 0
+        val savedPos = oldExo.currentPosition.coerceAtLeast(0L)
+        val savedShuffle = oldExo.shuffleModeEnabled
+        val savedRepeat = oldExo.repeatMode
+        val wasPlaying = oldExo.playWhenReady && !wasCasting
+
+        val newExo = buildConfiguredExoPlayer(newPref)
+        newExo.shuffleModeEnabled = savedShuffle
+        newExo.repeatMode = savedRepeat
         if (savedItems.isNotEmpty()) {
-            newPlayer.setMediaItems(savedItems, savedIndex, savedPos)
-            newPlayer.prepare()
-            newPlayer.playWhenReady = wasPlaying
+            newExo.setMediaItems(savedItems, savedIndex, savedPos)
+            newExo.prepare()
+            newExo.playWhenReady = wasPlaying
         }
 
-        session.player = newPlayer
-        oldPlayer.release()
-        updateSessionCustomLayout(newPlayer)
+        localExoPlayer = newExo
+        if (!wasCasting) {
+            session.player = newExo
+            updateSessionCustomLayout(newExo)
+        }
+        oldExo.release()
     }
 
     private fun refreshFavoriteAndLayout(player: Player) {
@@ -253,11 +474,18 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        castSnapshotJob?.cancel()
+        castManager.serviceBridge = null
+        castManager.localServer.stopSession()
+        castManager.transcoder.cleanupCache()
         mediaLibrarySession?.run {
-            player.release()
             release()
             mediaLibrarySession = null
         }
+        castPlayer?.release()
+        castPlayer = null
+        localExoPlayer?.release()
+        localExoPlayer = null
         serviceScope.cancel()
         super.onDestroy()
     }

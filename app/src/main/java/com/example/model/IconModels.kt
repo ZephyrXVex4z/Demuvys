@@ -801,6 +801,17 @@ enum class AppIcon(
         key = "typography",
         label = "Tipografía",
         outlinePath = "M4,6 H14 M9,6 V19 M14,12 H20 M17,12 V19"
+    ),
+    CAST(
+        key = "cast",
+        label = "Enviar a Cast",
+        outlinePath = "M3,7 V5 A2,2 0 0,1 5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H14 M3,18 A3,3 0 0,1 6,21 M3,14 A7,7 0 0,1 10,21 M3,10 A11,11 0 0,1 14,21"
+    ),
+    CAST_CONNECTED(
+        key = "cast_connected",
+        label = "Cast conectado",
+        outlinePath = "M3,7 V5 A2,2 0 0,1 5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H14 M3,18 A3,3 0 0,1 6,21 M3,14 A7,7 0 0,1 10,21 M3,10 A11,11 0 0,1 14,21 M7,7 H17 V14 H12.5",
+        filledPath = "M3,7 V5 A2,2 0 0,1 5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H14 M3,18 A3,3 0 0,1 6,21 M3,14 A7,7 0 0,1 10,21 M3,10 A11,11 0 0,1 14,21 M6,6.5 H18 V15.5 H12.5 Z"
     );
 
     companion object {
@@ -825,6 +836,8 @@ enum class AppIcon(
                 "library" -> LIBRARY_MUSIC
                 "home" -> FOLDER
                 "dark_mode", "sleep" -> BEDTIME
+                "chromecast", "cast_audio" -> CAST
+                "cast_on", "chromecast_connected" -> CAST_CONNECTED
                 else -> null
             }
         }

@@ -139,6 +139,10 @@ import com.example.model.WaveformStyle
 import com.example.ui.components.AudioDiagnosticsSheet
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.BatchLyricsImportReportDialog
+import com.example.ui.components.CastCompatibilityDialog
+import com.example.ui.components.CastDevicePickerSheet
+import com.example.ui.components.CastRouteIconButton
+import com.example.ui.components.CastStatusAndDspNoticeBanner
 import com.example.ui.components.CavaVisualizer
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.LyricsCustomizationSheet
@@ -257,6 +261,7 @@ fun NowPlayingScreen(
     val onlineRatingSettings by playerViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
     val currentSongOnlineRating by playerViewModel.currentSongOnlineRating.collectAsStateWithLifecycle()
     val isOnlineRatingLoading by playerViewModel.isOnlineRatingLoading.collectAsStateWithLifecycle()
+    val castState by playerViewModel.castUiState.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
     var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
@@ -274,6 +279,7 @@ fun NowPlayingScreen(
     var showManualOnlineMatchDialog by remember { mutableStateOf(false) }
     var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
 
     val importSingleLyricsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -508,6 +514,11 @@ fun NowPlayingScreen(
                         )
                     }
                 }
+                CastRouteIconButton(
+                    castState = castState,
+                    onClick = { showCastSheet = true },
+                    testTagName = "now_playing_cast_button"
+                )
                 if (canTechInfo) {
                     IconButton(
                         onClick = { showDiagnosticsSheet = true },
@@ -555,6 +566,15 @@ fun NowPlayingScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            CastStatusAndDspNoticeBanner(
+                castState = castState,
+                onOpenDevices = { showCastSheet = true },
+                onDisconnect = { playerViewModel.disconnectCast() },
+                onRetry = { playerViewModel.retryCastConnection() },
+                onDismissError = { playerViewModel.dismissCastError() },
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
 
             if (showLyricsMode) {
                 val songOffsetMs = settings.lyricsSongOffsets[song.uri] ?: 0L
@@ -1353,6 +1373,32 @@ fun NowPlayingScreen(
             onSearch = { q -> playerViewModel.searchManualOnlineCandidates(song, customQuery = q) },
             onSelectCandidate = { candidate -> playerViewModel.applyManualOnlineMatch(song, candidate) },
             onDismiss = { showManualOnlineMatchDialog = false }
+        )
+    }
+
+    if (showCastSheet) {
+        CastDevicePickerSheet(
+            castState = castState,
+            onRefreshDevices = { playerViewModel.refreshCastDevices() },
+            onSelectDevice = { playerViewModel.connectToCastDevice(it) },
+            onDisconnect = { playerViewModel.disconnectCast() },
+            onVolumeChange = { playerViewModel.setCastVolume(it) },
+            onToggleMute = { playerViewModel.toggleCastMute() },
+            onRetryConnection = { playerViewModel.retryCastConnection() },
+            onDismiss = { showCastSheet = false }
+        )
+    }
+
+    castState.compatibilityPrompt?.let { prompt ->
+        CastCompatibilityDialog(
+            prompt = prompt,
+            onTranscodeBeta = {
+                playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
+            },
+            onSkipIncompatible = {
+                playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
+            },
+            onCancel = { playerViewModel.dismissCastCompatibility() }
         )
     }
 

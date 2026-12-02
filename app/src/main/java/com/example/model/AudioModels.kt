@@ -285,5 +285,7 @@ data class PlaybackUiState(
     val outputSampleRateHz: Int = 0,
     val outputEncodingLabel: String = "32-bit Float PCM",
     val playbackSpeed: Float = 1.0f,
-    val isBuffering: Boolean = false
+    val isBuffering: Boolean = false,
+    val isCasting: Boolean = false,
+    val castDeviceName: String? = null
 )

@@ -6,6 +6,9 @@ import com.example.audio.AudioDeviceMonitor
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.audio.ZephyrEqualizerAudioProcessor
+import com.example.cast.CastAudioTranscoder
+import com.example.cast.CastLocalMediaServer
+import com.example.cast.ZephyrCastManager
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
 import com.example.data.explorer.FileExplorerRepository
@@ -138,7 +141,10 @@ val appModule = module {
     single { FileExplorerRepository(androidContext(), get(), get()) }
     single { EqRepository(get(), get(), get(), get()) }
     single { AudioDeviceMonitor(androidContext(), get(), get(), get()) }
-    single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { CastLocalMediaServer(androidContext(), get()) }
+    single { CastAudioTranscoder(androidContext()) }
+    single { ZephyrCastManager(androidContext(), get(), get(), get(), get(), get()) }
+    single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     // Motor DJ BETA completamente aislado del reproductor principal
@@ -178,6 +184,7 @@ val appModule = module {
             onlineLyricsRepository = get(),
             fontRepository = get(),
             onlineRatingsRepository = get(),
+            castManager = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -191,9 +198,9 @@ val appModule = module {
 
     viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { FileExplorerViewModel(get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

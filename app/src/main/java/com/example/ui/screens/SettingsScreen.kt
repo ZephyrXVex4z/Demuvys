@@ -155,7 +155,9 @@ fun SettingsScreen(
     val hiddenSongsCount by settingsViewModel.hiddenSongsCount.collectAsStateWithLifecycle()
     val batchLyricsImportReport by settingsViewModel.batchLyricsImportReport.collectAsStateWithLifecycle()
     val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
+    val castUiState by settingsViewModel.castUiState.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
+    val canCast = caps.isEnabled(CapabilityIds.CAST_STREAMING)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
@@ -171,10 +173,14 @@ fun SettingsScreen(
     var showSavedLyricsManager by remember { mutableStateOf(false) }
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
-    val availableCategories = remember(caps.mode, canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm) {
+    val availableCategories = remember(
+        caps.mode, canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm,
+        canCast, castUiState.isPlayServicesAvailable
+    ) {
         SettingsCategory.entries.filter { cat ->
             when (cat) {
                 SettingsCategory.LYRICS -> canFullCustom
+                SettingsCategory.CAST -> canCast && castUiState.isPlayServicesAvailable
                 SettingsCategory.TERMINAL -> canTerminal
                 SettingsCategory.BETA_LAB -> caps.mode.includes(com.example.experience.ExperienceMode.EXPERIMENTAL) ||
                     canLab || canDevTools || canLogs
@@ -644,6 +650,12 @@ fun SettingsScreen(
                             onOpenDevices = { showDevicesSheet = true }
                         )
 
+                        SettingsCategory.CAST -> CastSettingsSubscreen(
+                            settings = settings,
+                            castUiState = castUiState,
+                            settingsViewModel = settingsViewModel
+                        )
+
                         SettingsCategory.LIBRARY -> LibrarySettingsSubscreen(
                             settings = settings,
                             artworkCacheBytes = artworkCacheBytes,
@@ -953,6 +965,11 @@ private fun categorySubtitle(
     SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"
     SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}"
     SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • DSP 32-bit"
+    SettingsCategory.CAST -> buildString {
+        append(if (settings.castSettings.enabled) "Activo" else "Desactivado")
+        if (settings.castSettings.transcodeIncompatibleBeta) append(" • Transcodificación BETA")
+        append(" • ${settings.castSettings.quality.label.substringBefore(" ")}")
+    }
     SettingsCategory.LIBRARY -> buildString {
         append(if (settings.autoScanOnLaunch) "Reescaneo automático activo" else "Escaneo manual")
         if (hiddenSongsCount > 0) append(" • $hiddenSongsCount ocultas")

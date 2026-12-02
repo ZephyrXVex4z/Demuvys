@@ -336,6 +336,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = false
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.CAST_STREAMING,
+                    title = "Google Cast / Chromecast",
+                    description = "Transmisión de cola por Wi-Fi con servidor HTTP temporal seguro, metadatos y control remoto.",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(

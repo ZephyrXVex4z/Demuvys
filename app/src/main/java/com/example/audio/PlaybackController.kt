@@ -12,6 +12,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.cast.CastPrepareOutcome
+import com.example.cast.ZephyrCastManager
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
@@ -48,7 +50,7 @@ import kotlinx.coroutines.withContext
 /**
  * Controlador central de reproducción conectado vía MediaController a PlaybackService.
  * Gestiona cola editable, restauración automática de sesión, manejo de archivos faltantes/dañados,
- * registro de historial/estadísticas de escucha, crossfade, shuffle, repeat y temporizador.
+ * registro de historial/estadísticas de escucha, crossfade, shuffle, repeat, temporizador y Cast.
  */
 class PlaybackController(
     private val context: Context,
@@ -58,7 +60,8 @@ class PlaybackController(
     private val dspCoordinator: ZephyrDspCoordinator,
     private val audioDeviceMonitor: AudioDeviceMonitor,
     private val logManager: ZephyrLogManager? = null,
-    private val lastFmRepository: LastFmRepository? = null
+    private val lastFmRepository: LastFmRepository? = null,
+    private val castManager: ZephyrCastManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -107,6 +110,22 @@ class PlaybackController(
         observeSettings()
         observeSampleRate()
         observeActiveDeviceForWidgets()
+        observeCastState()
+    }
+
+    private fun observeCastState() {
+        val manager = castManager ?: return
+        scope.launch {
+            manager.uiState.collect { cast ->
+                _uiState.update {
+                    it.copy(
+                        isCasting = cast.isCasting,
+                        castDeviceName = cast.connectedDeviceName
+                    )
+                }
+                refreshWidgets(force = true)
+            }
+        }
     }
 
     fun setOnTrackChangedListener(listener: suspend (Song) -> Unit) {
@@ -186,6 +205,7 @@ class PlaybackController(
             )
 
             currentQueue = validSongs.toMutableList()
+            castManager?.updateActiveQueueSnapshot(currentQueue.toList())
             controller.shuffleModeEnabled = snapshot.shuffleEnabled
             controller.repeatMode = when (snapshot.repeatMode) {
                 RepeatMode.ALL -> Player.REPEAT_MODE_ALL
@@ -240,7 +260,10 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
 
-                if (crossfadeSeconds > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                if (crossfadeSeconds > 0 &&
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    castManager?.uiState?.value?.isCasting != true
+                ) {
                     triggerFadeIn(crossfadeSeconds)
                 } else {
                     equalizerProcessor.setFadeGain(1.0f)
@@ -393,7 +416,11 @@ class PlaybackController(
                         }
                     }
 
-                    if (crossfadeSeconds > 0 && player.isPlaying && dur > crossfadeSeconds * 1000L * 2) {
+                    if (crossfadeSeconds > 0 &&
+                        player.isPlaying &&
+                        dur > crossfadeSeconds * 1000L * 2 &&
+                        castManager?.uiState?.value?.isCasting != true
+                    ) {
                         val remainingMs = dur - pos
                         val fadeWindowMs = crossfadeSeconds * 1000L
                         if (remainingMs in 1..fadeWindowMs) {
@@ -524,11 +551,34 @@ class PlaybackController(
 
             flushPendingListeningTime()
             currentQueue = playableQueue.toMutableList()
-            val mediaItems = playableQueue.map { it.toMediaItem() }
-            equalizerProcessor.setFadeGain(1.0f)
-            controller.setMediaItems(mediaItems, effectiveIndex, 0L)
-            controller.prepare()
-            controller.play()
+            castManager?.updateActiveQueueSnapshot(currentQueue.toList())
+            val isCastingNow = castManager?.uiState?.value?.isCasting == true
+            if (isCastingNow && castManager != null) {
+                when (val outcome = castManager.prepareQueueForCast(playableQueue, effectiveIndex, 0L)) {
+                    is CastPrepareOutcome.Ready -> {
+                        val prepared = outcome.prepared
+                        equalizerProcessor.setFadeGain(1.0f)
+                        controller.setMediaItems(prepared.mediaItems, prepared.startIndex, 0L)
+                        controller.prepare()
+                        controller.play()
+                        if (prepared.skippedCount > 0) {
+                            _playbackEvents.tryEmit("${prepared.skippedCount} pista(s) incompatible(s) omitida(s) en Cast.")
+                        }
+                    }
+                    is CastPrepareOutcome.NeedsCompatibilityDecision -> {
+                        _playbackEvents.tryEmit("La cola contiene formatos incompatibles con Cast. Revisa las opciones de Cast.")
+                    }
+                    is CastPrepareOutcome.Failed -> {
+                        _playbackEvents.tryEmit(outcome.message)
+                    }
+                }
+            } else {
+                val mediaItems = playableQueue.map { it.toMediaItem() }
+                equalizerProcessor.setFadeGain(1.0f)
+                controller.setMediaItems(mediaItems, effectiveIndex, 0L)
+                controller.prepare()
+                controller.play()
+            }
             resetPlayTracking(effectiveTarget.id)
             equalizerProcessor.setTrackGenre(effectiveTarget.genre)
             syncReplayGainForSong(effectiveTarget)
@@ -546,7 +596,23 @@ class PlaybackController(
             return
         }
         val insertIndex = (controller.currentMediaItemIndex + 1).coerceIn(0, currentQueue.size)
+        if (castManager?.uiState?.value?.isCasting == true) {
+            scope.launch {
+                val castItem = castManager.prepareSingleItemForActiveCast(song)
+                if (castItem == null) {
+                    _playbackEvents.tryEmit("Formato no compatible para añadir a la cola de Cast: '${song.title}'.")
+                    return@launch
+                }
+                currentQueue.add(insertIndex, song)
+                castManager.updateActiveQueueSnapshot(currentQueue.toList())
+                controller.addMediaItem(insertIndex, castItem)
+                syncFromPlayer(controller)
+                persistSessionSnapshot()
+            }
+            return
+        }
         currentQueue.add(insertIndex, song)
+        castManager?.updateActiveQueueSnapshot(currentQueue.toList())
         controller.addMediaItem(insertIndex, song.toMediaItem())
         syncFromPlayer(controller)
         persistSessionSnapshot()
@@ -558,7 +624,23 @@ class PlaybackController(
             playQueue(listOf(song), 0)
             return
         }
+        if (castManager?.uiState?.value?.isCasting == true) {
+            scope.launch {
+                val castItem = castManager.prepareSingleItemForActiveCast(song)
+                if (castItem == null) {
+                    _playbackEvents.tryEmit("Formato no compatible para añadir a la cola de Cast: '${song.title}'.")
+                    return@launch
+                }
+                currentQueue.add(song)
+                castManager.updateActiveQueueSnapshot(currentQueue.toList())
+                controller.addMediaItem(castItem)
+                syncFromPlayer(controller)
+                persistSessionSnapshot()
+            }
+            return
+        }
         currentQueue.add(song)
+        castManager?.updateActiveQueueSnapshot(currentQueue.toList())
         controller.addMediaItem(song.toMediaItem())
         syncFromPlayer(controller)
         persistSessionSnapshot()
@@ -568,6 +650,7 @@ class PlaybackController(
         val controller = mediaController ?: return
         if (index !in currentQueue.indices) return
         currentQueue.removeAt(index)
+        castManager?.updateActiveQueueSnapshot(currentQueue.toList())
         controller.removeMediaItem(index)
         syncFromPlayer(controller)
         persistSessionSnapshot()
@@ -594,6 +677,7 @@ class PlaybackController(
             currentQueue.removeAt(idx)
             controller?.removeMediaItem(idx)
         }
+        castManager?.updateActiveQueueSnapshot(currentQueue.toList())
 
         if (currentQueue.isEmpty()) {
             if (controller != null) {
@@ -639,6 +723,7 @@ class PlaybackController(
         if (fromIndex == toIndex) return
         val item = currentQueue.removeAt(fromIndex)
         currentQueue.add(toIndex, item)
+        castManager?.updateActiveQueueSnapshot(currentQueue.toList())
         controller.moveMediaItem(fromIndex, toIndex)
         syncFromPlayer(controller)
         persistSessionSnapshot()
@@ -656,6 +741,7 @@ class PlaybackController(
         flushPendingListeningTime()
         resetPlayTracking(null)
         currentQueue.clear()
+        castManager?.updateActiveQueueSnapshot(emptyList())
         controller.clearMediaItems()
         syncFromPlayer(controller)
         scope.launch { settingsRepository.clearPlaybackSession() }

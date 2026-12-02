@@ -69,6 +69,7 @@ object CapabilityIds {
     const val SETTINGS_BASIC = "settings_basic"
     const val LYRICS_VIEW = "lyrics_view"
     const val RATINGS_CORE = "ratings_core"
+    const val CAST_STREAMING = "cast_streaming"
 
     // Avanzado (Simple + todo lo avanzado)
     const val EQ_PARAMETRIC = "eq_parametric"

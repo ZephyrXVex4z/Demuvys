@@ -10,6 +10,7 @@ import com.example.audio.DspLiveTelemetry
 import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
+import com.example.cast.ZephyrCastManager
 import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.preferences.SettingsRepository
@@ -27,6 +28,8 @@ import com.example.lyrics.LyricsImportPreview
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
+import com.example.model.CastDiscoveredDevice
+import com.example.model.CastUiState
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
@@ -73,7 +76,8 @@ class PlayerViewModel(
     private val audioDeviceMonitor: AudioDeviceMonitor,
     private val dspCoordinator: ZephyrDspCoordinator,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
-    private val onlineRatingsRepository: OnlineRatingsRepository? = null
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null,
+    private val castManager: ZephyrCastManager? = null
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -113,6 +117,12 @@ class PlayerViewModel(
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
     val deviceEvents: SharedFlow<String> = playbackController.deviceEvents
+
+    val castUiState: StateFlow<CastUiState> =
+        castManager?.uiState ?: MutableStateFlow(CastUiState(isPlayServicesAvailable = false)).asStateFlow()
+
+    val castEvents: SharedFlow<String> =
+        castManager?.events ?: MutableSharedFlow<String>(extraBufferCapacity = 1).asSharedFlow()
 
     val ratingSettings: StateFlow<RatingSettings> = settingsRepository.settingsFlow
         .map { it.ratingSettings }
@@ -597,5 +607,53 @@ class PlayerViewModel(
                 _isOnlineRatingLoading.value = false
             }
         }
+    }
+
+    // ==========================================
+    // Google Cast / Chromecast
+    // ==========================================
+
+    fun refreshCastDevices() {
+        castManager?.refreshDevices()
+    }
+
+    fun connectToCastDevice(device: CastDiscoveredDevice) {
+        val state = playbackController.uiState.value
+        castManager?.connectToDevice(
+            device = device,
+            currentPositionMs = state.positionMs,
+            currentIndex = state.currentIndex
+        )
+    }
+
+    fun disconnectCast() {
+        castManager?.disconnect()
+    }
+
+    fun setCastVolume(volume: Float) {
+        castManager?.setVolume(volume)
+    }
+
+    fun toggleCastMute() {
+        castManager?.toggleMute()
+    }
+
+    fun resolveCastCompatibility(transcodeWithBeta: Boolean, skipIncompatible: Boolean) {
+        castManager?.resolveCompatibilityPrompt(
+            transcodeWithBeta = transcodeWithBeta,
+            skipIncompatible = skipIncompatible
+        )
+    }
+
+    fun dismissCastCompatibility() {
+        castManager?.dismissCompatibilityPrompt()
+    }
+
+    fun retryCastConnection() {
+        castManager?.retryLastConnection()
+    }
+
+    fun dismissCastError() {
+        castManager?.dismissError()
     }
 }

@@ -133,6 +133,12 @@ internal enum class SettingsCategory(
         keywords = "audio crossfade gapless diagnostico dac dsp 32bit replaygain crossfeed compresor dispositivos notificacion widgets android auto",
         icon = AppIcon.EQUALIZER
     ),
+    CAST(
+        id = "cast",
+        title = "Cast y Chromecast",
+        keywords = "cast chromecast transmitir google cast transcodificar puerto servidor http calidad dispositivo wifi",
+        icon = AppIcon.CAST
+    ),
     LIBRARY(
         id = "library",
         title = "Biblioteca y carpetas",

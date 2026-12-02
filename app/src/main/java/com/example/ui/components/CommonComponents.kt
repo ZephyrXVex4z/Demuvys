@@ -796,7 +796,8 @@ fun PersistentMiniPlayer(
     onPrevious: () -> Unit,
     modifier: Modifier = Modifier,
     positionMsFlow: StateFlow<Long>? = null,
-    artworkModifier: Modifier = Modifier
+    artworkModifier: Modifier = Modifier,
+    castButton: (@Composable () -> Unit)? = null
 ) {
     val song = playbackState.currentSong ?: return
     val canTechInfo = LocalCapabilities.current.isEnabled(CapabilityIds.AUDIO_TECHNICAL_INFO)
@@ -849,13 +850,23 @@ fun PersistentMiniPlayer(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (canTechInfo) "${song.artist} • ${song.formatInfo().format}" else song.artist,
+                        text = when {
+                            playbackState.isCasting && !playbackState.castDeviceName.isNullOrBlank() ->
+                                "${song.artist} • Cast: ${playbackState.castDeviceName}"
+                            canTechInfo -> "${song.artist} • ${song.formatInfo().format}"
+                            else -> song.artist
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (playbackState.isCasting) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                castButton?.invoke()
                 IconButton(
                     onClick = {
                         if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

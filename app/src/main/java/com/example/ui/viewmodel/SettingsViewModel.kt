@@ -11,6 +11,7 @@ import com.example.audio.DspLiveTelemetry
 import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
+import com.example.cast.ZephyrCastManager
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.db.HiddenSongEntity
@@ -42,6 +43,10 @@ import com.example.model.AppThemeMode
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
+import com.example.model.CastSettingsCodec
+import com.example.model.CastStreamingQuality
+import com.example.model.CastTranscodeFormat
+import com.example.model.CastUiState
 import com.example.model.CavaVisualizerConfig
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.CornerStyle
@@ -123,7 +128,8 @@ class SettingsViewModel(
     private val lastFmRepository: LastFmRepository? = null,
     private val iconPackManager: IconPackManager? = null,
     private val fontRepository: FontRepository? = null,
-    private val onlineRatingsRepository: OnlineRatingsRepository? = null
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null,
+    private val castManager: ZephyrCastManager? = null
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
@@ -140,6 +146,9 @@ class SettingsViewModel(
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
     val playbackUiState = playbackController.uiState
+
+    val castUiState: StateFlow<CastUiState> =
+        castManager?.uiState ?: MutableStateFlow(CastUiState(isPlayServicesAvailable = false)).asStateFlow()
 
     val discogsCredentialStatus: StateFlow<DiscogsCredentialStatus> =
         onlineRatingsRepository?.discogsCredentialStatus
@@ -1386,5 +1395,69 @@ class SettingsViewModel(
 
     fun clearOnlineRatingsFeedback() {
         _onlineRatingsFeedback.value = null
+    }
+
+    // ==========================================
+    // Ajustes de Google Cast / Chromecast
+    // ==========================================
+
+    fun setCastEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(enabled = enabled) }
+        }
+    }
+
+    fun setCastTranscodeBeta(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(transcodeIncompatibleBeta = enabled) }
+        }
+    }
+
+    fun setCastTranscodeFormat(format: CastTranscodeFormat) {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(transcodeFormat = format) }
+        }
+    }
+
+    fun setCastStreamingQuality(quality: CastStreamingQuality) {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(quality = quality) }
+        }
+    }
+
+    fun setCastServerPort(port: Int) {
+        val normalized = CastSettingsCodec.normalizePort(port)
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(serverPort = normalized) }
+            _backupStatus.value = if (normalized == 0) {
+                "Puerto HTTP local de Cast establecido en aleatorio (recomendado)."
+            } else {
+                "Puerto HTTP local de Cast establecido en $normalized."
+            }
+        }
+    }
+
+    fun setCastRememberLastDevice(remember: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings {
+                if (!remember) it.copy(rememberLastDevice = false, lastDeviceId = "", lastDeviceName = "")
+                else it.copy(rememberLastDevice = true)
+            }
+        }
+    }
+
+    fun clearCastLastDevice() {
+        viewModelScope.launch {
+            settingsRepository.updateCastSettings { it.copy(lastDeviceId = "", lastDeviceName = "") }
+            _backupStatus.value = "Dispositivo Cast recordado borrado."
+        }
+    }
+
+    fun disconnectCast() {
+        castManager?.disconnect()
+    }
+
+    fun refreshCastDevices() {
+        castManager?.refreshDevices()
     }
 }

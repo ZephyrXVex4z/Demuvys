@@ -58,6 +58,22 @@
 # Widgets y receptores del sistema
 -keep class com.example.widget.** { *; }
 
+# Google Cast SDK, Media3 Cast, MediaRouter y servidor HTTP local (NanoHTTPD)
+-keep class com.example.cast.** { *; }
+-keep class com.example.cast.ZephyrCastOptionsProvider { *; }
+-keep class * implements com.google.android.gms.cast.framework.OptionsProvider {
+    public <init>();
+    public com.google.android.gms.cast.framework.CastOptions getCastOptions(android.content.Context);
+    public java.util.List getAdditionalSessionProviders(android.content.Context);
+}
+-keep class com.google.android.gms.cast.** { *; }
+-keep class androidx.media3.cast.** { *; }
+-keep class androidx.mediarouter.** { *; }
+-keep class fi.iki.elonen.** { *; }
+-dontwarn com.google.android.gms.cast.**
+-dontwarn androidx.mediarouter.**
+-dontwarn fi.iki.elonen.**
+
 # Evitar warnings por anotaciones opcionales de compilación
 -dontwarn org.slf4j.**
 -dontwarn java.lang.invoke.**

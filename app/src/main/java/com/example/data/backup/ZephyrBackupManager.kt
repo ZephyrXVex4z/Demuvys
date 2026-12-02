@@ -666,6 +666,7 @@ class ZephyrBackupManager(
         put("lyricsProviderPrefs", JSONArray(LyricsProviderCodec.encode(s.lyricsProviderPrefs)))
         put("ratingSettings", JSONObject(RatingSettingsCodec.encode(s.ratingSettings)))
         put("onlineRatingSettings", JSONObject(com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)))
+        put("castSettings", com.example.model.CastSettingsCodec.encode(s.castSettings))
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -703,6 +704,9 @@ class ZephyrBackupManager(
         val onlineRatingSettings = obj.optJSONObject("onlineRatingSettings")?.let {
             com.example.model.OnlineRatingSettingsCodec.decode(it.toString())
         } ?: com.example.model.OnlineRatingSettings()
+        val castSettings = obj.optJSONObject("castSettings")?.let {
+            com.example.model.CastSettingsCodec.decode(it)
+        } ?: com.example.model.CastSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -758,7 +762,8 @@ class ZephyrBackupManager(
             typography = typography,
             lyricsProviderPrefs = providerPrefs,
             ratingSettings = ratingSettings,
-            onlineRatingSettings = onlineRatingSettings
+            onlineRatingSettings = onlineRatingSettings,
+            castSettings = castSettings
         )
     }
 
