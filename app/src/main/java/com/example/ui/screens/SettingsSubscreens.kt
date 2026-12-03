@@ -172,7 +172,7 @@ internal enum class SettingsCategory(
     ABOUT(
         id = "about",
         title = "Acerca de y créditos",
-        keywords = "acerca creditos zephyr open source gpl licencia version",
+        keywords = "acerca creditos zephyr propietario licencia terceros derechos version",
         icon = AppIcon.INFO
     )
 }

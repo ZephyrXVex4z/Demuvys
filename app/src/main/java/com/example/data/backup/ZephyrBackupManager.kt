@@ -667,6 +667,8 @@ class ZephyrBackupManager(
         put("ratingSettings", JSONObject(RatingSettingsCodec.encode(s.ratingSettings)))
         put("onlineRatingSettings", JSONObject(com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)))
         put("castSettings", com.example.model.CastSettingsCodec.encode(s.castSettings))
+        put("showLicenseOnFirstLaunch", s.showLicenseOnFirstLaunch)
+        put("hasAcceptedLicense", s.hasAcceptedLicense)
     }
 
     private fun decodeSettings(obj: JSONObject): UserSettings {
@@ -763,7 +765,9 @@ class ZephyrBackupManager(
             lyricsProviderPrefs = providerPrefs,
             ratingSettings = ratingSettings,
             onlineRatingSettings = onlineRatingSettings,
-            castSettings = castSettings
+            castSettings = castSettings,
+            showLicenseOnFirstLaunch = obj.optBoolean("showLicenseOnFirstLaunch", false),
+            hasAcceptedLicense = obj.optBoolean("hasAcceptedLicense", false)
         )
     }
 

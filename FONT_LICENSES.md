@@ -1,6 +1,6 @@
 # Licencias de Fuentes Tipográficas en MuZicBit
 
-MuZicBit integra únicamente tipografías de licencia abierta y respetuosa con la redistribución en la aplicación. Asimismo, permite al usuario importar fuentes locales desde su dispositivo o descargar opcionalmente fuentes desde Fontsource / jsDelivr en formato TTF.
+MuZicBit integra únicamente tipografías con licencias compatibles con distribución propietaria y redistribución en la aplicación. Asimismo, permite al usuario importar fuentes locales desde su dispositivo o descargar opcionalmente fuentes desde Fontsource / jsDelivr en formato TTF.
 
 ## 1. Fuente predeterminada del sistema
 
@@ -25,4 +25,4 @@ MuZicBit integra únicamente tipografías de licencia abierta y respetuosa con l
 
 - Catálogo: `https://api.fontsource.org/v1/fonts`
 - Descarga de fuentes TTF offline: `https://cdn.jsdelivr.net/fontsource/fonts/`
-- Cada fuente del catálogo muestra su licencia declarada (habitualmente **SIL OFL 1.1**, **Apache-2.0** o **MIT**) antes de descargarla y en su ficha de detalles una vez instalada offline en `filesDir/fonts/downloaded/`.
+- Cada fuente del catálogo muestra su licencia declarada (habitualmente **SIL OFL 1.1** o **Apache-2.0**) antes de descargarla y en su ficha de detalles una vez instalada offline en `filesDir/fonts/downloaded/`.

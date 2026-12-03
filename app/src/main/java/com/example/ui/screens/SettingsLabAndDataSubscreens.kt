@@ -146,7 +146,7 @@ internal fun AudioEqSettingsSubscreen(
     var showSupportedFormatsDialog by remember { mutableStateOf(false) }
     SettingsSectionCard(title = "Decodificador de audio") {
         Text(
-            text = "Prioridad entre el decodificador nativo Android MediaCodec y la extensión FFmpeg de Media3 para ALAC, Vorbis, Opus, AC-3, E-AC-3, DTS y TrueHD.",
+            text = "Prioridad entre el decodificador nativo Android MediaCodec y extensiones de Media3 compatibles en el dispositivo.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -171,7 +171,7 @@ internal fun AudioEqSettingsSubscreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "Nota de almacenamiento: el decodificador FFmpeg integrado añade ~2.8 MB en librerías nativas (arm64-v8a / armeabi-v7a) al APK.",
+                text = "Motor nativo basado en Android MediaCodec, Media3 y puentes internos de MuZicBit para DSD (.dsf/.dff) y AIFF en 32-bit Float.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(10.dp)
@@ -1072,7 +1072,10 @@ internal fun BackupAndDataSettingsSubscreen(
 
 @Composable
 internal fun AboutSettingsSubscreen(
-    onOpenLicenseDialog: () -> Unit
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel,
+    onOpenProprietaryLicense: () -> Unit,
+    onOpenThirdPartyLicenses: () -> Unit
 ) {
     SettingsSectionCard(title = "Acerca de / Créditos") {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1080,15 +1083,24 @@ internal fun AboutSettingsSubscreen(
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
-                    text = "Maked by: Zephyr • Open Source",
+                    text = "Maked by: Zephyr",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("credits_text")
                 )
                 Text(
-                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • 100% offline salvo funciones opcionales de red (LRCLIB / Last.fm)",
+                    text = "© 2026 Zephyr. Todos los derechos reservados.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("credits_copyright_text")
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("about_version_text")
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -1102,13 +1114,35 @@ internal fun AboutSettingsSubscreen(
         }
         Spacer(modifier = Modifier.height(6.dp))
         OutlinedButton(
-            onClick = onOpenLicenseDialog,
-            modifier = Modifier.fillMaxWidth()
+            onClick = onOpenProprietaryLicense,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("about_license_button")
         ) {
             AppVectorIcon(AppIcon.GAVEL, contentDescription = null, size = 18.dp)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Licencia Open Source (GNU GPL-3.0) y Fuentes")
+            Text("Licencia de MuZicBit")
         }
+        OutlinedButton(
+            onClick = onOpenThirdPartyLicenses,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("about_third_party_licenses_button")
+        ) {
+            AppVectorIcon(AppIcon.DESCRIPTION, contentDescription = null, size = 18.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Licencias de terceros (${com.example.model.LicenseCatalog.allThirdPartyNotices.size})")
+        }
+    }
+
+    SettingsSectionCard(title = "Opciones de licencia") {
+        SettingSwitchRow(
+            title = "Mostrar licencia al primer inicio",
+            subtitle = "Solicita aceptar la licencia propietaria al iniciar por primera vez (desactivado por defecto).",
+            checked = settings.showLicenseOnFirstLaunch,
+            onCheckedChange = { settingsViewModel.setShowLicenseOnFirstLaunch(it) },
+            modifier = Modifier.testTag("about_first_launch_license_switch")
+        )
     }
 
     SettingsSectionCard(title = "Licencias de fuentes incluidas") {

@@ -323,7 +323,7 @@ class CapabilityManager(
                 CapabilityDescriptor(
                     id = CapabilityIds.TYPOGRAPHY_BASIC,
                     title = "Fuentes esenciales y del sistema",
-                    description = "Selector base de fuente del sistema y fuentes integradas open source.",
+                    description = "Selector base de fuente del sistema y tipografías integradas incluidas.",
                     minimumMode = ExperienceMode.SIMPLE,
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = false

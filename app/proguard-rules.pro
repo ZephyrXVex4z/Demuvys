@@ -21,12 +21,8 @@
 -keep class org.koin.** { *; }
 -keep class com.example.di.** { *; }
 
-# Media3 / ExoPlayer / MediaLibraryService / AudioProcessors / FFmpeg Decoder
+# Media3 / ExoPlayer / MediaLibraryService / AudioProcessors
 -keep class androidx.media3.** { *; }
--keep class androidx.media3.decoder.ffmpeg.** { *; }
--keepclassmembers class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
-    java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
-}
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

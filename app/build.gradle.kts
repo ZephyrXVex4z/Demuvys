@@ -141,7 +141,6 @@ dependencies {
   implementation(libs.play.services.cast.framework)
   implementation(libs.androidx.mediarouter)
   implementation(libs.nanohttpd)
-  implementation(libs.jellyfin.media3.ffmpeg)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.paging.compose)
   implementation(libs.androidx.paging.runtime)

@@ -635,7 +635,7 @@ private fun FontsourceCatalogTabContent(
                 )
                 Text(
                     text = if (internetEnabled) {
-                        "Catálogo público open-source (TTF vía CDN jsDelivr, sin API key)"
+                        "Catálogo público de Fontsource (TTF vía CDN jsDelivr, sin API key)"
                     } else {
                         "Desactivado (100% offline, 0 peticiones de red)"
                     },

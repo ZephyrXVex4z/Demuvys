@@ -71,8 +71,6 @@ import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
-import com.example.model.BuiltInFontCatalog
-import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LastFmCredentialStatus
 import com.example.model.LastFmQueueSummary
 import com.example.model.UserSettings
@@ -162,10 +160,10 @@ fun SettingsScreen(
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
     var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
+    var aboutSubPage by rememberSaveable { mutableStateOf(AboutSubPage.NONE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
 
-    var showLicenseDialog by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showDspSheet by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
@@ -199,12 +197,16 @@ fun SettingsScreen(
             activeCategoryId = null
             showHiddenSongsPage = false
             showLyricsProvidersPage = false
+            aboutSubPage = AboutSubPage.NONE
         } else {
             if (activeCategory != SettingsCategory.LIBRARY) {
                 showHiddenSongsPage = false
             }
             if (activeCategory != SettingsCategory.LYRICS) {
                 showLyricsProvidersPage = false
+            }
+            if (activeCategory != SettingsCategory.ABOUT) {
+                aboutSubPage = AboutSubPage.NONE
             }
         }
     }
@@ -215,7 +217,12 @@ fun SettingsScreen(
         }
     }
 
-    PredictiveBackHandler(enabled = showHiddenSongsPage || showLyricsProvidersPage || activeCategory != null) { progressFlow ->
+    PredictiveBackHandler(
+        enabled = showHiddenSongsPage ||
+            showLyricsProvidersPage ||
+            aboutSubPage != AboutSubPage.NONE ||
+            activeCategory != null
+    ) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
                 backPreviewProgress = backEvent.progress
@@ -224,6 +231,7 @@ fun SettingsScreen(
             when {
                 showHiddenSongsPage -> showHiddenSongsPage = false
                 showLyricsProvidersPage -> showLyricsProvidersPage = false
+                aboutSubPage != AboutSubPage.NONE -> aboutSubPage = AboutSubPage.NONE
                 else -> activeCategoryId = null
             }
         } catch (e: CancellationException) {
@@ -329,19 +337,21 @@ fun SettingsScreen(
     }
 
     AnimatedContent(
-        targetState = Triple(
-            activeCategory,
-            showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY,
-            showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS
+        targetState = SettingsNavState(
+            category = activeCategory,
+            hiddenSongs = showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY,
+            lyricsProviders = showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS,
+            aboutPage = if (activeCategory == SettingsCategory.ABOUT) aboutSubPage else AboutSubPage.NONE
         ),
         transitionSpec = {
             when (animLevel) {
                 AnimationLevel.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())
                 AnimationLevel.REDUCED -> fadeIn(tween(150)) togetherWith fadeOut(tween(120))
                 AnimationLevel.NORMAL -> {
-                    val forward = (initialState.first == null && targetState.first != null) ||
-                        (!initialState.second && targetState.second) ||
-                        (!initialState.third && targetState.third)
+                    val forward = (initialState.category == null && targetState.category != null) ||
+                        (!initialState.hiddenSongs && targetState.hiddenSongs) ||
+                        (!initialState.lyricsProviders && targetState.lyricsProviders) ||
+                        (initialState.aboutPage == AboutSubPage.NONE && targetState.aboutPage != AboutSubPage.NONE)
                     if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
                             (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(160)))
@@ -354,7 +364,7 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders) ->
+    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, activeAboutPage) ->
         if (selectedCategory == null) {
             val filteredCategories = remember(
                 searchQuery,
@@ -520,6 +530,30 @@ fun SettingsScreen(
                 settings = settings,
                 settingsViewModel = settingsViewModel,
                 onBack = { showLyricsProvidersPage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
+        } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.PROPRIETARY_LICENSE) {
+            MuZicBitLicenseSubscreen(
+                onBack = { aboutSubPage = AboutSubPage.NONE },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
+        } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.THIRD_PARTY_LICENSES) {
+            ThirdPartyLicensesSubscreen(
+                onBack = { aboutSubPage = AboutSubPage.NONE },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -707,47 +741,15 @@ fun SettingsScreen(
                         )
 
                         SettingsCategory.ABOUT -> AboutSettingsSubscreen(
-                            onOpenLicenseDialog = { showLicenseDialog = true }
+                            settings = settings,
+                            settingsViewModel = settingsViewModel,
+                            onOpenProprietaryLicense = { aboutSubPage = AboutSubPage.PROPRIETARY_LICENSE },
+                            onOpenThirdPartyLicenses = { aboutSubPage = AboutSubPage.THIRD_PARTY_LICENSES }
                         )
                     }
                 }
             }
         }
-    }
-
-    if (showLicenseDialog) {
-        val fontLicensesText = remember {
-            BuiltInFontCatalog.licenseNotices.joinToString("\n") { n ->
-                "• ${n.familyName}: ${n.licenseName}"
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showLicenseDialog = false },
-            title = { Text("Licencia GNU GPL-3.0 y Fuentes") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        """
-                        MuZicBit — Maked by: Zephyr • Open Source
-                        Licencia: GNU General Public License v3.0 (GPL-3.0)
-                        https://www.gnu.org/licenses/gpl-3.0.html
-
-                        Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia, o cualquier versión posterior.
-
-                        Este programa se distribuye sin garantía alguna. Es offline por defecto salvo búsqueda opcional de letras (LRCLIB), Last.fm o Fontsource.
-                        $LASTFM_PRIVACY_DISCLOSURE.
-
-                        Licencias tipográficas incluidas (FONT_LICENSES.md):
-                        $fontLicensesText
-                        """.trimIndent(),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLicenseDialog = false }) { Text("Cerrar") }
-            }
-        )
     }
 
     if (showDiagnosticsSheet) {
@@ -983,5 +985,12 @@ private fun categorySubtitle(
         else -> "Last.fm activo (sin sesión) • Red ${if (settings.lastFm.networkEnabled) "ON" else "OFF"}"
     }
     SettingsCategory.BACKUP_DATA -> "JSON offline • $scrobbleCount scrobbles registrados"
-    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • GNU GPL-3.0 • Offline (servicios opcionales)"
+    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • © 2026 Zephyr • Software propietario"
 }
+
+private data class SettingsNavState(
+    val category: SettingsCategory?,
+    val hiddenSongs: Boolean,
+    val lyricsProviders: Boolean,
+    val aboutPage: AboutSubPage
+)

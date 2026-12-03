@@ -403,7 +403,7 @@ data class FontLicenseNotice(
 )
 
 /**
- * Definiciones integradas por defecto (Sistema + fuentes open source ligeras incluidas en res/font/).
+ * Definiciones integradas por defecto (Sistema + fuentes tipográficas ligeras incluidas en res/font/).
  */
 object BuiltInFontCatalog {
     val entries: List<FontFamilyRecord> = listOf(
@@ -604,7 +604,7 @@ object BuiltInFontCatalog {
             notes = when (rec.id) {
                 FontIds.SYSTEM_DEFAULT -> "Usa la familia sans-serif nativa configurada por Android en el dispositivo."
                 FontIds.ROBOTO_FLEX -> "Google Fonts • Licencia Apache 2.0 (fuente variable OpenType)."
-                else -> "Fuente de código abierto empaquetada localmente bajo ${rec.licenseName}."
+                else -> "Tipografía empaquetada localmente bajo ${rec.licenseName}."
             }
         )
     }

@@ -834,7 +834,7 @@ fun SupportedFormatsInfoDialog(
                         modifier = Modifier.padding(10.dp)
                     ) {
                         Text(
-                            text = "Reproducción directa (Nativo MediaCodec + FFmpeg)",
+                            text = "Reproducción directa (Android MediaCodec + Media3)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary

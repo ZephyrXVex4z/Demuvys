@@ -1460,4 +1460,20 @@ class SettingsViewModel(
     fun refreshCastDevices() {
         castManager?.refreshDevices()
     }
+
+    // ==========================================
+    // Licencia propietaria de MuZicBit
+    // ==========================================
+
+    fun setShowLicenseOnFirstLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setShowLicenseOnFirstLaunch(enabled)
+        }
+    }
+
+    fun acceptAppLicense() {
+        viewModelScope.launch {
+            settingsRepository.acceptAppLicense()
+        }
+    }
 }

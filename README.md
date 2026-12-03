@@ -1,9 +1,10 @@
-# MuZicBit — Reproductor de Música Hi-Res (Open Source)
+# MuZicBit — Reproductor de Música Hi-Res
 
-**Maked by: Zephyr • Open Source**  
-Licencia: **GNU GPL-3.0**
+**Maked by: Zephyr**  
+**© 2026 Zephyr. Todos los derechos reservados.**  
+Licencia: **Software propietario, todos los derechos reservados** (distribución exclusiva desde el sitio web oficial).
 
-MuZicBit es un reproductor de música local **100% offline salvo la búsqueda opcional de letras** (mediante LRCLIB activable manualmente por el usuario; sin telemetría ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
+MuZicBit es un reproductor de música local **100% offline salvo funciones opcionales de red** (letras, fuentes o metadatos activables manualmente por el usuario; sin telemetría ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
 
 ---
 
@@ -50,7 +51,7 @@ MuZicBit es un reproductor de música local **100% offline salvo la búsqueda op
    - 13 presets integrados + creación, edición, borrado, importación/exportación JSON y asignación automática por canción o álbum.
 
 5. **Sistema completo de Tipografía, Interfaz Material 3 Expressive + Terminal `.zx`**
-   - **Fuente del sistema** por defecto (`FontFamily.Default`) + fuentes ligeras de código abierto incluidas (`Roboto Flex`, `Plus Jakarta Sans`, `Space Grotesk`, `Playfair Display`, `JetBrains Mono`, `Inter`, `Poppins`, `Nunito`, `Lora`, `Fira Code`), documentadas en `FONT_LICENSES.md`.
+   - **Fuente del sistema** por defecto (`FontFamily.Default`) + tipografías ligeras incluidas (`Roboto Flex`, `Plus Jakarta Sans`, `Space Grotesk`, `Playfair Display`, `JetBrains Mono`, `Inter`, `Poppins`, `Nunito`, `Lora`, `Fira Code`), documentadas en `FONT_LICENSES.md` y dentro de la app en **Ajustes → Acerca de y créditos → Licencias de terceros**.
    - **Importación local (SAF)**: admite `.ttf`, `.otf` y `.ttc` con validación binaria OpenType/TrueType (`FontFileParser`), ejes variables (`wght`/`slnt`), favoritas, renombrado y borrado físico seguro.
    - **Buscador opcional Fontsource**: desactivado por defecto (0 peticiones de red); al activarse permite explorar el catálogo público, previsualizar y descargar TTF offline vía CDN jsDelivr.
    - **Zonas, escalas, colores y presets**: zonas independientes (`Toda la app`, `Títulos`, `Cuerpo`, `Reproductor`, `Letras`, `Terminal`, `Números y tiempos` con dígitos tabulares `tnum`), escala global (`80–150%`), seguir tamaño del sistema, 5 presets incluidos (`Sistema`, `Moderno`, `Minimalista`, `Editorial`, `Código`), presets propios y paquetes portables JSON.
@@ -100,16 +101,10 @@ app/src/main/java/com/example/
 
 ---
 
-## Cómo compilar el APK
+## Licencia y distribución
 
-1. Abre la carpeta raíz del proyecto en **Android Studio** (requiere JDK 11+ y Android SDK 36).
-2. Espera a que Gradle sincronice las dependencias.
-3. Para generar el APK de depuración desde terminal:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-   O para release:
-   ```bash
-   ./gradlew assembleRelease
-   ```
-4. El APK compilado quedará en `app/build/outputs/apk/debug/app-debug.apk`.
+**Software propietario, todos los derechos reservados.**  
+Consulta el archivo [`LICENSE`](LICENSE) en la raíz del repositorio privado o dentro de la aplicación en **Ajustes → Acerca de y créditos → Licencia de MuZicBit**.  
+MuZicBit se distribuye únicamente a través del sitio web oficial de distribución. Queda prohibida la redistribución, descompilación o publicación no autorizada del código fuente o de sus compilados binarios.
+
+© 2026 Zephyr. Todos los derechos reservados.

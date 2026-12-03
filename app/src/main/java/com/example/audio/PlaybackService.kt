@@ -55,7 +55,7 @@ import org.koin.android.ext.android.inject
 /**
  * Servicio en segundo plano basado en Media3 MediaLibraryService:
  * - Configura ExoPlayer con cadena completa de AudioProcessors en 32-bit float (sin alteraciones).
- * - Prioriza decodificador nativo (MediaCodec) y utiliza Jellyfin FFmpeg como respaldo según preferencia.
+ * - Prioriza decodificador nativo (MediaCodec) con modos de extensión estándar de Media3 según preferencia.
  * - Integra CastPlayer de Media3 manteniendo sesión multimedia, notificación y pantalla de bloqueo.
  * - Provee árbol navegable y búsqueda offline para Android Auto.
  */

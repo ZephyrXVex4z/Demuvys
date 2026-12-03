@@ -771,5 +771,7 @@ data class UserSettings(
     val lyricsProviderPrefs: List<LyricsProviderPref> = LyricsProviderCodec.defaultPrefs(),
     val ratingSettings: RatingSettings = RatingSettings(),
     val onlineRatingSettings: OnlineRatingSettings = OnlineRatingSettings(),
-    val castSettings: CastSettings = CastSettings()
+    val castSettings: CastSettings = CastSettings(),
+    val showLicenseOnFirstLaunch: Boolean = false,
+    val hasAcceptedLicense: Boolean = false
 )

@@ -101,6 +101,7 @@ import com.example.ui.screens.DjConsoleScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExperienceOnboardingScreen
 import com.example.ui.screens.FileExplorerScreen
+import com.example.ui.screens.FirstLaunchLicenseDialog
 import com.example.ui.screens.LastFmActivityScreen
 import com.example.ui.screens.LastFmDiscoverScreen
 import com.example.ui.screens.LibraryScreen
@@ -687,6 +688,12 @@ private fun ZephyrRootApp(
                     }
                 }
             }
+        }
+
+        if (settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense) {
+            FirstLaunchLicenseDialog(
+                onAccept = { settingsViewModel.acceptAppLicense() }
+            )
         }
     }
 }

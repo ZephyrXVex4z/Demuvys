@@ -996,7 +996,7 @@ class OnlineLyricsRepository(
                 requestMethod = "GET"
                 connectTimeout = 7000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "MuZicBit/1.5 (Android; Open Source)")
+                setRequestProperty("User-Agent", "MuZicBit/${com.example.BuildConfig.VERSION_NAME} (Android; Zephyr)")
                 setRequestProperty("Accept", "application/json")
             }
             return try {

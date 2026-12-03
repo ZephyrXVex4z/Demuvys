@@ -242,6 +242,8 @@ class SettingsRepository(private val context: Context) {
         val RATING_SETTINGS_JSON = stringPreferencesKey("rating_settings_json")
         val ONLINE_RATING_SETTINGS_JSON = stringPreferencesKey("online_rating_settings_json")
         val CAST_SETTINGS_JSON = stringPreferencesKey("cast_settings_json")
+        val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
+        val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
 
     val settingsFlow: Flow<UserSettings> = context.zephyrDataStore.data.map { prefs ->
@@ -416,7 +418,9 @@ class SettingsRepository(private val context: Context) {
             lyricsProviderPrefs = LyricsProviderCodec.decode(prefs[Keys.LYRICS_PROVIDERS_JSON]),
             ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON]),
             onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON]),
-            castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON])
+            castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON]),
+            showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
+            hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
     }
 
@@ -1019,10 +1023,30 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(s.ratingSettings)
             prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)
             prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(s.castSettings).toString()
+            prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
+            prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun setShowLicenseOnFirstLaunch(enabled: Boolean) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = enabled
+        }
+    }
+
+    suspend fun acceptAppLicense() {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.HAS_ACCEPTED_LICENSE] = true
+        }
+    }
+
+    suspend fun resetLicenseAcceptance() {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.HAS_ACCEPTED_LICENSE] = false
+        }
     }
 
     suspend fun updateCastSettings(
