@@ -907,7 +907,7 @@ fun PersistentMiniPlayer(
             }
             MiniPlayerProgressLine(
                 durationMs = playbackState.durationMs,
-                fallbackPositionMs = playbackState.positionMs,
+                fallbackPositionMs = 0L,
                 positionMsFlow = positionMsFlow
             )
         }

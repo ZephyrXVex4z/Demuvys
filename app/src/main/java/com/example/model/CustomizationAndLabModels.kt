@@ -120,6 +120,22 @@ enum class ExperimentalVisualizerStyle(val key: String, val label: String) {
     }
 }
 
+enum class PerformanceMode(val key: String, val label: String, val description: String) {
+    AUTO("auto", "Automático", "Ajusta efectos si JankStats detecta tirones sostenidos"),
+    MAX("max", "Máximo", "Todos los efectos visuales y 60 fps sin degradación"),
+    BALANCED("balanced", "Equilibrado", "Blur ligero y animaciones fluidas de bajo coste"),
+    LOW("low", "Fluidez extrema", "Minimiza blur, brillo y partículas para máxima estabilidad");
+
+    companion object {
+        fun fromKey(key: String?): PerformanceMode = when (key?.trim()?.lowercase()) {
+            "max", "alto", "high" -> MAX
+            "balanced", "equilibrado", "normal" -> BALANCED
+            "low", "bajo", "fluidez", "min" -> LOW
+            else -> AUTO
+        }
+    }
+}
+
 data class ZephyrLabSettings(
     val lufsAnalysisEnabled: Boolean = false,
     val convolverEnabled: Boolean = false,
@@ -128,7 +144,9 @@ data class ZephyrLabSettings(
     val convolverMixPercent: Int = 35,
     val convolverPreampDb: Float = 0f,
     val experimentalVisualizerStyle: ExperimentalVisualizerStyle = ExperimentalVisualizerStyle.SPECTRUM,
-    val lyricsFpsMeterEnabled: Boolean = false
+    val lyricsFpsMeterEnabled: Boolean = false,
+    val perfMonitorEnabled: Boolean = false,
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO
 )
 
 data class LufsTelemetry(
@@ -245,6 +263,8 @@ object CustomizationAndLabCodec {
         put("convolverPreampDb", l.convolverPreampDb.toDouble())
         put("experimentalVisualizerStyle", l.experimentalVisualizerStyle.key)
         put("lyricsFpsMeterEnabled", l.lyricsFpsMeterEnabled)
+        put("perfMonitorEnabled", l.perfMonitorEnabled)
+        put("performanceMode", l.performanceMode.key)
     }
 
     fun decodeLab(obj: JSONObject?): ZephyrLabSettings {
@@ -259,7 +279,9 @@ object CustomizationAndLabCodec {
             experimentalVisualizerStyle = ExperimentalVisualizerStyle.fromKey(
                 obj.optString("experimentalVisualizerStyle", "spectrum")
             ),
-            lyricsFpsMeterEnabled = obj.optBoolean("lyricsFpsMeterEnabled", false)
+            lyricsFpsMeterEnabled = obj.optBoolean("lyricsFpsMeterEnabled", false),
+            perfMonitorEnabled = obj.optBoolean("perfMonitorEnabled", false),
+            performanceMode = PerformanceMode.fromKey(obj.optString("performanceMode", "auto"))
         )
     }
 

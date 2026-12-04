@@ -174,7 +174,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -1429,7 +1430,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -1768,7 +1770,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -2212,7 +2215,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -2434,7 +2438,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -2814,7 +2819,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -3529,7 +3535,8 @@ class ExampleRobolectricTest {
                 ZephyrDatabase.MIGRATION_10_11,
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -3869,7 +3876,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 ZephyrDatabase.MIGRATION_11_12,
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -4546,7 +4554,8 @@ class ExampleRobolectricTest {
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
             .addMigrations(
                 ZephyrDatabase.MIGRATION_12_13,
-                ZephyrDatabase.MIGRATION_13_14
+                ZephyrDatabase.MIGRATION_13_14,
+                ZephyrDatabase.MIGRATION_14_15
             )
             .allowMainThreadQueries()
             .build()
@@ -5041,7 +5050,7 @@ class ExampleRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbFile.name)
-            .addMigrations(ZephyrDatabase.MIGRATION_13_14)
+            .addMigrations(ZephyrDatabase.MIGRATION_13_14, ZephyrDatabase.MIGRATION_14_15)
             .allowMainThreadQueries()
             .build()
 

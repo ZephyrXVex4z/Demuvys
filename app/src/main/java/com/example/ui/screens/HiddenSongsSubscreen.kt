@@ -298,7 +298,7 @@ fun HiddenSongsSubscreen(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                items(hiddenSongs, key = { it.id }) { item ->
+                items(hiddenSongs, key = { it.id }, contentType = { "hidden_song_row" }) { item ->
                     val isSelected = item.id in selectedIds
                     HiddenSongRow(
                         item = item,

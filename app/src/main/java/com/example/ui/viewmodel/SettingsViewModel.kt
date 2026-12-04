@@ -89,6 +89,7 @@ import com.example.model.DiscogsCredentialStatus
 import com.example.model.LibraryOnlineRefreshProgress
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OnlineLyricsMode
+import com.example.model.PerformanceMode
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
@@ -97,6 +98,8 @@ import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.ZephyrLabSettings
+import com.example.performance.PerformanceTelemetrySnapshot
+import com.example.performance.ZephyrPerformanceMonitor
 import com.example.widget.ZephyrWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -129,8 +132,12 @@ class SettingsViewModel(
     private val iconPackManager: IconPackManager? = null,
     private val fontRepository: FontRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
-    private val castManager: ZephyrCastManager? = null
+    private val castManager: ZephyrCastManager? = null,
+    private val performanceMonitor: ZephyrPerformanceMonitor? = null
 ) : ViewModel() {
+
+    val performanceSnapshot: StateFlow<PerformanceTelemetrySnapshot> =
+        performanceMonitor?.snapshot ?: MutableStateFlow(PerformanceTelemetrySnapshot()).asStateFlow()
 
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
@@ -634,7 +641,27 @@ class SettingsViewModel(
     fun deleteCustomLyricsPreset(name: String) = viewModelScope.launch { settingsRepository.deleteCustomLyricsPreset(name) }
     fun setSongLyricsOffset(songUri: String, offsetMs: Long) = viewModelScope.launch { settingsRepository.setSongLyricsOffset(songUri, offsetMs) }
     fun adjustSongLyricsOffset(songUri: String, deltaMs: Long) = viewModelScope.launch { settingsRepository.adjustSongLyricsOffset(songUri, deltaMs) }
+    fun setLyricsOutputLatency(deviceType: AudioOutputDeviceType, latencyMs: Long) = viewModelScope.launch {
+        settingsRepository.setLyricsOutputLatency(deviceType, latencyMs)
+    }
+    fun resetLyricsOutputLatency(deviceType: AudioOutputDeviceType? = null) = viewModelScope.launch {
+        settingsRepository.resetLyricsOutputLatency(deviceType)
+    }
     fun resetLyricsSettings() = viewModelScope.launch { settingsRepository.resetLyricsSettings() }
+
+    fun setPerformanceMode(mode: PerformanceMode) = viewModelScope.launch {
+        settingsRepository.setPerformanceMode(mode)
+        performanceMonitor?.setMonitoring(settings.value.zephyrLab.perfMonitorEnabled, mode)
+    }
+
+    fun setPerfMonitorEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepository.setPerfMonitorEnabled(enabled)
+        performanceMonitor?.setMonitoring(enabled, settings.value.zephyrLab.performanceMode)
+    }
+
+    fun resetAutoPerformanceDowngrade() {
+        performanceMonitor?.resetAutoDowngrade()
+    }
 
     // Gestor de letras guardadas, descarga masiva y mejora masiva de calidad
     fun startBulkLyricsDownload() {

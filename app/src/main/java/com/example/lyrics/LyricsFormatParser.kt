@@ -291,7 +291,12 @@ object LyricsFormatParser {
 
     fun looksLikeRichSyncJson(raw: String): Boolean {
         val t = raw.trimStart()
-        if (!t.startsWith("{") && !t.startsWith("[")) return false
+        val looksStructuralJson = when {
+            t.startsWith("{") -> true
+            t.startsWith("[") -> t.drop(1).trimStart().let { it.startsWith("{") || it.startsWith("]") }
+            else -> false
+        }
+        if (!looksStructuralJson) return false
         return parseRichSyncJson(t) != null
     }
 
@@ -333,9 +338,14 @@ object LyricsFormatParser {
      * - Objeto `{ richsync|lines|l|body|subtitles: [...] }`
      * - Variantes con `startTimeMs`/`endTimeMs` + `words`/`segments` y traducciones opcionales (`t`/`translation`/`romanization`)
      */
-    fun parseRichSyncJson(rawJson: String, sourceLabel: String = "richsync"): LrcDocument? {
+    fun parseRichSyncJson(rawJson: String, sourceLabel: String = "richsync"): LrcDocument? = runCatching {
         val trimmed = rawJson.trim()
-        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+        val looksStructuralJson = when {
+            trimmed.startsWith("{") -> true
+            trimmed.startsWith("[") -> trimmed.drop(1).trimStart().let { it.startsWith("{") || it.startsWith("]") }
+            else -> false
+        }
+        if (!looksStructuralJson) return@runCatching null
 
         val parsedLines = mutableListOf<LrcLine>()
         var offsetMs = 0L
@@ -343,12 +353,12 @@ object LyricsFormatParser {
         val lineArray: JSONArray = when {
             trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull()
             trimmed.startsWith("{") -> {
-                val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+                val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return@runCatching null
                 offsetMs = root.optLong("offsetMs", root.optLong("offset", 0L))
                 extractRichSyncArray(root)
             }
             else -> null
-        } ?: return null
+        } ?: return@runCatching null
 
         for (i in 0 until lineArray.length()) {
             val item = lineArray.optJSONObject(i) ?: continue
@@ -422,15 +432,15 @@ object LyricsFormatParser {
             )
         }
 
-        if (parsedLines.isEmpty()) return null
+        if (parsedLines.isEmpty()) return@runCatching null
         val sorted = finalizeDocumentLines(parsedLines)
-        return LrcDocument(
+        LrcDocument(
             lines = sorted,
             offsetMs = offsetMs,
             isPlainOnly = false,
             sourceLabel = sourceLabel
         )
-    }
+    }.getOrNull()
 
     /**
      * Parsea QRC en texto plano: `[lineStartMs,lineDurMs]word(wStartMs,wDurMs)...`
@@ -597,7 +607,7 @@ object LyricsFormatParser {
                 w.endMs != Long.MAX_VALUE -> w.endMs
                 nextStart != null -> nextStart.coerceAtLeast(w.startMs + 40L)
                 lineEndMs != null -> lineEndMs.coerceAtLeast(w.startMs + 40L)
-                else -> w.startMs + 500L
+                else -> Long.MAX_VALUE
             }
             w.copy(endMs = resolvedEnd)
         }
@@ -629,6 +639,19 @@ object LyricsFormatParser {
                 primary
             }
             i = j
+        }
+        for (idx in merged.indices) {
+            val line = merged[idx]
+            if (line.words.isNotEmpty()) {
+                val nextLineStartMs = merged.getOrNull(idx + 1)?.timestampMs
+                merged[idx] = line.copy(
+                    words = LrcParser.normalizeLineWordSpans(
+                        words = line.words,
+                        lineStartMs = line.timestampMs,
+                        nextLineStartMs = nextLineStartMs
+                    )
+                )
+            }
         }
         return merged
     }

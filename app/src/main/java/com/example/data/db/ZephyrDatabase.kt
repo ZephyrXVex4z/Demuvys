@@ -36,7 +36,7 @@ import com.example.model.DefaultSmartPlaylists
         SongRatingEntity::class,
         OnlineRatingCacheEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -536,6 +536,23 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v14 a v15:
+         * - Añade índices SQLite en columnas de búsqueda y ordenamiento frecuentes de `songs`
+         *   (`albumArtist`, `genre`, `year`, `durationMs`, `dateAdded`, `sampleRate`, `format`).
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_albumArtist` ON `songs` (`albumArtist`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_genre` ON `songs` (`genre`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_year` ON `songs` (`year`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_durationMs` ON `songs` (`durationMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_dateAdded` ON `songs` (`dateAdded`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_sampleRate` ON `songs` (`sampleRate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_format` ON `songs` (`format`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -555,7 +572,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
-                    MIGRATION_13_14
+                    MIGRATION_13_14,
+                    MIGRATION_14_15
                 )
                 .build()
         }

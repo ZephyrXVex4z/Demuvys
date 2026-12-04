@@ -206,7 +206,11 @@ fun StatsAndHistorySheet(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            itemsIndexed(recentSongs.take(8), key = { _, s -> "rec_${s.id}" }) { idx, song ->
+                            itemsIndexed(
+                                items = recentSongs.take(8),
+                                key = { _, s -> "rec_${s.id}" },
+                                contentType = { _, _ -> "compact_song_row" }
+                            ) { idx, song ->
                                 CompactPlayableRow(
                                     title = song.title,
                                     subtitle = "${song.artist} • ${song.playCount} rep.",
@@ -225,7 +229,7 @@ fun StatsAndHistorySheet(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            items(topArtists.take(8), key = { "art_${it.artistName}" }) { artist ->
+                            items(topArtists.take(8), key = { "art_${it.artistName}" }, contentType = { "top_artist_card" }) { artist ->
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                                 ) {
@@ -258,7 +262,7 @@ fun StatsAndHistorySheet(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            items(topAlbums.take(8), key = { "alb_${it.albumName}" }) { album ->
+                            items(topAlbums.take(8), key = { "alb_${it.albumName}" }, contentType = { "top_album_card" }) { album ->
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                                 ) {
@@ -306,7 +310,11 @@ fun StatsAndHistorySheet(
                                 )
                             }
                         } else {
-                            itemsIndexed(topSongs, key = { _, s -> "top_${s.id}" }) { idx, song ->
+                            itemsIndexed(
+                                items = topSongs,
+                                key = { _, s -> "top_${s.id}" },
+                                contentType = { _, _ -> "compact_song_row" }
+                            ) { idx, song ->
                                 CompactPlayableRow(
                                     title = "${idx + 1}. ${song.title}",
                                     subtitle = "${song.artist} • ${song.playCount} rep. (${formatStatsDuration(song.totalPlayedMs)})",
@@ -328,7 +336,7 @@ fun StatsAndHistorySheet(
                                     }
                                 }
                             }
-                            items(history, key = { it.historyId }) { entry ->
+                            items(history, key = { it.historyId }, contentType = { "history_row" }) { entry ->
                                 val stamp = dateFmt.format(Date(entry.playedAt))
                                 val extra = if (entry.listenedMs > 1000L) " • ${formatStatsDuration(entry.listenedMs)}" else ""
                                 CompactPlayableRow(
@@ -384,7 +392,7 @@ fun StatsAndHistorySheet(
                                 )
                             }
                         } else {
-                            items(recentScrobbles, key = { "scr_${it.id}" }) { sc ->
+                            items(recentScrobbles, key = { "scr_${it.id}" }, contentType = { "scrobble_card" }) { sc ->
                                 val stamp = dateFmt.format(Date(sc.playedAtEpochSec * 1000L))
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -509,7 +517,8 @@ fun StatsAndHistorySheet(
                             val topSongsList = ratingStats.topRatedSongs.map { it.first }
                             itemsIndexed(
                                 items = ratingStats.topRatedSongs,
-                                key = { _, pair -> "rated_${pair.first.id}_${pair.second.stableKey}" }
+                                key = { _, pair -> "rated_${pair.first.id}_${pair.second.stableKey}" },
+                                contentType = { _, _ -> "rated_song_row" }
                             ) { idx, (song, ratingEntry) ->
                                 CompactPlayableRow(
                                     title = "${idx + 1}. ${song.title}",
@@ -617,7 +626,7 @@ fun LibraryToolsSheet(
                             item {
                                 Text("Niveles de fidelidad", style = MaterialTheme.typography.titleSmall)
                             }
-                            items(q.tiers) { tier ->
+                            items(q.tiers, key = { "tier_${it.label}" }, contentType = { "quality_tier_card" }) { tier ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                                     Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -638,7 +647,7 @@ fun LibraryToolsSheet(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text("Formatos", style = MaterialTheme.typography.titleSmall)
                             }
-                            items(q.formats) { fmt ->
+                            items(q.formats, key = { "fmt_${it.format}" }, contentType = { "quality_format_card" }) { fmt ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -667,7 +676,7 @@ fun LibraryToolsSheet(
                                 ToolEmptyMessage("No se encontraron archivos idénticos por hash SHA-256.")
                             }
                         } else {
-                            items(summary.duplicateGroups, key = { it.hash }) { grp ->
+                            items(summary.duplicateGroups, key = { it.hash }, contentType = { "duplicate_group_card" }) { grp ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -706,7 +715,7 @@ fun LibraryToolsSheet(
                                 ToolEmptyMessage("Todos los álbumes tienen numeración completa.")
                             }
                         } else {
-                            items(summary.incompleteAlbums, key = { it.albumName }) { alb ->
+                            items(summary.incompleteAlbums, key = { it.albumName }, contentType = { "incomplete_album_card" }) { alb ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -740,7 +749,7 @@ fun LibraryToolsSheet(
                                 ToolEmptyMessage("Todas las pistas tienen sus metadatos principales completos.")
                             }
                         } else {
-                            items(summary.missingMetadata, key = { it.song.id }) { rep ->
+                            items(summary.missingMetadata, key = { it.song.id }, contentType = { "missing_metadata_card" }) { rep ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -781,7 +790,7 @@ fun LibraryToolsSheet(
                                     Text("Eliminar ${summary.brokenFiles.size} registros rotos de Room")
                                 }
                             }
-                            items(summary.brokenFiles, key = { it.song.id }) { broken ->
+                            items(summary.brokenFiles, key = { it.song.id }, contentType = { "broken_file_card" }) { broken ->
                                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

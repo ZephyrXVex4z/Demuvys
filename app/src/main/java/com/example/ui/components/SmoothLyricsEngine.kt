@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.os.Build
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -24,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -44,15 +49,22 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +78,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import com.example.model.EffectsLevel
 import com.example.model.LrcLine
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
@@ -73,12 +86,14 @@ import com.example.model.LyricsLineTransition
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
+import com.example.ui.theme.LocalEffectsLevel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -559,9 +574,7 @@ fun SmoothLyricsLineContainer(
     }
 }
 
-/**
- * Datos pre-medidos de una palabra/segmento dentro de una línea de letra para dibujo directo en Canvas.
- */
+@Immutable
 data class MeasuredWordPiece(
     val wordIndex: Int,
     val text: String,
@@ -580,12 +593,86 @@ data class MeasuredWordPiece(
     val origin: Offset get() = Offset(leftPx, topPx)
 }
 
+@Immutable
 data class MeasuredLyricsLine(
     val fullLayout: TextLayoutResult,
     val wordPieces: List<MeasuredWordPiece>,
     val piecesByVisualLine: Map<Int, List<MeasuredWordPiece>>,
     val totalVisualLinesWidthPx: Float
 )
+
+private data class GlowHaloKey(
+    val text: String,
+    val fontSizePxBucket: Int,
+    val radiusBucketPx: Int,
+    val typefaceHash: Int,
+    val layoutWidthPx: Int,
+    val layoutHeightPx: Int
+)
+
+private data class GlowHaloBitmapEntry(
+    val imageBitmap: ImageBitmap,
+    val padPx: Int
+)
+
+private object GlobalGlowHaloCache {
+    private val cache = LruCache<GlowHaloKey, GlowHaloBitmapEntry>(32)
+
+    fun getOrCreate(
+        piece: MeasuredWordPiece,
+        fontSizePx: Float,
+        blurRadiusPx: Float,
+        typeface: Typeface?,
+        isFakeBold: Boolean
+    ): GlowHaloBitmapEntry? {
+        val safeRadius = blurRadiusPx.coerceIn(2f, 24f)
+        val radiusBucket = ((safeRadius / 2f).roundToInt() * 2).coerceIn(2, 24)
+        val sizeBucket = fontSizePx.roundToInt().coerceIn(10, 200)
+        val tfHash = (typeface?.hashCode() ?: 0) xor if (isFakeBold) 0x5A5A else 0
+        val key = GlowHaloKey(
+            text = piece.text,
+            fontSizePxBucket = sizeBucket,
+            radiusBucketPx = radiusBucket,
+            typefaceHash = tfHash,
+            layoutWidthPx = piece.layout.size.width,
+            layoutHeightPx = piece.layout.size.height
+        )
+        synchronized(cache) {
+            cache.get(key)?.let { return it }
+        }
+        return runCatching {
+            val padPx = ceil(radiusBucket * 1.4f).toInt().coerceIn(4, 34)
+            val bmpW = (piece.layout.size.width + padPx * 2).coerceIn(8, 1024)
+            val bmpH = (piece.layout.size.height + padPx * 2).coerceIn(8, 512)
+            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            val androidCanvas = android.graphics.Canvas(bitmap)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = fontSizePx
+                textAlign = android.graphics.Paint.Align.LEFT
+                this.typeface = typeface
+                isFakeBoldText = typeface == null && isFakeBold
+                maskFilter = BlurMaskFilter(radiusBucket.toFloat(), BlurMaskFilter.Blur.NORMAL)
+            }
+            val baseline = if (piece.layout.lineCount > 0) {
+                piece.layout.getLineBaseline(0)
+            } else {
+                fontSizePx
+            }
+            androidCanvas.drawText(
+                piece.text,
+                padPx.toFloat(),
+                padPx.toFloat() + baseline,
+                paint
+            )
+            GlowHaloBitmapEntry(bitmap.asImageBitmap(), padPx).also { entry ->
+                synchronized(cache) {
+                    cache.put(key, entry)
+                }
+            }
+        }.getOrNull()
+    }
+}
 
 /**
  * Mapea los spans de palabras de `line.words` sobre un `TextLayoutResult` ya medido,
@@ -713,21 +800,30 @@ fun LyricsCanvasText(
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val useActiveBold = isHighlighted && !isPlainOnly && lyricsSettings.wordByWordHighlight
+    val fxLevel = LocalEffectsLevel.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    // Mantener estilo estable entre estados activo/inactivo para evitar remedir TextLayoutResult en el hilo UI
     val effectiveStyle = remember(
         fontFamily,
         baseWeight,
-        useActiveBold,
         lyricsSettings.fontSizeSp,
         textAlign
     ) {
         TextStyle(
             fontFamily = fontFamily,
-            fontWeight = if (useActiveBold && baseWeight == FontWeight.Bold) FontWeight.ExtraBold else baseWeight,
+            fontWeight = baseWeight,
             fontSize = lyricsSettings.fontSizeSp.sp,
             lineHeight = (lyricsSettings.fontSizeSp * 1.32f).sp,
             textAlign = textAlign
         )
+    }
+    val resolvedTypeface = remember(fontFamilyResolver, fontFamily, baseWeight) {
+        runCatching {
+            fontFamilyResolver.resolve(
+                fontFamily = fontFamily,
+                fontWeight = baseWeight
+            ).value as? Typeface
+        }.getOrNull()
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -773,11 +869,14 @@ fun LyricsCanvasText(
         val layerPaint = remember { Paint() }
         val fontSizePx = with(density) { lyricsSettings.fontSizeSp.sp.toPx() }
         val featherWidthPx = with(density) { 14.dp.toPx() }
+        val haloMaxRadiusPx = with(density) { 10.dp.toPx() }
+        val allowHaloBitmap = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(heightDp.coerceAtLeast(1.dp))
+                .semantics { text = AnnotatedString(line.text) }
         ) {
             val layout = measured.fullLayout
             val f = focusProvider().coerceIn(0f, 1f)
@@ -793,214 +892,292 @@ fun LyricsCanvasText(
                 return@Canvas
             }
 
-        val posMs = effectivePositionProvider()
-        val futureColor = baseLineColor.copy(alpha = 0.42f)
+            val posMs = effectivePositionProvider()
+            val futureColor = baseLineColor.copy(alpha = 0.42f)
 
-        if (line.words.isEmpty() || lyricsSettings.wordEffect == LyricsWordEffect.PROGRESSIVE_FILL) {
-            // Relleno progresivo suave por máscara horizontal (funciona para word-timed y respaldo line-timed)
-            drawText(
-                textLayoutResult = layout,
-                color = futureColor
-            )
+            if (line.words.isEmpty() || lyricsSettings.wordEffect == LyricsWordEffect.PROGRESSIVE_FILL) {
+                // Relleno progresivo suave por máscara horizontal (funciona para word-timed y respaldo line-timed)
+                drawText(
+                    textLayoutResult = layout,
+                    color = futureColor
+                )
 
-            val lineDurationMs = ((nextLineTimestampMs ?: (line.timestampMs + 3600L)) - line.timestampMs)
-                .coerceIn(1000L, 12_000L)
+                val lineDurationMs = ((nextLineTimestampMs ?: (line.timestampMs + 3600L)) - line.timestampMs)
+                    .coerceIn(1000L, 12_000L)
 
-            drawContext.canvas.saveLayer(
-                Rect(0f, 0f, size.width, size.height),
-                layerPaint
-            )
-            drawText(
-                textLayoutResult = layout,
-                brush = sungBrush
-            )
+                drawContext.canvas.saveLayer(
+                    Rect(0f, 0f, size.width, size.height),
+                    layerPaint
+                )
+                drawText(
+                    textLayoutResult = layout,
+                    brush = sungBrush
+                )
 
-            if (measured.wordPieces.isNotEmpty()) {
-                for (v in 0 until layout.lineCount) {
-                    val vTop = layout.getLineTop(v)
-                    val vBottom = layout.getLineBottom(v)
-                    val vLeft = layout.getLineLeft(v)
-                    val vRight = layout.getLineRight(v)
-                    val rowPieces = measured.piecesByVisualLine[v].orEmpty()
+                if (measured.wordPieces.isNotEmpty()) {
+                    for (v in 0 until layout.lineCount) {
+                        val vTop = layout.getLineTop(v)
+                        val vBottom = layout.getLineBottom(v)
+                        val vLeft = layout.getLineLeft(v)
+                        val vRight = layout.getLineRight(v)
+                        val rowPieces = measured.piecesByVisualLine[v].orEmpty()
 
-                    val wipeX: Float = if (rowPieces.isEmpty()) {
-                        vLeft
-                    } else {
-                        var computedX = rowPieces.first().leftPx
-                        var allDone = true
-                        for (pIdx in rowPieces.indices) {
-                            val piece = rowPieces[pIdx]
-                            val prog = computeWordProgress(piece.startMs, piece.endMs, posMs)
-                            if (prog <= 0f) {
-                                allDone = false
-                                break
-                            } else if (prog < 1f) {
-                                allDone = false
-                                computedX = lerp(piece.leftPx, piece.rightPx, prog)
-                                break
-                            } else {
-                                computedX = piece.rightPx
+                        val wipeX: Float = if (rowPieces.isEmpty()) {
+                            vLeft
+                        } else {
+                            var computedX = rowPieces.first().leftPx
+                            var allDone = true
+                            for (pIdx in rowPieces.indices) {
+                                val piece = rowPieces[pIdx]
+                                val prog = computeWordProgress(piece.startMs, piece.endMs, posMs)
+                                if (prog <= 0f) {
+                                    allDone = false
+                                    break
+                                } else if (prog < 1f) {
+                                    allDone = false
+                                    computedX = max(computedX, lerp(piece.leftPx, piece.rightPx, prog))
+                                    break
+                                } else {
+                                    computedX = max(computedX, piece.rightPx)
+                                }
                             }
+                            if (allDone) vRight else computedX
                         }
-                        if (allDone) vRight else computedX
+
+                        applyHorizontalWipeMask(
+                            wipeX = wipeX,
+                            lineLeft = vLeft,
+                            lineRight = vRight,
+                            lineTop = vTop,
+                            lineBottom = vBottom,
+                            canvasWidth = size.width,
+                            featherPx = featherWidthPx
+                        )
                     }
+                } else {
+                    // Respaldo suave distribuido a lo largo de la duración de la línea completa (.lrc normal)
+                    val lineProg = ((posMs - line.timestampMs).toFloat() / lineDurationMs.toFloat()).coerceIn(0f, 1f)
+                    var remainingDist = lineProg * measured.totalVisualLinesWidthPx
+                    for (v in 0 until layout.lineCount) {
+                        val vTop = layout.getLineTop(v)
+                        val vBottom = layout.getLineBottom(v)
+                        val vLeft = layout.getLineLeft(v)
+                        val vRight = layout.getLineRight(v)
+                        val segWidth = (vRight - vLeft).coerceAtLeast(0f)
+                        val wipeX = (vLeft + remainingDist).coerceIn(vLeft, vRight)
+                        remainingDist = (remainingDist - segWidth).coerceAtLeast(0f)
 
-                    applyHorizontalWipeMask(
-                        wipeX = wipeX,
-                        lineLeft = vLeft,
-                        lineRight = vRight,
-                        lineTop = vTop,
-                        lineBottom = vBottom,
-                        canvasWidth = size.width,
-                        featherPx = featherWidthPx
-                    )
+                        applyHorizontalWipeMask(
+                            wipeX = wipeX,
+                            lineLeft = vLeft,
+                            lineRight = vRight,
+                            lineTop = vTop,
+                            lineBottom = vBottom,
+                            canvasWidth = size.width,
+                            featherPx = featherWidthPx
+                        )
+                    }
                 }
-            } else {
-                // Respaldo suave distribuido a lo largo de la duración de la línea completa (.lrc normal)
-                val lineProg = ((posMs - line.timestampMs).toFloat() / lineDurationMs.toFloat()).coerceIn(0f, 1f)
-                var remainingDist = lineProg * measured.totalVisualLinesWidthPx
-                for (v in 0 until layout.lineCount) {
-                    val vTop = layout.getLineTop(v)
-                    val vBottom = layout.getLineBottom(v)
-                    val vLeft = layout.getLineLeft(v)
-                    val vRight = layout.getLineRight(v)
-                    val segWidth = (vRight - vLeft).coerceAtLeast(0f)
-                    val wipeX = (vLeft + remainingDist).coerceIn(vLeft, vRight)
-                    remainingDist = (remainingDist - segWidth).coerceAtLeast(0f)
 
-                    applyHorizontalWipeMask(
-                        wipeX = wipeX,
-                        lineLeft = vLeft,
-                        lineRight = vRight,
-                        lineTop = vTop,
-                        lineBottom = vBottom,
-                        canvasWidth = size.width,
-                        featherPx = featherWidthPx
-                    )
-                }
+                drawContext.canvas.restore()
+                return@Canvas
             }
 
-            drawContext.canvas.restore()
-            return@Canvas
-        }
+            // Efectos por palabra dedicados (GLOW, SOFT_AURA, LIFT, SCALE, SUBTLE_VIBRATION, WAVE)
+            val intensity = lyricsSettings.wordEffectIntensity.coerceIn(0f, 1f)
+            val effectMinDurationMs = lyricsSettings.wordEffectDurationMs.toLong().coerceIn(120L, 800L)
+            val allPieces = measured.wordPieces
 
-        // Efectos por palabra dedicados (GLOW, SOFT_AURA, LIFT, SCALE, SUBTLE_VIBRATION, WAVE)
-        val intensity = lyricsSettings.wordEffectIntensity.coerceIn(0f, 1f)
-        val effectMinDurationMs = lyricsSettings.wordEffectDurationMs.toLong().coerceIn(120L, 800L)
-
-        measured.wordPieces.forEach { piece ->
-            val rawSpan = max(piece.endMs - piece.startMs, MIN_WORD_WIPE_DURATION_MS)
-            val fillProg = ((posMs - piece.startMs).toFloat() / rawSpan.toFloat()).coerceIn(0f, 1f)
-            val effectSpan = max(rawSpan, effectMinDurationMs)
-            val effectProg = ((posMs - piece.startMs).toFloat() / effectSpan.toFloat()).coerceIn(0f, 1f)
-
-            when {
-                fillProg <= 0f -> {
-                    drawText(
-                        textLayoutResult = piece.layout,
-                        color = futureColor,
-                        topLeft = piece.origin
-                    )
+            for (pIdx in allPieces.indices) {
+                val piece = allPieces[pIdx]
+                val rawSpan = max(piece.endMs - piece.startMs, MIN_WORD_WIPE_DURATION_MS)
+                val fillProg = ((posMs - piece.startMs).toFloat() / rawSpan.toFloat()).coerceIn(0f, 1f)
+                // Acotar el efecto al inicio de la palabra siguiente para que nunca invada antes de tiempo
+                val nextStartMs = allPieces.getOrNull(pIdx + 1)?.startMs
+                val maxEndMs = if (nextStartMs != null && nextStartMs > piece.startMs) {
+                    min(piece.startMs + max(rawSpan, effectMinDurationMs), nextStartMs)
+                } else {
+                    piece.startMs + max(rawSpan, effectMinDurationMs)
                 }
-                effectProg >= 1f -> {
-                    drawText(
-                        textLayoutResult = piece.layout,
-                        color = resolvedColors.sungWord,
-                        topLeft = piece.origin
-                    )
-                }
-                else -> {
-                    val envelope = sin(effectProg * PI).toFloat().coerceIn(0f, 1f)
-                    val activeTarget = if (lyricsSettings.gradientEnabled) {
-                        lerp(resolvedColors.activeWord, resolvedColors.secondaryGradient, fillProg)
-                    } else {
-                        resolvedColors.activeWord
+                val effectSpan = max(maxEndMs - piece.startMs, MIN_WORD_WIPE_DURATION_MS)
+                val effectProg = ((posMs - piece.startMs).toFloat() / effectSpan.toFloat()).coerceIn(0f, 1f)
+
+                when {
+                    fillProg <= 0f -> {
+                        drawText(
+                            textLayoutResult = piece.layout,
+                            color = futureColor,
+                            topLeft = piece.origin
+                        )
                     }
-                    val wordColor = lerp(futureColor, activeTarget, fillProg.coerceAtLeast(0.15f))
+                    effectProg >= 1f -> {
+                        drawText(
+                            textLayoutResult = piece.layout,
+                            color = resolvedColors.sungWord,
+                            topLeft = piece.origin
+                        )
+                    }
+                    else -> {
+                        val envelope = sin(effectProg * PI).toFloat().coerceIn(0f, 1f)
+                        val activeTarget = if (lyricsSettings.gradientEnabled) {
+                            lerp(resolvedColors.activeWord, resolvedColors.secondaryGradient, fillProg)
+                        } else {
+                            resolvedColors.activeWord
+                        }
+                        val wordColor = lerp(futureColor, activeTarget, fillProg)
 
-                    when (lyricsSettings.wordEffect) {
-                        LyricsWordEffect.PROGRESSIVE_FILL -> {
-                            drawText(
-                                textLayoutResult = piece.layout,
-                                color = wordColor,
-                                topLeft = piece.origin
-                            )
-                        }
-                        LyricsWordEffect.GLOW -> {
-                            drawText(
-                                textLayoutResult = piece.layout,
-                                color = wordColor,
-                                topLeft = piece.origin,
-                                shadow = Shadow(
-                                    color = resolvedColors.activeWord,
-                                    blurRadius = (6f + 16f * envelope) * intensity
-                                )
-                            )
-                        }
-                        LyricsWordEffect.SOFT_AURA -> {
-                            drawRoundRect(
-                                color = resolvedColors.activeWord.copy(alpha = 0.24f * intensity * envelope),
-                                topLeft = Offset(piece.leftPx - 6f, piece.topPx + 1f),
-                                size = Size(piece.widthPx + 12f, (piece.heightPx - 2f).coerceAtLeast(4f)),
-                                cornerRadius = CornerRadius(12f, 12f)
-                            )
-                            drawText(
-                                textLayoutResult = piece.layout,
-                                color = wordColor,
-                                topLeft = piece.origin,
-                                shadow = Shadow(
-                                    color = resolvedColors.activeWord.copy(alpha = 0.65f),
-                                    blurRadius = 10f * intensity
-                                )
-                            )
-                        }
-                        LyricsWordEffect.LIFT -> {
-                            val dy = -fontSizePx * 0.18f * intensity * envelope
-                            withTransform({ translate(top = dy) }) {
+                        when (lyricsSettings.wordEffect) {
+                            LyricsWordEffect.PROGRESSIVE_FILL -> {
                                 drawText(
                                     textLayoutResult = piece.layout,
                                     color = wordColor,
                                     topLeft = piece.origin
                                 )
                             }
-                        }
-                        LyricsWordEffect.SCALE -> {
-                            val s = 1f + 0.14f * intensity * envelope
-                            withTransform({ scale(scaleX = s, scaleY = s, pivot = piece.center) }) {
+                            LyricsWordEffect.GLOW -> {
+                                val nextPiece = allPieces.getOrNull(pIdx + 1)
+                                val prevPiece = allPieces.getOrNull(pIdx - 1)
+                                if (allowHaloBitmap && intensity > 0.05f) {
+                                    val targetRadius = (haloMaxRadiusPx * (0.55f + 0.45f * envelope) * intensity)
+                                        .coerceAtLeast(2f)
+                                    val haloEntry = GlobalGlowHaloCache.getOrCreate(
+                                        piece = piece,
+                                        fontSizePx = fontSizePx,
+                                        blurRadiusPx = targetRadius,
+                                        typeface = resolvedTypeface,
+                                        isFakeBold = baseWeight >= FontWeight.Bold
+                                    )
+                                    if (haloEntry != null) {
+                                        val nextActive = nextPiece != null && posMs > nextPiece.startMs
+                                        val leftClip = if (prevPiece != null && prevPiece.visualLineIndex == piece.visualLineIndex) {
+                                            min(piece.leftPx - 2f, (prevPiece.rightPx + piece.leftPx) * 0.5f)
+                                        } else {
+                                            0f
+                                        }.coerceAtLeast(0f)
+                                        val rightClip = if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex && !nextActive) {
+                                            min(
+                                                nextPiece.leftPx - 0.5f,
+                                                max(piece.rightPx + 2f, (piece.rightPx + nextPiece.leftPx) * 0.5f)
+                                            )
+                                        } else if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex) {
+                                            min(size.width, max(piece.rightPx + 4f, (piece.rightPx + nextPiece.leftPx) * 0.5f))
+                                        } else {
+                                            size.width
+                                        }.coerceAtLeast(leftClip + 1f)
+                                        clipRect(
+                                            left = leftClip,
+                                            top = 0f,
+                                            right = rightClip,
+                                            bottom = size.height
+                                        ) {
+                                            drawImage(
+                                                image = haloEntry.imageBitmap,
+                                                topLeft = Offset(piece.leftPx - haloEntry.padPx, piece.topPx - haloEntry.padPx),
+                                                alpha = (0.35f + 0.55f * envelope) * intensity,
+                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord)
+                                            )
+                                        }
+                                    }
+                                }
                                 drawText(
                                     textLayoutResult = piece.layout,
                                     color = wordColor,
                                     topLeft = piece.origin
                                 )
                             }
-                        }
-                        LyricsWordEffect.SUBTLE_VIBRATION -> {
-                            val vib = sin((effectProg * 14f) + piece.wordIndex)
-                            val dy = fontSizePx * 0.055f * intensity * vib
-                            withTransform({ translate(top = dy) }) {
+                            LyricsWordEffect.SOFT_AURA -> {
+                                val nextPiece = allPieces.getOrNull(pIdx + 1)
+                                val nextActive = nextPiece != null && posMs > nextPiece.startMs
+                                val maxRightBound = if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex && !nextActive) {
+                                    (nextPiece.leftPx - 1f).coerceAtLeast(piece.rightPx)
+                                } else {
+                                    piece.rightPx + 6f
+                                }
+                                val auraLeft = (piece.leftPx - 6f).coerceAtLeast(0f)
+                                val auraWidth = (maxRightBound - auraLeft).coerceAtLeast(4f)
+                                drawRoundRect(
+                                    color = resolvedColors.activeWord.copy(alpha = 0.24f * intensity * envelope),
+                                    topLeft = Offset(auraLeft, piece.topPx + 1f),
+                                    size = Size(auraWidth, (piece.heightPx - 2f).coerceAtLeast(4f)),
+                                    cornerRadius = CornerRadius(12f, 12f)
+                                )
+                                if (allowHaloBitmap && intensity > 0.08f) {
+                                    val haloEntry = GlobalGlowHaloCache.getOrCreate(
+                                        piece = piece,
+                                        fontSizePx = fontSizePx,
+                                        blurRadiusPx = (haloMaxRadiusPx * 0.65f * intensity).coerceAtLeast(2f),
+                                        typeface = resolvedTypeface,
+                                        isFakeBold = baseWeight >= FontWeight.Bold
+                                    )
+                                    if (haloEntry != null) {
+                                        clipRect(
+                                            left = auraLeft,
+                                            top = 0f,
+                                            right = maxRightBound.coerceAtLeast(auraLeft + 1f),
+                                            bottom = size.height
+                                        ) {
+                                            drawImage(
+                                                image = haloEntry.imageBitmap,
+                                                topLeft = Offset(piece.leftPx - haloEntry.padPx, piece.topPx - haloEntry.padPx),
+                                                alpha = 0.50f * intensity * envelope,
+                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord)
+                                            )
+                                        }
+                                    }
+                                }
                                 drawText(
                                     textLayoutResult = piece.layout,
                                     color = wordColor,
                                     topLeft = piece.origin
                                 )
                             }
-                        }
-                        LyricsWordEffect.WAVE -> {
-                            val wavePhase = sin((effectProg * PI * 2f) + piece.wordIndex * 0.7f).toFloat()
-                            val dy = -fontSizePx * 0.15f * intensity * wavePhase
-                            withTransform({ translate(top = dy) }) {
-                                drawText(
-                                    textLayoutResult = piece.layout,
-                                    color = wordColor,
-                                    topLeft = piece.origin
-                                )
+                            LyricsWordEffect.LIFT -> {
+                                val dy = -fontSizePx * 0.18f * intensity * envelope
+                                withTransform({ translate(top = dy) }) {
+                                    drawText(
+                                        textLayoutResult = piece.layout,
+                                        color = wordColor,
+                                        topLeft = piece.origin
+                                    )
+                                }
+                            }
+                            LyricsWordEffect.SCALE -> {
+                                val s = 1f + 0.14f * intensity * envelope
+                                withTransform({ scale(scaleX = s, scaleY = s, pivot = piece.center) }) {
+                                    drawText(
+                                        textLayoutResult = piece.layout,
+                                        color = wordColor,
+                                        topLeft = piece.origin
+                                    )
+                                }
+                            }
+                            LyricsWordEffect.SUBTLE_VIBRATION -> {
+                                val vib = sin((effectProg * 14f) + piece.wordIndex)
+                                val dy = fontSizePx * 0.055f * intensity * vib
+                                withTransform({ translate(top = dy) }) {
+                                    drawText(
+                                        textLayoutResult = piece.layout,
+                                        color = wordColor,
+                                        topLeft = piece.origin
+                                    )
+                                }
+                            }
+                            LyricsWordEffect.WAVE -> {
+                                val wavePhase = sin((effectProg * PI * 2f) + piece.wordIndex * 0.7f).toFloat()
+                                val dy = -fontSizePx * 0.15f * intensity * wavePhase
+                                withTransform({ translate(top = dy) }) {
+                                    drawText(
+                                        textLayoutResult = piece.layout,
+                                        color = wordColor,
+                                        topLeft = piece.origin
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
     }
 }
 

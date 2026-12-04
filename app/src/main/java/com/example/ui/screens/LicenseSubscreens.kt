@@ -262,7 +262,7 @@ internal fun ThirdPartyLicensesSubscreen(
                 }
             }
 
-            items(visibleNotices, key = { it.id }) { notice ->
+            items(visibleNotices, key = { it.id }, contentType = { "third_party_notice_card" }) { notice ->
                 val isExpanded = notice.id in expandedIds
                 ThirdPartyLicenseCard(
                     notice = notice,

@@ -1,11 +1,16 @@
 package com.example.ui.components
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,34 +49,47 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.BulkLyricsProgress
 import com.example.experience.CapabilityIds
 import com.example.model.AppIcon
+import com.example.model.AudioOutputDeviceType
 import com.example.model.DefaultLyricsPresets
 import com.example.model.EffectsLevel
 import com.example.model.FontZone
@@ -82,6 +100,7 @@ import com.example.model.LyricsColorSource
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsFontWeight
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsOutputLatencyCodec
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
@@ -96,6 +115,11 @@ import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -108,6 +132,7 @@ private enum class LyricsCustomizeTab(val label: String) {
     BEHAVIOR("Comport.")
 }
 
+@Immutable
 data class ResolvedLyricsColors(
     val active: Color,
     val activeWord: Color,
@@ -286,9 +311,9 @@ fun LyricsLivePreviewCard(
         LyricsAlignment.RIGHT -> TransformOrigin(1f, 0.5f)
     }
 
-    val pulse = if (fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED) {
+    val pulseProvider: () -> Float = if (fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED) {
         val inf = rememberInfiniteTransition(label = "lyrics_preview_pulse")
-        val v by inf.animateFloat(
+        val animState = inf.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -297,8 +322,10 @@ fun LyricsLivePreviewCard(
             ),
             label = "lyrics_preview_v"
         )
-        v
-    } else 0.75f
+        remember(animState) { { animState.value } }
+    } else {
+        remember { { 0.75f } }
+    }
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -319,7 +346,9 @@ fun LyricsLivePreviewCard(
                     .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                val inactiveBlur = if (allowBlur) Modifier.blur(lyrics.inactiveBlurDp.coerceAtMost(6f).dp) else Modifier
+                val inactiveBlur = if (allowBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(lyrics.inactiveBlurDp.coerceAtMost(6f).dp)
+                } else Modifier
                 Text(
                     text = "Cuando cae la tarde en silencio",
                     fontFamily = fontFamily,
@@ -335,72 +364,18 @@ fun LyricsLivePreviewCard(
                         .then(inactiveBlur)
                 )
 
-                val intensity = lyrics.wordEffectIntensity.coerceIn(0f, 1f)
                 val activeBaseSp = lyrics.fontSizeSp.coerceAtMost(24f)
-                val activeWordStyle = when (lyrics.wordEffect) {
-                    LyricsWordEffect.PROGRESSIVE_FILL -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    LyricsWordEffect.GLOW -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold,
-                        shadow = Shadow(color = colors.activeWord, blurRadius = 16f * intensity * (0.6f + 0.4f * pulse))
-                    )
-                    LyricsWordEffect.SOFT_AURA -> SpanStyle(
-                        color = colors.activeWord,
-                        background = colors.activeWord.copy(alpha = 0.22f * intensity),
-                        shadow = Shadow(color = colors.activeWord.copy(alpha = 0.7f), blurRadius = 10f * intensity)
-                    )
-                    LyricsWordEffect.LIFT -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold,
-                        baselineShift = BaselineShift(0.16f * intensity * pulse)
-                    )
-                    LyricsWordEffect.SCALE -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = (activeBaseSp * (1f + 0.14f * intensity * pulse)).sp
-                    )
-                    LyricsWordEffect.SUBTLE_VIBRATION -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold,
-                        baselineShift = BaselineShift(0.05f * intensity * sin(pulse * 18f))
-                    )
-                    LyricsWordEffect.WAVE -> SpanStyle(
-                        color = colors.activeWord,
-                        fontWeight = FontWeight.ExtraBold,
-                        baselineShift = BaselineShift(0.14f * intensity * sin(pulse * 6.28f))
-                    )
-                }
-
-                val activeLineText = if (lyrics.wordByWordHighlight) {
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = colors.sungWord, fontWeight = weight)) {
-                            append("Siento ")
-                        }
-                        withStyle(activeWordStyle) {
-                            append("cada ")
-                        }
-                        withStyle(SpanStyle(color = colors.active.copy(alpha = 0.42f))) {
-                            append("nota vibrar")
-                        }
-                    }
-                } else {
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = colors.active)) {
-                            append("Siento cada nota vibrar")
-                        }
-                    }
-                }
-                Text(
-                    text = activeLineText,
+                LyricsLivePreviewActiveCanvas(
                     fontFamily = fontFamily,
                     fontWeight = weight,
-                    fontSize = activeBaseSp.sp,
+                    fontSizeSp = activeBaseSp,
                     textAlign = textAlign,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    alignment = lyrics.alignment,
+                    wordByWord = lyrics.wordByWordHighlight,
+                    wordEffect = lyrics.wordEffect,
+                    intensity = lyrics.wordEffectIntensity.coerceIn(0f, 1f),
+                    colors = colors,
+                    pulseProvider = pulseProvider,
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
@@ -443,6 +418,125 @@ fun LyricsLivePreviewCard(
     }
 }
 
+@Composable
+private fun LyricsLivePreviewActiveCanvas(
+    fontFamily: FontFamily,
+    fontWeight: FontWeight,
+    fontSizeSp: Float,
+    textAlign: TextAlign,
+    alignment: LyricsAlignment,
+    wordByWord: Boolean,
+    wordEffect: LyricsWordEffect,
+    intensity: Float,
+    colors: ResolvedLyricsColors,
+    pulseProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val baseStyle = remember(fontFamily, fontWeight, fontSizeSp, textAlign) {
+        TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = fontWeight,
+            fontSize = fontSizeSp.sp,
+            textAlign = textAlign
+        )
+    }
+    val measured = remember(baseStyle) {
+        val sung = textMeasurer.measure("Siento ", baseStyle)
+        val active = textMeasurer.measure("cada", baseStyle)
+        val rest = textMeasurer.measure(" nota vibrar", baseStyle)
+        val full = textMeasurer.measure("Siento cada nota vibrar", baseStyle)
+        listOf(sung, active, rest, full)
+    }
+    val sungLayout = measured[0]
+    val activeLayout = measured[1]
+    val restLayout = measured[2]
+    val fullLayout = measured[3]
+    val totalW = (sungLayout.size.width + activeLayout.size.width + restLayout.size.width).toFloat()
+    val heightDp = with(density) { fullLayout.size.height.coerceAtLeast(24).toDp() }
+    val fontSizePx = with(density) { fontSizeSp.sp.toPx() }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(heightDp)
+    ) {
+        if (!wordByWord) {
+            drawText(
+                textLayoutResult = fullLayout,
+                color = colors.active,
+                topLeft = Offset(
+                    x = when (alignment) {
+                        LyricsAlignment.LEFT -> 0f
+                        LyricsAlignment.CENTER -> ((size.width - fullLayout.size.width) * 0.5f).coerceAtLeast(0f)
+                        LyricsAlignment.RIGHT -> (size.width - fullLayout.size.width).coerceAtLeast(0f)
+                    },
+                    y = 0f
+                )
+            )
+            return@Canvas
+        }
+
+        val startX = when (alignment) {
+            LyricsAlignment.LEFT -> 0f
+            LyricsAlignment.CENTER -> ((size.width - totalW) * 0.5f).coerceAtLeast(0f)
+            LyricsAlignment.RIGHT -> (size.width - totalW).coerceAtLeast(0f)
+        }
+        val activeX = startX + sungLayout.size.width
+        val restX = activeX + activeLayout.size.width
+        val p = pulseProvider().coerceIn(0f, 1f)
+
+        drawText(textLayoutResult = sungLayout, color = colors.sungWord, topLeft = Offset(startX, 0f))
+        drawText(textLayoutResult = restLayout, color = colors.active.copy(alpha = 0.42f), topLeft = Offset(restX, 0f))
+
+        val activeTopLeft = Offset(activeX, 0f)
+        val pivot = Offset(activeX + activeLayout.size.width * 0.5f, activeLayout.size.height * 0.5f)
+        when (wordEffect) {
+            LyricsWordEffect.PROGRESSIVE_FILL -> {
+                val revealW = activeLayout.size.width * (0.25f + 0.75f * p)
+                drawText(textLayoutResult = activeLayout, color = colors.active.copy(alpha = 0.42f), topLeft = activeTopLeft)
+                clipRect(left = activeX, top = 0f, right = activeX + revealW, bottom = size.height) {
+                    drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+                }
+            }
+            LyricsWordEffect.GLOW, LyricsWordEffect.SOFT_AURA -> {
+                drawRoundRect(
+                    color = colors.activeWord.copy(alpha = (0.18f + 0.16f * p) * intensity),
+                    topLeft = Offset(activeX - 4f, 1f),
+                    size = Size(activeLayout.size.width + 8f, (size.height - 2f).coerceAtLeast(4f)),
+                    cornerRadius = CornerRadius(10f, 10f)
+                )
+                drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+            }
+            LyricsWordEffect.LIFT -> {
+                val dy = -fontSizePx * 0.16f * intensity * p
+                withTransform({ translate(top = dy) }) {
+                    drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+                }
+            }
+            LyricsWordEffect.SCALE -> {
+                val s = 1f + 0.14f * intensity * p
+                withTransform({ scale(scaleX = s, scaleY = s, pivot = pivot) }) {
+                    drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+                }
+            }
+            LyricsWordEffect.SUBTLE_VIBRATION -> {
+                val dy = fontSizePx * 0.05f * intensity * sin(p * 18f)
+                withTransform({ translate(top = dy) }) {
+                    drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+                }
+            }
+            LyricsWordEffect.WAVE -> {
+                val dy = -fontSizePx * 0.14f * intensity * sin(p * 6.28f)
+                withTransform({ translate(top = dy) }) {
+                    drawText(textLayoutResult = activeLayout, color = colors.activeWord, topLeft = activeTopLeft)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsCustomizationSheet(
@@ -454,6 +548,7 @@ fun LyricsCustomizationSheet(
     savedLyricsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
     pendingJobsCount: Int = 0,
+    activeOutputDeviceType: AudioOutputDeviceType = AudioOutputDeviceType.SPEAKER,
     onOpenSavedLyricsManager: (() -> Unit)? = null,
     onOpenOnlineSearch: (() -> Unit)? = null,
     onOpenLyricsProviders: (() -> Unit)? = null,
@@ -515,6 +610,7 @@ fun LyricsCustomizationSheet(
                     savedLyricsCount = savedLyricsCount,
                     bulkProgress = bulkProgress,
                     pendingJobsCount = pendingJobsCount,
+                    activeOutputDeviceType = activeOutputDeviceType,
                     onOpenSavedLyricsManager = onOpenSavedLyricsManager ?: {},
                     onOpenLyricsProviders = onOpenLyricsProviders,
                     onImportBatchLyrics = onImportBatchLyrics
@@ -536,6 +632,7 @@ fun LyricsCustomizationContent(
     savedLyricsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
     pendingJobsCount: Int = 0,
+    activeOutputDeviceType: AudioOutputDeviceType = AudioOutputDeviceType.SPEAKER,
     onOpenSavedLyricsManager: () -> Unit = {},
     onOpenLyricsProviders: (() -> Unit)? = null,
     onImportBatchLyrics: (() -> Unit)? = null
@@ -544,6 +641,8 @@ fun LyricsCustomizationContent(
     val autoLyricsAllowed = LocalCapabilities.current.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     var selectedTab by remember { mutableStateOf(LyricsCustomizeTab.PRESETS) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
+    var showLatencyCalibratorDialog by remember { mutableStateOf(false) }
+    var selectedLatencyDevice by remember(activeOutputDeviceType) { mutableStateOf(activeOutputDeviceType) }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -929,6 +1028,88 @@ fun LyricsCustomizationContent(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Compensar latencia por salida de audio", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Corrige el retraso acústico de Bluetooth, altavoz, cable o DAC USB (-300 a +500 ms).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AudioOutputDeviceType.entries.forEach { deviceType ->
+                        val isCurrentActive = deviceType == activeOutputDeviceType
+                        FilterChip(
+                            selected = selectedLatencyDevice == deviceType,
+                            onClick = { selectedLatencyDevice = deviceType },
+                            label = {
+                                Text(
+                                    if (isCurrentActive) "${deviceType.label} (Activo)" else deviceType.label
+                                )
+                            },
+                            modifier = Modifier.testTag("lyrics_latency_device_${deviceType.key}")
+                        )
+                    }
+                }
+                val deviceLatencyMs = settings.lyricsLatencyFor(selectedLatencyDevice)
+                val deviceLatencyLabel = if (deviceLatencyMs > 0) "+${deviceLatencyMs} ms" else "$deviceLatencyMs ms"
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Latencia ${selectedLatencyDevice.label}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = deviceLatencyLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = deviceLatencyMs.toFloat(),
+                            onValueChange = {
+                                settingsViewModel.setLyricsOutputLatency(selectedLatencyDevice, it.roundToInt().toLong())
+                            },
+                            valueRange = LyricsOutputLatencyCodec.MIN_LATENCY_MS.toFloat()..LyricsOutputLatencyCodec.MAX_LATENCY_MS.toFloat(),
+                            modifier = Modifier.testTag("lyrics_output_latency_slider")
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(0L, 120L, 200L).forEach { quickMs ->
+                                FilterChip(
+                                    selected = deviceLatencyMs == quickMs,
+                                    onClick = { settingsViewModel.setLyricsOutputLatency(selectedLatencyDevice, quickMs) },
+                                    label = { Text(if (quickMs == 0L) "0 ms" else "+${quickMs} ms") }
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            FilledTonalButton(
+                                onClick = { showLatencyCalibratorDialog = true },
+                                modifier = Modifier.testTag("lyrics_calibrate_latency_button")
+                            ) {
+                                Text("Calibrar latencia")
+                            }
+                        }
+                    }
+                }
+
                 LyricsSwitchRow(
                     title = "Desplazamiento automático",
                     subtitle = "Sigue automáticamente la línea activa durante la reproducción",
@@ -1160,6 +1341,168 @@ fun LyricsCustomizationContent(
             }
         )
     }
+
+    if (showLatencyCalibratorDialog) {
+        LyricsLatencyCalibrationDialog(
+            deviceType = selectedLatencyDevice,
+            initialLatencyMs = settings.lyricsLatencyFor(selectedLatencyDevice),
+            onSave = { newLatencyMs ->
+                settingsViewModel.setLyricsOutputLatency(selectedLatencyDevice, newLatencyMs)
+                showLatencyCalibratorDialog = false
+            },
+            onDismiss = { showLatencyCalibratorDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun LyricsLatencyCalibrationDialog(
+    deviceType: AudioOutputDeviceType,
+    initialLatencyMs: Long,
+    onSave: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var candidateLatencyMs by remember(initialLatencyMs) { mutableLongStateOf(initialLatencyMs) }
+    var beatClockMs by remember { mutableLongStateOf(0L) }
+    val beatPeriodMs = 700L
+    val textMeasurer = rememberTextMeasurer()
+    val wordStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+    val sampleWordLayout = remember(wordStyle) { textMeasurer.measure("PULSO", wordStyle) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+
+    // Pulso de audio real por AudioTrack en USAGE_MEDIA para medir la latencia hardware de Bluetooth / DAC / altavoz
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val sampleRate = 44100
+            val clickSamples = 640
+            val pcm = ShortArray(clickSamples)
+            for (i in 0 until clickSamples) {
+                val env = (1f - i.toFloat() / clickSamples.toFloat())
+                val s = sin(2.0 * PI * 1000.0 * i / sampleRate)
+                pcm[i] = (s * env * 14000.0).toInt().toShort()
+            }
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(pcm.size * 2)
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            }.getOrNull()
+            try {
+                track?.play()
+                val startNs = System.nanoTime()
+                var nextBeatIndex = 0L
+                while (isActive) {
+                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                    if (elapsedMs >= nextBeatIndex * beatPeriodMs) {
+                        track?.write(pcm, 0, pcm.size)
+                        nextBeatIndex++
+                    }
+                    delay(12L)
+                }
+            } finally {
+                runCatching {
+                    track?.pause()
+                    track?.flush()
+                    track?.release()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val startNs = System.nanoTime()
+        while (isActive) {
+            withFrameNanos { frameNs ->
+                beatClockMs = (frameNs - startNs) / 1_000_000L
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Calibrar latencia (${deviceType.label})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Ajusta la barra hasta que la palabra PULSO se ilumine exactamente cuando oigas el clic.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                ) {
+                    val shiftedMs = (beatClockMs - candidateLatencyMs).coerceAtLeast(0L)
+                    val phaseMs = shiftedMs % beatPeriodMs
+                    val flash = if (phaseMs < 180L) 1f - (phaseMs / 180f) else 0f
+                    val col = lerp(inactiveColor, primaryColor, flash)
+                    val cx = (size.width - sampleWordLayout.size.width) * 0.5f
+                    val cy = (size.height - sampleWordLayout.size.height) * 0.5f
+                    if (flash > 0.05f) {
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.25f * flash),
+                            topLeft = Offset(cx - 12f, cy - 6f),
+                            size = Size(sampleWordLayout.size.width + 24f, sampleWordLayout.size.height + 12f),
+                            cornerRadius = CornerRadius(14f, 14f)
+                        )
+                    }
+                    drawText(
+                        textLayoutResult = sampleWordLayout,
+                        color = col,
+                        topLeft = Offset(cx, cy)
+                    )
+                }
+                val label = if (candidateLatencyMs > 0) "+${candidateLatencyMs} ms" else "$candidateLatencyMs ms"
+                Text(
+                    text = "Compensación: $label",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = primaryColor
+                )
+                Slider(
+                    value = candidateLatencyMs.toFloat(),
+                    onValueChange = { candidateLatencyMs = it.roundToInt().toLong() },
+                    valueRange = LyricsOutputLatencyCodec.MIN_LATENCY_MS.toFloat()..LyricsOutputLatencyCodec.MAX_LATENCY_MS.toFloat()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { candidateLatencyMs = (candidateLatencyMs - 25L).coerceIn(-300L, 500L) }) {
+                        Text("-25 ms")
+                    }
+                    OutlinedButton(onClick = { candidateLatencyMs = 0L }) {
+                        Text("0 ms")
+                    }
+                    OutlinedButton(onClick = { candidateLatencyMs = (candidateLatencyMs + 25L).coerceIn(-300L, 500L) }) {
+                        Text("+25 ms")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(candidateLatencyMs) }) { Text("Guardar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable

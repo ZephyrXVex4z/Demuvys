@@ -83,29 +83,28 @@ class PlayerViewModel(
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
 
     /**
-     * Estado de metadatos y controles sin `positionMs` para aislar recomposiciones del layout raíz
-     * y evitar re-renderizados cada 200ms durante la reproducción.
+     * Estado de metadatos y controles libre de `positionMs` para aislar recomposiciones del layout raíz
+     * y evitar re-renderizados cada 200 ms durante la reproducción.
      */
     val playbackMetaState: StateFlow<PlaybackUiState> = playbackController.uiState
-        .map { it.copy(positionMs = 0L) }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = playbackController.uiState.value.copy(positionMs = 0L)
-        )
 
     /**
      * Flujo aislado de posición actual en ms, consumido únicamente por barras de progreso,
      * contadores de tiempo y sincronizador de letras.
      */
-    val playbackPositionMs: StateFlow<Long> = playbackController.uiState
-        .map { it.positionMs }
+    val playbackPositionMs: StateFlow<Long> = playbackController.playbackPositionMs
+
+    val activeOutputLatencyMs: StateFlow<Long> = combine(
+        playbackController.activeOutputDevice,
+        settingsRepository.settingsFlow
+    ) { device, settings ->
+        settings.lyricsLatencyFor(device?.deviceType ?: AudioOutputDeviceType.SPEAKER)
+    }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = playbackController.uiState.value.positionMs
+            initialValue = 0L
         )
 
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
@@ -621,7 +620,7 @@ class PlayerViewModel(
         val state = playbackController.uiState.value
         castManager?.connectToDevice(
             device = device,
-            currentPositionMs = state.positionMs,
+            currentPositionMs = playbackController.playbackPositionMs.value,
             currentIndex = state.currentIndex
         )
     }

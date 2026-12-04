@@ -962,6 +962,7 @@ internal fun LyricsSettingsSubscreen(
     savedLyricsCount: Int = 0,
     pendingJobsCount: Int = 0,
     bulkProgress: BulkLyricsProgress = BulkLyricsProgress(),
+    activeOutputDeviceType: com.example.model.AudioOutputDeviceType = com.example.model.AudioOutputDeviceType.SPEAKER,
     onOpenSavedLyricsManager: () -> Unit = {},
     onOpenLyricsProviders: (() -> Unit)? = null,
     onImportBatchLyrics: (() -> Unit)? = null
@@ -976,6 +977,7 @@ internal fun LyricsSettingsSubscreen(
             savedLyricsCount = savedLyricsCount,
             pendingJobsCount = pendingJobsCount,
             bulkProgress = bulkProgress,
+            activeOutputDeviceType = activeOutputDeviceType,
             onOpenSavedLyricsManager = onOpenSavedLyricsManager,
             onOpenLyricsProviders = onOpenLyricsProviders,
             onImportBatchLyrics = onImportBatchLyrics

@@ -1,5 +1,6 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -138,6 +139,13 @@ enum class EffectsLevel(val key: String, val label: String, val description: Str
         MAX, BALANCED -> AnimationLevel.NORMAL
         MIN -> AnimationLevel.REDUCED
         OFF -> AnimationLevel.OFF
+    }
+
+    fun capping(cap: EffectsLevel): EffectsLevel = when {
+        this == OFF || cap == OFF -> OFF
+        this == MIN || cap == MIN -> MIN
+        this == BALANCED || cap == BALANCED -> BALANCED
+        else -> MAX
     }
 
     companion object {
@@ -363,6 +371,7 @@ enum class LyricsVersionChoice(val key: String, val label: String) {
 /**
  * Todas las opciones de personalización visual y de comportamiento de las letras .lrc / palabra por palabra.
  */
+@Immutable
 data class LyricsSettings(
     val presetName: String = "Pixel",
     val fontSizeSp: Float = 22f,
@@ -723,9 +732,44 @@ object LyricsProviderCodec {
     }
 }
 
+object LyricsOutputLatencyCodec {
+    const val MIN_LATENCY_MS = -300L
+    const val MAX_LATENCY_MS = 500L
+
+    fun clamp(valueMs: Long): Long = valueMs.coerceIn(MIN_LATENCY_MS, MAX_LATENCY_MS)
+
+    fun encode(latencies: Map<AudioOutputDeviceType, Long>): String {
+        val obj = JSONObject()
+        latencies.forEach { (device, valueMs) ->
+            val clamped = clamp(valueMs)
+            if (clamped != 0L) {
+                obj.put(device.key, clamped)
+            }
+        }
+        return obj.toString()
+    }
+
+    fun decode(rawJson: String?): Map<AudioOutputDeviceType, Long> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        val map = LinkedHashMap<AudioOutputDeviceType, Long>()
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val device = AudioOutputDeviceType.fromKey(key) ?: continue
+                val value = clamp(obj.optLong(key, 0L))
+                if (value != 0L) map[device] = value
+            }
+        }
+        return map
+    }
+}
+
 /**
  * Todas las preferencias persistidas en DataStore y sincronizadas en vivo entre UI y Terminal.
  */
+@Immutable
 data class UserSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val accentMode: AccentMode = AccentMode.ALBUM,
@@ -755,6 +799,7 @@ data class UserSettings(
     val lyrics: LyricsSettings = LyricsSettings(),
     val customLyricsPresets: List<LyricsPreset> = emptyList(),
     val lyricsSongOffsets: Map<String, Long> = emptyMap(),
+    val lyricsOutputLatenciesMs: Map<AudioOutputDeviceType, Long> = emptyMap(),
     val audioDsp: AudioDspSettings = AudioDspSettings(),
     val deviceProfilesAutoSwitch: Boolean = true,
     val deviceProfiles: Map<AudioOutputDeviceType, DeviceAudioProfile> = DeviceAudioProfileCodec.defaultProfiles(),
@@ -774,4 +819,7 @@ data class UserSettings(
     val castSettings: CastSettings = CastSettings(),
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false
-)
+) {
+    fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
+        LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)
+}

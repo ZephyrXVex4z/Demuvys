@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -215,7 +215,11 @@ fun LastFmActivityScreen(
                     item {
                         SectionHeaderRow(icon = AppIcon.HISTORY, title = "Escuchado recientemente")
                     }
-                    items(data.recentTracks.take(10)) { track ->
+                    itemsIndexed(
+                        items = data.recentTracks.take(10),
+                        key = { idx, t -> "recent_${idx}_${t.artist}_${t.title}_${t.playedAtEpochSec}" },
+                        contentType = { _, _ -> "activity_rank_row" }
+                    ) { _, track ->
                         ActivityRankRow(
                             title = track.title,
                             subtitle = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
@@ -228,7 +232,11 @@ fun LastFmActivityScreen(
                     item {
                         SectionHeaderRow(icon = AppIcon.ARTIST, title = "Top artistas (${selectedPeriod.label})")
                     }
-                    items(data.topArtists.take(10)) { artist ->
+                    itemsIndexed(
+                        items = data.topArtists.take(10),
+                        key = { idx, a -> "top_artist_${idx}_${a.name}" },
+                        contentType = { _, _ -> "activity_rank_row" }
+                    ) { _, artist ->
                         ActivityRankRow(
                             title = artist.name,
                             subtitle = "Artista",
@@ -241,7 +249,11 @@ fun LastFmActivityScreen(
                     item {
                         SectionHeaderRow(icon = AppIcon.ALBUM, title = "Top álbumes (${selectedPeriod.label})")
                     }
-                    items(data.topAlbums.take(10)) { album ->
+                    itemsIndexed(
+                        items = data.topAlbums.take(10),
+                        key = { idx, a -> "top_album_${idx}_${a.artist}_${a.name}" },
+                        contentType = { _, _ -> "activity_rank_row" }
+                    ) { _, album ->
                         ActivityRankRow(
                             title = album.name,
                             subtitle = album.artist,
@@ -254,7 +266,11 @@ fun LastFmActivityScreen(
                     item {
                         SectionHeaderRow(icon = AppIcon.MUSIC_NOTE, title = "Top canciones (${selectedPeriod.label})")
                     }
-                    items(data.topTracks.take(10)) { track ->
+                    itemsIndexed(
+                        items = data.topTracks.take(10),
+                        key = { idx, t -> "top_track_${idx}_${t.artist}_${t.name}" },
+                        contentType = { _, _ -> "activity_rank_row" }
+                    ) { _, track ->
                         ActivityRankRow(
                             title = track.name,
                             subtitle = track.artist,
@@ -409,7 +425,11 @@ fun LastFmDiscoverScreen(
                     item {
                         SectionHeaderRow(icon = AppIcon.MUSIC_NOTE, title = "Canciones similares")
                     }
-                    items(data.similarTracks) { item ->
+                    itemsIndexed(
+                        items = data.similarTracks,
+                        key = { idx, item -> "sim_track_${idx}_${item.artist}_${item.title}" },
+                        contentType = { _, _ -> "similar_track_card" }
+                    ) { _, item ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             shape = MaterialTheme.shapes.medium,
@@ -465,7 +485,11 @@ fun LastFmDiscoverScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         SectionHeaderRow(icon = AppIcon.ARTIST, title = "Artistas similares")
                     }
-                    items(data.similarArtists) { artist ->
+                    itemsIndexed(
+                        items = data.similarArtists,
+                        key = { idx, artist -> "sim_artist_${idx}_${artist.name}" },
+                        contentType = { _, _ -> "similar_artist_card" }
+                    ) { _, artist ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             shape = MaterialTheme.shapes.medium,

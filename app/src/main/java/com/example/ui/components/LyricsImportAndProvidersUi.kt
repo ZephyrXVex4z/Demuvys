@@ -266,7 +266,7 @@ fun BatchLyricsImportReportDialog(
                         .fillMaxWidth()
                         .heightIn(min = 100.dp, max = 300.dp)
                 ) {
-                    items(report.items, key = { "${it.uriString}_${it.fileName}" }) { item ->
+                    items(report.items, key = { "${it.uriString}_${it.fileName}" }, contentType = { "batch_lyrics_import_item" }) { item ->
                         val statusColor = when (item.status) {
                             BatchLyricsImportStatus.IMPORTED -> MaterialTheme.colorScheme.primary
                             BatchLyricsImportStatus.ENCRYPTED,

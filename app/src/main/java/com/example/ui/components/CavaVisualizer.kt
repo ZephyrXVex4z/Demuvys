@@ -29,11 +29,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,10 +54,42 @@ import com.example.model.CavaVisualizerConfig
 import com.example.ui.icons.AppVectorIcon
 import kotlin.math.roundToInt
 
+private class CavaBrushCache {
+    var heightPx: Float = -1f
+    var mirrorMode: Boolean = false
+    var topColor: Color = Color.Unspecified
+    var bottomColor: Color = Color.Unspecified
+    var fullBrush: Brush? = null
+    var mirrorTopBrush: Brush? = null
+    var mirrorBottomBrush: Brush? = null
+}
+
+/**
+ * Contenedor aislado que recolecta el flujo de barras CAVA localmente para evitar recomposiciones en el padre.
+ */
+@Composable
+fun LiveCavaVisualizer(
+    barsFlow: StateFlow<FloatArray>,
+    config: CavaVisualizerConfig,
+    isPlaying: Boolean,
+    albumAccentColor: Color? = null,
+    backgroundMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val bars by barsFlow.collectAsStateWithLifecycle()
+    CavaVisualizer(
+        bars = bars,
+        config = config,
+        isPlaying = isPlaying,
+        albumAccentColor = albumAccentColor,
+        backgroundMode = backgroundMode,
+        modifier = modifier
+    )
+}
+
 /**
  * Visualizador estilo `cava` en tiempo real basado en bandas logarítmicas FFT.
- * Configurable en cantidad de barras, grosor, separación, esquinas, modo espejo,
- * sensibilidad, suavizado y modo de color (Sólido, Degradado, Portada, Acento).
+ * Realiza suavizado y cacheo de gradientes estrictamente en fase de dibujo sin `SideEffect` ni asignaciones en bucle.
  */
 @Composable
 fun CavaVisualizer(
@@ -67,35 +101,15 @@ fun CavaVisualizer(
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
 
     val count = config.barCount.coerceIn(8, 64)
     val smoothing = config.smoothing.coerceIn(0f, 0.95f)
     val sensitivity = config.sensitivity.coerceIn(0.3f, 3.0f)
 
-    // Búfer de niveles suavizados por barra
+    // Búfer de niveles suavizados en fase de dibujo
     val smoothedBars = remember(count) { FloatArray(count) { 0.04f } }
-
-    SideEffect {
-        val srcLen = bars.size.coerceAtLeast(1)
-        for (i in 0 until count) {
-            val mappedIdx = ((i.toFloat() / count.toFloat()) * srcLen).toInt().coerceIn(0, srcLen - 1)
-            val mappedNext = (mappedIdx + 1).coerceIn(0, srcLen - 1)
-            val rawSample = if (isPlaying) {
-                ((bars[mappedIdx] + bars[mappedNext]) * 0.5f * sensitivity).coerceIn(0.03f, 1.0f)
-            } else {
-                0.03f
-            }
-            val prev = smoothedBars[i]
-            val factor = if (rawSample >= prev) {
-                (smoothing * 0.42f).coerceIn(0f, 0.85f)
-            } else {
-                smoothing
-            }
-            smoothedBars[i] = (prev * factor + rawSample * (1f - factor)).coerceIn(0.03f, 1.0f)
-        }
-    }
+    val brushCache = remember { CavaBrushCache() }
 
     val solidColor = remember(config.solidColorHex, primary) {
         parseHexSafe(config.solidColorHex, primary)
@@ -136,6 +150,51 @@ fun CavaVisualizer(
     val mirrorReflectionBottom = renderedTop.copy(alpha = renderedTop.alpha * 0.48f)
 
     Canvas(modifier = modifier) {
+        val srcLen = bars.size.coerceAtLeast(1)
+        for (i in 0 until count) {
+            val mappedIdx = ((i.toFloat() / count.toFloat()) * srcLen).toInt().coerceIn(0, srcLen - 1)
+            val mappedNext = (mappedIdx + 1).coerceIn(0, srcLen - 1)
+            val rawSample = if (isPlaying) {
+                ((bars[mappedIdx] + bars[mappedNext]) * 0.5f * sensitivity).coerceIn(0.03f, 1.0f)
+            } else {
+                0.03f
+            }
+            val prev = smoothedBars[i]
+            val factor = if (rawSample >= prev) {
+                (smoothing * 0.42f).coerceIn(0f, 0.85f)
+            } else {
+                smoothing
+            }
+            smoothedBars[i] = (prev * factor + rawSample * (1f - factor)).coerceIn(0.03f, 1.0f)
+        }
+
+        if (brushCache.heightPx != size.height ||
+            brushCache.mirrorMode != config.mirrorMode ||
+            brushCache.topColor != renderedTop ||
+            brushCache.bottomColor != renderedBottom
+        ) {
+            brushCache.heightPx = size.height
+            brushCache.mirrorMode = config.mirrorMode
+            brushCache.topColor = renderedTop
+            brushCache.bottomColor = renderedBottom
+            val midY = size.height * 0.5f
+            brushCache.fullBrush = Brush.verticalGradient(
+                colors = listOf(renderedTop, renderedBottom),
+                startY = 0f,
+                endY = size.height.coerceAtLeast(1f)
+            )
+            brushCache.mirrorTopBrush = Brush.verticalGradient(
+                colors = listOf(renderedTop, renderedBottom),
+                startY = 0f,
+                endY = midY.coerceAtLeast(1f)
+            )
+            brushCache.mirrorBottomBrush = Brush.verticalGradient(
+                colors = listOf(mirrorReflectionTop, mirrorReflectionBottom),
+                startY = midY,
+                endY = size.height.coerceAtLeast(midY + 1f)
+            )
+        }
+
         val desiredBarPx = config.barThicknessDp.coerceIn(2f, 18f).dp.toPx()
         val desiredGapPx = config.barSpacingDp.coerceIn(0f, 12f).dp.toPx()
         val cornerPx = config.cornerRadiusDp.coerceIn(0f, 16f).dp.toPx()
@@ -156,6 +215,8 @@ fun CavaVisualizer(
 
         if (config.mirrorMode) {
             val midY = size.height / 2f
+            val topBrush = brushCache.mirrorTopBrush!!
+            val bottomBrush = brushCache.mirrorBottomBrush!!
             drawLine(
                 color = renderedBottom.copy(alpha = renderedBottom.alpha * 0.24f),
                 start = Offset(startX, midY),
@@ -167,33 +228,21 @@ fun CavaVisualizer(
                 val halfH = (size.height * 0.47f * level).coerceAtLeast(2f)
                 val x = startX + i * (barW + gapW)
 
-                val colFraction = i.toFloat() / (count - 1).coerceAtLeast(1).toFloat()
-                val activeTop = if (config.colorMode == CavaColorMode.GRADIENT) {
-                    lerp(renderedTop, renderedBottom, colFraction * 0.35f)
-                } else renderedTop
-
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(activeTop, renderedBottom),
-                        startY = midY - halfH,
-                        endY = midY
-                    ),
+                    brush = topBrush,
                     topLeft = Offset(x, midY - halfH),
                     size = Size(barW, halfH),
                     cornerRadius = CornerRadius(clampedCorner, clampedCorner)
                 )
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(mirrorReflectionTop, mirrorReflectionBottom),
-                        startY = midY,
-                        endY = midY + halfH
-                    ),
+                    brush = bottomBrush,
                     topLeft = Offset(x, midY),
                     size = Size(barW, halfH),
                     cornerRadius = CornerRadius(clampedCorner, clampedCorner)
                 )
             }
         } else {
+            val barBrush = brushCache.fullBrush!!
             for (i in 0 until count) {
                 val level = smoothedBars[i]
                 val barH = (size.height * level).coerceAtLeast(2.5f)
@@ -201,11 +250,7 @@ fun CavaVisualizer(
                 val topY = size.height - barH
 
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(renderedTop, renderedBottom),
-                        startY = topY,
-                        endY = size.height
-                    ),
+                    brush = barBrush,
                     topLeft = Offset(x, topY),
                     size = Size(barW, barH),
                     cornerRadius = CornerRadius(clampedCorner, clampedCorner)

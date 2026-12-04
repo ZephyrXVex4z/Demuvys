@@ -1402,7 +1402,7 @@ private fun SongsTabContent(
                     .fillMaxWidth()
                     .padding(bottom = 4.dp)
             ) {
-                items(RatingFilter.entries, key = { it.key }) { filter ->
+                items(RatingFilter.entries, key = { it.key }, contentType = { "rating_filter_chip" }) { filter ->
                     FilterChip(
                         selected = ratingFilter == filter,
                         onClick = { onRatingFilterChange(filter) },
@@ -1421,7 +1421,7 @@ private fun SongsTabContent(
                     .fillMaxWidth()
                     .padding(bottom = 4.dp)
             ) {
-                items(CommunityRatingFilter.entries, key = { it.key }) { filter ->
+                items(CommunityRatingFilter.entries, key = { it.key }, contentType = { "community_filter_chip" }) { filter ->
                     FilterChip(
                         selected = communityRatingFilter == filter,
                         onClick = { onCommunityRatingFilterChange(filter) },
@@ -1858,7 +1858,7 @@ private fun AlbumsGridOrList(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(CollectionCommunitySort.entries, key = { it.key }) { opt ->
+                items(CollectionCommunitySort.entries, key = { it.key }, contentType = { "collection_sort_chip" }) { opt ->
                     FilterChip(
                         selected = collectionSort == opt,
                         onClick = { onCollectionSortChange(opt) },
@@ -2025,7 +2025,7 @@ private fun ArtistsList(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(CollectionCommunitySort.entries, key = { it.key }) { opt ->
+                items(CollectionCommunitySort.entries, key = { it.key }, contentType = { "collection_sort_chip" }) { opt ->
                     FilterChip(
                         selected = collectionSort == opt,
                         onClick = { onCollectionSortChange(opt) },

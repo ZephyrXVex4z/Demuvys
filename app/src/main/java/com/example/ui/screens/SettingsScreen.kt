@@ -666,6 +666,7 @@ fun SettingsScreen(
                             savedLyricsCount = savedLyricsCount,
                             bulkProgress = bulkLyricsProgress,
                             pendingJobsCount = pendingLyricsJobsCount,
+                            activeOutputDeviceType = activeDevice?.deviceType ?: com.example.model.AudioOutputDeviceType.SPEAKER,
                             onOpenSavedLyricsManager = { showSavedLyricsManager = true },
                             onOpenLyricsProviders = { showLyricsProvidersPage = true },
                             onImportBatchLyrics = { importBatchLyricsLauncher.launch(arrayOf("*/*")) }

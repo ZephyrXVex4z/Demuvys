@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -88,8 +89,11 @@ import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
+import com.example.model.EffectsLevel
 import com.example.model.LibraryTab
+import com.example.model.PerformanceMode
 import com.example.model.PlaybackUiState
+import com.example.performance.ZephyrPerformanceMonitor
 import com.example.shortcut.ZephyrShortcutManager
 import com.example.ui.components.CastCompatibilityDialog
 import com.example.ui.components.CastDevicePickerSheet
@@ -122,7 +126,10 @@ import com.example.ui.viewmodel.TerminalViewModel
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.koinViewModel
 
 /**
@@ -132,16 +139,36 @@ import org.koin.androidx.compose.koinViewModel
  */
 class MainActivity : ComponentActivity() {
     private val latestIntent = MutableStateFlow<Intent?>(null)
+    private val performanceMonitor: ZephyrPerformanceMonitor by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        performanceMonitor.attachToWindow(window)
         latestIntent.value = intent
         setContent {
-            ZephyrRootApp(latestIntent = latestIntent) {
+            ZephyrRootApp(
+                latestIntent = latestIntent,
+                performanceMonitor = performanceMonitor
+            ) {
                 latestIntent.value = null
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        performanceMonitor.setActiveTracking(true)
+    }
+
+    override fun onPause() {
+        performanceMonitor.setActiveTracking(false)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        performanceMonitor.release()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -168,6 +195,7 @@ private enum class RootDestination(
 @Composable
 private fun ZephyrRootApp(
     latestIntent: StateFlow<Intent?>,
+    performanceMonitor: ZephyrPerformanceMonitor? = null,
     onIntentConsumed: () -> Unit
 ) {
     val settingsViewModel: SettingsViewModel = koinViewModel()
@@ -330,6 +358,31 @@ private fun ZephyrRootApp(
         }
     }
 
+    val autoDowngradeLevel by remember(performanceMonitor) {
+        (performanceMonitor?.snapshot ?: MutableStateFlow(com.example.performance.PerformanceTelemetrySnapshot()))
+            .map { it.autoDowngradedEffectsLevel }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+
+    LaunchedEffect(settings.zephyrLab.perfMonitorEnabled, settings.zephyrLab.performanceMode, performanceMonitor) {
+        performanceMonitor?.setMonitoring(
+            hudEnabled = settings.zephyrLab.perfMonitorEnabled,
+            mode = settings.zephyrLab.performanceMode
+        )
+    }
+
+    LaunchedEffect(currentDest, showNowPlaying, performanceMonitor) {
+        performanceMonitor?.setRouteState(
+            if (showNowPlaying) "now_playing" else currentDest.route
+        )
+    }
+
+    LaunchedEffect(performanceMonitor) {
+        performanceMonitor?.events?.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
     RequestAudioAndNotificationPermissions()
 
     ZephyrTheme(
@@ -337,7 +390,8 @@ private fun ZephyrRootApp(
         albumAccentColor = albumAccentColor,
         albumPalette = albumPalette,
         capabilities = capabilities,
-        activeIconPack = activeIconPack
+        activeIconPack = activeIconPack,
+        performanceAutoDowngradeLevel = autoDowngradeLevel
     ) {
         val resolvedCaps = capabilities
         val animLevel = LocalAnimationLevel.current
@@ -693,6 +747,75 @@ private fun ZephyrRootApp(
         if (settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense) {
             FirstLaunchLicenseDialog(
                 onAccept = { settingsViewModel.acceptAppLicense() }
+            )
+        }
+
+        if (settings.zephyrLab.perfMonitorEnabled && performanceMonitor != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, end = 8.dp)
+            ) {
+                PerfHudOverlay(
+                    performanceMonitor = performanceMonitor,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PerfHudOverlay(
+    performanceMonitor: ZephyrPerformanceMonitor,
+    modifier: Modifier = Modifier
+) {
+    val snap by performanceMonitor.snapshot.collectAsStateWithLifecycle()
+    val perfLabel = when (snap.mode) {
+        PerformanceMode.AUTO -> "AUTO"
+        PerformanceMode.MAX -> "MAX"
+        PerformanceMode.BALANCED -> "BAL"
+        PerformanceMode.LOW -> "LOW"
+    }
+    val statusColor = when {
+        snap.fps >= 55 -> MaterialTheme.colorScheme.primary
+        snap.fps >= 42 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.error
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f),
+        shape = MaterialTheme.shapes.small,
+        tonalElevation = 4.dp,
+        modifier = modifier.testTag("perf_hud_overlay")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = "${snap.fps} FPS",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = statusColor
+            )
+            Text(
+                text = String.format(java.util.Locale.US, "%.1f ms", snap.avgFrameMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "J:${snap.jankFrames}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (snap.recentJankCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val capSuffix = snap.autoDowngradedEffectsLevel?.let { "->${it.key.uppercase()}" }.orEmpty()
+            Text(
+                text = "$perfLabel$capSuffix",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.secondary
             )
         }
     }

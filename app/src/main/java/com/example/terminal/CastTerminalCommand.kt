@@ -79,7 +79,7 @@ class CastTerminalCommand : TerminalCommand {
                 val pbState = ctx.playbackController.uiState.value
                 val res = manager.connectByNameOrId(
                     query = target,
-                    currentPositionMs = pbState.positionMs,
+                    currentPositionMs = ctx.playbackController.playbackPositionMs.value,
                     currentIndex = pbState.currentIndex
                 )
                 res.fold(

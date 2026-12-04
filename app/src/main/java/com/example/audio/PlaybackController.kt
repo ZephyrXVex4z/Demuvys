@@ -34,15 +34,19 @@ import com.example.widget.ZephyrWidgetUpdater
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,11 +75,30 @@ class PlaybackController(
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
+    private val _playbackPositionMs = MutableStateFlow(0L)
+    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
+
     private val _playbackEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val playbackEvents: SharedFlow<String> = _playbackEvents.asSharedFlow()
 
+    @OptIn(FlowPreview::class)
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
+        .sample(33L)
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = equalizerProcessor.visualizerBars.value
+        )
+
+    @OptIn(FlowPreview::class)
     val waveformSamples: StateFlow<FloatArray> = dspCoordinator.waveformSamples
+        .sample(33L)
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = dspCoordinator.waveformSamples.value
+        )
+
     val lufsTelemetry: StateFlow<LufsTelemetry> = dspCoordinator.lufsTelemetry
     val dspSettings: StateFlow<AudioDspSettings> = dspCoordinator.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = dspCoordinator.telemetry
@@ -358,9 +381,13 @@ class PlaybackController(
                 val player = mediaController
                 if (player != null) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
-                    val curSong = _uiState.value.currentSong
+                    val stateSnapshot = _uiState.value
+                    val curSong = stateSnapshot.currentSong
                     val dur = player.duration.takeIf { it > 0 } ?: curSong?.durationMs ?: 0L
-                    _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    _playbackPositionMs.value = pos
+                    if (stateSnapshot.durationMs != dur) {
+                        _uiState.update { it.copy(durationMs = dur) }
+                    }
 
                     if (player.isPlaying && curSong != null) {
                         if (activeTrackingSongId != curSong.id) {
@@ -491,13 +518,13 @@ class PlaybackController(
     private fun syncFromPlayer(player: Player) {
         val idx = player.currentMediaItemIndex
         val currentSong = currentQueue.getOrNull(idx)
+        _playbackPositionMs.value = player.currentPosition.coerceAtLeast(0L)
         _uiState.update {
             it.copy(
                 currentSong = currentSong,
                 queue = currentQueue.toList(),
                 currentIndex = idx,
                 isPlaying = player.isPlaying,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
                 durationMs = player.duration.takeIf { d -> d > 0 } ?: currentSong?.durationMs ?: 0L,
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = mapRepeatMode(player.repeatMode),
@@ -684,13 +711,13 @@ class PlaybackController(
                 controller.clearMediaItems()
                 syncFromPlayer(controller)
             } else {
+                _playbackPositionMs.value = 0L
                 _uiState.update {
                     it.copy(
                         currentSong = null,
                         queue = emptyList(),
                         currentIndex = 0,
                         isPlaying = false,
-                        positionMs = 0L,
                         durationMs = 0L
                     )
                 }
@@ -761,7 +788,9 @@ class PlaybackController(
     }
 
     fun seekTo(positionMs: Long) {
-        mediaController?.seekTo(positionMs.coerceAtLeast(0L))
+        val safePos = positionMs.coerceAtLeast(0L)
+        _playbackPositionMs.value = safePos
+        mediaController?.seekTo(safePos)
         persistSessionSnapshot()
     }
 
@@ -899,7 +928,7 @@ class PlaybackController(
             song = state.currentSong,
             isPlaying = state.isPlaying,
             shuffleEnabled = state.shuffleEnabled,
-            positionMs = state.positionMs,
+            positionMs = _playbackPositionMs.value,
             durationMs = state.durationMs,
             activeDeviceLabel = deviceLabel
         )

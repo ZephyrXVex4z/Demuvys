@@ -1,18 +1,20 @@
 package com.example.terminal
 
 import com.example.model.ExperimentalVisualizerStyle
+import com.example.model.PerformanceMode
 import com.example.model.PlayerBackgroundMode
 import com.example.model.SongSwipeAction
 import com.example.model.WaveformStyle
 
 /**
- * Comandos modulares de terminal para Zephyr Lab (LUFS, Convolver IR, Visualizadores)
- * y Personalización Avanzada (Forma de onda, Gestos, Swipe, Fondo, Tema por portada).
+ * Comandos modulares de terminal para Zephyr Lab (LUFS, Convolver IR, Visualizadores),
+ * rendimiento/JankStats (`perf`) y Personalización Avanzada.
  */
 object LabAndPersonalizationTerminalCommands {
 
     fun registerAll(registry: CommandRegistry) {
         registry.register(LabCommand())
+        registry.register(PerfCommand())
         registry.register(PersonalizeCommand())
     }
 
@@ -291,6 +293,77 @@ object LabAndPersonalizationTerminalCommands {
                     CommandResult("Tema completo basado en portada ${if (on) "activado" else "desactivado"}.")
                 }
 
+                else -> CommandResult("Uso: $syntax", isError = true)
+            }
+        }
+    }
+
+    private class PerfCommand : TerminalCommand {
+        override val name = "perf"
+        override val syntax = "perf <on|off|status|mode <auto|max|balanced|low>|reset>"
+        override val description = "Activa el HUD FPS/JankStats y configura el modo de rendimiento y degradado automático."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf("on", "off", "status", "mode", "reset")
+                .filter { it.startsWith(args[0].lowercase()) }
+            2 -> if (args[0].equals("mode", ignoreCase = true)) {
+                PerformanceMode.entries.map { it.key }.filter { it.startsWith(args[1].lowercase()) }
+            } else emptyList()
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val sub = args.firstOrNull()?.lowercase() ?: "status"
+            val lab = ctx.settingsRepository.getCurrentSettings().zephyrLab
+            return when (sub) {
+                "on", "true", "1" -> {
+                    ctx.settingsRepository.setPerfMonitorEnabled(true)
+                    ctx.performanceMonitor?.setMonitoring(true, lab.performanceMode)
+                    CommandResult("Superposición FPS / JankStats activada (${lab.performanceMode.label}).")
+                }
+                "off", "false", "0" -> {
+                    ctx.settingsRepository.setPerfMonitorEnabled(false)
+                    ctx.performanceMonitor?.setMonitoring(false, lab.performanceMode)
+                    CommandResult("Superposición FPS / JankStats desactivada.")
+                }
+                "mode" -> {
+                    val modeArg = args.getOrNull(1)
+                        ?: return CommandResult("Usa: perf mode <auto|max|balanced|low>", isError = true)
+                    val mode = PerformanceMode.fromKey(modeArg)
+                        ?: return CommandResult(
+                            "Modo inválido '$modeArg'. Opciones: auto, max, balanced, low.",
+                            isError = true
+                        )
+                    ctx.settingsRepository.setPerformanceMode(mode)
+                    ctx.performanceMonitor?.setMonitoring(lab.perfMonitorEnabled, mode)
+                    CommandResult("Modo rendimiento fijado en: ${mode.label} (${mode.key}).")
+                }
+                "reset" -> {
+                    ctx.performanceMonitor?.resetAutoDowngrade()
+                    CommandResult("Reducción automática de efectos reiniciada.")
+                }
+                "status", "info" -> {
+                    val snap = ctx.performanceMonitor?.snapshot?.value
+                    val downgradeText = snap?.autoDowngradedEffectsLevel?.let {
+                        "Sí (${it.label}: ${snap.downgradeReason ?: ""})"
+                    } ?: "No"
+                    CommandResult(
+                        buildString {
+                            appendLine("=== Monitor de Fluidez (JankStats) ===")
+                            appendLine("HUD en pantalla: ${if (lab.perfMonitorEnabled) "ON" else "OFF"}")
+                            appendLine("Modo rendimiento: ${lab.performanceMode.label} (${lab.performanceMode.key})")
+                            if (snap != null) {
+                                appendLine(
+                                    "Métricas: ${snap.fps} FPS | Promedio: ${String.format("%.1f", snap.avgFrameMs)} ms | p95: ${String.format("%.1f", snap.p95FrameMs)} ms"
+                                )
+                                appendLine("Cuadros totales: ${snap.totalFrames} | Jank acumulado: ${snap.jankFrames} (ventana ${snap.recentJankCount}/${snap.recentWindowSize})")
+                                append("Degradado automático activo: $downgradeText")
+                            } else {
+                                append("Telemetría JankStats aún no adjunta.")
+                            }
+                        }
+                    )
+                }
                 else -> CommandResult("Uso: $syntax", isError = true)
             }
         }

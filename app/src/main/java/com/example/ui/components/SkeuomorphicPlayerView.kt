@@ -278,7 +278,7 @@ fun SkeuomorphicPlayerView(
         val collected by positionMsFlow.collectAsStateWithLifecycle()
         collected
     } else {
-        playbackState.positionMs
+        0L
     }
     val progressFraction = if (playbackState.durationMs > 0L) {
         (livePositionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)

@@ -295,7 +295,7 @@ fun EqualizerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)
             ) {
-                items(presets, key = { it.id }) { preset ->
+                items(presets, key = { it.id }, contentType = { "eq_preset_chip" }) { preset ->
                     val selected = preset.name.equals(eqState.presetName, ignoreCase = true)
                     FilterChip(
                         selected = selected,

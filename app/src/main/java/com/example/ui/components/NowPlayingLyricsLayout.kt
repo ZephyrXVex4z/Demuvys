@@ -120,6 +120,7 @@ fun NowPlayingLyricsLayout(
     lyricsSettings: LyricsSettings,
     appFontStyle: FontStyle,
     songOffsetMs: Long,
+    outputLatencyMs: Long = 0L,
     showFpsMeter: Boolean,
     isLyricsFullscreen: Boolean,
     canCustomizeLyrics: Boolean,
@@ -277,6 +278,7 @@ fun NowPlayingLyricsLayout(
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
                     songOffsetMs = songOffsetMs,
+                    outputLatencyMs = outputLatencyMs,
                     isExpanded = isLyricsFullscreen,
                     canCustomizeLyrics = canCustomizeLyrics,
                     hasLyricsToSave = !lyrics.isEmpty,
@@ -357,6 +359,7 @@ fun NowPlayingLyricsLayout(
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
                     songOffsetMs = songOffsetMs,
+                    outputLatencyMs = outputLatencyMs,
                     isExpanded = true,
                     canCustomizeLyrics = canCustomizeLyrics,
                     hasLyricsToSave = !lyrics.isEmpty,
@@ -511,6 +514,7 @@ fun NowPlayingLyricsLayout(
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
                     songOffsetMs = songOffsetMs,
+                    outputLatencyMs = outputLatencyMs,
                     isExpanded = false,
                     canCustomizeLyrics = canCustomizeLyrics,
                     hasLyricsToSave = !lyrics.isEmpty,
@@ -703,6 +707,7 @@ fun SyncedLyricsPanel(
     isExpanded: Boolean,
     canCustomizeLyrics: Boolean,
     hasLyricsToSave: Boolean = false,
+    outputLatencyMs: Long = 0L,
     onToggleExpand: () -> Unit,
     onSetFullscreen: (Boolean) -> Unit = {},
     onOpenOptions: () -> Unit,
@@ -1028,17 +1033,21 @@ fun SyncedLyricsPanel(
                         }
                     }
                 } else {
-                    val activeIndex by remember(lyrics, songOffsetMs) {
+                    val combinedOffsetMs = songOffsetMs + outputLatencyMs
+                    val effectivePositionProvider = remember(lyrics, combinedOffsetMs) {
+                        { lyrics.adjustedPositionMs(smoothPositionState.value, combinedOffsetMs) }
+                    }
+                    val activeIndex by remember(lyrics, combinedOffsetMs) {
                         derivedStateOf {
-                            lyrics.activeLineIndex(smoothPositionState.value, songOffsetMs)
+                            lyrics.activeLineIndex(smoothPositionState.value, combinedOffsetMs)
                         }
                     }
-                    val activeGap by remember(lyrics, songOffsetMs) {
+                    val activeGap by remember(lyrics, combinedOffsetMs) {
                         derivedStateOf {
                             if (lyrics.isPlainOnly) null
                             else findInstrumentalGap(
                                 lines = lyrics.lines,
-                                positionMs = lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
+                                positionMs = lyrics.adjustedPositionMs(smoothPositionState.value, combinedOffsetMs)
                             )
                         }
                     }
@@ -1074,19 +1083,29 @@ fun SyncedLyricsPanel(
                         ) {
                             itemsIndexed(
                                 items = lyrics.lines,
-                                key = { idx, line -> "${line.timestampMs}_$idx" }
+                                key = { idx, line -> "${line.timestampMs}_$idx" },
+                                contentType = { _, _ -> "lyric_line" }
                             ) { idx, line ->
                                 val isHighlighted = if (lyrics.isPlainOnly) true else idx == activeIndex
                                 val isPast = !lyrics.isPlainOnly && activeIndex >= 0 && idx < activeIndex
                                 val nextLineTimestampMs = lyrics.lines.getOrNull(idx + 1)?.timestampMs
 
-                                val clickMod = if (lyricsSettings.tapToSeek && !lyrics.isPlainOnly) {
-                                    Modifier.clickable {
-                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val seekTarget = (line.timestampMs + lyrics.offsetMs + songOffsetMs).coerceAtLeast(0L)
-                                        onSeekTo(seekTarget)
-                                    }
-                                } else Modifier
+                                val clickMod = remember(
+                                    lyricsSettings.tapToSeek,
+                                    lyrics.isPlainOnly,
+                                    hapticsEnabled,
+                                    line.timestampMs,
+                                    lyrics.offsetMs,
+                                    combinedOffsetMs
+                                ) {
+                                    if (lyricsSettings.tapToSeek && !lyrics.isPlainOnly) {
+                                        Modifier.clickable {
+                                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val seekTarget = (line.timestampMs + lyrics.offsetMs + combinedOffsetMs).coerceAtLeast(0L)
+                                            onSeekTo(seekTarget)
+                                        }
+                                    } else Modifier
+                                }
 
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     if (idx == 0 && activeGap?.afterLineIndex == -1) {
@@ -1095,9 +1114,7 @@ fun SyncedLyricsPanel(
                                             alignment = lyricsSettings.alignment,
                                             activeColor = resolvedColors.activeWord,
                                             secondaryColor = resolvedColors.secondaryGradient,
-                                            effectivePositionProvider = {
-                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                            },
+                                            effectivePositionProvider = effectivePositionProvider,
                                             modifier = Modifier.padding(bottom = 8.dp)
                                         )
                                     }
@@ -1129,9 +1146,7 @@ fun SyncedLyricsPanel(
                                                 textAlign = textAlign,
                                                 lyricsSettings = lyricsSettings,
                                                 resolvedColors = resolvedColors,
-                                                effectivePositionProvider = {
-                                                    lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                                },
+                                                effectivePositionProvider = effectivePositionProvider,
                                                 focusProvider = focusProvider
                                             )
 
@@ -1162,9 +1177,7 @@ fun SyncedLyricsPanel(
                                             alignment = lyricsSettings.alignment,
                                             activeColor = resolvedColors.activeWord,
                                             secondaryColor = resolvedColors.secondaryGradient,
-                                            effectivePositionProvider = {
-                                                lyrics.adjustedPositionMs(smoothPositionState.value, songOffsetMs)
-                                            },
+                                            effectivePositionProvider = effectivePositionProvider,
                                             modifier = Modifier.padding(top = 6.dp)
                                         )
                                     }

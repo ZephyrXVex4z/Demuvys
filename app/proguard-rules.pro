@@ -70,6 +70,11 @@
 -dontwarn androidx.mediarouter.**
 -dontwarn fi.iki.elonen.**
 
+# Performance / JankStats monitor
+-keep class androidx.metrics.performance.** { *; }
+-keep class com.example.performance.** { *; }
+-dontwarn androidx.metrics.performance.**
+
 # Evitar warnings por anotaciones opcionales de compilación
 -dontwarn org.slf4j.**
 -dontwarn java.lang.invoke.**

@@ -51,6 +51,7 @@ import com.example.model.LyricsLineTransition
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsPreset
 import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsOutputLatencyCodec
 import com.example.model.LyricsProviderCodec
 import com.example.model.LyricsProviderPref
 import com.example.model.LyricsScrollSpeed
@@ -60,6 +61,7 @@ import com.example.model.MacroAndCommandCodec
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OnlineLyricsMode
 import com.example.model.OutputEncodingPreference
+import com.example.model.PerformanceMode
 import com.example.model.PersonalizationSettings
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlayerBackgroundMode
@@ -181,6 +183,7 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_PANEL_SIZE = stringPreferencesKey("lyrics_panel_size")
         val LYRICS_CUSTOM_PRESETS_JSON = stringPreferencesKey("lyrics_custom_presets_json")
         val LYRICS_SONG_OFFSETS_JSON = stringPreferencesKey("lyrics_song_offsets_json")
+        val LYRICS_OUTPUT_LATENCIES_JSON = stringPreferencesKey("lyrics_output_latencies_json")
 
         // Última sesión de reproducción (cola y posición)
         val SESSION_QUEUE_URIS_JSON = stringPreferencesKey("session_queue_uris_json")
@@ -402,6 +405,7 @@ class SettingsRepository(private val context: Context) {
             lyrics = lyrics,
             customLyricsPresets = LyricsPresetCodec.decodePresets(prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON]),
             lyricsSongOffsets = LyricsPresetCodec.decodeOffsets(prefs[Keys.LYRICS_SONG_OFFSETS_JSON]),
+            lyricsOutputLatenciesMs = LyricsOutputLatencyCodec.decode(prefs[Keys.LYRICS_OUTPUT_LATENCIES_JSON]),
             audioDsp = audioDsp,
             deviceProfilesAutoSwitch = prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] ?: true,
             deviceProfiles = DeviceAudioProfileCodec.decodeMap(prefs[Keys.DEVICE_PROFILES_JSON]),
@@ -837,6 +841,37 @@ class SettingsRepository(private val context: Context) {
         return nextOffset
     }
 
+    suspend fun setLyricsOutputLatency(deviceType: AudioOutputDeviceType, latencyMs: Long) {
+        val clamped = LyricsOutputLatencyCodec.clamp(latencyMs)
+        val currentMap = getCurrentSettings().lyricsOutputLatenciesMs.toMutableMap()
+        if (clamped == 0L) {
+            currentMap.remove(deviceType)
+        } else {
+            currentMap[deviceType] = clamped
+        }
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_OUTPUT_LATENCIES_JSON] = LyricsOutputLatencyCodec.encode(currentMap)
+        }
+    }
+
+    suspend fun resetLyricsOutputLatency(deviceType: AudioOutputDeviceType? = null) {
+        if (deviceType == null) {
+            context.zephyrDataStore.edit { prefs ->
+                prefs[Keys.LYRICS_OUTPUT_LATENCIES_JSON] = "{}"
+            }
+        } else {
+            setLyricsOutputLatency(deviceType, 0L)
+        }
+    }
+
+    suspend fun setPerformanceMode(mode: PerformanceMode) {
+        updateZephyrLab { it.copy(performanceMode = mode) }
+    }
+
+    suspend fun setPerfMonitorEnabled(enabled: Boolean) {
+        updateZephyrLab { it.copy(perfMonitorEnabled = enabled) }
+    }
+
     suspend fun resetLyricsSettings() {
         writeLyricsSettings(LyricsSettings())
     }
@@ -1009,6 +1044,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.STARTUP_SCRIPT_NAME] = s.startupScriptName
             prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(s.customLyricsPresets)
             prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)
+            prefs[Keys.LYRICS_OUTPUT_LATENCIES_JSON] = LyricsOutputLatencyCodec.encode(s.lyricsOutputLatenciesMs)
             prefs[Keys.DEVICE_PROFILES_AUTO_SWITCH] = s.deviceProfilesAutoSwitch
             prefs[Keys.DEVICE_PROFILES_JSON] = DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)
             prefs[Keys.PERSONALIZATION_JSON] = CustomizationAndLabCodec.encodePersonalization(s.personalization).toString()

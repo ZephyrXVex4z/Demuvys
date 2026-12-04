@@ -341,7 +341,7 @@ fun RealTimeLogViewerPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { "${onlyPersistedErrors}_${it.id}" }) { entry ->
+                    items(filtered, key = { "${onlyPersistedErrors}_${it.id}" }, contentType = { "debug_log_entry" }) { entry ->
                         val levelColor = when (entry.level) {
                             LogLevel.ERROR -> TerminalRed
                             LogLevel.WARN -> Color(0xFFFBBF24)

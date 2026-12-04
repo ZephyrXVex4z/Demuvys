@@ -79,7 +79,7 @@ object BuiltInCommands {
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
                 "about", "license", "cast", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
-                "lab", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
+                "lab", "perf", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
             )
@@ -345,13 +345,13 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | providers <list|enable <id>|disable <id>|priority <id> <num|up|down>> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo letras palabra por palabra, tamaño del panel, modos online, proveedores (list/enable/disable/priority), reloj 60fps, colores y presets."
+            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | providers <list|enable <id>|disable <id>|priority <id> <num|up|down>> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | latency [bt|speaker|wired|usb] <ms|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, compensación de latencia por salida, tamaño del panel, modos online, proveedores, reloj 60fps, colores y presets."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "panel", "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
-                "offset", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
+                "offset", "latency", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
                 "spacing", "inactive", "past", "opacity", "scale", "anim", "transition", "karaoke",
                 "wordeffect", "wordintensity", "wordduration", "translated", "online", "providers", "bg",
                 "bgcolor", "tap", "keepon", "reset"
@@ -382,6 +382,7 @@ object BuiltInCommands {
                 "bg" -> listOf("blur", "gradient", "solid", "amoled")
                 "bgcolor" -> listOf("#111622", "#0F172A", "#1E1B4B")
                 "offset" -> listOf("+300", "-300", "0", "add", "reset")
+                "latency" -> listOf("bt", "speaker", "wired", "usb", "0", "120", "200", "reset")
                 "preset" -> DefaultLyricsPresets.builtInPresets.map { "\"${it.name}\"" } + listOf("save", "delete", "list")
                 else -> emptyList()
             }
@@ -391,6 +392,9 @@ object BuiltInCommands {
                 args[0].equals("providers", ignoreCase = true) &&
                     args[1].lowercase() in setOf("enable", "disable", "priority") ->
                     listOf("lrclib")
+                args[0].equals("latency", ignoreCase = true) &&
+                    com.example.model.AudioOutputDeviceType.fromKey(args[1]) != null ->
+                    listOf("0", "120", "180", "220", "reset")
                 else -> emptyList()
             }
             else -> emptyList()
@@ -760,6 +764,52 @@ object BuiltInCommands {
                             ctx.settingsRepository.setSongLyricsOffset(song.uri, clamped)
                             CommandResult("Sincronización de '${song.title}' fijada en ${formatSignedMs(clamped)}.")
                         }
+                    }
+                }
+                "latency" -> {
+                    val activeType = ctx.audioDeviceMonitor.activeDevice.value?.deviceType
+                        ?: com.example.model.AudioOutputDeviceType.SPEAKER
+                    val currentSettings = ctx.settingsRepository.getCurrentSettings()
+                    if (arg1.isNullOrBlank() || arg1.equals("status", ignoreCase = true)) {
+                        val lines = com.example.model.AudioOutputDeviceType.entries.joinToString("\n") { dt ->
+                            val activeTag = if (dt == activeType) " [Activo]" else ""
+                            "• ${dt.label} (${dt.key})$activeTag: ${formatSignedMs(currentSettings.lyricsLatencyFor(dt))}"
+                        }
+                        return CommandResult("Compensación de latencia de letras (-300..+500 ms):\n$lines")
+                    }
+                    if (arg1.equals("reset", ignoreCase = true)) {
+                        ctx.settingsRepository.resetLyricsOutputLatency(null)
+                        return CommandResult("Latencia de letras restablecida a 0 ms en todas las salidas.")
+                    }
+                    val targetDevice = com.example.model.AudioOutputDeviceType.fromKey(arg1)
+                    if (targetDevice != null) {
+                        val valueArg = args.getOrNull(2)
+                        if (valueArg.isNullOrBlank()) {
+                            return CommandResult(
+                                "Latencia para ${targetDevice.label}: ${formatSignedMs(currentSettings.lyricsLatencyFor(targetDevice))}."
+                            )
+                        }
+                        if (valueArg.equals("reset", ignoreCase = true)) {
+                            ctx.settingsRepository.resetLyricsOutputLatency(targetDevice)
+                            return CommandResult("Latencia para ${targetDevice.label} restablecida a 0 ms.")
+                        }
+                        val ms = valueArg.toLongOrNull()
+                            ?: return CommandResult(
+                                "Indica milisegundos (-300..+500) o 'reset'. Ej: lyrics latency bt +180",
+                                isError = true
+                            )
+                        val clamped = com.example.model.LyricsOutputLatencyCodec.clamp(ms)
+                        ctx.settingsRepository.setLyricsOutputLatency(targetDevice, clamped)
+                        CommandResult("Latencia para ${targetDevice.label} fijada en ${formatSignedMs(clamped)}.")
+                    } else {
+                        val ms = arg1.toLongOrNull()
+                            ?: return CommandResult(
+                                "Uso: lyrics latency [bt|speaker|wired|usb] <ms|reset>",
+                                isError = true
+                            )
+                        val clamped = com.example.model.LyricsOutputLatencyCodec.clamp(ms)
+                        ctx.settingsRepository.setLyricsOutputLatency(activeType, clamped)
+                        CommandResult("Latencia de salida activa (${activeType.label}) fijada en ${formatSignedMs(clamped)}.")
                     }
                 }
                 "autoscroll" -> {

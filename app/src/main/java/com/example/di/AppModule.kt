@@ -38,6 +38,7 @@ import com.example.dj.mix.MixOfflineRenderer
 import com.example.dj.mix.MixRenderCoordinator
 import com.example.experience.CapabilityManager
 import com.example.logging.ZephyrLogManager
+import com.example.performance.ZephyrPerformanceMonitor
 import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
@@ -74,6 +75,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().onlineRatingCacheDao() }
 
     single { ZephyrLogManager(androidContext()) }
+    single { ZephyrPerformanceMonitor() }
     single { SettingsRepository(androidContext()) }
     single { ScriptRepository(androidContext()) }
     single { CapabilityManager(androidContext(), get()) }
@@ -185,6 +187,7 @@ val appModule = module {
             fontRepository = get(),
             onlineRatingsRepository = get(),
             castManager = get(),
+            performanceMonitor = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -201,6 +204,6 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

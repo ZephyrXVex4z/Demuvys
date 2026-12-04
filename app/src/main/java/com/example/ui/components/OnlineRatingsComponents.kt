@@ -528,7 +528,7 @@ fun ManualOnlineMatchDialog(
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
                     ) {
-                        items(candidates, key = { "${it.source.key}_${it.externalId}" }) { item ->
+                        items(candidates, key = { "${it.source.key}_${it.externalId}" }, contentType = { "online_rating_candidate" }) { item ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shape = MaterialTheme.shapes.medium,

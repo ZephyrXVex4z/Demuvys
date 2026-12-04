@@ -420,7 +420,7 @@ fun FileExplorerScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
-                        items(displayed, key = { it.uri }) { item ->
+                        items(displayed, key = { it.uri }, contentType = { if (it.isDirectory) "explorer_dir_row" else "explorer_file_row" }) { item ->
                             ExplorerItemRow(
                                 item = item,
                                 selectionMode = uiState.isMultiSelectActive,
@@ -724,7 +724,7 @@ private fun ExplorerRecentsContent(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(recents, key = { it.uri }) { entry ->
+                items(recents, key = { it.uri }, contentType = { "explorer_recent_row" }) { entry ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.medium,

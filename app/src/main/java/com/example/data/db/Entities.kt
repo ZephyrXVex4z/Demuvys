@@ -44,10 +44,17 @@ import org.json.JSONObject
         Index(value = ["uri"], unique = true),
         Index(value = ["album"]),
         Index(value = ["artist"]),
+        Index(value = ["albumArtist"]),
+        Index(value = ["genre"]),
         Index(value = ["isSingle"]),
         Index(value = ["isFavorite"]),
         Index(value = ["folderUri"]),
         Index(value = ["title"]),
+        Index(value = ["year"]),
+        Index(value = ["durationMs"]),
+        Index(value = ["dateAdded"]),
+        Index(value = ["sampleRate"]),
+        Index(value = ["format"]),
         Index(value = ["playCount"]),
         Index(value = ["lastPlayedAt"])
     ]

@@ -35,6 +35,7 @@ import com.example.model.CornerStyle
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
 import com.example.model.IconCustomizationSettings
+import com.example.model.PerformanceMode
 import com.example.model.UserSettings
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.icons.LocalIconPack
@@ -53,6 +54,7 @@ fun ZephyrTheme(
     albumPalette: AlbumThemePalette? = null,
     capabilities: CapabilitySnapshot? = null,
     activeIconPack: IconPackData? = null,
+    performanceAutoDowngradeLevel: EffectsLevel? = null,
     content: @Composable () -> Unit
 ) {
     val fullCustomization = capabilities?.isEnabled(CapabilityIds.CUSTOMIZATION_FULL) ?: true
@@ -131,8 +133,15 @@ fun ZephyrTheme(
     }
 
     val effectiveFontStyle = if (fullCustomization) settings.fontStyle else FontStyle.DEFAULT
-    val requestedEffects = if (fullCustomization) settings.effectsLevel else EffectsLevel.BALANCED
-    val effectiveEffectsLevel = resolveEffectiveEffectsLevel(context, requestedEffects)
+    val userRequestedEffects = if (fullCustomization) settings.effectsLevel else EffectsLevel.BALANCED
+    val performanceCappedEffects = when (settings.zephyrLab.performanceMode) {
+        PerformanceMode.MAX -> userRequestedEffects
+        PerformanceMode.BALANCED -> userRequestedEffects.capping(EffectsLevel.BALANCED)
+        PerformanceMode.LOW -> userRequestedEffects.capping(EffectsLevel.MIN)
+        PerformanceMode.AUTO -> performanceAutoDowngradeLevel?.let { userRequestedEffects.capping(it) }
+            ?: userRequestedEffects
+    }
+    val effectiveEffectsLevel = resolveEffectiveEffectsLevel(context, performanceCappedEffects)
     val effectiveAnimLevel = when {
         !fullCustomization -> AnimationLevel.NORMAL
         settings.animationLevel == AnimationLevel.OFF || effectiveEffectsLevel == EffectsLevel.OFF -> AnimationLevel.OFF

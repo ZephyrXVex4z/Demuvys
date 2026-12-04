@@ -1,5 +1,6 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import com.example.lyrics.LyricsFormatParser
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -12,6 +13,7 @@ import kotlin.math.abs
  * Clasificación estricta de calidad de letras para ranking y selección de versión:
  * WORD_BY_WORD > LINE_BY_LINE > PLAIN_TEXT > NONE.
  */
+@Immutable
 enum class LyricsQualityType(
     val rank: Int,
     val badgeLabel: String,
@@ -33,6 +35,7 @@ enum class LyricsQualityType(
  * compatible con LRC mejorado (<mm:ss.xx>), TTML (<span begin end>), RichSync JSON,
  * QRC/YRC/KRC en texto plano y formatos Metrolist / Apple Music.
  */
+@Immutable
 data class LrcWordSpan(
     val startMs: Long,
     val endMs: Long,
@@ -53,6 +56,7 @@ data class LrcWordSpan(
  * Línea individual de letra sincronizada (.lrc / TTML / RichSync / QRC / YRC / KRC) o texto plano,
  * con soporte opcional de segunda línea traducida / romanizada.
  */
+@Immutable
 data class LrcLine(
     val timestampMs: Long,
     val text: String,
@@ -66,6 +70,7 @@ data class LrcLine(
  * Documento LRC/TTML/RichSync/QRC/YRC/KRC parseado con soporte estándar, palabra por palabra,
  * líneas traducidas/romanizadas y respaldo en texto plano.
  */
+@Immutable
 data class LrcDocument(
     val lines: List<LrcLine> = emptyList(),
     val offsetMs: Long = 0L,
@@ -275,23 +280,17 @@ object LrcParser {
         val sorted = parsedLines.sortedBy { it.timestampMs }.toMutableList()
         val merged = mergeTranslationLines(sorted)
 
-        // Ajustar el endMs de la última palabra de cada línea usando el inicio de la siguiente línea
         for (i in merged.indices) {
             val current = merged[i]
-            if (current.words.isNotEmpty() && i + 1 < merged.size) {
-                val nextStart = merged[i + 1].timestampMs
-                val updatedWords = current.words.toMutableList()
-                val last = updatedWords.last()
-                if (nextStart > last.startMs && last.endMs == Long.MAX_VALUE) {
-                    updatedWords[updatedWords.lastIndex] = last.copy(endMs = nextStart)
-                    merged[i] = current.copy(words = updatedWords)
-                }
-            }
-            if (merged[i].words.isNotEmpty()) {
-                val finalized = merged[i].words.map { w ->
-                    if (w.endMs == Long.MAX_VALUE) w.copy(endMs = w.startMs + 800L) else w
-                }
-                merged[i] = merged[i].copy(words = finalized)
+            if (current.words.isNotEmpty()) {
+                val nextStart = merged.getOrNull(i + 1)?.timestampMs
+                merged[i] = current.copy(
+                    words = normalizeLineWordSpans(
+                        words = current.words,
+                        lineStartMs = current.timestampMs,
+                        nextLineStartMs = nextStart
+                    )
+                )
             }
         }
 
@@ -301,6 +300,97 @@ object LrcParser {
             isPlainOnly = false,
             sourceLabel = sourceLabel
         )
+    }
+
+    /**
+     * Normaliza marcas palabra por palabra para garantizar orden estrictamente monótono,
+     * duración mínima de 40 ms, ausencia de solapamientos y acotado inteligente en la última palabra.
+     */
+    internal fun normalizeLineWordSpans(
+        words: List<LrcWordSpan>,
+        lineStartMs: Long,
+        nextLineStartMs: Long?
+    ): List<LrcWordSpan> {
+        if (words.isEmpty()) return emptyList()
+        val ordered = words.withIndex()
+            .sortedWith(compareBy<IndexedValue<LrcWordSpan>> { it.value.startMs }.thenBy { it.index })
+            .map { it.value }
+
+        val explicitDurations = ordered.mapNotNull { w ->
+            if (w.endMs != Long.MAX_VALUE && w.endMs > w.startMs) {
+                (w.endMs - w.startMs).coerceIn(40L, 1500L)
+            } else {
+                null
+            }
+        }
+        val avgWordDurationMs = if (explicitDurations.isNotEmpty()) {
+            (explicitDurations.sum() / explicitDurations.size).coerceIn(80L, 900L)
+        } else {
+            420L
+        }
+
+        val result = ArrayList<LrcWordSpan>(ordered.size)
+        var cursorMs = lineStartMs.coerceAtLeast(0L)
+        val lastIdx = ordered.lastIndex
+
+        for (idx in ordered.indices) {
+            val w = ordered[idx]
+            val safeStart = maxOf(w.startMs.coerceAtLeast(0L), cursorMs)
+            val rawEnd = w.endMs
+            val safeEnd = when {
+                idx < lastIdx -> {
+                    val nextOriginalStart = ordered[idx + 1].startMs
+                    val targetEnd = when {
+                        rawEnd != Long.MAX_VALUE -> rawEnd
+                        nextOriginalStart > safeStart -> nextOriginalStart
+                        else -> safeStart + avgWordDurationMs
+                    }
+                    val cappedEnd = if (
+                        rawEnd != Long.MAX_VALUE &&
+                        nextOriginalStart > safeStart + 40L &&
+                        rawEnd > nextOriginalStart + 40L
+                    ) {
+                        nextOriginalStart
+                    } else {
+                        targetEnd
+                    }
+                    maxOf(cappedEnd, safeStart + 40L)
+                }
+                rawEnd == Long.MAX_VALUE -> {
+                    if (nextLineStartMs != null && nextLineStartMs > safeStart) {
+                        val gapToNext = nextLineStartMs - safeStart
+                        if (gapToNext <= 2_500L) {
+                            nextLineStartMs
+                        } else {
+                            minOf(nextLineStartMs, safeStart + maxOf(avgWordDurationMs, 900L))
+                                .coerceAtMost(safeStart + 1_500L)
+                        }
+                    } else {
+                        (safeStart + avgWordDurationMs).coerceAtMost(safeStart + 1_500L)
+                    }.coerceAtLeast(safeStart + 40L)
+                }
+                else -> {
+                    val cappedByNext = if (nextLineStartMs != null && nextLineStartMs > safeStart + 40L) {
+                        val maxByNext = if (nextLineStartMs - safeStart > 2_500L) {
+                            minOf(nextLineStartMs, safeStart + 1_500L)
+                        } else {
+                            nextLineStartMs
+                        }
+                        rawEnd.coerceAtMost(maxByNext)
+                    } else {
+                        rawEnd
+                    }
+                    maxOf(cappedByNext, safeStart + 40L)
+                }
+            }
+            result += if (safeStart == w.startMs && safeEnd == w.endMs) {
+                w
+            } else {
+                w.copy(startMs = safeStart, endMs = safeEnd)
+            }
+            cursorMs = safeEnd
+        }
+        return result
     }
 
     /**
@@ -451,20 +541,15 @@ object LrcParser {
 
         for (i in merged.indices) {
             val current = merged[i]
-            if (current.words.isNotEmpty() && i + 1 < merged.size) {
-                val nextStart = merged[i + 1].timestampMs
-                val updated = current.words.toMutableList()
-                val last = updated.last()
-                if (last.endMs == Long.MAX_VALUE) {
-                    val end = if (nextStart > last.startMs) nextStart else last.startMs + 800L
-                    updated[updated.lastIndex] = last.copy(endMs = end)
-                    merged[i] = current.copy(words = updated)
-                }
-            } else if (current.words.isNotEmpty()) {
-                val finalized = current.words.map { w ->
-                    if (w.endMs == Long.MAX_VALUE) w.copy(endMs = w.startMs + 800L) else w
-                }
-                merged[i] = current.copy(words = finalized)
+            if (current.words.isNotEmpty()) {
+                val nextStart = merged.getOrNull(i + 1)?.timestampMs
+                merged[i] = current.copy(
+                    words = normalizeLineWordSpans(
+                        words = current.words,
+                        lineStartMs = current.timestampMs,
+                        nextLineStartMs = nextStart
+                    )
+                )
             }
         }
 

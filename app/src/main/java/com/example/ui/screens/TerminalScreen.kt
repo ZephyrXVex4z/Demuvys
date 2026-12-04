@@ -326,7 +326,7 @@ fun TerminalScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(lines, key = { it.id }) { line ->
+                        items(lines, key = { it.id }, contentType = { "terminal_output_line" }) { line ->
                             val color = when (line.type) {
                                 TerminalOutputType.COMMAND -> TerminalPrompt
                                 TerminalOutputType.SUCCESS -> TerminalGreen

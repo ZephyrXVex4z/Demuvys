@@ -820,7 +820,7 @@ fun ArtistDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(end = 8.dp)
                         ) {
-                            items(artistAlbums, key = { it.albumName }) { album ->
+                            items(artistAlbums, key = { it.albumName }, contentType = { "artist_album_card" }) { album ->
                                 ElevatedCard(
                                     shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier

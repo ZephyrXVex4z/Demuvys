@@ -423,7 +423,7 @@ fun CastDevicePickerSheet(
                         .fillMaxWidth()
                         .heightIn(max = 280.dp)
                 ) {
-                    items(castState.discoveredDevices, key = { it.id }) { dev ->
+                    items(castState.discoveredDevices, key = { it.id }, contentType = { "cast_device_row" }) { dev ->
                         val isSelected = dev.isConnected || dev.id == castState.connectedDeviceId
                         Surface(
                             shape = MaterialTheme.shapes.medium,

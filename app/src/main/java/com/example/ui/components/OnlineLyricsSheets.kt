@@ -227,7 +227,11 @@ fun OnlineLyricsSearchSheet(
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = 340.dp)
             ) {
-                items(results, key = { "${it.providerId}_${it.id}_${it.trackName}_${it.durationSeconds}" }) { candidate ->
+                items(
+                    items = results,
+                    key = { "${it.providerId}_${it.id}_${it.trackName}_${it.durationSeconds}" },
+                    contentType = { "online_lyrics_candidate" }
+                ) { candidate ->
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -608,7 +612,7 @@ fun SavedLyricsManagerSheet(
                         .fillMaxWidth()
                         .heightIn(min = 140.dp, max = 320.dp)
                 ) {
-                    items(filtered, key = { it.songUri }) { entry ->
+                    items(filtered, key = { it.songUri }, contentType = { "saved_lyrics_card" }) { entry ->
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer

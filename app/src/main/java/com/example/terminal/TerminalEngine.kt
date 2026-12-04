@@ -25,6 +25,7 @@ import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.ZephyrMacro
+import com.example.performance.ZephyrPerformanceMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,7 +90,8 @@ data class CommandExecutionContext(
     val onlineLyricsRepository: OnlineLyricsRepository? = null,
     val fontRepository: FontRepository? = null,
     val onlineRatingsRepository: OnlineRatingsRepository? = null,
-    val castManager: ZephyrCastManager? = null
+    val castManager: ZephyrCastManager? = null,
+    val performanceMonitor: ZephyrPerformanceMonitor? = null
 )
 
 /**
@@ -212,7 +214,8 @@ class TerminalEngine(
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val fontRepository: FontRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
-    private val castManager: ZephyrCastManager? = null
+    private val castManager: ZephyrCastManager? = null,
+    private val performanceMonitor: ZephyrPerformanceMonitor? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -258,7 +261,8 @@ class TerminalEngine(
             onlineLyricsRepository = onlineLyricsRepository,
             fontRepository = fontRepository,
             onlineRatingsRepository = onlineRatingsRepository,
-            castManager = castManager
+            castManager = castManager,
+            performanceMonitor = performanceMonitor
         )
     }
 

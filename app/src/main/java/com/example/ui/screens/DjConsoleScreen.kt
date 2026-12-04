@@ -1322,7 +1322,7 @@ private fun DeckTrackPickerDialog(
                         .fillMaxWidth()
                         .height(320.dp)
                 ) {
-                    items(filtered, key = { it.id }) { song ->
+                    items(filtered, key = { it.id }, contentType = { "dj_picker_song" }) { song ->
                         val analysis = analyses[song.uri]
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,

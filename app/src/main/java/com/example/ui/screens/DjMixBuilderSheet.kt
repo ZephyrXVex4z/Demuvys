@@ -373,7 +373,8 @@ fun DjMixBuilderSheet(
             } else {
                 itemsIndexed(
                     items = activeProject.tracks,
-                    key = { _, track -> track.id }
+                    key = { _, track -> track.id },
+                    contentType = { _, _ -> "mix_timeline_track" }
                 ) { index, track ->
                     val nextTrack = activeProject.tracks.getOrNull(index + 1)
                     val isExpanded = expandedTrackId == track.id
@@ -821,7 +822,7 @@ private fun AddTrackToMixDialog(
                         .fillMaxWidth()
                         .height(300.dp)
                 ) {
-                    items(filtered, key = { it.id }) { song ->
+                    items(filtered, key = { it.id }, contentType = { "mix_picker_song" }) { song ->
                         val analysis = analyses[song.uri]
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -917,7 +918,7 @@ private fun AutoDjPlaylistDialog(
                             }
                         }
                     }
-                    items(playlists, key = { it.id }) { pl ->
+                    items(playlists, key = { it.id }, contentType = { "autodj_playlist_button" }) { pl ->
                         Button(
                             onClick = { onGenerateFromPlaylist(pl, selectedSort) },
                             modifier = Modifier.fillMaxWidth()

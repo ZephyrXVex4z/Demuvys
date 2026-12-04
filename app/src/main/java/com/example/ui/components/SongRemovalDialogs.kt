@@ -112,7 +112,7 @@ fun DeleteAudioFilesConfirmationDialog(
                             .fillMaxWidth()
                             .heightIn(max = 200.dp)
                     ) {
-                        items(distinctSongs, key = { it.uri }) { song ->
+                        items(distinctSongs, key = { it.uri }, contentType = { "delete_target_song" }) { song ->
                             FilePathTargetCard(song = song)
                         }
                     }
@@ -252,7 +252,7 @@ fun BatchDeleteResultDialog(
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
                 ) {
-                    items(result.results, key = { it.uri }) { item ->
+                    items(result.results, key = { it.uri }, contentType = { "delete_result_row" }) { item ->
                         Surface(
                             color = if (item.deleted) {
                                 MaterialTheme.colorScheme.surfaceContainerHigh

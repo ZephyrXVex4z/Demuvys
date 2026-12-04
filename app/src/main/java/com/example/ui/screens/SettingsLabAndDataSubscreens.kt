@@ -50,6 +50,7 @@ import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LufsTelemetry
+import com.example.model.PerformanceMode
 import com.example.model.RatingDisplayMode
 import com.example.model.Song
 import com.example.model.UserSettings
@@ -58,6 +59,7 @@ import com.example.ui.components.StabilityBadge
 import com.example.ui.components.SupportedFormatsInfoDialog
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -487,6 +489,8 @@ internal fun TerminalSettingsSubscreen(
                 "• lyrics wordeffect <fill|glow|aura|lift|scale|vibration|wave>\n" +
                 "• audio / device — diagnóstico de salida y perfiles DSP\n" +
                 "• lab lufs / lab fps <on|off> — telemetría LUFS BS.1770 y FPS • scrobble export\n" +
+                "• perf <on|off|status|mode <auto|max|balanced|low>|reset> — monitor JankStats y rendimiento\n" +
+                "• lyrics latency [bt|speaker|wired|usb] <ms|reset> — compensación audio-visual de letras\n" +
                 "• dj status|load|play|sync|rec|auto ... — consola y mezclas DJ BETA\n" +
                 "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm\n" +
                 "• rate <1-5|0.5..5|clear|status> / ratings top|stats|export — estrellas offline",
@@ -890,6 +894,11 @@ internal fun BetaLabSettingsSubscreen(
         }
     }
 
+    PerformanceDiagnosticsSectionCard(
+        settings = settings,
+        settingsViewModel = settingsViewModel
+    )
+
     if (canDevTools) {
         CapabilityDeveloperInspectorCard(
             capabilities = capabilities,
@@ -912,6 +921,93 @@ internal fun BetaLabSettingsSubscreen(
         SettingsSectionCard(title = "Visor de registros (Logs)") {
             OutlinedButton(onClick = onOpenLogsSheet, modifier = Modifier.fillMaxWidth()) {
                 Text("Abrir visor de logs en tiempo real")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PerformanceDiagnosticsSectionCard(
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel
+) {
+    val lab = settings.zephyrLab
+    val perfSnap by settingsViewModel.performanceSnapshot.collectAsStateWithLifecycle()
+
+    SettingsSectionCard(title = "Rendimiento y Fluidez (JankStats)") {
+        Text(
+            text = "Modo rendimiento",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = lab.performanceMode.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            PerformanceMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = lab.performanceMode == mode,
+                    onClick = { settingsViewModel.setPerformanceMode(mode) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("lab_perf_mode_${mode.key}")
+                )
+            }
+        }
+        SettingSwitchRow(
+            title = "Superposición FPS / JankStats",
+            subtitle = "Muestra un indicador compacto de FPS, ms por fotograma y cuadros con jank",
+            checked = lab.perfMonitorEnabled,
+            onCheckedChange = { settingsViewModel.setPerfMonitorEnabled(it) },
+            modifier = Modifier.testTag("lab_perf_hud_switch")
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(10.dp)
+            ) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "%d FPS • Promedio %.1f ms • p95 %.1f ms • Jank: %d/%d cuadros",
+                        perfSnap.fps,
+                        perfSnap.avgFrameMs,
+                        perfSnap.p95FrameMs,
+                        perfSnap.jankFrames,
+                        perfSnap.totalFrames
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                perfSnap.autoDowngradedEffectsLevel?.let { level ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Degradado automático: ${level.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { settingsViewModel.resetAutoPerformanceDowngrade() },
+                            modifier = Modifier.testTag("lab_perf_reset_downgrade_button")
+                        ) {
+                            Text("Restablecer")
+                        }
+                    }
+                }
             }
         }
     }

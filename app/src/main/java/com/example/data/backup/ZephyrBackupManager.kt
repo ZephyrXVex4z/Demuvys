@@ -651,6 +651,7 @@ class ZephyrBackupManager(
         put("lyrics", encodeLyrics(s.lyrics))
         put("customLyricsPresets", JSONArray(LyricsPresetCodec.encodePresets(s.customLyricsPresets)))
         put("lyricsSongOffsets", JSONObject(LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)))
+        put("lyricsOutputLatenciesMs", JSONObject(com.example.model.LyricsOutputLatencyCodec.encode(s.lyricsOutputLatenciesMs)))
         put("audioDsp", encodeAudioDsp(s.audioDsp))
         put("deviceProfilesAutoSwitch", s.deviceProfilesAutoSwitch)
         put("deviceProfiles", JSONObject(DeviceAudioProfileCodec.encodeMap(s.deviceProfiles)))
@@ -683,6 +684,9 @@ class ZephyrBackupManager(
         val lyrics = if (lyricsObj != null) decodeLyrics(lyricsObj) else LyricsSettings()
         val customLyrics = LyricsPresetCodec.decodePresets(obj.optJSONArray("customLyricsPresets")?.toString())
         val offsets = LyricsPresetCodec.decodeOffsets(obj.optJSONObject("lyricsSongOffsets")?.toString())
+        val outputLatencies = com.example.model.LyricsOutputLatencyCodec.decode(
+            obj.optJSONObject("lyricsOutputLatenciesMs")?.toString()
+        )
         val dspObj = obj.optJSONObject("audioDsp")
         val audioDsp = if (dspObj != null) decodeAudioDsp(dspObj) else AudioDspSettings()
         val profiles = DeviceAudioProfileCodec.decodeMap(obj.optJSONObject("deviceProfiles")?.toString())
@@ -750,6 +754,7 @@ class ZephyrBackupManager(
             lyrics = lyrics,
             customLyricsPresets = customLyrics,
             lyricsSongOffsets = offsets,
+            lyricsOutputLatenciesMs = outputLatencies,
             audioDsp = audioDsp,
             deviceProfilesAutoSwitch = obj.optBoolean("deviceProfilesAutoSwitch", true),
             deviceProfiles = profiles,
