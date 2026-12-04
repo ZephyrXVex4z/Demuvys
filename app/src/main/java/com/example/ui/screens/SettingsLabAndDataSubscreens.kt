@@ -890,6 +890,51 @@ internal fun BetaLabSettingsSubscreen(
                     },
                     modifier = Modifier.testTag("lab_lyrics_fps_meter_switch")
                 )
+                SettingSwitchRow(
+                    title = "Depurar letras",
+                    subtitle = "Superpone reloj suave, índice de línea/palabra, rango ms, diferencia de muestreo y botón para copiar diagnóstico",
+                    checked = lab.lyricsDebugOverlayEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsViewModel.updateZephyrLab { it.copy(lyricsDebugOverlayEnabled = enabled) }
+                    },
+                    modifier = Modifier.testTag("lab_lyrics_debug_overlay_switch")
+                )
+                val labWordOffset = settings.lyrics.wordOffsetMs.coerceIn(-300, 300)
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Adelanto de palabras", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "Ajuste fino (-300 a +300 ms) solo para resaltado por palabra, independiente de línea y latencia",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = if (labWordOffset > 0) "+${labWordOffset} ms" else "$labWordOffset ms",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Slider(
+                    value = labWordOffset.toFloat(),
+                    onValueChange = { v ->
+                        settingsViewModel.setLyricsWordOffsetMs(v.roundToInt().coerceIn(-300, 300))
+                    },
+                    valueRange = -300f..300f,
+                    modifier = Modifier.testTag("lab_word_offset_slider")
+                )
+                if (labWordOffset != 0) {
+                    OutlinedButton(
+                        onClick = { settingsViewModel.setLyricsWordOffsetMs(0) },
+                        modifier = Modifier.testTag("lab_word_offset_reset_button")
+                    ) {
+                        Text("Restablecer adelanto de palabras (0 ms)")
+                    }
+                }
             }
         }
     }

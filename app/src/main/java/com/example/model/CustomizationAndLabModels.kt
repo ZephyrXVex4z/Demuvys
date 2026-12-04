@@ -145,6 +145,7 @@ data class ZephyrLabSettings(
     val convolverPreampDb: Float = 0f,
     val experimentalVisualizerStyle: ExperimentalVisualizerStyle = ExperimentalVisualizerStyle.SPECTRUM,
     val lyricsFpsMeterEnabled: Boolean = false,
+    val lyricsDebugOverlayEnabled: Boolean = false,
     val perfMonitorEnabled: Boolean = false,
     val performanceMode: PerformanceMode = PerformanceMode.AUTO
 )
@@ -263,6 +264,7 @@ object CustomizationAndLabCodec {
         put("convolverPreampDb", l.convolverPreampDb.toDouble())
         put("experimentalVisualizerStyle", l.experimentalVisualizerStyle.key)
         put("lyricsFpsMeterEnabled", l.lyricsFpsMeterEnabled)
+        put("lyricsDebugOverlayEnabled", l.lyricsDebugOverlayEnabled)
         put("perfMonitorEnabled", l.perfMonitorEnabled)
         put("performanceMode", l.performanceMode.key)
     }
@@ -280,6 +282,7 @@ object CustomizationAndLabCodec {
                 obj.optString("experimentalVisualizerStyle", "spectrum")
             ),
             lyricsFpsMeterEnabled = obj.optBoolean("lyricsFpsMeterEnabled", false),
+            lyricsDebugOverlayEnabled = obj.optBoolean("lyricsDebugOverlayEnabled", false),
             perfMonitorEnabled = obj.optBoolean("perfMonitorEnabled", false),
             performanceMode = PerformanceMode.fromKey(obj.optString("performanceMode", "auto"))
         )

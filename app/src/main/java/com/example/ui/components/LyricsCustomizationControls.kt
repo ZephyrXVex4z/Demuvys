@@ -1110,6 +1110,64 @@ fun LyricsCustomizationContent(
                     }
                 }
 
+                val wordOffsetMs = lyrics.wordOffsetMs.coerceIn(-300, 300)
+                val wordOffsetLabel = if (wordOffsetMs > 0) "+${wordOffsetMs} ms" else "$wordOffsetMs ms"
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Adelanto de palabras",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Desplaza solo el resaltado palabra por palabra (independiente de la línea y la latencia).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = wordOffsetLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = wordOffsetMs.toFloat(),
+                            onValueChange = {
+                                settingsViewModel.setLyricsWordOffsetMs(it.roundToInt().coerceIn(-300, 300))
+                            },
+                            valueRange = -300f..300f,
+                            modifier = Modifier.testTag("lyrics_word_offset_slider")
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(-50, 0, 50).forEach { quickMs ->
+                                FilterChip(
+                                    selected = wordOffsetMs == quickMs,
+                                    onClick = { settingsViewModel.setLyricsWordOffsetMs(quickMs) },
+                                    label = { Text(if (quickMs > 0) "+${quickMs} ms" else "${quickMs} ms") }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 LyricsSwitchRow(
                     title = "Desplazamiento automático",
                     subtitle = "Sigue automáticamente la línea activa durante la reproducción",

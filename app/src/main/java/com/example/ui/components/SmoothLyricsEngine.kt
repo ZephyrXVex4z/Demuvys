@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BlurMaskFilter
 import android.graphics.Bitmap
 import android.graphics.Typeface
@@ -12,6 +15,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -50,6 +56,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TileMode
@@ -59,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
@@ -73,24 +81,34 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.example.model.EffectsLevel
+import com.example.model.LrcDocument
 import com.example.model.LrcLine
+import com.example.model.LrcWordSpan
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsLineTransition
+import com.example.model.LyricsQualityType
 import com.example.model.LyricsScrollSpeed
 import com.example.model.LyricsSettings
 import com.example.model.LyricsWordEffect
+import com.example.model.Song
 import com.example.ui.theme.LocalEffectsLevel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -250,7 +268,8 @@ fun rememberSmoothLyricsPosition(
     playbackSpeed: Float,
     isBuffering: Boolean,
     smoothEnabled: Boolean,
-    trackKey: Any?
+    trackKey: Any?,
+    lastPlayerSampleState: MutableLongState? = null
 ): State<Long> {
     val clock = remember(trackKey) {
         SmoothLyricsClock().apply { reset(playerPositionFlow.value) }
@@ -263,17 +282,21 @@ fun rememberSmoothLyricsPosition(
     val latestSmooth by rememberUpdatedState(smoothEnabled)
 
     LaunchedEffect(trackKey, playerPositionFlow) {
-        clock.reset(playerPositionFlow.value)
-        posState.longValue = playerPositionFlow.value.coerceAtLeast(0L)
+        val initial = playerPositionFlow.value.coerceAtLeast(0L)
+        clock.reset(initial)
+        posState.longValue = initial
+        lastPlayerSampleState?.longValue = initial
         playerPositionFlow.collect { reportedMs ->
+            val safeReported = reportedMs.coerceAtLeast(0L)
+            lastPlayerSampleState?.longValue = safeReported
             val updated = clock.onPlayerSample(
-                reportedPositionMs = reportedMs,
+                reportedPositionMs = safeReported,
                 isPlaying = latestIsPlaying,
                 playbackSpeed = latestSpeed,
                 isBuffering = latestBuffering
             )
             if (!latestSmooth || !latestIsPlaying || latestBuffering) {
-                posState.longValue = if (latestSmooth) updated else reportedMs.coerceAtLeast(0L)
+                posState.longValue = if (latestSmooth) updated else safeReported
             }
         }
     }
@@ -291,8 +314,10 @@ fun rememberSmoothLyricsPosition(
                 }
             }
         } else {
+            val safe = playerPositionFlow.value.coerceAtLeast(0L)
+            lastPlayerSampleState?.longValue = safe
             posState.longValue = clock.currentDiscreteOrFrozenMs(
-                reportedPositionMs = playerPositionFlow.value,
+                reportedPositionMs = safe,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
                 smoothEnabled = smoothEnabled
@@ -601,77 +626,435 @@ data class MeasuredLyricsLine(
     val totalVisualLinesWidthPx: Float
 )
 
-private data class GlowHaloKey(
+internal data class GlowHaloKey(
     val text: String,
     val fontSizePxBucket: Int,
-    val radiusBucketPx: Int,
     val typefaceHash: Int,
-    val layoutWidthPx: Int,
-    val layoutHeightPx: Int
+    val weightValue: Int
 )
 
-private data class GlowHaloBitmapEntry(
+internal data class GlowHaloConfigSignature(
+    val fontSizePxBucket: Int,
+    val typefaceHash: Int,
+    val weightValue: Int,
+    val maxBlurRadiusBucketPx: Int,
+    val isFakeBold: Boolean
+)
+
+internal data class GlowHaloBitmapEntry(
     val imageBitmap: ImageBitmap,
-    val padPx: Int
+    val rawBitmap: Bitmap,
+    val padLogicalPx: Float,
+    val logicalWidthPx: Float,
+    val logicalHeightPx: Float,
+    val byteCount: Int
 )
 
-private object GlobalGlowHaloCache {
-    private val cache = LruCache<GlowHaloKey, GlowHaloBitmapEntry>(32)
+private data class PooledHaloBitmap(
+    val bitmap: Bitmap,
+    val evictedAtNs: Long
+)
 
-    fun getOrCreate(
-        piece: MeasuredWordPiece,
-        fontSizePx: Float,
-        blurRadiusPx: Float,
-        typeface: Typeface?,
-        isFakeBold: Boolean
-    ): GlowHaloBitmapEntry? {
-        val safeRadius = blurRadiusPx.coerceIn(2f, 24f)
-        val radiusBucket = ((safeRadius / 2f).roundToInt() * 2).coerceIn(2, 24)
-        val sizeBucket = fontSizePx.roundToInt().coerceIn(10, 200)
-        val tfHash = (typeface?.hashCode() ?: 0) xor if (isFakeBold) 0x5A5A else 0
-        val key = GlowHaloKey(
-            text = piece.text,
-            fontSizePxBucket = sizeBucket,
-            radiusBucketPx = radiusBucket,
-            typefaceHash = tfHash,
-            layoutWidthPx = piece.layout.size.width,
-            layoutHeightPx = piece.layout.size.height
-        )
-        synchronized(cache) {
-            cache.get(key)?.let { return it }
+/**
+ * Caché por memoria (12 MB) para halos `GLOW` y `SOFT_AURA`:
+ * - Clave independiente del radio animado (texto, tamaño de fuente, tipografía, peso).
+ * - Un solo bitmap por palabra a media resolución (0.5x) con límite de tamaño máximo.
+ * - Generación exclusivamente fuera del hilo principal (`Dispatchers.Default`); en dibujo es O(1) no bloqueante.
+ * - Reutilización y reciclaje seguro con cuarentena para evitar presionar el GC o usar bitmaps en vuelo.
+ */
+internal object GlobalGlowHaloCache {
+    const val MAX_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB (rango 8..16 MB)
+    const val HALO_RENDER_SCALE = 0.5f
+    const val MAX_BITMAP_WIDTH_PX = 512
+    const val MAX_BITMAP_HEIGHT_PX = 256
+    private const val MAX_REUSE_POOL_ITEMS = 24
+    private const val MAX_REUSE_POOL_BYTES = 2 * 1024 * 1024
+    private const val REUSE_QUARANTINE_NS = 100_000_000L
+
+    private val lock = Any()
+    private var activeConfig: GlowHaloConfigSignature? = null
+    private val inFlightKeys = HashSet<GlowHaloKey>()
+    private val reusePool = ArrayDeque<PooledHaloBitmap>()
+    private var reusePoolBytes = 0
+
+    private val cache = object : LruCache<GlowHaloKey, GlowHaloBitmapEntry>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: GlowHaloKey, value: GlowHaloBitmapEntry): Int =
+            value.byteCount.coerceAtLeast(1)
+
+        override fun entryRemoved(
+            evicted: Boolean,
+            key: GlowHaloKey,
+            oldValue: GlowHaloBitmapEntry,
+            newValue: GlowHaloBitmapEntry?
+        ) {
+            if (newValue == null || oldValue.rawBitmap !== newValue.rawBitmap) {
+                enqueueForReuseOrRecycleLocked(oldValue.rawBitmap)
+            }
         }
-        return runCatching {
-            val padPx = ceil(radiusBucket * 1.4f).toInt().coerceIn(4, 34)
-            val bmpW = (piece.layout.size.width + padPx * 2).coerceIn(8, 1024)
-            val bmpH = (piece.layout.size.height + padPx * 2).coerceIn(8, 512)
-            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-            val androidCanvas = android.graphics.Canvas(bitmap)
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
-                textSize = fontSizePx
-                textAlign = android.graphics.Paint.Align.LEFT
-                this.typeface = typeface
-                isFakeBoldText = typeface == null && isFakeBold
-                maskFilter = BlurMaskFilter(radiusBucket.toFloat(), BlurMaskFilter.Blur.NORMAL)
+    }
+
+    fun resolveMaxBlurRadiusPx(
+        wordEffect: LyricsWordEffect,
+        haloMaxRadiusPx: Float,
+        intensity: Float
+    ): Float {
+        val factor = if (wordEffect == LyricsWordEffect.SOFT_AURA) 0.65f else 1.0f
+        return (haloMaxRadiusPx * factor * intensity.coerceAtLeast(0.15f)).coerceIn(2f, 24f)
+    }
+
+    fun buildConfigSignature(
+        fontSizePx: Float,
+        maxBlurRadiusPx: Float,
+        typeface: Typeface?,
+        weightValue: Int,
+        isFakeBold: Boolean
+    ): GlowHaloConfigSignature = GlowHaloConfigSignature(
+        fontSizePxBucket = fontSizePx.roundToInt().coerceIn(10, 200),
+        typefaceHash = typeface?.hashCode() ?: 0,
+        weightValue = weightValue,
+        maxBlurRadiusBucketPx = maxBlurRadiusPx.roundToInt().coerceIn(2, 24),
+        isFakeBold = isFakeBold
+    )
+
+    fun invalidateIfConfigChanged(signature: GlowHaloConfigSignature) {
+        synchronized(lock) {
+            if (activeConfig != signature) {
+                activeConfig = signature
+                inFlightKeys.clear()
+                cache.evictAll()
             }
-            val baseline = if (piece.layout.lineCount > 0) {
-                piece.layout.getLineBaseline(0)
-            } else {
-                fontSizePx
-            }
-            androidCanvas.drawText(
-                piece.text,
-                padPx.toFloat(),
-                padPx.toFloat() + baseline,
-                paint
+        }
+    }
+
+    fun invalidate() {
+        synchronized(lock) {
+            activeConfig = null
+            inFlightKeys.clear()
+            cache.evictAll()
+        }
+    }
+
+    fun cacheSizeBytes(): Int = synchronized(lock) { cache.size() }
+
+    fun cacheEntryCount(): Int = synchronized(lock) { cache.snapshot().size }
+
+    fun reusePoolCount(): Int = synchronized(lock) { reusePool.size }
+
+    /**
+     * Consulta rápida O(1) para la fase de dibujo: nunca genera bitmaps ni bloquea el hilo UI.
+     */
+    fun getIfReady(
+        text: String,
+        fontSizePx: Float,
+        typeface: Typeface?,
+        weightValue: Int
+    ): GlowHaloBitmapEntry? {
+        if (text.isBlank()) return null
+        val key = GlowHaloKey(
+            text = text,
+            fontSizePxBucket = fontSizePx.roundToInt().coerceIn(10, 200),
+            typefaceHash = typeface?.hashCode() ?: 0,
+            weightValue = weightValue
+        )
+        return synchronized(lock) {
+            cache.get(key)
+        }
+    }
+
+    /**
+     * Precalienta los halos de la línea activa y las siguientes en `Dispatchers.Default`.
+     */
+    suspend fun preheatLines(
+        lines: List<LrcLine>,
+        startIndex: Int,
+        lookaheadLines: Int = 3,
+        fontSizePx: Float,
+        maxBlurRadiusPx: Float,
+        typeface: Typeface?,
+        weightValue: Int,
+        isFakeBold: Boolean
+    ) {
+        if (lines.isEmpty()) return
+        val from = startIndex.coerceIn(0, lines.lastIndex)
+        val to = min(lines.lastIndex, from + lookaheadLines.coerceAtLeast(0))
+        withContext(Dispatchers.Default) {
+            val signature = buildConfigSignature(
+                fontSizePx = fontSizePx,
+                maxBlurRadiusPx = maxBlurRadiusPx,
+                typeface = typeface,
+                weightValue = weightValue,
+                isFakeBold = isFakeBold
             )
-            GlowHaloBitmapEntry(bitmap.asImageBitmap(), padPx).also { entry ->
-                synchronized(cache) {
-                    cache.put(key, entry)
+            invalidateIfConfigChanged(signature)
+            for (idx in from..to) {
+                val line = lines[idx]
+                for (word in line.words) {
+                    ensureActive()
+                    val clean = word.text.trim()
+                    if (clean.isEmpty()) continue
+                    ensureGeneratedOffThread(
+                        text = clean,
+                        fontSizePx = fontSizePx,
+                        maxBlurRadiusPx = maxBlurRadiusPx,
+                        typeface = typeface,
+                        weightValue = weightValue,
+                        isFakeBold = isFakeBold,
+                        signature = signature
+                    )
                 }
             }
-        }.getOrNull()
+        }
     }
+
+    /**
+     * Precalienta piezas ya medidas (cubre palabras largas partidas en múltiples líneas visuales).
+     */
+    suspend fun preheatPieces(
+        pieces: List<MeasuredWordPiece>,
+        fontSizePx: Float,
+        maxBlurRadiusPx: Float,
+        typeface: Typeface?,
+        weightValue: Int,
+        isFakeBold: Boolean
+    ) {
+        if (pieces.isEmpty()) return
+        withContext(Dispatchers.Default) {
+            val signature = buildConfigSignature(
+                fontSizePx = fontSizePx,
+                maxBlurRadiusPx = maxBlurRadiusPx,
+                typeface = typeface,
+                weightValue = weightValue,
+                isFakeBold = isFakeBold
+            )
+            invalidateIfConfigChanged(signature)
+            for (piece in pieces) {
+                ensureActive()
+                val clean = piece.text.trim()
+                if (clean.isEmpty()) continue
+                ensureGeneratedOffThread(
+                    text = clean,
+                    fontSizePx = fontSizePx,
+                    maxBlurRadiusPx = maxBlurRadiusPx,
+                    typeface = typeface,
+                    weightValue = weightValue,
+                    isFakeBold = isFakeBold,
+                    signature = signature
+                )
+            }
+        }
+    }
+
+    private fun ensureGeneratedOffThread(
+        text: String,
+        fontSizePx: Float,
+        maxBlurRadiusPx: Float,
+        typeface: Typeface?,
+        weightValue: Int,
+        isFakeBold: Boolean,
+        signature: GlowHaloConfigSignature
+    ) {
+        val key = GlowHaloKey(
+            text = text,
+            fontSizePxBucket = signature.fontSizePxBucket,
+            typefaceHash = signature.typefaceHash,
+            weightValue = signature.weightValue
+        )
+        synchronized(lock) {
+            if (activeConfig != signature) return
+            if (cache.get(key) != null) return
+            if (!inFlightKeys.add(key)) return
+        }
+
+        var generatedEntry: GlowHaloBitmapEntry? = null
+        try {
+            generatedEntry = renderHaloBitmap(
+                text = text,
+                fontSizePx = fontSizePx,
+                maxBlurRadiusPx = maxBlurRadiusPx,
+                typeface = typeface,
+                isFakeBold = isFakeBold
+            )
+        } finally {
+            synchronized(lock) {
+                inFlightKeys.remove(key)
+                val entry = generatedEntry
+                if (entry != null) {
+                    if (activeConfig == signature) {
+                        cache.put(key, entry)
+                    } else {
+                        enqueueForReuseOrRecycleLocked(entry.rawBitmap)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderHaloBitmap(
+        text: String,
+        fontSizePx: Float,
+        maxBlurRadiusPx: Float,
+        typeface: Typeface?,
+        isFakeBold: Boolean
+    ): GlowHaloBitmapEntry? = runCatching {
+        val safeRadius = maxBlurRadiusPx.coerceIn(2f, 24f)
+        val padLogicalPx = ceil(safeRadius * 1.4f).toInt().coerceIn(4, 34).toFloat()
+
+        val measurePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSizePx
+            this.typeface = typeface
+            isFakeBoldText = typeface == null && isFakeBold
+        }
+        val textWidthLogical = measurePaint.measureText(text).coerceAtLeast(fontSizePx * 0.35f)
+        val lineHeightLogical = (fontSizePx * 1.32f).coerceAtLeast(fontSizePx)
+
+        val logicalW = (textWidthLogical + padLogicalPx * 2f).coerceAtLeast(8f)
+        val logicalH = (lineHeightLogical + padLogicalPx * 2f).coerceAtLeast(8f)
+
+        val scaleFactor = min(
+            HALO_RENDER_SCALE,
+            min(MAX_BITMAP_WIDTH_PX.toFloat() / logicalW, MAX_BITMAP_HEIGHT_PX.toFloat() / logicalH)
+        ).coerceIn(0.15f, HALO_RENDER_SCALE)
+
+        val bmpW = ceil(logicalW * scaleFactor).toInt().coerceIn(8, MAX_BITMAP_WIDTH_PX)
+        val bmpH = ceil(logicalH * scaleFactor).toInt().coerceIn(8, MAX_BITMAP_HEIGHT_PX)
+
+        val bitmap = acquirePooledBitmap(bmpW, bmpH)
+            ?: Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val androidCanvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = fontSizePx * scaleFactor
+            textAlign = android.graphics.Paint.Align.LEFT
+            this.typeface = typeface
+            isFakeBoldText = typeface == null && isFakeBold
+            maskFilter = BlurMaskFilter((safeRadius * scaleFactor).coerceAtLeast(1.5f), BlurMaskFilter.Blur.NORMAL)
+        }
+        val fm = paint.fontMetrics
+        val scaledLineH = lineHeightLogical * scaleFactor
+        val scaledTextH = (fm.descent - fm.ascent).coerceAtLeast(1f)
+        val topLeading = ((scaledLineH - scaledTextH) * 0.5f).coerceAtLeast(0f)
+        val drawX = padLogicalPx * scaleFactor
+        val drawBaselineY = padLogicalPx * scaleFactor + (-fm.ascent + topLeading)
+        androidCanvas.drawText(text, drawX, drawBaselineY, paint)
+
+        val byteCount = max(bitmap.allocationByteCount, bmpW * bmpH * 4)
+        GlowHaloBitmapEntry(
+            imageBitmap = bitmap.asImageBitmap(),
+            rawBitmap = bitmap,
+            padLogicalPx = padLogicalPx,
+            logicalWidthPx = logicalW,
+            logicalHeightPx = logicalH,
+            byteCount = byteCount
+        )
+    }.getOrNull()
+
+    private fun acquirePooledBitmap(reqW: Int, reqH: Int): Bitmap? {
+        val nowNs = System.nanoTime()
+        synchronized(lock) {
+            // 1. Coincidencia exacta fuera de cuarentena
+            for (i in reusePool.indices) {
+                val entry = reusePool[i]
+                val bmp = entry.bitmap
+                if (nowNs - entry.evictedAtNs < REUSE_QUARANTINE_NS) continue
+                if (!bmp.isRecycled && bmp.isMutable && bmp.width == reqW && bmp.height == reqH) {
+                    reusePool.removeAt(i)
+                    reusePoolBytes = (reusePoolBytes - bmp.allocationByteCount).coerceAtLeast(0)
+                    bmp.eraseColor(android.graphics.Color.TRANSPARENT)
+                    return bmp
+                }
+            }
+            // 2. Reconfiguración si hay memoria suficiente en un bitmap reciclable
+            val neededBytes = reqW * reqH * 4
+            for (i in reusePool.indices) {
+                val entry = reusePool[i]
+                val bmp = entry.bitmap
+                if (nowNs - entry.evictedAtNs < REUSE_QUARANTINE_NS) continue
+                if (!bmp.isRecycled && bmp.isMutable && bmp.allocationByteCount >= neededBytes) {
+                    val removedBytes = bmp.allocationByteCount
+                    val ok = runCatching {
+                        bmp.reconfigure(reqW, reqH, Bitmap.Config.ARGB_8888)
+                    }.isSuccess
+                    if (ok) {
+                        reusePool.removeAt(i)
+                        reusePoolBytes = (reusePoolBytes - removedBytes).coerceAtLeast(0)
+                        bmp.eraseColor(android.graphics.Color.TRANSPARENT)
+                        return bmp
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun enqueueForReuseOrRecycleLocked(bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        val nowNs = System.nanoTime()
+        if (bitmap.isMutable) {
+            reusePool.addLast(PooledHaloBitmap(bitmap = bitmap, evictedAtNs = nowNs))
+            reusePoolBytes += bitmap.allocationByteCount.coerceAtLeast(0)
+        }
+        // Limpiar bitmaps viejos fuera de la ventana de RenderThread si excedemos límites
+        while ((reusePool.size > MAX_REUSE_POOL_ITEMS || reusePoolBytes > MAX_REUSE_POOL_BYTES) &&
+            reusePool.isNotEmpty()
+        ) {
+            val oldest = reusePool.first()
+            if (nowNs - oldest.evictedAtNs < REUSE_QUARANTINE_NS) break
+            reusePool.removeFirst()
+            reusePoolBytes = (reusePoolBytes - oldest.bitmap.allocationByteCount).coerceAtLeast(0)
+            if (!oldest.bitmap.isRecycled) {
+                runCatching { oldest.bitmap.recycle() }
+            }
+        }
+    }
+}
+
+internal data class HaloClipBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+internal fun computeHaloClipBounds(
+    piece: MeasuredWordPiece,
+    prevPiece: MeasuredWordPiece?,
+    nextPiece: MeasuredWordPiece?,
+    wordPosMs: Long,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    verticalMarginPx: Float,
+    extraLeftPadPx: Float = 2f
+): HaloClipBounds {
+    val nextActive = nextPiece != null && wordPosMs > nextPiece.startMs
+    val leftClip = if (prevPiece != null && prevPiece.visualLineIndex == piece.visualLineIndex) {
+        min(piece.leftPx - extraLeftPadPx, (prevPiece.rightPx + piece.leftPx) * 0.5f)
+    } else {
+        (piece.leftPx - extraLeftPadPx * 4f).coerceAtLeast(0f)
+    }.coerceAtLeast(0f)
+
+    val rightClip = if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex && !nextActive) {
+        min(
+            nextPiece.leftPx - 0.5f,
+            max(piece.rightPx + extraLeftPadPx, (piece.rightPx + nextPiece.leftPx) * 0.5f)
+        )
+    } else if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex) {
+        min(canvasWidth, max(piece.rightPx + 4f, (piece.rightPx + nextPiece.leftPx) * 0.5f))
+    } else {
+        canvasWidth
+    }.coerceAtLeast(leftClip + 1f)
+
+    val safeMargin = verticalMarginPx.coerceIn(0f, piece.heightPx * 0.22f)
+    val topClip = (piece.topPx - safeMargin).coerceAtLeast(0f)
+    val bottomClip = (piece.bottomPx + safeMargin)
+        .coerceAtMost(canvasHeight)
+        .coerceAtLeast(topClip + 1f)
+
+    return HaloClipBounds(
+        left = leftClip,
+        top = topClip,
+        right = rightClip,
+        bottom = bottomClip
+    )
 }
 
 /**
@@ -870,7 +1253,45 @@ fun LyricsCanvasText(
         val fontSizePx = with(density) { lyricsSettings.fontSizeSp.sp.toPx() }
         val featherWidthPx = with(density) { 14.dp.toPx() }
         val haloMaxRadiusPx = with(density) { 10.dp.toPx() }
+        val haloVerticalMarginPx = with(density) { 3.5.dp.toPx() }
         val allowHaloBitmap = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED
+        val usesHaloEffect = lyricsSettings.wordEffect == LyricsWordEffect.GLOW ||
+            lyricsSettings.wordEffect == LyricsWordEffect.SOFT_AURA
+        val fixedHaloRadiusPx = GlobalGlowHaloCache.resolveMaxBlurRadiusPx(
+            wordEffect = lyricsSettings.wordEffect,
+            haloMaxRadiusPx = haloMaxRadiusPx,
+            intensity = lyricsSettings.wordEffectIntensity
+        )
+
+        LaunchedEffect(
+            isHighlighted,
+            isPlainOnly,
+            lyricsSettings.wordByWordHighlight,
+            lyricsSettings.wordEffect,
+            lyricsSettings.wordEffectIntensity,
+            allowHaloBitmap,
+            measured.wordPieces,
+            fontSizePx,
+            resolvedTypeface,
+            baseWeight
+        ) {
+            if (!isPlainOnly &&
+                isHighlighted &&
+                lyricsSettings.wordByWordHighlight &&
+                allowHaloBitmap &&
+                usesHaloEffect &&
+                measured.wordPieces.isNotEmpty()
+            ) {
+                GlobalGlowHaloCache.preheatPieces(
+                    pieces = measured.wordPieces,
+                    fontSizePx = fontSizePx,
+                    maxBlurRadiusPx = fixedHaloRadiusPx,
+                    typeface = resolvedTypeface,
+                    weightValue = baseWeight.weight,
+                    isFakeBold = baseWeight >= FontWeight.Bold
+                )
+            }
+        }
 
         Canvas(
             modifier = Modifier
@@ -893,6 +1314,7 @@ fun LyricsCanvasText(
             }
 
             val posMs = effectivePositionProvider()
+            val wordPosMs = posMs + lyricsSettings.wordOffsetMs
             val futureColor = baseLineColor.copy(alpha = 0.42f)
 
             if (line.words.isEmpty() || lyricsSettings.wordEffect == LyricsWordEffect.PROGRESSIVE_FILL) {
@@ -929,7 +1351,7 @@ fun LyricsCanvasText(
                             var allDone = true
                             for (pIdx in rowPieces.indices) {
                                 val piece = rowPieces[pIdx]
-                                val prog = computeWordProgress(piece.startMs, piece.endMs, posMs)
+                                val prog = computeWordProgress(piece.startMs, piece.endMs, wordPosMs)
                                 if (prog <= 0f) {
                                     allDone = false
                                     break
@@ -991,7 +1413,7 @@ fun LyricsCanvasText(
             for (pIdx in allPieces.indices) {
                 val piece = allPieces[pIdx]
                 val rawSpan = max(piece.endMs - piece.startMs, MIN_WORD_WIPE_DURATION_MS)
-                val fillProg = ((posMs - piece.startMs).toFloat() / rawSpan.toFloat()).coerceIn(0f, 1f)
+                val fillProg = ((wordPosMs - piece.startMs).toFloat() / rawSpan.toFloat()).coerceIn(0f, 1f)
                 // Acotar el efecto al inicio de la palabra siguiente para que nunca invada antes de tiempo
                 val nextStartMs = allPieces.getOrNull(pIdx + 1)?.startMs
                 val maxEndMs = if (nextStartMs != null && nextStartMs > piece.startMs) {
@@ -1000,7 +1422,7 @@ fun LyricsCanvasText(
                     piece.startMs + max(rawSpan, effectMinDurationMs)
                 }
                 val effectSpan = max(maxEndMs - piece.startMs, MIN_WORD_WIPE_DURATION_MS)
-                val effectProg = ((posMs - piece.startMs).toFloat() / effectSpan.toFloat()).coerceIn(0f, 1f)
+                val effectProg = ((wordPosMs - piece.startMs).toFloat() / effectSpan.toFloat()).coerceIn(0f, 1f)
 
                 when {
                     fillProg <= 0f -> {
@@ -1038,43 +1460,46 @@ fun LyricsCanvasText(
                                 val nextPiece = allPieces.getOrNull(pIdx + 1)
                                 val prevPiece = allPieces.getOrNull(pIdx - 1)
                                 if (allowHaloBitmap && intensity > 0.05f) {
-                                    val targetRadius = (haloMaxRadiusPx * (0.55f + 0.45f * envelope) * intensity)
-                                        .coerceAtLeast(2f)
-                                    val haloEntry = GlobalGlowHaloCache.getOrCreate(
-                                        piece = piece,
+                                    val haloEntry = GlobalGlowHaloCache.getIfReady(
+                                        text = piece.text,
                                         fontSizePx = fontSizePx,
-                                        blurRadiusPx = targetRadius,
                                         typeface = resolvedTypeface,
-                                        isFakeBold = baseWeight >= FontWeight.Bold
+                                        weightValue = baseWeight.weight
                                     )
                                     if (haloEntry != null) {
-                                        val nextActive = nextPiece != null && posMs > nextPiece.startMs
-                                        val leftClip = if (prevPiece != null && prevPiece.visualLineIndex == piece.visualLineIndex) {
-                                            min(piece.leftPx - 2f, (prevPiece.rightPx + piece.leftPx) * 0.5f)
-                                        } else {
-                                            0f
-                                        }.coerceAtLeast(0f)
-                                        val rightClip = if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex && !nextActive) {
-                                            min(
-                                                nextPiece.leftPx - 0.5f,
-                                                max(piece.rightPx + 2f, (piece.rightPx + nextPiece.leftPx) * 0.5f)
-                                            )
-                                        } else if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex) {
-                                            min(size.width, max(piece.rightPx + 4f, (piece.rightPx + nextPiece.leftPx) * 0.5f))
-                                        } else {
-                                            size.width
-                                        }.coerceAtLeast(leftClip + 1f)
+                                        val clip = computeHaloClipBounds(
+                                            piece = piece,
+                                            prevPiece = prevPiece,
+                                            nextPiece = nextPiece,
+                                            wordPosMs = wordPosMs,
+                                            canvasWidth = size.width,
+                                            canvasHeight = size.height,
+                                            verticalMarginPx = haloVerticalMarginPx,
+                                            extraLeftPadPx = 2f
+                                        )
+                                        val haloScale = 1f + (0.04f + 0.08f * intensity) * envelope
+                                        val centerX = piece.leftPx + piece.widthPx * 0.5f
+                                        val centerY = piece.topPx + piece.heightPx * 0.5f
+                                        val baseLeft = piece.leftPx - haloEntry.padLogicalPx
+                                        val baseTop = piece.topPx - haloEntry.padLogicalPx
+                                        val dstLeft = (centerX - (centerX - baseLeft) * haloScale).roundToInt()
+                                        val dstTop = (centerY - (centerY - baseTop) * haloScale).roundToInt()
+                                        val dstW = (haloEntry.logicalWidthPx * haloScale).roundToInt().coerceAtLeast(1)
+                                        val dstH = (haloEntry.logicalHeightPx * haloScale).roundToInt().coerceAtLeast(1)
+
                                         clipRect(
-                                            left = leftClip,
-                                            top = 0f,
-                                            right = rightClip,
-                                            bottom = size.height
+                                            left = clip.left,
+                                            top = clip.top,
+                                            right = clip.right,
+                                            bottom = clip.bottom
                                         ) {
                                             drawImage(
                                                 image = haloEntry.imageBitmap,
-                                                topLeft = Offset(piece.leftPx - haloEntry.padPx, piece.topPx - haloEntry.padPx),
-                                                alpha = (0.35f + 0.55f * envelope) * intensity,
-                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord)
+                                                dstOffset = IntOffset(dstLeft, dstTop),
+                                                dstSize = IntSize(dstW, dstH),
+                                                alpha = (0.32f + 0.60f * envelope) * intensity,
+                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord),
+                                                filterQuality = FilterQuality.Low
                                             )
                                         }
                                     }
@@ -1087,7 +1512,8 @@ fun LyricsCanvasText(
                             }
                             LyricsWordEffect.SOFT_AURA -> {
                                 val nextPiece = allPieces.getOrNull(pIdx + 1)
-                                val nextActive = nextPiece != null && posMs > nextPiece.startMs
+                                val prevPiece = allPieces.getOrNull(pIdx - 1)
+                                val nextActive = nextPiece != null && wordPosMs > nextPiece.startMs
                                 val maxRightBound = if (nextPiece != null && nextPiece.visualLineIndex == piece.visualLineIndex && !nextActive) {
                                     (nextPiece.leftPx - 1f).coerceAtLeast(piece.rightPx)
                                 } else {
@@ -1102,25 +1528,46 @@ fun LyricsCanvasText(
                                     cornerRadius = CornerRadius(12f, 12f)
                                 )
                                 if (allowHaloBitmap && intensity > 0.08f) {
-                                    val haloEntry = GlobalGlowHaloCache.getOrCreate(
-                                        piece = piece,
+                                    val haloEntry = GlobalGlowHaloCache.getIfReady(
+                                        text = piece.text,
                                         fontSizePx = fontSizePx,
-                                        blurRadiusPx = (haloMaxRadiusPx * 0.65f * intensity).coerceAtLeast(2f),
                                         typeface = resolvedTypeface,
-                                        isFakeBold = baseWeight >= FontWeight.Bold
+                                        weightValue = baseWeight.weight
                                     )
                                     if (haloEntry != null) {
+                                        val clip = computeHaloClipBounds(
+                                            piece = piece,
+                                            prevPiece = prevPiece,
+                                            nextPiece = nextPiece,
+                                            wordPosMs = wordPosMs,
+                                            canvasWidth = size.width,
+                                            canvasHeight = size.height,
+                                            verticalMarginPx = haloVerticalMarginPx,
+                                            extraLeftPadPx = 6f
+                                        )
+                                        val haloScale = 1f + 0.05f * intensity * envelope
+                                        val centerX = piece.leftPx + piece.widthPx * 0.5f
+                                        val centerY = piece.topPx + piece.heightPx * 0.5f
+                                        val baseLeft = piece.leftPx - haloEntry.padLogicalPx
+                                        val baseTop = piece.topPx - haloEntry.padLogicalPx
+                                        val dstLeft = (centerX - (centerX - baseLeft) * haloScale).roundToInt()
+                                        val dstTop = (centerY - (centerY - baseTop) * haloScale).roundToInt()
+                                        val dstW = (haloEntry.logicalWidthPx * haloScale).roundToInt().coerceAtLeast(1)
+                                        val dstH = (haloEntry.logicalHeightPx * haloScale).roundToInt().coerceAtLeast(1)
+
                                         clipRect(
-                                            left = auraLeft,
-                                            top = 0f,
-                                            right = maxRightBound.coerceAtLeast(auraLeft + 1f),
-                                            bottom = size.height
+                                            left = auraLeft.coerceAtLeast(clip.left),
+                                            top = clip.top,
+                                            right = min(maxRightBound, clip.right).coerceAtLeast(auraLeft + 1f),
+                                            bottom = clip.bottom
                                         ) {
                                             drawImage(
                                                 image = haloEntry.imageBitmap,
-                                                topLeft = Offset(piece.leftPx - haloEntry.padPx, piece.topPx - haloEntry.padPx),
+                                                dstOffset = IntOffset(dstLeft, dstTop),
+                                                dstSize = IntSize(dstW, dstH),
                                                 alpha = 0.50f * intensity * envelope,
-                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord)
+                                                colorFilter = ColorFilter.tint(resolvedColors.activeWord),
+                                                filterQuality = FilterQuality.Low
                                             )
                                         }
                                     }
@@ -1404,10 +1851,209 @@ fun LyricsFpsMeterBadge(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             Text(
-                text = "${sample.fps} FPS • ${String.format("%.1f", sample.avgFrameMs)} ms",
+                text = "${sample.fps} FPS • ${String.format(Locale.US, "%.1f", sample.avgFrameMs)} ms",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (sample.fps >= 55) Color(0xFF69F0AE) else Color(0xFFFFD54F),
                 fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+/**
+ * Envuelve el tracker de FPS en un sub-árbol aislado para que sus actualizaciones cada 350 ms
+ * no recompongan el `LazyColumn` completo de letras.
+ */
+@Composable
+fun IsolatedLyricsFpsMeterOverlay(
+    modifier: Modifier = Modifier
+) {
+    val sample = rememberLyricsFpsTracker(enabled = true)
+    LyricsFpsMeterBadge(sample = sample, modifier = modifier)
+}
+
+internal data class ActiveWordDebugInfo(
+    val wordIndex: Int,
+    val span: LrcWordSpan
+)
+
+internal fun findActiveWordDebugInfo(
+    line: LrcLine?,
+    wordEffectiveMs: Long
+): ActiveWordDebugInfo? {
+    if (line == null || line.words.isEmpty()) return null
+    var lastStartedIdx = -1
+    for (idx in line.words.indices) {
+        val w = line.words[idx]
+        if (wordEffectiveMs in w.startMs..w.endMs) {
+            return ActiveWordDebugInfo(wordIndex = idx, span = w)
+        }
+        if (w.startMs <= wordEffectiveMs) {
+            lastStartedIdx = idx
+        }
+    }
+    val chosenIdx = if (lastStartedIdx >= 0) lastStartedIdx else 0
+    return ActiveWordDebugInfo(wordIndex = chosenIdx, span = line.words[chosenIdx])
+}
+
+internal fun buildLyricsDebugReport(
+    song: Song,
+    lyrics: LrcDocument,
+    activeIndex: Int,
+    smoothClockMs: Long,
+    lastPlayerSampleMs: Long,
+    songOffsetMs: Long,
+    outputLatencyMs: Long,
+    wordOffsetMs: Int,
+    effectiveQuality: LyricsQualityType,
+    effectiveSource: String
+): String {
+    val diffMs = smoothClockMs - lastPlayerSampleMs
+    val combinedLineOffset = songOffsetMs + outputLatencyMs
+    val lineEffectiveMs = lyrics.adjustedPositionMs(smoothClockMs, combinedLineOffset)
+    val wordEffectiveMs = lineEffectiveMs + wordOffsetMs
+    val activeLine = lyrics.lines.getOrNull(activeIndex)
+    val activeWord = findActiveWordDebugInfo(activeLine, wordEffectiveMs)
+
+    return buildString {
+        appendLine("=== MuZicBit Depurar Letras ===")
+        appendLine("Pista: ${song.title} — ${song.artist}")
+        appendLine("Calidad/Fuente: ${effectiveQuality.badgeLabel} • $effectiveSource")
+        appendLine("Reloj suave: $smoothClockMs ms | Muestra reproductor: $lastPlayerSampleMs ms | Dif: ${formatSignedDebugMs(diffMs)}")
+        appendLine("Offsets: canción=${formatSignedDebugMs(songOffsetMs)} | salida=${formatSignedDebugMs(outputLatencyMs)} | archivo=${formatSignedDebugMs(lyrics.offsetMs)} | adelanto palabras=${formatSignedDebugMs(wordOffsetMs.toLong())}")
+        appendLine("Posición efectiva línea: $lineEffectiveMs ms | Posición efectiva palabras: $wordEffectiveMs ms")
+        if (activeLine != null) {
+            appendLine("Línea activa #$activeIndex @ ${activeLine.timestampMs} ms: ${activeLine.text}")
+            if (activeWord != null) {
+                appendLine("Palabra activa #${activeWord.wordIndex} \"${activeWord.span.text.trim()}\" [${activeWord.span.startMs}..${activeWord.span.endMs} ms]")
+            }
+            if (activeLine.words.isEmpty()) {
+                appendLine("Palabras de la línea activa: (sin tiempos por palabra)")
+            } else {
+                appendLine("Tiempos de la línea activa (${activeLine.words.size} palabras):")
+                activeLine.words.forEachIndexed { idx, word ->
+                    appendLine("  [$idx] \"${word.text.trim()}\": ${word.startMs}..${word.endMs} ms")
+                }
+            }
+        } else {
+            appendLine("Línea activa: ninguna (#$activeIndex)")
+        }
+    }.trimEnd()
+}
+
+private fun formatSignedDebugMs(ms: Long): String =
+    if (ms > 0L) "+${ms} ms" else "$ms ms"
+
+@Composable
+fun LyricsSyncDebugOverlay(
+    song: Song,
+    lyrics: LrcDocument,
+    activeIndex: Int,
+    smoothPositionProvider: () -> Long,
+    lastPlayerSampleProvider: () -> Long,
+    songOffsetMs: Long,
+    outputLatencyMs: Long,
+    wordOffsetMs: Int,
+    effectiveQuality: LyricsQualityType,
+    effectiveSource: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var copiedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback) {
+            delay(1800L)
+            copiedFeedback = false
+        }
+    }
+
+    val smoothMs = smoothPositionProvider()
+    val sampleMs = lastPlayerSampleProvider()
+    val diffMs = smoothMs - sampleMs
+    val lineEffectiveMs = lyrics.adjustedPositionMs(smoothMs, songOffsetMs + outputLatencyMs)
+    val wordEffectiveMs = lineEffectiveMs + wordOffsetMs
+    val activeLine = lyrics.lines.getOrNull(activeIndex)
+    val activeWord = findActiveWordDebugInfo(activeLine, wordEffectiveMs)
+
+    Surface(
+        color = Color(0xCC090D16),
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 6.dp,
+        modifier = modifier
+            .widthIn(max = 380.dp)
+            .testTag("lyrics_sync_debug_overlay")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Depurar letras • ${effectiveQuality.badgeLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF69F0AE)
+                )
+                Surface(
+                    color = if (copiedFeedback) Color(0xFF2E7D32) else Color.White.copy(alpha = 0.16f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .clickable {
+                            val report = buildLyricsDebugReport(
+                                song = song,
+                                lyrics = lyrics,
+                                activeIndex = activeIndex,
+                                smoothClockMs = smoothMs,
+                                lastPlayerSampleMs = sampleMs,
+                                songOffsetMs = songOffsetMs,
+                                outputLatencyMs = outputLatencyMs,
+                                wordOffsetMs = wordOffsetMs,
+                                effectiveQuality = effectiveQuality,
+                                effectiveSource = effectiveSource
+                            )
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("MuZicBit Lyrics Debug", report))
+                            copiedFeedback = true
+                        }
+                        .testTag("lyrics_copy_diagnostics_button")
+                ) {
+                    Text(
+                        text = if (copiedFeedback) "Copiado" else "Copiar diagnóstico",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Reloj: ${smoothMs} ms | Muestra: ${sampleMs} ms | Dif: ${formatSignedDebugMs(diffMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White
+            )
+            Text(
+                text = "Línea: #${if (activeIndex >= 0) activeIndex else "—"} (${activeLine?.timestampMs ?: 0L} ms) | Adelanto pal.: ${formatSignedDebugMs(wordOffsetMs.toLong())}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF90CAF9),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (activeWord != null) {
+                    "Palabra #${activeWord.wordIndex} \"${activeWord.span.text.trim()}\" [${activeWord.span.startMs}..${activeWord.span.endMs} ms]"
+                } else {
+                    "Palabra: — (sin spans por palabra)"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFD54F),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

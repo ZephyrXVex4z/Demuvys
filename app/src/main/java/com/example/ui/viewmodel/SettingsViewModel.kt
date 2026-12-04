@@ -634,6 +634,7 @@ class SettingsViewModel(
     fun setLyricsScrollSpeed(speed: LyricsScrollSpeed) = viewModelScope.launch { settingsRepository.setLyricsScrollSpeed(speed) }
     fun setLyricsStaggerEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setLyricsStaggerEnabled(enabled) }
     fun setLyricsPanelSize(panelSize: LyricsPanelSize) = viewModelScope.launch { settingsRepository.setLyricsPanelSize(panelSize) }
+    fun setLyricsWordOffsetMs(offsetMs: Int) = viewModelScope.launch { settingsRepository.setLyricsWordOffsetMs(offsetMs) }
     fun setOnlineLyricsMode(mode: OnlineLyricsMode) = viewModelScope.launch { settingsRepository.setOnlineLyricsMode(mode) }
     fun setOnlineLyricsWifiOnly(wifiOnly: Boolean) = viewModelScope.launch { settingsRepository.setOnlineLyricsWifiOnly(wifiOnly) }
     fun applyLyricsPreset(preset: LyricsPreset) = viewModelScope.launch { settingsRepository.applyLyricsPreset(preset) }

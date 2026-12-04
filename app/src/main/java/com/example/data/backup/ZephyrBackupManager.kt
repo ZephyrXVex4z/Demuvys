@@ -882,6 +882,7 @@ class ZephyrBackupManager(
         put("scrollSpeed", l.scrollSpeed.key)
         put("staggerEnabled", l.staggerEnabled)
         put("panelSize", l.panelSize.key)
+        put("wordOffsetMs", l.wordOffsetMs.coerceIn(-300, 300))
     }
 
     private fun decodeLyrics(obj: JSONObject): LyricsSettings = LyricsSettings(
@@ -917,7 +918,8 @@ class ZephyrBackupManager(
         smoothClockEnabled = obj.optBoolean("smoothClockEnabled", true),
         scrollSpeed = LyricsScrollSpeed.fromKey(obj.optString("scrollSpeed", "normal")) ?: LyricsScrollSpeed.NORMAL,
         staggerEnabled = obj.optBoolean("staggerEnabled", true),
-        panelSize = LyricsPanelSize.fromKey(obj.optString("panelSize", "large")) ?: LyricsPanelSize.LARGE
+        panelSize = LyricsPanelSize.fromKey(obj.optString("panelSize", "large")) ?: LyricsPanelSize.LARGE,
+        wordOffsetMs = obj.optInt("wordOffsetMs", 0).coerceIn(-300, 300)
     )
 
     private fun encodeEqState(eq: EqState): JSONObject = JSONObject().apply {

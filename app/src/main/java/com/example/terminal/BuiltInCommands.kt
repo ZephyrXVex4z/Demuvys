@@ -345,13 +345,13 @@ object BuiltInCommands {
     private class LyricsCommand : TerminalCommand {
         override val name = "lyrics"
         override val syntax =
-            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | providers <list|enable <id>|disable <id>|priority <id> <num|up|down>> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | latency [bt|speaker|wired|usb] <ms|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
-        override val description = "Personaliza en vivo letras palabra por palabra, compensación de latencia por salida, tamaño del panel, modos online, proveedores, reloj 60fps, colores y presets."
+            "lyrics <panel <half|large|full> | size <14..40> | font <app|default|geometric|editorial|mono> | weight <normal|bold> | align <left|center|right> | spacing <2..28> | color <#RRGGBB|accent|album> | wordcolor <#RRGGBB|auto> | sungcolor <#RRGGBB|auto> | gradient <on|off|#RRGGBB> | inactive <#RRGGBB|auto> | past <#RRGGBB|auto> | opacity <0.15..1.0> | blur <0..12> | scale <1.0..1.4> | anim <none|smooth|spring> | transition <fade|blur|slide|zoom|apple> | karaoke <on|off> | wordeffect <fill|glow|aura|lift|scale|vibration|wave> | wordintensity <0.0..1.0> | wordduration <120..800> | wordoffset <-300..300|reset> | translated <on|off> | online <on|off|manual|auto-search|auto-upgrade|prefer-local|wifi <on|off>|upgrade|status> | providers <list|enable <id>|disable <id>|priority <id> <num|up|down>> | bg <blur|gradient|solid|amoled> | bgcolor <#RRGGBB> | offset <ms|add <ms>|reset> | latency [bt|speaker|wired|usb] <ms|reset> | autoscroll <on|off> | smooth <on|off> | scroll <slow|normal|fast> | stagger <on|off> | tap <on|off> | keepon <on|off> | preset <\"Nombre\"|save \"Nombre\"|delete \"Nombre\"|list> | reset>"
+        override val description = "Personaliza en vivo letras palabra por palabra, compensación de latencia por salida, adelanto de palabras, tamaño del panel, modos online, proveedores, reloj 60fps, colores y presets."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "panel", "size", "align", "color", "wordcolor", "sungcolor", "gradient", "blur",
-                "offset", "latency", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
+                "offset", "wordoffset", "latency", "preset", "autoscroll", "smooth", "scroll", "stagger", "font", "weight",
                 "spacing", "inactive", "past", "opacity", "scale", "anim", "transition", "karaoke",
                 "wordeffect", "wordintensity", "wordduration", "translated", "online", "providers", "bg",
                 "bgcolor", "tap", "keepon", "reset"
@@ -382,6 +382,7 @@ object BuiltInCommands {
                 "bg" -> listOf("blur", "gradient", "solid", "amoled")
                 "bgcolor" -> listOf("#111622", "#0F172A", "#1E1B4B")
                 "offset" -> listOf("+300", "-300", "0", "add", "reset")
+                "wordoffset" -> listOf("-150", "-50", "0", "+50", "+150", "reset")
                 "latency" -> listOf("bt", "speaker", "wired", "usb", "0", "120", "200", "reset")
                 "preset" -> DefaultLyricsPresets.builtInPresets.map { "\"${it.name}\"" } + listOf("save", "delete", "list")
                 else -> emptyList()
@@ -596,6 +597,24 @@ object BuiltInCommands {
                     val clamped = ms.coerceIn(120, 800)
                     ctx.settingsRepository.setLyricsWordEffectDurationMs(clamped)
                     CommandResult("Duración de efecto por palabra: $clamped ms.")
+                }
+                "wordoffset" -> {
+                    if (arg1.isNullOrBlank()) {
+                        val current = ctx.settingsRepository.getCurrentSettings().lyrics.wordOffsetMs
+                        return CommandResult("Adelanto de palabras actual: ${formatSignedMs(current.toLong())} (-300..+300 ms).")
+                    }
+                    if (arg1.equals("reset", ignoreCase = true)) {
+                        ctx.settingsRepository.setLyricsWordOffsetMs(0)
+                        return CommandResult("Adelanto de palabras restablecido a 0 ms.")
+                    }
+                    val ms = arg1.toIntOrNull()
+                        ?: return CommandResult(
+                            "Indica milisegundos (-300..+300) o 'reset'. Ej: lyrics wordoffset +80",
+                            isError = true
+                        )
+                    val clamped = ms.coerceIn(-300, 300)
+                    ctx.settingsRepository.setLyricsWordOffsetMs(clamped)
+                    CommandResult("Adelanto de palabras fijado en ${formatSignedMs(clamped.toLong())}.")
                 }
                 "translated" -> {
                     val on = parseOnOff(arg1) ?: return CommandResult("Usa: lyrics translated on|off", isError = true)

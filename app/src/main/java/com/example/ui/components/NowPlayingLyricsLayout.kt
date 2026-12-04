@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Typeface
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,9 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +54,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +76,7 @@ import com.example.model.LyricsPanelSize
 import com.example.model.LyricsQualityType
 import com.example.model.LyricsSettings
 import com.example.model.LyricsVersionChoice
+import com.example.model.LyricsWordEffect
 import com.example.model.PlaybackUiState
 import com.example.model.RepeatMode
 import com.example.model.Song
@@ -122,6 +127,7 @@ fun NowPlayingLyricsLayout(
     songOffsetMs: Long,
     outputLatencyMs: Long = 0L,
     showFpsMeter: Boolean,
+    showDebugOverlay: Boolean = false,
     isLyricsFullscreen: Boolean,
     canCustomizeLyrics: Boolean,
     canEditMeta: Boolean,
@@ -274,6 +280,7 @@ fun NowPlayingLyricsLayout(
                     playbackSpeed = playbackState.playbackSpeed,
                     isBuffering = playbackState.isBuffering,
                     showFpsMeter = showFpsMeter,
+                    showDebugOverlay = showDebugOverlay,
                     albumAccentColor = albumAccentColor,
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
@@ -355,6 +362,7 @@ fun NowPlayingLyricsLayout(
                     playbackSpeed = playbackState.playbackSpeed,
                     isBuffering = playbackState.isBuffering,
                     showFpsMeter = showFpsMeter,
+                    showDebugOverlay = showDebugOverlay,
                     albumAccentColor = albumAccentColor,
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
@@ -510,6 +518,7 @@ fun NowPlayingLyricsLayout(
                     playbackSpeed = playbackState.playbackSpeed,
                     isBuffering = playbackState.isBuffering,
                     showFpsMeter = showFpsMeter,
+                    showDebugOverlay = showDebugOverlay,
                     albumAccentColor = albumAccentColor,
                     lyricsSettings = lyricsSettings,
                     appFontStyle = appFontStyle,
@@ -700,6 +709,7 @@ fun SyncedLyricsPanel(
     playbackSpeed: Float,
     isBuffering: Boolean,
     showFpsMeter: Boolean,
+    showDebugOverlay: Boolean = false,
     albumAccentColor: Color?,
     lyricsSettings: LyricsSettings,
     appFontStyle: FontStyle,
@@ -719,15 +729,18 @@ fun SyncedLyricsPanel(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lastPlayerSampleState = remember(song.uri) {
+        mutableLongStateOf(positionMsFlow.value.coerceAtLeast(0L))
+    }
     val smoothPositionState = rememberSmoothLyricsPosition(
         playerPositionFlow = positionMsFlow,
         isPlaying = isPlaying,
         playbackSpeed = playbackSpeed,
         isBuffering = isBuffering,
         smoothEnabled = lyricsSettings.smoothClockEnabled,
-        trackKey = song.uri
+        trackKey = song.uri,
+        lastPlayerSampleState = lastPlayerSampleState
     )
-    val fpsSample = rememberLyricsFpsTracker(enabled = showFpsMeter)
     val fxLevel = LocalEffectsLevel.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val haptic = LocalHapticFeedback.current
@@ -750,6 +763,25 @@ fun SyncedLyricsPanel(
         advancedZonesEnabled = canAdvancedFonts
     )
     val baseWeight = if (lyricsSettings.fontWeight == LyricsFontWeight.BOLD) FontWeight.Bold else FontWeight.Normal
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val resolvedTypeface = remember(fontFamilyResolver, fontFamily, baseWeight) {
+        runCatching {
+            fontFamilyResolver.resolve(
+                fontFamily = fontFamily,
+                fontWeight = baseWeight
+            ).value as? Typeface
+        }.getOrNull()
+    }
+    val allowHaloBitmap = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED
+    val usesHaloEffect = lyricsSettings.wordEffect == LyricsWordEffect.GLOW ||
+        lyricsSettings.wordEffect == LyricsWordEffect.SOFT_AURA
+    val fontSizePx = with(density) { lyricsSettings.fontSizeSp.sp.toPx() }
+    val haloMaxRadiusPx = with(density) { 10.dp.toPx() }
+    val fixedHaloRadiusPx = GlobalGlowHaloCache.resolveMaxBlurRadiusPx(
+        wordEffect = lyricsSettings.wordEffect,
+        haloMaxRadiusPx = haloMaxRadiusPx,
+        intensity = lyricsSettings.wordEffectIntensity
+    )
     val textAlign = when (lyricsSettings.alignment) {
         LyricsAlignment.LEFT -> TextAlign.Start
         LyricsAlignment.CENTER -> TextAlign.Center
@@ -1042,6 +1074,36 @@ fun SyncedLyricsPanel(
                             lyrics.activeLineIndex(smoothPositionState.value, combinedOffsetMs)
                         }
                     }
+                    LaunchedEffect(
+                        lyrics,
+                        activeIndex,
+                        fontSizePx,
+                        fixedHaloRadiusPx,
+                        resolvedTypeface,
+                        baseWeight,
+                        lyricsSettings.wordByWordHighlight,
+                        usesHaloEffect,
+                        allowHaloBitmap
+                    ) {
+                        if (!lyrics.isPlainOnly &&
+                            lyricsSettings.wordByWordHighlight &&
+                            allowHaloBitmap &&
+                            usesHaloEffect
+                        ) {
+                            GlobalGlowHaloCache.preheatLines(
+                                lines = lyrics.lines,
+                                startIndex = activeIndex.coerceAtLeast(0),
+                                lookaheadLines = 3,
+                                fontSizePx = fontSizePx,
+                                maxBlurRadiusPx = fixedHaloRadiusPx,
+                                typeface = resolvedTypeface,
+                                weightValue = baseWeight.weight,
+                                isFakeBold = baseWeight >= FontWeight.Bold
+                            )
+                        } else {
+                            GlobalGlowHaloCache.invalidate()
+                        }
+                    }
                     val activeGap by remember(lyrics, combinedOffsetMs) {
                         derivedStateOf {
                             if (lyrics.isPlainOnly) null
@@ -1186,11 +1248,28 @@ fun SyncedLyricsPanel(
                         }
 
                         if (showFpsMeter) {
-                            LyricsFpsMeterBadge(
-                                sample = fpsSample,
+                            IsolatedLyricsFpsMeterOverlay(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(10.dp)
+                            )
+                        }
+
+                        if (showDebugOverlay) {
+                            LyricsSyncDebugOverlay(
+                                song = song,
+                                lyrics = lyrics,
+                                activeIndex = activeIndex,
+                                smoothPositionProvider = { smoothPositionState.value },
+                                lastPlayerSampleProvider = { lastPlayerSampleState.longValue },
+                                songOffsetMs = songOffsetMs,
+                                outputLatencyMs = outputLatencyMs,
+                                wordOffsetMs = lyricsSettings.wordOffsetMs,
+                                effectiveQuality = effectiveQuality,
+                                effectiveSource = effectiveSource,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
                             )
                         }
                     }

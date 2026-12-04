@@ -486,6 +486,7 @@ fun NowPlayingScreen(
                     songOffsetMs = songOffsetMs,
                     outputLatencyMs = activeOutputLatencyMs,
                     showFpsMeter = settings.zephyrLab.lyricsFpsMeterEnabled,
+                    showDebugOverlay = settings.zephyrLab.lyricsDebugOverlayEnabled,
                     isLyricsFullscreen = isLyricsFullscreen,
                     canCustomizeLyrics = canFullCustom,
                     canEditMeta = canEditMeta,

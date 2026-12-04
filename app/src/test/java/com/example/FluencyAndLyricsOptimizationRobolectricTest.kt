@@ -6,21 +6,35 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.PlaybackController
+import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
 import com.example.data.preferences.SettingsRepository
 import com.example.di.appModule
 import com.example.lyrics.LyricsFormatParser
 import com.example.lyrics.LyricsParseResult
 import com.example.model.AudioOutputDeviceType
+import com.example.model.CustomizationAndLabCodec
 import com.example.model.EffectsLevel
+import com.example.model.LrcDocument
 import com.example.model.LrcLine
 import com.example.model.LrcParser
 import com.example.model.LrcWordSpan
 import com.example.model.LyricsOutputLatencyCodec
+import com.example.model.LyricsPreset
+import com.example.model.LyricsPresetCodec
+import com.example.model.LyricsQualityType
+import com.example.model.LyricsSettings
+import com.example.model.LyricsWordEffect
 import com.example.model.PerformanceMode
 import com.example.model.PlaybackUiState
+import com.example.model.Song
+import com.example.model.ZephyrLabSettings
 import com.example.performance.ZephyrPerformanceMonitor
 import com.example.terminal.TerminalEngine
+import com.example.ui.components.GlobalGlowHaloCache
+import com.example.ui.components.GlowHaloKey
+import com.example.ui.components.buildLyricsDebugReport
+import com.example.ui.components.findActiveWordDebugInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -420,5 +434,195 @@ class FluencyAndLyricsOptimizationRobolectricTest {
 
         assertFalse(engine.executeCommand("lyrics latency reset").isError)
         assertEquals(0L, settingsRepo.getCurrentSettings().lyricsLatencyFor(AudioOutputDeviceType.BLUETOOTH))
+
+        // Word offset & Lab debug terminal commands
+        assertFalse(engine.executeCommand("lyrics wordoffset 145").isError)
+        assertEquals(145, settingsRepo.getCurrentSettings().lyrics.wordOffsetMs)
+
+        assertFalse(engine.executeCommand("lyrics wordoffset -450").isError)
+        assertEquals(-300, settingsRepo.getCurrentSettings().lyrics.wordOffsetMs)
+
+        assertFalse(engine.executeCommand("lyrics wordoffset reset").isError)
+        assertEquals(0, settingsRepo.getCurrentSettings().lyrics.wordOffsetMs)
+
+        assertFalse(engine.executeCommand("lab debug on").isError)
+        assertTrue(settingsRepo.getCurrentSettings().zephyrLab.lyricsDebugOverlayEnabled)
+
+        assertFalse(engine.executeCommand("lab debug off").isError)
+        assertFalse(settingsRepo.getCurrentSettings().zephyrLab.lyricsDebugOverlayEnabled)
+    }
+
+    @Test
+    fun `global glow halo cache preheats off-thread at half resolution within byte budget and reuses bitmaps cleanly`() = runBlocking {
+        GlobalGlowHaloCache.invalidate()
+        assertEquals(0, GlobalGlowHaloCache.cacheEntryCount())
+
+        // Clave no contiene radio animado; el tamaño de caché está entre 8 y 16 MB
+        val keyFields = GlowHaloKey::class.java.declaredFields.map { it.name }.toSet()
+        assertFalse("GlowHaloKey must NOT contain radiusBucketPx", "radiusBucketPx" in keyFields)
+        assertTrue(
+            "Cache byte budget (${GlobalGlowHaloCache.MAX_CACHE_BYTES}) should be in 8..16 MB",
+            GlobalGlowHaloCache.MAX_CACHE_BYTES in (8 * 1024 * 1024)..(16 * 1024 * 1024)
+        )
+
+        // En caché fría getIfReady es no-bloqueante y devuelve null sin generar en UI
+        assertNull(
+            GlobalGlowHaloCache.getIfReady(
+                text = "Supernova",
+                fontSizePx = 56f,
+                typeface = null,
+                weightValue = 700
+            )
+        )
+        assertEquals(0, GlobalGlowHaloCache.cacheEntryCount())
+
+        val lines = listOf(
+            LrcLine(
+                timestampMs = 1000L,
+                text = "Supernova glow test",
+                words = listOf(
+                    LrcWordSpan(1000L, 1400L, "Supernova "),
+                    LrcWordSpan(1400L, 1800L, "glow "),
+                    LrcWordSpan(1800L, 2200L, "test")
+                )
+            ),
+            LrcLine(
+                timestampMs = 2500L,
+                text = "Línea siguiente larga",
+                words = listOf(
+                    LrcWordSpan(2500L, 2900L, "Línea "),
+                    LrcWordSpan(2900L, 3300L, "siguiente "),
+                    LrcWordSpan(3300L, 3800L, "larga")
+                )
+            )
+        )
+
+        val maxRadius = GlobalGlowHaloCache.resolveMaxBlurRadiusPx(
+            wordEffect = LyricsWordEffect.GLOW,
+            haloMaxRadiusPx = 22f,
+            intensity = 1.0f
+        )
+        GlobalGlowHaloCache.preheatLines(
+            lines = lines,
+            startIndex = 0,
+            lookaheadLines = 2,
+            fontSizePx = 56f,
+            maxBlurRadiusPx = maxRadius,
+            typeface = null,
+            weightValue = 700,
+            isFakeBold = true
+        )
+
+        val entry = GlobalGlowHaloCache.getIfReady(
+            text = "Supernova",
+            fontSizePx = 56f,
+            typeface = null,
+            weightValue = 700
+        )
+        assertNotNull("Expected preheated bitmap for 'Supernova'", entry)
+        entry!!
+        assertEquals(6, GlobalGlowHaloCache.cacheEntryCount())
+        assertTrue(entry.rawBitmap.width <= GlobalGlowHaloCache.MAX_BITMAP_WIDTH_PX)
+        assertTrue(entry.rawBitmap.height <= GlobalGlowHaloCache.MAX_BITMAP_HEIGHT_PX)
+        // Media resolución 0.5x respecto al tamaño lógico
+        assertTrue(
+            "Expected half-resolution width <= 0.65 * logicalWidth (${entry.rawBitmap.width} vs ${entry.logicalWidthPx})",
+            entry.rawBitmap.width <= (entry.logicalWidthPx * 0.65f)
+        )
+        assertTrue(entry.byteCount > 0)
+        assertTrue(GlobalGlowHaloCache.cacheSizeBytes() <= GlobalGlowHaloCache.MAX_CACHE_BYTES)
+
+        // Cambiar configuración invalida la caché actual y envía bitmaps mutables al pool de reúso
+        GlobalGlowHaloCache.preheatLines(
+            lines = lines,
+            startIndex = 0,
+            lookaheadLines = 0,
+            fontSizePx = 72f,
+            maxBlurRadiusPx = maxRadius,
+            typeface = null,
+            weightValue = 700,
+            isFakeBold = true
+        )
+        assertTrue(GlobalGlowHaloCache.reusePoolCount() > 0)
+        assertEquals(3, GlobalGlowHaloCache.cacheEntryCount())
+        GlobalGlowHaloCache.invalidate()
+    }
+
+    @Test
+    fun `wordOffsetMs and lyricsDebugOverlayEnabled persist in settings presets backup and report diagnostics accurately`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context)
+        repo.setLyricsWordOffsetMs(950)
+        assertEquals(300, repo.getCurrentSettings().lyrics.wordOffsetMs)
+        repo.setLyricsWordOffsetMs(-120)
+        assertEquals(-120, repo.getCurrentSettings().lyrics.wordOffsetMs)
+
+        // Preset round-trip
+        val originalSettings = LyricsSettings(wordOffsetMs = -85, fontSizeSp = 28f)
+        val encodedPreset = LyricsPresetCodec.encodePresets(listOf(LyricsPreset("Test", false, originalSettings)))
+        val decodedPreset = LyricsPresetCodec.decodePresets(encodedPreset).first().settings
+        assertEquals(-85, decodedPreset.wordOffsetMs)
+
+        // ZephyrLab codec round-trip
+        val labJson = CustomizationAndLabCodec.encodeLab(ZephyrLabSettings(lyricsDebugOverlayEnabled = true))
+        val decodedLab = CustomizationAndLabCodec.decodeLab(labJson)
+        assertTrue(decodedLab.lyricsDebugOverlayEnabled)
+
+        // Backup round-trip via Koin
+        val koinApp = startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val backupManager = koinApp.get<ZephyrBackupManager>()
+        val backupJson = backupManager.exportBackupJson()
+        repo.setLyricsWordOffsetMs(0)
+        assertEquals(0, repo.getCurrentSettings().lyrics.wordOffsetMs)
+        val restoreReport = backupManager.importBackupJson(backupJson)
+        assertTrue(restoreReport.success)
+        assertEquals(-120, repo.getCurrentSettings().lyrics.wordOffsetMs)
+
+        // Diagnóstico por palabra y efecto independiente del wordOffsetMs sobre la línea
+        val doc = LrcDocument(
+            lines = listOf(
+                LrcLine(
+                    timestampMs = 1000L,
+                    text = "Uno dos tres",
+                    words = listOf(
+                        LrcWordSpan(1000L, 1500L, "Uno "),
+                        LrcWordSpan(1500L, 2000L, "dos "),
+                        LrcWordSpan(2000L, 2600L, "tres")
+                    )
+                ),
+                LrcLine(timestampMs = 4000L, text = "Cuatro")
+            ),
+            sourceLabel = "local"
+        )
+        val song = Song(
+            id = 1L, uri = "content://test/1.flac", fileName = "1.flac", folderPath = "/Music", folderUri = "tree://m",
+            title = "Diag Song", artist = "Zephyr", album = "Lab", albumArtist = "Zephyr",
+            year = 2026, genre = "Test", trackNumber = 1, discNumber = 1, durationMs = 10_000L,
+            sizeBytes = 1000L, format = "FLAC", bitDepth = 24, sampleRate = 48000, bitrateKbps = 1000,
+            channels = 2, lrcUri = null, isSingle = false, isFavorite = false, dateAdded = 0L, dateModified = 0L
+        )
+        // A los 1920ms con wordOffsetMs=+120ms -> palabra efectiva en 2040ms ("tres") mientras línea sigue siendo #0
+        val report = buildLyricsDebugReport(
+            song = song,
+            lyrics = doc,
+            activeIndex = 0,
+            smoothClockMs = 1920L,
+            lastPlayerSampleMs = 1880L,
+            songOffsetMs = 0L,
+            outputLatencyMs = 0L,
+            wordOffsetMs = 120,
+            effectiveQuality = LyricsQualityType.WORD_BY_WORD,
+            effectiveSource = "local"
+        )
+        assertTrue(report.contains("Reloj suave: 1920 ms"))
+        assertTrue(report.contains("Dif: +40 ms"))
+        assertTrue(report.contains("Palabra activa #2 \"tres\" [2000..2600 ms]"))
+
+        val activeWord = findActiveWordDebugInfo(doc.lines[0], 1920L + 120L)
+        assertEquals(2, activeWord?.wordIndex)
+        assertEquals(2000L, activeWord?.span?.startMs)
     }
 }

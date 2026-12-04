@@ -405,7 +405,8 @@ data class LyricsSettings(
     val smoothClockEnabled: Boolean = true,
     val scrollSpeed: LyricsScrollSpeed = LyricsScrollSpeed.NORMAL,
     val staggerEnabled: Boolean = true,
-    val panelSize: LyricsPanelSize = LyricsPanelSize.LARGE
+    val panelSize: LyricsPanelSize = LyricsPanelSize.LARGE,
+    val wordOffsetMs: Int = 0
 )
 
 data class LyricsPreset(
@@ -597,6 +598,7 @@ object LyricsPresetCodec {
                 put("scrollSpeed", s.scrollSpeed.key)
                 put("staggerEnabled", s.staggerEnabled)
                 put("panelSize", s.panelSize.key)
+                put("wordOffsetMs", s.wordOffsetMs.coerceIn(-300, 300))
             }
             arr.put(obj)
         }
@@ -651,7 +653,8 @@ object LyricsPresetCodec {
                         ?: LyricsScrollSpeed.NORMAL,
                     staggerEnabled = obj.optBoolean("staggerEnabled", true),
                     panelSize = LyricsPanelSize.fromKey(obj.optString("panelSize", "large"))
-                        ?: LyricsPanelSize.LARGE
+                        ?: LyricsPanelSize.LARGE,
+                    wordOffsetMs = obj.optInt("wordOffsetMs", 0).coerceIn(-300, 300)
                 )
                 result += LyricsPreset(name = name, isBuiltIn = false, settings = settings)
             }

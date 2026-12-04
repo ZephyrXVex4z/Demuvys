@@ -181,6 +181,7 @@ class SettingsRepository(private val context: Context) {
         val LYRICS_SCROLL_SPEED = stringPreferencesKey("lyrics_scroll_speed")
         val LYRICS_STAGGER_ENABLED = booleanPreferencesKey("lyrics_stagger_enabled")
         val LYRICS_PANEL_SIZE = stringPreferencesKey("lyrics_panel_size")
+        val LYRICS_WORD_OFFSET_MS = intPreferencesKey("lyrics_word_offset_ms")
         val LYRICS_CUSTOM_PRESETS_JSON = stringPreferencesKey("lyrics_custom_presets_json")
         val LYRICS_SONG_OFFSETS_JSON = stringPreferencesKey("lyrics_song_offsets_json")
         val LYRICS_OUTPUT_LATENCIES_JSON = stringPreferencesKey("lyrics_output_latencies_json")
@@ -304,7 +305,8 @@ class SettingsRepository(private val context: Context) {
                 ?: LyricsScrollSpeed.NORMAL,
             staggerEnabled = prefs[Keys.LYRICS_STAGGER_ENABLED] ?: true,
             panelSize = prefs[Keys.LYRICS_PANEL_SIZE]?.let { LyricsPanelSize.fromKey(it) }
-                ?: LyricsPanelSize.LARGE
+                ?: LyricsPanelSize.LARGE,
+            wordOffsetMs = (prefs[Keys.LYRICS_WORD_OFFSET_MS] ?: 0).coerceIn(-300, 300)
         )
 
         val audioDsp = AudioDspSettings(
@@ -765,6 +767,11 @@ class SettingsRepository(private val context: Context) {
         context.zephyrDataStore.edit { it[Keys.LYRICS_PANEL_SIZE] = panelSize.key }
     }
 
+    suspend fun setLyricsWordOffsetMs(offsetMs: Int) {
+        val clamped = offsetMs.coerceIn(-300, 300)
+        context.zephyrDataStore.edit { it[Keys.LYRICS_WORD_OFFSET_MS] = clamped }
+    }
+
     suspend fun applyLyricsPreset(preset: LyricsPreset) {
         val current = getCurrentSettings().lyrics
         val merged = preset.settings.copy(
@@ -775,7 +782,8 @@ class SettingsRepository(private val context: Context) {
             smoothClockEnabled = current.smoothClockEnabled,
             scrollSpeed = current.scrollSpeed,
             staggerEnabled = current.staggerEnabled,
-            panelSize = current.panelSize
+            panelSize = current.panelSize,
+            wordOffsetMs = current.wordOffsetMs
         )
         writeLyricsSettings(merged)
     }
@@ -916,6 +924,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LYRICS_SCROLL_SPEED] = s.scrollSpeed.key
             prefs[Keys.LYRICS_STAGGER_ENABLED] = s.staggerEnabled
             prefs[Keys.LYRICS_PANEL_SIZE] = s.panelSize.key
+            prefs[Keys.LYRICS_WORD_OFFSET_MS] = s.wordOffsetMs.coerceIn(-300, 300)
         }
     }
 
