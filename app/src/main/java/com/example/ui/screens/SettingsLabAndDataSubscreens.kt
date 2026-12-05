@@ -146,9 +146,15 @@ internal fun AudioEqSettingsSubscreen(
     }
 
     var showSupportedFormatsDialog by remember { mutableStateOf(false) }
+    val hasNativeAlac = remember { com.example.audio.DeviceAudioCodecInspector.hasNativeAlacDecoder() }
+    val effectiveDecoderPref = if (settings.audioDsp.decoderPreference == DecoderPreference.PREFER_FFMPEG) {
+        DecoderPreference.AUTO
+    } else {
+        settings.audioDsp.decoderPreference
+    }
     SettingsSectionCard(title = "Decodificador de audio") {
         Text(
-            text = "Prioridad entre el decodificador nativo Android MediaCodec y extensiones de Media3 compatibles en el dispositivo.",
+            text = "Prioridad entre el decodificador nativo Android MediaCodec y el decodificador ALAC integrado de MuZicBit (Apache 2.0).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -158,26 +164,48 @@ internal fun AudioEqSettingsSubscreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            DecoderPreference.entries.forEach { pref ->
-                FilterChip(
-                    selected = settings.audioDsp.decoderPreference == pref,
-                    onClick = { settingsViewModel.setDecoderPreference(pref) },
-                    label = { Text(pref.label) },
-                    modifier = Modifier.testTag("decoder_pref_${pref.key}")
-                )
-            }
+            DecoderPreference.entries
+                .filter { it != DecoderPreference.PREFER_FFMPEG }
+                .forEach { pref ->
+                    FilterChip(
+                        selected = effectiveDecoderPref == pref,
+                        onClick = { settingsViewModel.setDecoderPreference(pref) },
+                        label = { Text(pref.label) },
+                        modifier = Modifier.testTag("decoder_pref_${pref.key}")
+                    )
+                }
         }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "Motor nativo basado en Android MediaCodec, Media3 y puentes internos de MuZicBit para DSD (.dsf/.dff) y AIFF en 32-bit Float.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(10.dp)
-            )
+            ) {
+                Text(
+                    text = "FFmpeg: No incluido (sin dependencias GPL)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("decoder_ffmpeg_status")
+                )
+                Text(
+                    text = if (hasNativeAlac) {
+                        "ALAC: Decodificador nativo detectado en este dispositivo • Decodificador ALAC integrado en reserva."
+                    } else {
+                        "ALAC integrado (Apple Reference Apache 2.0): Activo (16/20/24/32-bit, hasta 384 kHz, 1–8 ch → Float 32-bit)."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Motores locales: Android MediaCodec + ALAC integrado + puentes internos de MuZicBit para DSD (.dsf/.dff) y AIFF en 32-bit Float.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         OutlinedButton(
             onClick = { showSupportedFormatsDialog = true },

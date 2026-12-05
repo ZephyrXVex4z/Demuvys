@@ -1,7 +1,12 @@
 package com.example.data.scanner
 
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
+import androidx.annotation.VisibleForTesting
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -11,6 +16,8 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
+import kotlin.math.abs
 
 sealed class CoverArtUpdate {
     data object Keep : CoverArtUpdate()
@@ -28,7 +35,8 @@ data class AudioMetadataEdit(
     val trackNumber: Int,
     val discNumber: Int,
     val year: Int,
-    val coverArt: CoverArtUpdate = CoverArtUpdate.Keep
+    val coverArt: CoverArtUpdate = CoverArtUpdate.Keep,
+    val createBackup: Boolean = false
 )
 
 data class BatchAudioMetadataEdit(
@@ -40,13 +48,24 @@ data class BatchAudioMetadataEdit(
     val discNumber: Int? = null,
     val year: Int? = null,
     val autoNumberTracks: Boolean = false,
-    val coverArt: CoverArtUpdate = CoverArtUpdate.Keep
+    val coverArt: CoverArtUpdate = CoverArtUpdate.Keep,
+    val createBackup: Boolean = false
 )
 
 data class TagEditOutcome(
     val fileUpdated: Boolean,
     val formatSupported: Boolean,
-    val message: String
+    val message: String,
+    val validationFailed: Boolean = false,
+    val backupCreatedPath: String? = null
+)
+
+data class Mp4ValidationResult(
+    val isValid: Boolean,
+    val error: String? = null,
+    val durationMs: Long = 0L,
+    val sampleCount: Long = 0L,
+    val totalSampleBytes: Long = 0L
 )
 
 /**
@@ -54,6 +73,9 @@ data class TagEditOutcome(
  * para FLAC (Vorbis Comment + PICTURE), MP3 (ID3v2.3) y M4A/MP4/ALAC (iTunes ilst + ajuste stco/co64).
  */
 class AudioTagEditor(private val context: Context) {
+
+    @VisibleForTesting
+    internal var mediaExtractorVerifier: ((originalFile: File, editedFile: File) -> String?)? = null
 
     fun isEditableFormat(format: String, fileName: String): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -66,7 +88,9 @@ class AudioTagEditor(private val context: Context) {
         uri: Uri,
         fileName: String,
         format: String,
-        edit: AudioMetadataEdit
+        edit: AudioMetadataEdit,
+        folderUri: String? = null,
+        createBackup: Boolean = edit.createBackup
     ): TagEditOutcome = withContext(Dispatchers.IO) {
         if (!isEditableFormat(format, fileName)) {
             return@withContext TagEditOutcome(
@@ -101,29 +125,60 @@ class AudioTagEditor(private val context: Context) {
                 return@withContext TagEditOutcome(
                     fileUpdated = false,
                     formatSupported = false,
-                    message = "Estructura binaria no compatible; guardado en base de datos."
+                    validationFailed = (ext == "M4A"),
+                    message = "Estructura binaria no compatible; archivo original intacto."
                 )
+            }
+
+            if (ext == "M4A") {
+                val validation = validateMp4Output(
+                    originalFile = inputTmp,
+                    editedFile = outputTmp,
+                    verifyWithMediaExtractor = true
+                )
+                if (!validation.isValid) {
+                    return@withContext TagEditOutcome(
+                        fileUpdated = false,
+                        formatSupported = true,
+                        validationFailed = true,
+                        message = "Validación M4A fallida; archivo original intacto: ${validation.error ?: "estructura inválida"}."
+                    )
+                }
+            }
+
+            val backupPath = if (createBackup) {
+                createOriginalBackup(
+                    uri = uri,
+                    originalCopy = inputTmp,
+                    fileName = fileName,
+                    folderUri = folderUri
+                )
+            } else {
+                null
             }
 
             val wroteBack = writeTempToUri(outputTmp, uri)
             if (wroteBack) {
+                val backupSuffix = if (backupPath != null) " Copia .bak creada." else ""
                 TagEditOutcome(
                     fileUpdated = true,
                     formatSupported = true,
-                    message = "Metadatos guardados en el archivo ($ext) y en Room."
+                    message = "Metadatos guardados en el archivo ($ext) y en Room.$backupSuffix",
+                    backupCreatedPath = backupPath
                 )
             } else {
                 TagEditOutcome(
                     fileUpdated = false,
                     formatSupported = true,
-                    message = "Carpeta SAF sin permiso de escritura; cambios guardados solo en Zephyr."
+                    message = "Carpeta SAF sin permiso de escritura; cambios guardados solo en MuZicBit.",
+                    backupCreatedPath = backupPath
                 )
             }
         } catch (e: Exception) {
             TagEditOutcome(
                 fileUpdated = false,
                 formatSupported = true,
-                message = "Solo guardado en Zephyr (${e.message ?: "error de escritura"})."
+                message = "Solo guardado en MuZicBit (${e.message ?: "error de escritura"})."
             )
         } finally {
             inputTmp.delete()
@@ -746,6 +801,7 @@ class AudioTagEditor(private val context: Context) {
                 raf.read(hdr, 0, 8)
                 val size32 = ByteBuffer.wrap(hdr, 0, 4).order(ByteOrder.BIG_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
                 val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
+                val headerSize = if (size32 == 1L) 16 else 8
                 val actualSize = when (size32) {
                     0L -> fileLen - pos
                     1L -> {
@@ -755,10 +811,11 @@ class AudioTagEditor(private val context: Context) {
                     }
                     else -> size32
                 }
-                if (actualSize < 8L || pos + actualSize > fileLen) return false
+                if (actualSize < headerSize || pos + actualSize > fileLen) return false
                 topBoxes += Mp4BoxRange(type, pos, actualSize)
                 pos += actualSize
             }
+            if (pos != fileLen) return false
 
             val moovBox = topBoxes.find { it.type == "moov" } ?: return false
             if (moovBox.size > 32L * 1024L * 1024L) return false
@@ -771,21 +828,431 @@ class AudioTagEditor(private val context: Context) {
             val oldMoovEnd = moovBox.start + moovBox.size
             val delta = rebuiltMoov.size.toLong() - moovBox.size
             val finalMoovBytes = if (delta != 0L) {
-                shiftMp4ChunkOffsets(rebuiltMoov, thresholdOffset = oldMoovEnd, delta = delta)
+                shiftMp4ChunkOffsets(rebuiltMoov, thresholdOffset = oldMoovEnd, delta = delta) ?: return false
             } else {
                 rebuiltMoov
             }
 
             FileOutputStream(outputFile).use { out ->
-                // Copiar bytes anteriores a moov
+                // Copiar bytes anteriores a moov (funciona tanto con moov al inicio como con moov al final tras mdat)
                 copyRange(raf, 0L, moovBox.start, out)
                 // Escribir nuevo moov
                 out.write(finalMoovBytes)
-                // Copiar bytes posteriores a moov (ej. mdat y otros)
+                // Copiar bytes posteriores a moov (ej. mdat cuando moov está al inicio)
                 copyRange(raf, oldMoovEnd, fileLen - oldMoovEnd, out)
                 out.flush()
             }
             return true
+        }
+    }
+
+    /**
+     * Valida un M4A temporal antes de sobrescribir el original:
+     * 1. Todos los átomos top-level y el árbol dentro de moov son íntegros (sin tamaños inválidos/truncados).
+     * 2. Existe pista de audio en stsd y los offsets stco/co64 caen dentro de mdat.
+     * 3. La duración (mvhd/mdhd) y el conteo/tamaños de muestras (stsz) coinciden con el original.
+     * 4. MediaExtractor abre el archivo editado con al menos una pista de audio y duración coherente.
+     */
+    fun validateMp4Output(
+        originalFile: File,
+        editedFile: File,
+        verifyWithMediaExtractor: Boolean = true
+    ): Mp4ValidationResult {
+        val origSnapshot = parseMp4IntegritySnapshot(originalFile)
+            ?: return Mp4ValidationResult(false, error = "El archivo M4A original no tiene una estructura MP4 válida.")
+        val editSnapshot = parseMp4IntegritySnapshot(editedFile)
+            ?: return Mp4ValidationResult(false, error = "El archivo M4A editado tiene átomos corruptos o truncados.")
+
+        if (!editSnapshot.hasFtyp || !editSnapshot.hasMoov || !editSnapshot.hasMdat) {
+            return Mp4ValidationResult(false, error = "Faltan átomos obligatorios (ftyp/moov/mdat) en el M4A editado.")
+        }
+        if (!editSnapshot.hasAudioStsd) {
+            return Mp4ValidationResult(false, error = "No se encontró pista de audio válida en stsd del M4A editado.")
+        }
+        if (origSnapshot.stszTracks.isEmpty() || editSnapshot.stszTracks.isEmpty()) {
+            return Mp4ValidationResult(false, error = "Tabla de muestras stsz ausente en M4A.")
+        }
+        if (origSnapshot.stszTracks.size != editSnapshot.stszTracks.size) {
+            return Mp4ValidationResult(false, error = "El número de tablas stsz cambió (${origSnapshot.stszTracks.size} vs ${editSnapshot.stszTracks.size}).")
+        }
+        for (i in origSnapshot.stszTracks.indices) {
+            val a = origSnapshot.stszTracks[i]
+            val b = editSnapshot.stszTracks[i]
+            if (a.sampleCount != b.sampleCount ||
+                a.uniformSampleSize != b.uniformSampleSize ||
+                a.totalSampleBytes != b.totalSampleBytes ||
+                a.tableSha256 != b.tableSha256
+            ) {
+                return Mp4ValidationResult(
+                    false,
+                    error = "stsz no coincide en pista ${i + 1} (muestras ${a.sampleCount} vs ${b.sampleCount}, bytes ${a.totalSampleBytes} vs ${b.totalSampleBytes})."
+                )
+            }
+        }
+        if (origSnapshot.mvhdDurationMs != editSnapshot.mvhdDurationMs ||
+            origSnapshot.mdhdDurationsMs != editSnapshot.mdhdDurationsMs
+        ) {
+            return Mp4ValidationResult(
+                false,
+                error = "La duración no coincide (original=${origSnapshot.bestDurationMs}ms vs editado=${editSnapshot.bestDurationMs}ms)."
+            )
+        }
+        if (origSnapshot.chunkOffsets.size != editSnapshot.chunkOffsets.size) {
+            return Mp4ValidationResult(
+                false,
+                error = "El número de offsets stco/co64 cambió (${origSnapshot.chunkOffsets.size} vs ${editSnapshot.chunkOffsets.size})."
+            )
+        }
+        if (editSnapshot.chunkOffsets.isNotEmpty() && editSnapshot.mdatRanges.isNotEmpty()) {
+            val allInsideMdat = editSnapshot.chunkOffsets.all { off ->
+                editSnapshot.mdatRanges.any { (start, end) -> off in start until end }
+            }
+            if (!allInsideMdat) {
+                return Mp4ValidationResult(false, error = "Offsets stco/co64 apuntan fuera de mdat.")
+            }
+        }
+
+        if (verifyWithMediaExtractor) {
+            val extractorErr = runMediaExtractorValidation(originalFile, editedFile)
+            if (extractorErr != null) {
+                return Mp4ValidationResult(false, error = extractorErr)
+            }
+        }
+
+        val totalSamples = editSnapshot.stszTracks.sumOf { it.sampleCount }
+        val totalBytes = editSnapshot.stszTracks.sumOf { it.totalSampleBytes }
+        return Mp4ValidationResult(
+            isValid = true,
+            durationMs = editSnapshot.bestDurationMs,
+            sampleCount = totalSamples,
+            totalSampleBytes = totalBytes
+        )
+    }
+
+    private fun runMediaExtractorValidation(originalFile: File, editedFile: File): String? {
+        mediaExtractorVerifier?.let { custom ->
+            return custom(originalFile, editedFile)
+        }
+        // En JVM Robolectric los stubs nativos de MediaExtractor no implementan demuxing real.
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            return null
+        }
+        val editedExtractor = MediaExtractor()
+        val origExtractor = MediaExtractor()
+        try {
+            editedExtractor.setDataSource(editedFile.absolutePath)
+            var audioTrackIdx = -1
+            var editedDurationUs = -1L
+            for (i in 0 until editedExtractor.trackCount) {
+                val fmt = editedExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/", ignoreCase = true)) {
+                    audioTrackIdx = i
+                    if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                        editedDurationUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                    }
+                    break
+                }
+            }
+            if (audioTrackIdx < 0) {
+                return "MediaExtractor no encontró ninguna pista de audio en el M4A editado."
+            }
+
+            runCatching {
+                origExtractor.setDataSource(originalFile.absolutePath)
+                for (i in 0 until origExtractor.trackCount) {
+                    val fmt = origExtractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/", ignoreCase = true) && fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                        val origUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                        if (origUs > 0L && (editedDurationUs <= 0L || abs(origUs - editedDurationUs) > 150_000L)) {
+                            return "MediaExtractor detectó diferencia de duración (${origUs / 1000L}ms vs ${editedDurationUs / 1000L}ms)."
+                        }
+                        break
+                    }
+                }
+            }
+            return null
+        } catch (e: Exception) {
+            return "MediaExtractor no pudo abrir el M4A editado: ${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            runCatching { editedExtractor.release() }
+            runCatching { origExtractor.release() }
+        }
+    }
+
+    private fun createOriginalBackup(
+        uri: Uri,
+        originalCopy: File,
+        fileName: String,
+        folderUri: String?
+    ): String? {
+        if (uri.scheme == "file") {
+            val target = File(uri.path ?: return null)
+            val parent = target.parentFile ?: return null
+            val bakFile = File(parent, "${target.name}.bak")
+            return runCatching {
+                FileInputStream(originalCopy).use { input ->
+                    FileOutputStream(bakFile, false).use { out ->
+                        input.copyTo(out, 65_536)
+                        out.flush()
+                    }
+                }
+                bakFile.absolutePath
+            }.getOrNull()
+        }
+
+        if (!folderUri.isNullOrBlank()) {
+            val safResult = runCatching {
+                val treeRoot = DocumentFile.fromTreeUri(context, Uri.parse(folderUri)) ?: return@runCatching null
+                val bakName = "${fileName.ifBlank { "audio.m4a" }}.bak"
+                val existing = treeRoot.findFile(bakName)
+                val targetDoc = existing ?: treeRoot.createFile("application/octet-stream", bakName)
+                    ?: return@runCatching null
+                context.contentResolver.openOutputStream(targetDoc.uri, "wt")?.use { out ->
+                    FileInputStream(originalCopy).use { input ->
+                        input.copyTo(out, 65_536)
+                        out.flush()
+                    }
+                    targetDoc.uri.toString()
+                }
+            }.getOrNull()
+            if (safResult != null) return safResult
+        }
+
+        // Respaldo interno garantizado si el proveedor SAF bloquea extensiones .bak arbitrarias
+        return runCatching {
+            val dir = File(context.filesDir, "tag_backups").apply { mkdirs() }
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "audio.m4a" }
+            val bakFile = File(dir, "$safeName.bak")
+            FileInputStream(originalCopy).use { input ->
+                FileOutputStream(bakFile, false).use { out ->
+                    input.copyTo(out, 65_536)
+                    out.flush()
+                }
+            }
+            bakFile.absolutePath
+        }.getOrNull()
+    }
+
+    private data class StszSnapshot(
+        val sampleCount: Long,
+        val uniformSampleSize: Long,
+        val totalSampleBytes: Long,
+        val tableSha256: String
+    )
+
+    private data class Mp4IntegritySnapshot(
+        val hasFtyp: Boolean,
+        val hasMoov: Boolean,
+        val hasMdat: Boolean,
+        val hasAudioStsd: Boolean,
+        val mvhdDurationMs: Long,
+        val mdhdDurationsMs: List<Long>,
+        val stszTracks: List<StszSnapshot>,
+        val chunkOffsets: List<Long>,
+        val mdatRanges: List<Pair<Long, Long>>
+    ) {
+        val bestDurationMs: Long
+            get() = mdhdDurationsMs.firstOrNull { it > 0L } ?: mvhdDurationMs
+    }
+
+    private fun parseMp4IntegritySnapshot(file: File): Mp4IntegritySnapshot? {
+        if (!file.exists() || file.length() < 8L) return null
+        RandomAccessFile(file, "r").use { raf ->
+            val fileLen = raf.length()
+            var pos = 0L
+            var hasFtyp = false
+            var hasMoov = false
+            var hasMdat = false
+            var moovRange: Pair<Long, Long>? = null
+            val mdatRanges = mutableListOf<Pair<Long, Long>>()
+            val hdr = ByteArray(16)
+
+            while (pos + 8L <= fileLen) {
+                raf.seek(pos)
+                raf.readFully(hdr, 0, 8)
+                val size32 = ByteBuffer.wrap(hdr, 0, 4).order(ByteOrder.BIG_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
+                val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
+                val headerSize = if (size32 == 1L) 16 else 8
+                val actualSize = when (size32) {
+                    0L -> fileLen - pos
+                    1L -> {
+                        if (pos + 16L > fileLen) return null
+                        raf.readFully(hdr, 8, 8)
+                        ByteBuffer.wrap(hdr, 8, 8).order(ByteOrder.BIG_ENDIAN).getLong()
+                    }
+                    else -> size32
+                }
+                if (actualSize < headerSize || pos + actualSize > fileLen) return null
+                when (type) {
+                    "ftyp" -> hasFtyp = true
+                    "moov" -> {
+                        hasMoov = true
+                        moovRange = (pos + headerSize) to (pos + actualSize)
+                    }
+                    "mdat" -> {
+                        hasMdat = true
+                        mdatRanges += (pos + headerSize) to (pos + actualSize)
+                    }
+                }
+                pos += actualSize
+            }
+            if (pos != fileLen || moovRange == null) return null
+
+            val moovPayloadLen = (moovRange.second - moovRange.first)
+            if (moovPayloadLen < 0L || moovPayloadLen > 32L * 1024L * 1024L) return null
+            val moovPayload = ByteArray(moovPayloadLen.toInt())
+            raf.seek(moovRange.first)
+            raf.readFully(moovPayload)
+
+            val bb = ByteBuffer.wrap(moovPayload).order(ByteOrder.BIG_ENDIAN)
+            val audioEntryTypes = setOf("mp4a", "alac", "ec-3", "ac-3", "mlpa", "ac-4", "Opus", "fLaC", "samr", "sawb")
+            val containerBoxes = setOf("trak", "mdia", "minf", "stbl", "udta", "ilst")
+            var hasAudioStsd = false
+            var mvhdDurationMs = 0L
+            val mdhdDurationsMs = mutableListOf<Long>()
+            val stszTracks = mutableListOf<StszSnapshot>()
+            val chunkOffsets = mutableListOf<Long>()
+
+            fun walk(start: Int, end: Int): Boolean {
+                var p = start
+                while (p < end) {
+                    if (p + 8 > end) return false
+                    val s32 = bb.getInt(p).toLong() and 0xFFFFFFFFL
+                    val type = String(moovPayload, p + 4, 4, Charsets.ISO_8859_1)
+                    val hdrLen = if (s32 == 1L) 16 else 8
+                    val actual = when (s32) {
+                        0L -> (end - p).toLong()
+                        1L -> {
+                            if (p + 16 > end) return false
+                            bb.getLong(p + 8)
+                        }
+                        else -> s32
+                    }
+                    if (actual < hdrLen || p + actual > end) return false
+                    val boxStart = p + hdrLen
+                    val boxEnd = (p + actual).toInt()
+
+                    when {
+                        type == "meta" -> {
+                            val childStart = if (boxStart + 4 <= boxEnd && isValidMetaChildStart(moovPayload, boxStart + 4, boxEnd)) {
+                                boxStart + 4
+                            } else {
+                                boxStart
+                            }
+                            if (!walk(childStart, boxEnd)) return false
+                        }
+                        type in containerBoxes -> {
+                            if (!walk(boxStart, boxEnd)) return false
+                        }
+                        type == "mvhd" -> {
+                            mvhdDurationMs = parseHeaderDurationMs(moovPayload, boxStart, boxEnd)
+                        }
+                        type == "mdhd" -> {
+                            mdhdDurationsMs += parseHeaderDurationMs(moovPayload, boxStart, boxEnd)
+                        }
+                        type == "stsd" && boxStart + 8 <= boxEnd -> {
+                            val entryCount = bb.getInt(boxStart + 4)
+                            var ep = boxStart + 8
+                            repeat(entryCount.coerceAtLeast(0)) {
+                                if (ep + 8 > boxEnd) return false
+                                val entrySize = bb.getInt(ep).toLong() and 0xFFFFFFFFL
+                                val entryType = String(moovPayload, ep + 4, 4, Charsets.ISO_8859_1)
+                                if (entrySize < 8L || ep + entrySize > boxEnd) return false
+                                if (entryType in audioEntryTypes) hasAudioStsd = true
+                                ep = (ep + entrySize).toInt()
+                            }
+                        }
+                        type == "stsz" -> {
+                            if (boxStart + 12 > boxEnd) return false
+                            val sampleSize = bb.getInt(boxStart + 4).toLong() and 0xFFFFFFFFL
+                            val sampleCount = bb.getInt(boxStart + 8).toLong() and 0xFFFFFFFFL
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            val totalBytes = if (sampleSize > 0L) {
+                                sampleSize * sampleCount
+                            } else {
+                                var sum = 0L
+                                var ep = boxStart + 12
+                                for (i in 0 until sampleCount.toInt().coerceAtLeast(0)) {
+                                    if (ep + 4 > boxEnd) return false
+                                    val entry = bb.getInt(ep).toLong() and 0xFFFFFFFFL
+                                    sum += entry
+                                    digest.update(moovPayload, ep, 4)
+                                    ep += 4
+                                }
+                                sum
+                            }
+                            val hashHex = digest.digest().joinToString("") { "%02x".format(it) }
+                            stszTracks += StszSnapshot(
+                                sampleCount = sampleCount,
+                                uniformSampleSize = sampleSize,
+                                totalSampleBytes = totalBytes,
+                                tableSha256 = hashHex
+                            )
+                        }
+                        type == "stco" -> {
+                            if (boxStart + 8 > boxEnd) return false
+                            val count = bb.getInt(boxStart + 4)
+                            if (count < 0 || boxStart + 8L + count.toLong() * 4L > boxEnd) return false
+                            var ep = boxStart + 8
+                            for (i in 0 until count) {
+                                chunkOffsets += (bb.getInt(ep).toLong() and 0xFFFFFFFFL)
+                                ep += 4
+                            }
+                        }
+                        type == "co64" -> {
+                            if (boxStart + 8 > boxEnd) return false
+                            val count = bb.getInt(boxStart + 4)
+                            if (count < 0 || boxStart + 8L + count.toLong() * 8L > boxEnd) return false
+                            var ep = boxStart + 8
+                            for (i in 0 until count) {
+                                chunkOffsets += bb.getLong(ep)
+                                ep += 8
+                            }
+                        }
+                    }
+                    p = boxEnd
+                }
+                return p == end
+            }
+
+            if (!walk(0, moovPayload.size)) return null
+            return Mp4IntegritySnapshot(
+                hasFtyp = hasFtyp,
+                hasMoov = hasMoov,
+                hasMdat = hasMdat,
+                hasAudioStsd = hasAudioStsd,
+                mvhdDurationMs = mvhdDurationMs,
+                mdhdDurationsMs = mdhdDurationsMs,
+                stszTracks = stszTracks,
+                chunkOffsets = chunkOffsets,
+                mdatRanges = mdatRanges
+            )
+        }
+    }
+
+    private fun isValidMetaChildStart(data: ByteArray, pos: Int, end: Int): Boolean {
+        if (pos + 8 > end) return pos == end
+        val bb = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
+        val size = bb.getInt(pos).toLong() and 0xFFFFFFFFL
+        return size >= 8L && pos + size <= end
+    }
+
+    private fun parseHeaderDurationMs(data: ByteArray, start: Int, end: Int): Long {
+        if (start + 4 > end) return 0L
+        val version = data[start].toInt() and 0xFF
+        val bb = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
+        return if (version == 1) {
+            if (start + 32 > end) return 0L
+            val timescale = bb.getInt(start + 20).toLong() and 0xFFFFFFFFL
+            val duration = bb.getLong(start + 24)
+            if (timescale > 0L && duration > 0L) (duration * 1000L) / timescale else 0L
+        } else {
+            if (start + 20 > end) return 0L
+            val timescale = bb.getInt(start + 12).toLong() and 0xFFFFFFFFL
+            val duration = bb.getInt(start + 16).toLong() and 0xFFFFFFFFL
+            if (timescale > 0L && duration > 0L) (duration * 1000L) / timescale else 0L
         }
     }
 
@@ -831,7 +1298,10 @@ class AudioTagEditor(private val context: Context) {
     }
 
     private fun rebuildMoovBox(oldMoovBoxBytes: ByteArray, edit: AudioMetadataEdit): ByteArray? {
-        val moovChildren = parseChildAtoms(oldMoovBoxBytes, 8, oldMoovBoxBytes.size) ?: return null
+        if (oldMoovBoxBytes.size < 8) return null
+        val rootSize32 = ByteBuffer.wrap(oldMoovBoxBytes, 0, 4).order(ByteOrder.BIG_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
+        val rootHeaderLen = if (rootSize32 == 1L && oldMoovBoxBytes.size >= 16) 16 else 8
+        val moovChildren = parseChildAtoms(oldMoovBoxBytes, rootHeaderLen, oldMoovBoxBytes.size) ?: return null
         val otherMoovChildren = moovChildren.filter { it.type != "udta" }
         val oldUdta = moovChildren.find { it.type == "udta" }
         val udtaChildren = if (oldUdta != null) {
@@ -932,29 +1402,41 @@ class AudioTagEditor(private val context: Context) {
 
     /**
      * Ajusta todos los offsets stco / co64 dentro de moov cuando el tamaño de moov cambia antes de mdat.
+     * Devuelve null si algún offset de 32 bits se desborda.
      */
-    private fun shiftMp4ChunkOffsets(moovBytes: ByteArray, thresholdOffset: Long, delta: Long): ByteArray {
+    private fun shiftMp4ChunkOffsets(moovBytes: ByteArray, thresholdOffset: Long, delta: Long): ByteArray? {
         val copy = moovBytes.copyOf()
         val bb = ByteBuffer.wrap(copy).order(ByteOrder.BIG_ENDIAN)
         val containerBoxes = setOf("moov", "trak", "mdia", "minf", "stbl")
 
-        fun walk(start: Int, end: Int) {
+        fun walk(start: Int, end: Int): Boolean {
             var pos = start
             while (pos + 8 <= end) {
-                val size = bb.getInt(pos).toLong() and 0xFFFFFFFFL
+                val size32 = bb.getInt(pos).toLong() and 0xFFFFFFFFL
                 val type = String(copy, pos + 4, 4, Charsets.ISO_8859_1)
-                if (size < 8L || pos + size > end) break
-                val boxEnd = (pos + size).toInt()
+                val headerSize = if (size32 == 1L) 16 else 8
+                val actualSize = when (size32) {
+                    0L -> (end - pos).toLong()
+                    1L -> {
+                        if (pos + 16 > end) return false
+                        bb.getLong(pos + 8)
+                    }
+                    else -> size32
+                }
+                if (actualSize < headerSize || pos + actualSize > end) return false
+                val boxEnd = (pos + actualSize).toInt()
                 when {
-                    type in containerBoxes -> walk(pos + 8, boxEnd)
+                    type in containerBoxes -> if (!walk(pos + headerSize, boxEnd)) return false
                     type == "stco" && pos + 16 <= boxEnd -> {
                         val entryCount = bb.getInt(pos + 12)
                         var entryPos = pos + 16
                         for (i in 0 until entryCount) {
-                            if (entryPos + 4 > boxEnd) break
+                            if (entryPos + 4 > boxEnd) return false
                             val oldOff = bb.getInt(entryPos).toLong() and 0xFFFFFFFFL
                             if (oldOff >= thresholdOffset) {
-                                bb.putInt(entryPos, (oldOff + delta).toInt())
+                                val newOff = oldOff + delta
+                                if (newOff < 0L || newOff > 0xFFFFFFFFL) return false
+                                bb.putInt(entryPos, newOff.toInt())
                             }
                             entryPos += 4
                         }
@@ -963,10 +1445,12 @@ class AudioTagEditor(private val context: Context) {
                         val entryCount = bb.getInt(pos + 12)
                         var entryPos = pos + 16
                         for (i in 0 until entryCount) {
-                            if (entryPos + 8 > boxEnd) break
+                            if (entryPos + 8 > boxEnd) return false
                             val oldOff = bb.getLong(entryPos)
                             if (oldOff >= thresholdOffset) {
-                                bb.putLong(entryPos, oldOff + delta)
+                                val newOff = oldOff + delta
+                                if (newOff < 0L) return false
+                                bb.putLong(entryPos, newOff)
                             }
                             entryPos += 8
                         }
@@ -974,10 +1458,10 @@ class AudioTagEditor(private val context: Context) {
                 }
                 pos = boxEnd
             }
+            return true
         }
 
-        walk(0, copy.size)
-        return copy
+        return if (walk(0, copy.size)) copy else null
     }
 
     private fun MutableMap<String, String>.putOrRemove(key: String, value: String) {

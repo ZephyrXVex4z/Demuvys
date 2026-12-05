@@ -90,6 +90,19 @@ object AudioHeaderParser {
             }
         }.getOrNull() ?: ByteArray(0)
 
+        if (M4aDiagnostics.isMp4Container(headBytes, ext)) {
+            val deep = M4aDiagnostics.inspectUri(context, uri, fileName, sizeBytes)
+            if (deep != null) {
+                return mergeMp4InspectionWithMetadata(
+                    deep = deep,
+                    fileName = fileName,
+                    sizeBytes = sizeBytes,
+                    context = context,
+                    uri = uri
+                )
+            }
+        }
+
         return parseFromBytes(
             bytes = headBytes,
             fileName = fileName,
@@ -97,6 +110,100 @@ object AudioHeaderParser {
             context = context,
             uri = uri,
             ext = ext
+        )
+    }
+
+    private fun mergeMp4InspectionWithMetadata(
+        deep: M4aInspectionResult,
+        fileName: String,
+        sizeBytes: Long,
+        context: Context,
+        uri: Uri
+    ): ParsedAudioMetadata {
+        val baseName = fileName.substringBeforeLast('.').ifBlank { fileName }
+        var title = deep.title?.takeIf { it.isNotBlank() } ?: baseName
+        var artist = deep.artist?.takeIf { it.isNotBlank() } ?: "Artista desconocido"
+        var album = deep.album?.takeIf { it.isNotBlank() } ?: "Álbum desconocido"
+        var albumArtist = deep.albumArtist.orEmpty()
+        var year = deep.year
+        var genre = deep.genre.orEmpty()
+        var composer = deep.composer.orEmpty()
+        var trackNumber = deep.trackNumber
+        var discNumber = deep.discNumber.takeIf { it > 0 } ?: 1
+        var durationMs = deep.durationMs
+        var bitrateKbps = deep.bitrateKbps
+        var sampleRate = deep.sampleRate
+        var bitDepth = deep.bitDepth
+        var channels = deep.channels
+
+        if (deep.isPlayable) {
+            val retriever = MediaMetadataRetriever()
+            runCatching {
+                retriever.setDataSource(context, uri)
+                if (deep.title.isNullOrBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = it }
+                }
+                if (deep.artist.isNullOrBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
+                }
+                if (deep.album.isNullOrBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+                }
+                if (deep.albumArtist.isNullOrBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = it }
+                }
+                if (year <= 0) {
+                    year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                        ?.take(4)?.toIntOrNull() ?: 0
+                }
+                if (genre.isBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = it }
+                }
+                if (composer.isBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = it }
+                }
+                if (durationMs <= 0L) {
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                }
+                if (bitrateKbps <= 0) {
+                    val rawBr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                        ?.toIntOrNull() ?: 0
+                    bitrateKbps = if (rawBr > 1000) rawBr / 1000 else rawBr
+                }
+            }
+            runCatching { retriever.release() }
+        }
+
+        if (bitrateKbps <= 0 && durationMs > 0L && sizeBytes > 0L) {
+            bitrateKbps = ((sizeBytes * 8L) / durationMs).toInt()
+        }
+        return ParsedAudioMetadata(
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = albumArtist.ifBlank { artist },
+            year = year,
+            genre = genre,
+            composer = composer,
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            durationMs = durationMs,
+            format = deep.formatLabel,
+            bitDepth = bitDepth,
+            sampleRate = if (sampleRate > 0) sampleRate else 44100,
+            bitrateKbps = bitrateKbps,
+            channels = channels.coerceAtLeast(1),
+            containerFormat = deep.containerFormat,
+            codecName = deep.codecName,
+            isPlayable = deep.isPlayable,
+            unsupportedReason = deep.failureReason
         )
     }
 
@@ -313,6 +420,18 @@ object AudioHeaderParser {
         }
 
         val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (M4aDiagnostics.isMp4Container(headBytes, ext)) {
+            val deep = M4aDiagnostics.inspectUri(context, uri, fileName, sizeBytes)
+            if (deep != null) {
+                if (!deep.isPlayable) {
+                    return false to (deep.failureReason ?: "M4A no reproducible (${deep.codecName})")
+                }
+                if (deep.codecName.equals("ALAC", true) && deep.hasMoov && deep.hasStsd && deep.hasSampleTables) {
+                    return null
+                }
+            }
+        }
+
         val info = inspectBinaryBytes(headBytes, ext, sizeBytes)
         if (info != null && !info.isPlayable) {
             return false to (info.unsupportedReason ?: "Códec o contenedor no soportado (${info.codecName})")
@@ -342,7 +461,7 @@ object AudioHeaderParser {
                 }
             } else null
         } catch (_: Exception) {
-            // Contenedores validados por FFmpeg (p. ej. MKA/OPUS/AC3/FLAC) pueden no abrir en MediaExtractor nativo
+            // Contenedores validados por decodificador integrado pueden no abrir en MediaExtractor nativo
             if (info != null && info.isPlayable && info.sampleRate > 0) null
             else false to "Flujo de audio dañado o formato no legible"
         } finally {
@@ -355,10 +474,17 @@ object AudioHeaderParser {
      */
     fun extractReplayGainMetadata(context: Context, uri: Uri, fileName: String): ReplayGainMetadata {
         return runCatching {
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            if (ext in setOf("m4a", "mp4", "m4b", "m4r", "alac")) {
+                val mp4 = M4aDiagnostics.inspectUri(context, uri, fileName)
+                if (mp4 != null && mp4.replayGain.hasAnyTag) {
+                    return mp4.replayGain
+                }
+            }
             val headBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
                 readHeadBytes(stream, MAX_HEADER_PROBE_BYTES)
             } ?: return ReplayGainMetadata()
-            parseReplayGainFromBytes(headBytes, fileName.substringAfterLast('.', "").lowercase())
+            parseReplayGainFromBytes(headBytes, ext)
         }.getOrDefault(ReplayGainMetadata())
     }
 
@@ -1070,135 +1196,32 @@ object AudioHeaderParser {
         totalSizeBytes: Long,
         tags: SimpleTagMap
     ): BinaryHeaderInfo {
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        var detectedFormat = if (ext == "alac") "ALAC" else if (ext == "mp4") "MP4" else "M4A"
-        var detectedCodec = if (ext == "alac") "ALAC" else "AAC"
-        var sampleRate = 0
-        var channels = 2
-        var bitDepth = if (ext == "alac") 16 else 0
-        var durationMs = 0L
-
-        fun walkAtoms(start: Int, end: Int) {
-            var pos = start
-            while (pos + 8 <= end) {
-                val size32 = bb.getInt(pos).toLong() and 0xFFFFFFFFL
-                val type = String(bytes, pos + 4, 4, Charsets.ISO_8859_1)
-                val headerLen = if (size32 == 1L && pos + 16 <= end) 16 else 8
-                val size = when {
-                    size32 == 0L -> (end - pos).toLong()
-                    size32 == 1L && pos + 16 <= end -> bb.getLong(pos + 8)
-                    else -> size32
-                }
-                if (size < headerLen) break
-                val payloadStart = pos + headerLen
-                val atomEnd = minOf(end.toLong(), pos + size).toInt()
-
-                when (type) {
-                    "moov", "trak", "mdia", "minf", "stbl", "udta", "ilst" -> walkAtoms(payloadStart, atomEnd)
-                    "meta" -> if (payloadStart + 4 <= atomEnd) walkAtoms(payloadStart + 4, atomEnd)
-                    "mdhd" -> if (payloadStart + 20 <= atomEnd) {
-                        val ver = bytes[payloadStart].toInt() and 0xFF
-                        if (ver == 0 && payloadStart + 20 <= atomEnd) {
-                            val ts = bb.getInt(payloadStart + 12).toLong() and 0xFFFFFFFFL
-                            val dur = bb.getInt(payloadStart + 16).toLong() and 0xFFFFFFFFL
-                            if (ts > 0L && dur > 0L) durationMs = (dur * 1000L) / ts
-                        } else if (ver == 1 && payloadStart + 32 <= atomEnd) {
-                            val ts = bb.getInt(payloadStart + 20).toLong() and 0xFFFFFFFFL
-                            val dur = bb.getLong(payloadStart + 24)
-                            if (ts > 0L && dur > 0L) durationMs = (dur * 1000L) / ts
-                        }
-                    }
-                    "stsd" -> if (payloadStart + 16 <= atomEnd) {
-                        var entryPos = payloadStart + 8
-                        val entrySize = bb.getInt(entryPos)
-                        val entryType = String(bytes, entryPos + 4, 4, Charsets.ISO_8859_1)
-                        val entryEnd = minOf(atomEnd, entryPos + entrySize.coerceAtLeast(36))
-                        if (entryPos + 36 <= entryEnd) {
-                            channels = bb.getShort(entryPos + 24).toInt() and 0xFFFF
-                            val srFixed = (bb.getInt(entryPos + 32).toLong() ushr 16).toInt()
-                            if (srFixed > 0) sampleRate = srFixed
-                        }
-                        when (entryType) {
-                            "alac" -> {
-                                detectedFormat = "ALAC"
-                                detectedCodec = "ALAC"
-                                val cfgPos = entryPos + 36
-                                if (cfgPos + 36 <= entryEnd && matchesAscii(bytes, cfgPos + 4, "alac")) {
-                                    // Specific ALAC config payload at cfgPos + 12
-                                    val c = cfgPos + 12
-                                    if (c + 24 <= entryEnd) {
-                                        val bDepth = bytes[c + 5].toInt() and 0xFF
-                                        val ch = bytes[c + 9].toInt() and 0xFF
-                                        val sr = bb.getInt(c + 20)
-                                        if (bDepth > 0) bitDepth = bDepth
-                                        if (ch > 0) channels = ch
-                                        if (sr > 0) sampleRate = sr
-                                    }
-                                }
-                                if (bitDepth <= 0) bitDepth = 16
-                            }
-                            "mp4a" -> {
-                                detectedFormat = "M4A"
-                                detectedCodec = "AAC"
-                            }
-                            "fLaC" -> {
-                                detectedFormat = "FLAC"
-                                detectedCodec = "FLAC"
-                                bitDepth = 24
-                            }
-                            "Opus" -> {
-                                detectedFormat = "OPUS"
-                                detectedCodec = "Opus"
-                                sampleRate = 48000
-                            }
-                            "ac-3" -> {
-                                detectedFormat = "AC3"
-                                detectedCodec = "AC-3"
-                            }
-                            "ec-3" -> {
-                                detectedFormat = "EAC3"
-                                detectedCodec = "E-AC-3"
-                            }
-                            "mlpa" -> {
-                                detectedFormat = "TRUEHD"
-                                detectedCodec = "Dolby TrueHD"
-                            }
-                            "dtsc", "dtsh", "dtse", "dtsl" -> {
-                                detectedFormat = "DTS"
-                                detectedCodec = "DTS"
-                            }
-                        }
-                    }
-                    "\u00A9nam", "\u00A9ART", "\u00A9alb", "aART", "\u00A9gen", "\u00A9wrt", "\u00A9day", "trkn", "disk" -> {
-                        parseIlstDataAtom(bytes, payloadStart, atomEnd, type, tags)
-                    }
-                }
-                if (pos + size > end) break
-                pos += size.toInt()
-            }
-        }
-
-        walkAtoms(off, bytes.size)
-
-        val bitrateKbps = if (durationMs > 0L && totalSizeBytes > 0L) ((totalSizeBytes * 8L) / durationMs).toInt() else 0
+        val slice = if (off == 0) bytes else bytes.copyOfRange(off, bytes.size)
+        val deep = M4aDiagnostics.inspectBytes(
+            bytes = slice,
+            ext = ext,
+            totalSizeOverride = totalSizeBytes
+        )
         return BinaryHeaderInfo(
-            format = detectedFormat,
-            containerFormat = if (ext == "mp4") "MP4" else "M4A",
-            codecName = detectedCodec,
-            sampleRate = if (sampleRate > 0) sampleRate else 44100,
-            bitDepth = bitDepth,
-            channels = channels.coerceAtLeast(1),
-            durationMs = durationMs,
-            bitrateKbps = bitrateKbps,
-            title = tags.title,
-            artist = tags.artist,
-            album = tags.album,
-            albumArtist = tags.albumArtist,
-            year = tags.year,
-            genre = tags.genre,
-            composer = tags.composer,
-            trackNumber = tags.trackNumber,
-            discNumber = tags.discNumber
+            format = deep.formatLabel,
+            containerFormat = deep.containerFormat,
+            codecName = deep.codecName,
+            sampleRate = if (deep.sampleRate > 0) deep.sampleRate else 44100,
+            bitDepth = deep.bitDepth,
+            channels = deep.channels.coerceAtLeast(1),
+            durationMs = deep.durationMs,
+            bitrateKbps = deep.bitrateKbps,
+            isPlayable = deep.isPlayable,
+            unsupportedReason = deep.failureReason,
+            title = deep.title ?: tags.title,
+            artist = deep.artist ?: tags.artist,
+            album = deep.album ?: tags.album,
+            albumArtist = deep.albumArtist ?: tags.albumArtist,
+            year = deep.year.takeIf { it > 0 } ?: tags.year,
+            genre = deep.genre ?: tags.genre,
+            composer = deep.composer ?: tags.composer,
+            trackNumber = deep.trackNumber.takeIf { it > 0 } ?: tags.trackNumber,
+            discNumber = deep.discNumber.takeIf { it > 0 } ?: tags.discNumber
         )
     }
 

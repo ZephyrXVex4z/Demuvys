@@ -146,6 +146,15 @@ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
             licenseText = APACHE_2_FULL_TEXT
         ),
         ThirdPartyNotice(
+            id = "apple_alac",
+            name = "Apple Lossless Audio Codec (ALAC) Reference Decoder (Port Kotlin)",
+            version = "Reference (16/20/24/32-bit, hasta 384 kHz)",
+            category = "Decodificador ALAC integrado",
+            licenseName = "Apache License 2.0",
+            copyrightOwner = "Copyright © 2011 Apple Inc. All rights reserved.",
+            licenseText = APACHE_2_FULL_TEXT
+        ),
+        ThirdPartyNotice(
             id = "compose",
             name = "Jetpack Compose (BOM, UI, Graphics, Material 3)",
             version = "2024.09.00",

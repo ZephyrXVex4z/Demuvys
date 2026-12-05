@@ -3,6 +3,9 @@
 package com.example
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -46,6 +49,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +69,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.scanner.PlaybackFailureNotice
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.model.AnimationLevel
@@ -225,6 +232,8 @@ private fun ZephyrRootApp(
     var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
     var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
     var showCastSheetInRoot by rememberSaveable { mutableStateOf(false) }
+    var activePlaybackFailure by remember { mutableStateOf<PlaybackFailureNotice?>(null) }
+    val rootContext = LocalContext.current
 
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -302,6 +311,11 @@ private fun ZephyrRootApp(
     LaunchedEffect(Unit) {
         playerViewModel.playbackEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.playbackFailureNotices.collect { notice ->
+            activePlaybackFailure = notice
         }
     }
     LaunchedEffect(Unit) {
@@ -747,6 +761,91 @@ private fun ZephyrRootApp(
         if (settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense) {
             FirstLaunchLicenseDialog(
                 onAccept = { settingsViewModel.acceptAppLicense() }
+            )
+        }
+
+        activePlaybackFailure?.let { failure ->
+            AlertDialog(
+                onDismissRequest = { activePlaybackFailure = null },
+                title = {
+                    Text(
+                        text = "Error de reproducción",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = failure.songTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = failure.summaryMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "Códec: ${failure.codec}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "MIME: ${failure.mimeType}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "Perfil: ${failure.profile}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "Código Media3: ${failure.media3ErrorCode} (${failure.media3ErrorName})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "Decodificador: ${failure.decoderPreference}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val clipboard = rootContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText("MuZicBit Diagnóstico", failure.diagnosticText)
+                            )
+                            activePlaybackFailure = null
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Diagnóstico copiado al portapapeles.")
+                            }
+                        },
+                        modifier = Modifier.testTag("copy_playback_diagnostic_button")
+                    ) {
+                        Text("Copiar diagnóstico")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { activePlaybackFailure = null },
+                        modifier = Modifier.testTag("dismiss_playback_diagnostic_button")
+                    ) {
+                        Text("Cerrar")
+                    }
+                }
             )
         }
 

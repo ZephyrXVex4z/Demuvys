@@ -18,12 +18,12 @@ enum class OutputEncodingPreference(val key: String, val label: String) {
 }
 
 /**
- * Prioridad de selección entre decodificadores nativos (MediaCodec) y extensión FFmpeg de Media3.
+ * Prioridad de selección entre decodificadores nativos (MediaCodec) y decodificador ALAC integrado.
  */
 enum class DecoderPreference(val key: String, val label: String) {
-    AUTO("auto", "Automático (Nativo + FFmpeg)"),
+    AUTO("auto", "Automático (Nativo + ALAC integrado)"),
     NATIVE_ONLY("native", "Solo nativo (MediaCodec)"),
-    PREFER_FFMPEG("ffmpeg", "Preferir FFmpeg");
+    PREFER_FFMPEG("ffmpeg", "Preferir FFmpeg (No incluido)");
 
     companion object {
         fun fromKey(key: String): DecoderPreference = when (key.trim().lowercase()) {

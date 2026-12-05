@@ -2,7 +2,10 @@ package com.example.audio
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.LruCache
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
@@ -14,13 +17,15 @@ import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * DataSource personalizado de Media3 que delega archivos estándar (FLAC, WAV, ALAC, MP3,
- * AAC, OGG, OPUS, MKA, etc.) a DefaultDataSource y convierte al vuelo formatos Hi-Res sin
- * demuxer nativo en Media3 (DSD .dsf/.dff sin DST y AIFF/AIFC sin compresión) a flujo WAV PCM/Float.
+ * DataSource personalizado de Media3 que delega archivos estándar (FLAC, WAV, ALAC, M4A, MP4, MP3,
+ * AAC, OGG, OPUS, MKA, etc.) directamente a DefaultDataSource sin lecturas adicionales de cabecera,
+ * y convierte al vuelo únicamente formatos Hi-Res sin demuxer nativo en Media3
+ * (DSD .dsf/.dff sin DST y AIFF/AIFC sin compresión) a flujo WAV PCM/Float.
  */
 @OptIn(UnstableApi::class)
 class DsdAwareDataSource(
@@ -31,25 +36,53 @@ class DsdAwareDataSource(
     private var activeUri: Uri? = null
     private var bridgeWavBytes: ByteArray? = null
     private var bridgeReadPos: Int = 0
+    private var bridgeRemainingLimit: Long = Long.MAX_VALUE
     private var usingBridgeMode = false
+    private var delegateOpened = false
+    private var transferOpened = false
 
     override fun open(dataSpec: DataSpec): Long {
-        transferInitializing(dataSpec)
+        transferOpened = false
+        delegateOpened = false
+        usingBridgeMode = false
+        bridgeWavBytes = null
+        bridgeReadPos = 0
+        bridgeRemainingLimit = Long.MAX_VALUE
         activeUri = dataSpec.uri
+
+        transferInitializing(dataSpec)
 
         val bridged = tryBridgeToWav(context, dataSpec.uri)
         if (bridged != null) {
             usingBridgeMode = true
             bridgeWavBytes = bridged
-            bridgeReadPos = dataSpec.position.toInt().coerceIn(0, bridged.size)
+            val startPos = dataSpec.position.coerceIn(0L, bridged.size.toLong()).toInt()
+            bridgeReadPos = startPos
+            val available = (bridged.size - startPos).toLong()
+            val length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                min(available, dataSpec.length)
+            } else {
+                available
+            }
+            bridgeRemainingLimit = if (dataSpec.length != C.LENGTH_UNSET.toLong()) length else Long.MAX_VALUE
             transferStarted(dataSpec)
-            return (bridged.size - bridgeReadPos).toLong()
+            transferOpened = true
+            return length
         }
 
-        usingBridgeMode = false
-        val length = delegate.open(dataSpec)
-        transferStarted(dataSpec)
-        return length
+        return try {
+            val length = delegate.open(dataSpec)
+            delegateOpened = true
+            transferStarted(dataSpec)
+            transferOpened = true
+            length
+        } catch (t: Throwable) {
+            if (delegateOpened) {
+                runCatching { delegate.close() }
+                delegateOpened = false
+            }
+            throw t
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -61,24 +94,37 @@ class DsdAwareDataSource(
         }
 
         val data = bridgeWavBytes ?: return C.RESULT_END_OF_INPUT
-        if (bridgeReadPos >= data.size) return C.RESULT_END_OF_INPUT
-        val toCopy = min(length, data.size - bridgeReadPos)
-        System.arraycopy(data, bridgeReadPos, buffer, offset, toCopy)
-        bridgeReadPos += toCopy
-        bytesTransferred(toCopy)
-        return toCopy
+        if (bridgeReadPos >= data.size || bridgeRemainingLimit <= 0L) return C.RESULT_END_OF_INPUT
+        val capped = min(length.toLong(), min((data.size - bridgeReadPos).toLong(), bridgeRemainingLimit)).toInt()
+        if (capped <= 0) return C.RESULT_END_OF_INPUT
+        System.arraycopy(data, bridgeReadPos, buffer, offset, capped)
+        bridgeReadPos += capped
+        if (bridgeRemainingLimit != Long.MAX_VALUE) {
+            bridgeRemainingLimit -= capped.toLong()
+        }
+        bytesTransferred(capped)
+        return capped
     }
 
     override fun getUri(): Uri? = activeUri
 
     override fun close() {
+        activeUri = null
         bridgeWavBytes = null
         bridgeReadPos = 0
-        if (!usingBridgeMode) {
-            delegate.close()
+        bridgeRemainingLimit = Long.MAX_VALUE
+        try {
+            if (delegateOpened) {
+                delegate.close()
+            }
+        } finally {
+            delegateOpened = false
+            usingBridgeMode = false
+            if (transferOpened) {
+                transferOpened = false
+                transferEnded()
+            }
         }
-        usingBridgeMode = false
-        transferEnded()
     }
 
     class Factory(private val context: Context) : DataSource.Factory {
@@ -88,11 +134,45 @@ class DsdAwareDataSource(
     }
 
     companion object {
-        private enum class BridgeKind {
+        internal enum class BridgeKind {
             NONE,
             DSF,
             DFF,
             AIFF
+        }
+
+        private val BRIDGE_CANDIDATE_EXTENSIONS = setOf("dsf", "dff", "aif", "aiff", "aifc")
+        private val STANDARD_PASSTHROUGH_EXTENSIONS = setOf(
+            "m4a", "mp4", "m4b", "m4r", "m4p", "aac", "alac",
+            "mp3", "flac", "wav", "wave", "ogg", "oga", "opus",
+            "mka", "mkv", "weba", "webm", "ac3", "eac3", "dts",
+            "wma", "ape", "wv", "tta", "mid", "midi"
+        )
+        private val BRIDGE_CANDIDATE_MIMES = setOf(
+            "audio/x-dsf", "audio/dsf", "audio/x-dff", "audio/dff",
+            "audio/aiff", "audio/x-aiff"
+        )
+        private val STANDARD_PASSTHROUGH_MIMES = setOf(
+            "audio/mp4", "video/mp4", "audio/m4a", "audio/x-m4a",
+            "audio/aac", "audio/aacp", "audio/alac", "audio/mp4a-latm",
+            "audio/mpeg", "audio/mp3", "audio/flac", "audio/x-flac",
+            "audio/ogg", "application/ogg", "audio/opus",
+            "audio/wav", "audio/x-wav", "audio/webm", "video/webm",
+            "audio/x-matroska", "video/x-matroska", "audio/ac3", "audio/eac3"
+        )
+
+        private val probeCacheLock = Any()
+        private val uriKindCache = LruCache<String, BridgeKind>(256)
+
+        @VisibleForTesting
+        internal val headerProbeCount = AtomicInteger(0)
+
+        @VisibleForTesting
+        internal fun clearProbeCacheForTesting() {
+            synchronized(probeCacheLock) {
+                uriKindCache.evictAll()
+            }
+            headerProbeCount.set(0)
         }
 
         private fun openUriStream(context: Context, uri: Uri): InputStream? {
@@ -122,14 +202,80 @@ class DsdAwareDataSource(
         internal fun isBridgeableHeader(header: ByteArray): Boolean =
             detectBridgeKind(header) != BridgeKind.NONE
 
-        private fun tryBridgeToWav(context: Context, uri: Uri): ByteArray? {
-            return runCatching {
+        private fun resolveExtensionHint(context: Context, uri: Uri): String {
+            val fromPath = uri.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.substringAfterLast('.', "")
+                ?.lowercase()
+                .orEmpty()
+            if (fromPath.isNotBlank() && fromPath.length <= 6) return fromPath
+
+            if (!uri.scheme.equals("file", ignoreCase = true)) {
+                val displayName = runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull()
+                val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                if (ext.isNotBlank() && ext.length <= 6) return ext
+            }
+            return ""
+        }
+
+        private fun resolveMimeHint(context: Context, uri: Uri): String {
+            if (uri.scheme.equals("file", ignoreCase = true)) return ""
+            return runCatching { context.contentResolver.getType(uri)?.trim()?.lowercase().orEmpty() }.getOrDefault("")
+        }
+
+        private fun resolveBridgeKind(context: Context, uri: Uri): BridgeKind {
+            val cacheKey = uri.toString()
+            synchronized(probeCacheLock) {
+                uriKindCache.get(cacheKey)?.let { return it }
+            }
+
+            val ext = resolveExtensionHint(context, uri)
+            val mime = resolveMimeHint(context, uri)
+
+            // Contenedores estándar (M4A, MP4, FLAC, MP3, WAV, OGG, etc.): nunca abrir cabecera aquí.
+            if (ext in STANDARD_PASSTHROUGH_EXTENSIONS ||
+                (mime in STANDARD_PASSTHROUGH_MIMES && ext !in BRIDGE_CANDIDATE_EXTENSIONS)
+            ) {
+                synchronized(probeCacheLock) {
+                    uriKindCache.put(cacheKey, BridgeKind.NONE)
+                }
+                return BridgeKind.NONE
+            }
+
+            // Solo sondear cabecera cuando la extensión/MIME apunta a DSD/AIFF o es desconocida.
+            val shouldProbe = ext in BRIDGE_CANDIDATE_EXTENSIONS ||
+                mime in BRIDGE_CANDIDATE_MIMES ||
+                (ext.isEmpty() && (mime.isEmpty() || mime == "application/octet-stream"))
+
+            if (!shouldProbe) {
+                synchronized(probeCacheLock) {
+                    uriKindCache.put(cacheKey, BridgeKind.NONE)
+                }
+                return BridgeKind.NONE
+            }
+
+            headerProbeCount.incrementAndGet()
+            val probedKind = runCatching {
                 val probe = ByteArray(16)
-                val kind = openUriStream(context, uri)?.use { input ->
+                openUriStream(context, uri)?.use { input ->
                     val read = input.read(probe)
                     if (read < 12) BridgeKind.NONE else detectBridgeKind(probe.copyOf(read))
                 } ?: BridgeKind.NONE
+            }.getOrDefault(BridgeKind.NONE)
 
+            synchronized(probeCacheLock) {
+                uriKindCache.put(cacheKey, probedKind)
+            }
+            return probedKind
+        }
+
+        private fun tryBridgeToWav(context: Context, uri: Uri): ByteArray? {
+            return runCatching {
+                val kind = resolveBridgeKind(context, uri)
                 if (kind == BridgeKind.NONE) return null
                 val all = openUriStream(context, uri)?.use { it.readBytes() } ?: return null
                 when (kind) {

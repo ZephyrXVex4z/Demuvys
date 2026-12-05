@@ -24,6 +24,7 @@ import com.example.data.repository.OnlineLyricsRepository
 import com.example.data.repository.OnlineRatingsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
+import com.example.data.scanner.PlaybackFailureNotice
 import com.example.lyrics.LyricsImportPreview
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
@@ -111,6 +112,7 @@ class PlayerViewModel(
     val waveformSamples: StateFlow<FloatArray> = playbackController.waveformSamples
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
+    val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = playbackController.playbackFailureNotices
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice

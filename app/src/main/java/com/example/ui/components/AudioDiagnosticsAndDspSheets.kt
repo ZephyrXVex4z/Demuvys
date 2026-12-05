@@ -834,13 +834,13 @@ fun SupportedFormatsInfoDialog(
                         modifier = Modifier.padding(10.dp)
                     ) {
                         Text(
-                            text = "Reproducción directa (Android MediaCodec + Media3)",
+                            text = "Reproducción directa (MediaCodec + ALAC integrado)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "• MP3, FLAC, WAV (PCM y Float 32-bit), AAC (ADTS), M4A / MP4 / M4B / M4R (AAC y ALAC), OGG / OGA (Vorbis, Opus, FLAC), OPUS, MKA / MKV / WEBA / WEBM (Opus, Vorbis, FLAC, ALAC, AAC, MP3, AC3, E-AC3, DTS, TrueHD) y streams elementales AC-3 / E-AC-3.",
+                            text = "• MP3, FLAC, WAV (PCM y Float 32-bit), AAC (ADTS), M4A / MP4 / M4B / M4R (AAC y ALAC 16/20/24/32-bit hasta 384 kHz y 1–8 ch con decodificador ALAC integrado Apache 2.0 cuando falta en el sistema), OGG / OGA (Vorbis, Opus, FLAC), OPUS, MKA / MKV / WEBA / WEBM y streams AC-3 / E-AC-3 soportados por el dispositivo.\n• FFmpeg: No incluido.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

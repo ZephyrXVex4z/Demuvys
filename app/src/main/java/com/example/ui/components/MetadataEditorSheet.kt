@@ -77,6 +77,7 @@ fun SingleMetadataEditorSheet(
     var discText by remember(song.id) { mutableStateOf(song.discNumber.coerceAtLeast(1).toString()) }
     var yearText by remember(song.id) { mutableStateOf(if (song.year > 0) song.year.toString() else "") }
     var coverUpdate by remember(song.id) { mutableStateOf<CoverArtUpdate>(CoverArtUpdate.Keep) }
+    var createBackup by remember(song.id) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -268,6 +269,27 @@ fun SingleMetadataEditorSheet(
                 )
             }
 
+            if (writableExt) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Copia de seguridad (.bak)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Guarda una copia .bak del archivo original antes de sobrescribirlo",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = createBackup,
+                        onCheckedChange = { createBackup = it },
+                        modifier = Modifier.testTag("meta_create_backup_switch")
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
@@ -286,7 +308,8 @@ fun SingleMetadataEditorSheet(
                                 trackNumber = trackText.toIntOrNull() ?: 0,
                                 discNumber = (discText.toIntOrNull() ?: 1).coerceAtLeast(1),
                                 year = yearText.toIntOrNull() ?: 0,
-                                coverArt = coverUpdate
+                                coverArt = coverUpdate,
+                                createBackup = createBackup
                             )
                         )
                     },
@@ -323,6 +346,7 @@ fun BatchMetadataEditorSheet(
     var discText by remember { mutableStateOf("") }
     var yearText by remember { mutableStateOf("") }
     var autoNumber by remember { mutableStateOf(false) }
+    var createBackup by remember { mutableStateOf(false) }
     var coverUpdate by remember { mutableStateOf<CoverArtUpdate>(CoverArtUpdate.Keep) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -451,6 +475,22 @@ fun BatchMetadataEditorSheet(
                 }
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Copia de seguridad (.bak)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Crea respaldo .bak antes de sobrescribir cada archivo compatible",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = createBackup,
+                    onCheckedChange = { createBackup = it },
+                    modifier = Modifier.testTag("batch_meta_create_backup_switch")
+                )
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
                     Text("Cancelar")
@@ -467,7 +507,8 @@ fun BatchMetadataEditorSheet(
                                 discNumber = discText.toIntOrNull()?.coerceAtLeast(1),
                                 year = yearText.toIntOrNull()?.takeIf { it > 0 },
                                 autoNumberTracks = autoNumber,
-                                coverArt = coverUpdate
+                                coverArt = coverUpdate,
+                                createBackup = createBackup
                             )
                         )
                     },

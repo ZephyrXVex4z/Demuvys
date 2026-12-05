@@ -18,6 +18,8 @@ import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioHeaderParser
+import com.example.data.scanner.M4aDiagnostics
+import com.example.data.scanner.PlaybackFailureNotice
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import com.example.model.AudioDiagnosticsReport
@@ -80,6 +82,9 @@ class PlaybackController(
 
     private val _playbackEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val playbackEvents: SharedFlow<String> = _playbackEvents.asSharedFlow()
+
+    private val _playbackFailureNotices = MutableSharedFlow<PlaybackFailureNotice>(extraBufferCapacity = 4)
+    val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = _playbackFailureNotices.asSharedFlow()
 
     @OptIn(FlowPreview::class)
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
@@ -337,17 +342,23 @@ class PlaybackController(
                                 libraryRepository.removeSongsByIds(listOf(failingSong.id))
                             }
                         } else {
-                            val codecLabel = failingSong.codecName.ifBlank { failingSong.format.uppercase() }
-                            val reason = failingSong.unsupportedReason
-                                ?: "Códec o contenedor no soportado ($codecLabel • ${error.errorCodeName})"
-                            val msg = "No se puede reproducir '${failingSong.title}': $reason"
-                            logManager?.e(LogCategory.AUDIO, "PlaybackController", msg, error)
+                            val notice = withContext(Dispatchers.IO) {
+                                M4aDiagnostics.diagnosePlaybackFailure(
+                                    context = context,
+                                    song = failingSong,
+                                    error = error,
+                                    decoderPreference = dspSettings.value.decoderPreference
+                                )
+                            }
+                            val msg = "No se puede reproducir '${failingSong.title}': ${notice.summaryMessage}"
+                            logManager?.e(LogCategory.AUDIO, "PlaybackController", "${notice.diagnosticText}", error)
                             _playbackEvents.tryEmit(msg)
+                            _playbackFailureNotices.tryEmit(notice)
                             if (failingSong.id > 0L) {
                                 libraryRepository.markSongPlayability(
                                     songId = failingSong.id,
                                     isPlayable = false,
-                                    unsupportedReason = reason
+                                    unsupportedReason = notice.summaryMessage
                                 )
                             }
                         }

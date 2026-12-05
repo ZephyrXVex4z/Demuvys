@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -14,9 +15,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.LibraryResult
@@ -28,6 +32,8 @@ import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
 import com.example.MainActivity
 import com.example.R
+import com.example.audio.alac.AlacAudioRenderer
+import com.example.audio.alac.AlacMedia3Decoder
 import com.example.cast.CastPrepareOutcome
 import com.example.cast.CastPreparedQueue
 import com.example.cast.ZephyrCastManager
@@ -336,8 +342,10 @@ class PlaybackService : MediaLibraryService() {
         val extensionMode = when (decoderPref) {
             DecoderPreference.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderPreference.NATIVE_ONLY -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-            DecoderPreference.PREFER_FFMPEG -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            DecoderPreference.PREFER_FFMPEG -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
+
+        val allowIntegratedAlac = decoderPref != DecoderPreference.NATIVE_ONLY
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -350,6 +358,38 @@ class PlaybackService : MediaLibraryService() {
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(dspCoordinator.buildOrderedProcessors(equalizerProcessor))
                     .build()
+            }
+
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context,
+                    extensionRendererMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    audioSink,
+                    eventHandler,
+                    eventListener,
+                    out
+                )
+                if (allowIntegratedAlac && !DeviceAudioCodecInspector.hasNativeAlacDecoder()) {
+                    out.add(
+                        AlacAudioRenderer(
+                            eventHandler = eventHandler,
+                            eventListener = eventListener,
+                            audioSink = audioSink,
+                            allowWhenNativeMissing = true
+                        )
+                    )
+                }
             }
         }.setExtensionRendererMode(extensionMode)
 
@@ -398,7 +438,10 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 val lower = decoderName.lowercase()
                 val isFfmpeg = lower.contains("ffmpeg") || lower.contains("libav")
+                val isIntegratedAlac = decoderName.equals(AlacMedia3Decoder.DECODER_NAME, ignoreCase = true) ||
+                    lower.contains("zephyralac")
                 val friendlyLabel = when {
+                    isIntegratedAlac -> "Decodificador ALAC integrado"
                     isFfmpeg -> "FFmpeg Audio ($decoderName)"
                     lower.contains("raw") || lower.contains("pcm") -> "MediaCodec PCM / Bridge ($decoderName)"
                     else -> "MediaCodec Nativo ($decoderName)"

@@ -81,6 +81,7 @@ object AudioDeviceTerminalCommands {
                         appendLine("Contenedor / Códec: ${report.containerFormat} / ${report.codecName}")
                         appendLine("Origen: ${report.sourceFormat} • $bitsStr • ${report.sourceSampleRateHz} Hz • ${report.sourceBitrateKbps} kbps • ${report.sourceChannels} ch")
                         appendLine("Decodificador activo: ${report.activeDecoderName} (Pref: ${report.decoderPreferenceLabel})")
+                        appendLine("Motor ALAC: Decodificador ALAC integrado (Apple Reference Apache 2.0) | FFmpeg: No incluido")
                         appendLine("Salida solicitada: ${report.requestedOutputFormat} (${report.pipelineSampleRateHz} Hz)")
                         appendLine("Remuestreo: ${if (report.isResamplingLikely) "POSIBLE" else "NO DETECTADO"} -> ${report.resamplingReason}")
                         appendLine("Ruta:")
@@ -104,7 +105,10 @@ object AudioDeviceTerminalCommands {
                     val pref = DecoderPreference.entries.find { it.key == raw }
                         ?: return CommandResult("Modo inválido '$arg1'. Opciones: auto, native, ffmpeg.", isError = true)
                     ctx.settingsRepository.updateAudioDsp { it.copy(decoderPreference = pref) }
-                    CommandResult("Decodificador configurado en: ${pref.label}.")
+                    val extra = if (pref == DecoderPreference.PREFER_FFMPEG) {
+                        " (Nota: FFmpeg no está incluido; se usará Nativo + ALAC integrado)."
+                    } else ""
+                    CommandResult("Decodificador configurado en: ${pref.label}.$extra")
                 }
 
                 "output" -> {

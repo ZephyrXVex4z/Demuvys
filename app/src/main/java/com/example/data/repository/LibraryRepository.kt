@@ -491,8 +491,14 @@ class LibraryRepository(
             uri = Uri.parse(song.uri),
             fileName = song.fileName,
             format = song.format,
-            edit = normalizedEdit
+            edit = normalizedEdit,
+            folderUri = song.folderUri,
+            createBackup = normalizedEdit.createBackup
         )
+
+        if (outcome.validationFailed) {
+            return@withContext song to outcome
+        }
 
         val oldStableKey = RatingKeyHelper.computeStableKey(song)
 
@@ -557,7 +563,8 @@ class LibraryRepository(
                 trackNumber = if (batch.autoNumberTracks) idx + 1 else song.trackNumber,
                 discNumber = batch.discNumber ?: song.discNumber,
                 year = batch.year ?: song.year,
-                coverArt = batch.coverArt
+                coverArt = batch.coverArt,
+                createBackup = batch.createBackup
             )
             val (updated, outcome) = editSongMetadata(song, edit)
             if (updated != null) updatedSongs += updated
