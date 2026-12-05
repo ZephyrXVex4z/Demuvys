@@ -551,6 +551,37 @@ enum class AppIcon(
         label = "Protección",
         outlinePath = "M12,3 L19,6 V12 C19,16.5 15.8,19.8 12,21 C8.2,19.8 5,16.5 5,12 V6 Z M9.5,12 L11.5,14 L15,10"
     ),
+    SHIELD(
+        key = "shield",
+        label = "Escudo",
+        outlinePath = "M12,3 L19,6 V12 C19,16.5 15.8,19.8 12,21 C8.2,19.8 5,16.5 5,12 V6 Z",
+        filledPath = "M12,3 L19,6 V12 C19,16.5 15.8,19.8 12,21 C8.2,19.8 5,16.5 5,12 V6 Z"
+    ),
+    SHIELD_OFF(
+        key = "shield_off",
+        label = "Protección desactivada",
+        outlinePath = "M12,3 L19,6 V12 C19,14.2 18.2,16.2 16.9,17.8 M14.8,19.6 C13.9,20.2 13,20.7 12,21 C8.2,19.8 5,16.5 5,12 V6 L8.5,4.5 M3,3 L21,21"
+    ),
+    LOCK_OPEN(
+        key = "lock_open",
+        label = "Desbloqueado",
+        outlinePath = "M6,10 H18 V20 H6 Z M8.5,10 V7 A3.5,3.5 0 0,1 15,5.5 M12,14 V16.5"
+    ),
+    VOLUME_UP(
+        key = "volume_up",
+        label = "Volumen alto",
+        outlinePath = "M3,10 H7 L12,5 V19 L7,14 H3 Z M15.5,8.5 A5,5 0 0,1 15.5,15.5 M18.5,6 A8.5,8.5 0 0,1 18.5,18"
+    ),
+    VOLUME_DOWN(
+        key = "volume_down",
+        label = "Volumen bajo",
+        outlinePath = "M3,10 H7 L12,5 V19 L7,14 H3 Z M15.5,8.5 A5,5 0 0,1 15.5,15.5"
+    ),
+    VOLUME_OFF(
+        key = "volume_off",
+        label = "Volumen silenciado",
+        outlinePath = "M3,10 H7 L12,5 V19 L7,14 H3 Z M16,9 L21,15 M21,9 L16,15"
+    ),
     HEADPHONES(
         key = "headphones",
         label = "Auriculares",

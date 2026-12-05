@@ -130,7 +130,7 @@ internal enum class SettingsCategory(
     AUDIO_EQ(
         id = "audio_eq",
         title = "Audio y ecualizador",
-        keywords = "audio crossfade gapless diagnostico dac dsp 32bit replaygain crossfeed compresor dispositivos notificacion widgets android auto",
+        keywords = "audio crossfade gapless diagnostico dac dsp 32bit replaygain crossfeed compresor dispositivos notificacion widgets android auto proteccion auditiva volumen seguro limite pin",
         icon = AppIcon.EQUALIZER
     ),
     CAST(

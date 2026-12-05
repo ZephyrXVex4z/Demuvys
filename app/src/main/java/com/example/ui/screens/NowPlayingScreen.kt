@@ -68,6 +68,7 @@ import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.AppThemeMode
 import com.example.model.AudioOutputDeviceType
+import com.example.model.CapLimitPrompt
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.FontZone
@@ -76,14 +77,19 @@ import com.example.model.LyricsSettings
 import com.example.model.PersonalizationSettings
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
+import com.example.model.SafeVolumePreset
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.CapLimitConfirmationDialog
 import com.example.ui.components.CastRouteIconButton
 import com.example.ui.components.CastStatusAndDspNoticeBanner
 import com.example.ui.components.LiveCavaVisualizer
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.NowPlayingLyricsLayout
 import com.example.ui.components.OnlineCommunityBadge
+import com.example.ui.components.PlayerVolumeLimitBar
+import com.example.ui.components.SafeVolumePresetSheet
 import com.example.ui.components.StarRatingBar
+import com.example.ui.components.UnlimitedPresetWarningDialog
 import com.example.ui.components.formatDurationMs
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.screens.nowplaying.ArtworkBassPulseHero
@@ -147,6 +153,7 @@ fun NowPlayingScreen(
     val canAdvancedFonts = caps.isEnabled(CapabilityIds.TYPOGRAPHY_ADVANCED)
     val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     val canRatingsOnline = caps.isEnabled(CapabilityIds.RATINGS_ONLINE)
+    val canSafeVolumeCore = caps.isEnabled(CapabilityIds.SAFE_VOLUME_CORE)
     val typographyConfig = LocalTypographyConfig.current
     val fontResolver = LocalFontResolver.current
 
@@ -172,6 +179,7 @@ fun NowPlayingScreen(
     val onlineRatingSettings by playerViewModel.onlineRatingSettings.collectAsStateWithLifecycle()
     val currentSongOnlineRating by playerViewModel.currentSongOnlineRating.collectAsStateWithLifecycle()
     val castState by playerViewModel.castUiState.collectAsStateWithLifecycle()
+    val hpState by playerViewModel.hearingProtectionState.collectAsStateWithLifecycle()
 
     var showLyricsMode by remember { mutableStateOf(launchMode == NowPlayingLaunchMode.LYRICS) }
     var isLyricsFullscreen by remember(effectiveLyricsSettings.panelSize) {
@@ -190,6 +198,15 @@ fun NowPlayingScreen(
     var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
+    var showSafeVolumeSheet by remember { mutableStateOf(false) }
+    var showCapOverrideDialog by remember { mutableStateOf(false) }
+    var capOverrideError by remember { mutableStateOf<String?>(null) }
+    var showUnlimitedWarningDialog by remember { mutableStateOf(false) }
+    var unlimitedWarningError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        playerViewModel.refreshSystemVolume()
+    }
 
     val importSingleLyricsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -410,6 +427,18 @@ fun NowPlayingScreen(
                         )
                     }
                 }
+                if (canSafeVolumeCore) {
+                    IconButton(
+                        onClick = { showSafeVolumeSheet = true },
+                        modifier = Modifier.testTag("now_playing_safe_volume_button")
+                    ) {
+                        AppVectorIcon(
+                            icon = if (hpState.settings.enabled) AppIcon.SECURITY else AppIcon.SHIELD_OFF,
+                            contentDescription = "Volumen seguro",
+                            tint = if (hpState.settings.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 CastRouteIconButton(
                     castState = castState,
                     onClick = { showCastSheet = true },
@@ -522,6 +551,22 @@ fun NowPlayingScreen(
                         )
                     },
                     moreMenuItems = { onDismiss ->
+                        if (canSafeVolumeCore) {
+                            DropdownMenuItem(
+                                text = { Text("Volumen seguro (${hpState.activeCapPercent}%)") },
+                                leadingIcon = {
+                                    AppVectorIcon(
+                                        if (hpState.settings.enabled) AppIcon.SECURITY else AppIcon.SHIELD_OFF,
+                                        null,
+                                        size = 20.dp
+                                    )
+                                },
+                                onClick = {
+                                    onDismiss()
+                                    showSafeVolumeSheet = true
+                                }
+                            )
+                        }
                         if (canRatings) {
                             DropdownMenuItem(
                                 text = { Text("Calificar canción...") },
@@ -917,6 +962,20 @@ fun NowPlayingScreen(
                         }
                     }
 
+                    if (canSafeVolumeCore) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        PlayerVolumeLimitBar(
+                            hpState = hpState,
+                            hapticsEnabled = hapticsEnabled,
+                            onSetVolumePercent = { playerViewModel.setPlayerVolumePercent(it) },
+                            onRequestOverride = {
+                                capOverrideError = null
+                                showCapOverrideDialog = true
+                            },
+                            onCancelOverride = { playerViewModel.cancelTenMinuteOverride() }
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Surface(
@@ -962,6 +1021,22 @@ fun NowPlayingScreen(
                                     expanded = showMoreActionsMenu,
                                     onDismissRequest = { showMoreActionsMenu = false }
                                 ) {
+                                    if (canSafeVolumeCore) {
+                                        DropdownMenuItem(
+                                            text = { Text("Volumen seguro (${hpState.activeCapPercent}%)") },
+                                            leadingIcon = {
+                                                AppVectorIcon(
+                                                    if (hpState.settings.enabled) AppIcon.SECURITY else AppIcon.SHIELD_OFF,
+                                                    null,
+                                                    size = 20.dp
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreActionsMenu = false
+                                                showSafeVolumeSheet = true
+                                            }
+                                        )
+                                    }
                                     if (canRatings) {
                                         DropdownMenuItem(
                                             text = { Text("Calificar canción...") },
@@ -1080,4 +1155,87 @@ fun NowPlayingScreen(
         onOpenEqualizer = onOpenEqualizer,
         onLaunchBatchLyricsImport = { importBatchLyricsLauncher.launch(arrayOf("*/*")) }
     )
+
+    if (showSafeVolumeSheet) {
+        SafeVolumePresetSheet(
+            hpState = hpState,
+            onSelectPreset = { preset ->
+                if (preset == SafeVolumePreset.UNLIMITED) {
+                    unlimitedWarningError = null
+                    showSafeVolumeSheet = false
+                    showUnlimitedWarningDialog = true
+                } else {
+                    playerViewModel.applySafeVolumePreset(preset) { res ->
+                        if (res.success) {
+                            showSafeVolumeSheet = false
+                        }
+                    }
+                }
+            },
+            onRequestTenMinOverride = {
+                capOverrideError = null
+                showSafeVolumeSheet = false
+                showCapOverrideDialog = true
+            },
+            onCancelOverride = {
+                playerViewModel.cancelTenMinuteOverride()
+                showSafeVolumeSheet = false
+            },
+            onDismiss = { showSafeVolumeSheet = false }
+        )
+    }
+
+    if (showCapOverrideDialog) {
+        val activePrompt = hpState.pendingCapPrompt ?: CapLimitPrompt(
+            deviceType = hpState.activeDeviceType,
+            capPercent = hpState.activeCapPercent,
+            attemptedPercent = (hpState.activeCapPercent + 10).coerceAtMost(100),
+            timestampMs = System.currentTimeMillis()
+        )
+        CapLimitConfirmationDialog(
+            prompt = activePrompt,
+            isPinProtected = hpState.settings.isPinConfigured,
+            errorMessage = capOverrideError,
+            onConfirmTenMinutes = { pinAttempt ->
+                playerViewModel.confirmTenMinuteOverride(pinAttempt = pinAttempt) { res ->
+                    if (res.success) {
+                        showCapOverrideDialog = false
+                        capOverrideError = null
+                    } else {
+                        capOverrideError = res.message
+                    }
+                }
+            },
+            onDismiss = {
+                showCapOverrideDialog = false
+                capOverrideError = null
+                playerViewModel.dismissHearingCapPrompt()
+            }
+        )
+    }
+
+    if (showUnlimitedWarningDialog) {
+        UnlimitedPresetWarningDialog(
+            isPinProtected = hpState.settings.isPinConfigured,
+            errorMessage = unlimitedWarningError,
+            onConfirm = { pinAttempt ->
+                playerViewModel.applySafeVolumePreset(
+                    preset = SafeVolumePreset.UNLIMITED,
+                    confirmedUnlimited = true,
+                    pinAttempt = pinAttempt
+                ) { res ->
+                    if (res.success) {
+                        showUnlimitedWarningDialog = false
+                        unlimitedWarningError = null
+                    } else {
+                        unlimitedWarningError = res.message
+                    }
+                }
+            },
+            onDismiss = {
+                showUnlimitedWarningDialog = false
+                unlimitedWarningError = null
+            }
+        )
+    }
 }

@@ -70,6 +70,7 @@ object CapabilityIds {
     const val LYRICS_VIEW = "lyrics_view"
     const val RATINGS_CORE = "ratings_core"
     const val CAST_STREAMING = "cast_streaming"
+    const val SAFE_VOLUME_CORE = "safe_volume_core"
 
     // Avanzado (Simple + todo lo avanzado)
     const val EQ_PARAMETRIC = "eq_parametric"
@@ -90,6 +91,7 @@ object CapabilityIds {
     const val TYPOGRAPHY_ADVANCED = "typography_advanced"
     const val RATINGS_ADVANCED = "ratings_advanced"
     const val RATINGS_ONLINE = "ratings_online"
+    const val SAFE_VOLUME_ADVANCED = "safe_volume_advanced"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

@@ -344,6 +344,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.SAFE_VOLUME_CORE,
+                    title = "Protección auditiva esencial (Volumen seguro)",
+                    description = "Presets rápidos de volumen seguro, tope protector mientras reproduce y aviso de límite activo.",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = false
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(
@@ -454,6 +462,14 @@ class CapabilityManager(
                     id = CapabilityIds.RATINGS_ONLINE,
                     title = "Valoraciones y popularidad online (opcional)",
                     description = "Consulta puntuaciones comunitarias (MusicBrainz, Discogs) y popularidad (Last.fm) con caché local (apagado por defecto).",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.SAFE_VOLUME_ADVANCED,
+                    title = "Protección auditiva avanzada y exposición",
+                    description = "Límites por salida (altavoz/cable/BT/USB), techo digital, Modo noche, arranque suave, gráficas de exposición y bloqueo PIN.",
                     minimumMode = ExperienceMode.ADVANCED,
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true

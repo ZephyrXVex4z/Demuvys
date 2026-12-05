@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
+import com.example.audio.HearingProtectionManager
 import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
@@ -61,8 +62,11 @@ import com.example.model.FontFamilyRecord
 import com.example.model.FontStyle
 import com.example.model.FontZone
 import com.example.model.FontsourceDetail
+import com.example.model.HearingActionResult
+import com.example.model.HearingProtectionUiState
 import com.example.model.AppIconStyle
 import com.example.model.IconCustomizationSettings
+import com.example.model.SafeVolumePreset
 import com.example.model.TypographyPreset
 import com.example.model.ZoneTypographyStyle
 import com.example.model.LibraryTab
@@ -133,7 +137,8 @@ class SettingsViewModel(
     private val fontRepository: FontRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
     private val castManager: ZephyrCastManager? = null,
-    private val performanceMonitor: ZephyrPerformanceMonitor? = null
+    private val performanceMonitor: ZephyrPerformanceMonitor? = null,
+    private val hearingProtectionManager: HearingProtectionManager? = null
 ) : ViewModel() {
 
     val performanceSnapshot: StateFlow<PerformanceTelemetrySnapshot> =
@@ -156,6 +161,12 @@ class SettingsViewModel(
 
     val castUiState: StateFlow<CastUiState> =
         castManager?.uiState ?: MutableStateFlow(CastUiState(isPlayServicesAvailable = false)).asStateFlow()
+
+    val hearingProtectionState: StateFlow<HearingProtectionUiState> =
+        hearingProtectionManager?.uiState ?: MutableStateFlow(HearingProtectionUiState()).asStateFlow()
+
+    private val _hearingFeedback = MutableStateFlow<String?>(null)
+    val hearingFeedback: StateFlow<String?> = _hearingFeedback.asStateFlow()
 
     val discogsCredentialStatus: StateFlow<DiscogsCredentialStatus> =
         onlineRatingsRepository?.discogsCredentialStatus
@@ -1502,6 +1513,146 @@ class SettingsViewModel(
     fun acceptAppLicense() {
         viewModelScope.launch {
             settingsRepository.acceptAppLicense()
+        }
+    }
+
+    // ==========================================
+    // Protección Auditiva
+    // ==========================================
+
+    fun clearHearingFeedback() {
+        _hearingFeedback.value = null
+    }
+
+    fun unlockHearingPinForSession(pin: String, onResult: (HearingActionResult) -> Unit = {}) {
+        val mgr = hearingProtectionManager ?: return
+        val res = mgr.unlockPinForSession(pin)
+        _hearingFeedback.value = res.message
+        onResult(res)
+    }
+
+    fun lockHearingPinSession() {
+        hearingProtectionManager?.lockPinSession()
+        _hearingFeedback.value = "Protección auditiva bloqueada con PIN."
+    }
+
+    fun setHearingProtectionEnabled(enabled: Boolean) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setProtectionEnabled(enabled)
+            if (!res.success || !enabled) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingDeviceCap(deviceType: AudioOutputDeviceType, percent: Int) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setDeviceCapPercent(deviceType, percent)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingDigitalCeilingDb(ceilingDb: Float) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setDigitalCeilingDb(ceilingDb)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingPeakLimiter(enabled: Boolean, thresholdDb: Float? = null) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setPeakLimiter(enabled, thresholdDb)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingLoudnessNormalization(enabled: Boolean, targetLufs: Float? = null) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setLoudnessNormalization(enabled, targetLufs)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingNightMode(enabled: Boolean) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setNightModeEnabled(enabled)
+            _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingSoftStartSeconds(seconds: Int) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setSoftStartSeconds(seconds)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingSafeOnConnect(enabled: Boolean, percent: Int? = null) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setSafeOnConnect(enabled, percent)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun setHearingExposureAlert(enabled: Boolean, minutes: Int? = null, volumeThresholdPercent: Int? = null) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setExposureAlertConfig(enabled, minutes, volumeThresholdPercent)
+            if (!res.success) _hearingFeedback.value = res.message
+        }
+    }
+
+    fun applyHearingPreset(
+        preset: SafeVolumePreset,
+        confirmedUnlimited: Boolean = false,
+        pinAttempt: String? = null,
+        onResult: (HearingActionResult) -> Unit = {}
+    ) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.applyPreset(preset, confirmedUnlimited = confirmedUnlimited, pinAttempt = pinAttempt)
+            _hearingFeedback.value = res.message
+            onResult(res)
+        }
+    }
+
+    fun setHearingPin(newPin: String, currentPin: String? = null, onResult: (HearingActionResult) -> Unit = {}) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.setPin(newPin, currentPin)
+            _hearingFeedback.value = res.message
+            onResult(res)
+        }
+    }
+
+    fun removeHearingPin(currentPin: String, onResult: (HearingActionResult) -> Unit = {}) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.removePin(currentPin)
+            _hearingFeedback.value = res.message
+            onResult(res)
+        }
+    }
+
+    fun muteHearingAlertsToday() {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.muteExposureAlertsToday()
+            _hearingFeedback.value = res.message
+        }
+    }
+
+    fun clearHearingExposureStats() {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.clearExposureStats()
+            _hearingFeedback.value = res.message
         }
     }
 }

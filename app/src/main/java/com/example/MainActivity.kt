@@ -101,10 +101,13 @@ import com.example.model.LibraryTab
 import com.example.model.PerformanceMode
 import com.example.model.PlaybackUiState
 import com.example.performance.ZephyrPerformanceMonitor
+import com.example.model.CapLimitPrompt
 import com.example.shortcut.ZephyrShortcutManager
+import com.example.ui.components.CapLimitConfirmationDialog
 import com.example.ui.components.CastCompatibilityDialog
 import com.example.ui.components.CastDevicePickerSheet
 import com.example.ui.components.CastRouteIconButton
+import com.example.ui.components.ExposureAlertDialog
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.icons.AppVectorIcon
@@ -221,6 +224,7 @@ private fun ZephyrRootApp(
     val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
     val playbackMeta by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
     val castUiState by playerViewModel.castUiState.collectAsStateWithLifecycle()
+    val hpState by playerViewModel.hearingProtectionState.collectAsStateWithLifecycle()
     val pendingIntent by latestIntent.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
@@ -232,6 +236,8 @@ private fun ZephyrRootApp(
     var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
     var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
     var showCastSheetInRoot by rememberSaveable { mutableStateOf(false) }
+    var showRootCapOverrideDialog by remember { mutableStateOf(false) }
+    var rootCapOverrideError by remember { mutableStateOf<String?>(null) }
     var activePlaybackFailure by remember { mutableStateOf<PlaybackFailureNotice?>(null) }
     val rootContext = LocalContext.current
 
@@ -326,6 +332,24 @@ private fun ZephyrRootApp(
     LaunchedEffect(Unit) {
         playerViewModel.castEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.hearingProtectionEvents.collect { msg ->
+            if (msg.startsWith("Límite de protección activo") && !showNowPlaying) {
+                val res = snackbarHostState.showSnackbar(
+                    message = msg,
+                    actionLabel = "Permitir 10 min",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    rootCapOverrideError = null
+                    showRootCapOverrideDialog = true
+                }
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -761,6 +785,43 @@ private fun ZephyrRootApp(
         if (settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense) {
             FirstLaunchLicenseDialog(
                 onAccept = { settingsViewModel.acceptAppLicense() }
+            )
+        }
+
+        if (showRootCapOverrideDialog && !showNowPlaying) {
+            val prompt = hpState.pendingCapPrompt ?: CapLimitPrompt(
+                deviceType = hpState.activeDeviceType,
+                capPercent = hpState.activeCapPercent,
+                attemptedPercent = (hpState.activeCapPercent + 10).coerceAtMost(100),
+                timestampMs = System.currentTimeMillis()
+            )
+            CapLimitConfirmationDialog(
+                prompt = prompt,
+                isPinProtected = hpState.settings.isPinConfigured,
+                errorMessage = rootCapOverrideError,
+                onConfirmTenMinutes = { pinAttempt ->
+                    playerViewModel.confirmTenMinuteOverride(pinAttempt = pinAttempt) { res ->
+                        if (res.success) {
+                            showRootCapOverrideDialog = false
+                            rootCapOverrideError = null
+                        } else {
+                            rootCapOverrideError = res.message
+                        }
+                    }
+                },
+                onDismiss = {
+                    showRootCapOverrideDialog = false
+                    rootCapOverrideError = null
+                    playerViewModel.dismissHearingCapPrompt()
+                }
+            )
+        }
+
+        hpState.pendingExposureAlert?.let { alert ->
+            ExposureAlertDialog(
+                alert = alert,
+                onMuteToday = { playerViewModel.muteHearingAlertsToday() },
+                onDismiss = { playerViewModel.dismissHearingExposureAlert() }
             )
         }
 

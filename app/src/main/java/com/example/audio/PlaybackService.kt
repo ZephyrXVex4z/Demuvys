@@ -73,6 +73,7 @@ class PlaybackService : MediaLibraryService() {
     private val settingsRepository: SettingsRepository by inject()
     private val libraryRepository: LibraryRepository by inject()
     private val castManager: ZephyrCastManager by inject()
+    private val hearingProtectionManager: HearingProtectionManager by inject()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaLibrarySession: MediaLibrarySession? = null
@@ -132,6 +133,12 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         initializeCastIntegration()
+
+        serviceScope.launch {
+            hearingProtectionManager.digitalGainFactor.collect { gain ->
+                localExoPlayer?.volume = gain.coerceIn(0.10f, 1.0f)
+            }
+        }
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collect { userSettings ->
@@ -283,6 +290,7 @@ class PlaybackService : MediaLibraryService() {
                     lastKnownCastShuffle = savedShuffle
                     lastKnownCastRepeat = savedRepeat
                     startCastPositionSnapshotTicker(cast)
+                    hearingProtectionManager.onPlaybackStateChanged(isPlaying = wasPlaying, isCasting = true)
                     refreshFavoriteAndLayout(cast)
                 }
                 is CastPrepareOutcome.NeedsCompatibilityDecision -> {
@@ -331,6 +339,7 @@ class PlaybackService : MediaLibraryService() {
         exo.playWhenReady = wasPlaying
 
         session.player = exo
+        hearingProtectionManager.onPlaybackStateChanged(isPlaying = wasPlaying, isCasting = false)
         refreshFavoriteAndLayout(exo)
     }
 
@@ -410,6 +419,7 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
+        exoPlayer.volume = hearingProtectionManager.digitalGainFactor.value.coerceIn(0.10f, 1.0f)
         attachPlayerTelemetryListeners(exoPlayer)
         return exoPlayer
     }
@@ -425,6 +435,10 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                hearingProtectionManager.onPlaybackStateChanged(
+                    isPlaying = isPlaying,
+                    isCasting = mediaLibrarySession?.player === castPlayer
+                )
                 updateSessionCustomLayout(player)
             }
         })

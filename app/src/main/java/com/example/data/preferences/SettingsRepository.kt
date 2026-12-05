@@ -35,7 +35,10 @@ import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
 import com.example.model.ExplorerRecentEntry
+import com.example.model.ExposureStatsState
 import com.example.model.FontStyle
+import com.example.model.HearingProtectionCodec
+import com.example.model.HearingProtectionSettings
 import com.example.model.IconCustomizationSettings
 import com.example.model.IconSettingsCodec
 import com.example.model.LastFmSettings
@@ -246,6 +249,8 @@ class SettingsRepository(private val context: Context) {
         val RATING_SETTINGS_JSON = stringPreferencesKey("rating_settings_json")
         val ONLINE_RATING_SETTINGS_JSON = stringPreferencesKey("online_rating_settings_json")
         val CAST_SETTINGS_JSON = stringPreferencesKey("cast_settings_json")
+        val HEARING_PROTECTION_JSON = stringPreferencesKey("hearing_protection_json")
+        val EXPOSURE_STATS_JSON = stringPreferencesKey("hearing_exposure_stats_json")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -425,9 +430,14 @@ class SettingsRepository(private val context: Context) {
             ratingSettings = RatingSettingsCodec.decode(prefs[Keys.RATING_SETTINGS_JSON]),
             onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON]),
             castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON]),
+            hearingProtection = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON]),
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
+    }
+
+    val exposureStatsFlow: Flow<ExposureStatsState> = context.zephyrDataStore.data.map { prefs ->
+        HearingProtectionCodec.decodeExposureStats(prefs[Keys.EXPOSURE_STATS_JSON])
     }
 
     val eqStateFlow: Flow<EqState> = context.zephyrDataStore.data.map { prefs ->
@@ -1068,6 +1078,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.RATING_SETTINGS_JSON] = RatingSettingsCodec.encode(s.ratingSettings)
             prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)
             prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(s.castSettings).toString()
+            prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(s.hearingProtection).toString()
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
@@ -1102,6 +1113,24 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(next).toString()
         }
     }
+
+    suspend fun updateHearingProtectionSettings(
+        transform: (HearingProtectionSettings) -> HearingProtectionSettings
+    ) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON])
+            val next = transform(current)
+            prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(next).toString()
+        }
+    }
+
+    suspend fun saveExposureStats(stats: ExposureStatsState) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.EXPOSURE_STATS_JSON] = HearingProtectionCodec.encodeExposureStats(stats)
+        }
+    }
+
+    suspend fun getExposureStats(): ExposureStatsState = exposureStatsFlow.first()
 
     suspend fun updateOnlineRatingSettings(
         transform: (com.example.model.OnlineRatingSettings) -> com.example.model.OnlineRatingSettings

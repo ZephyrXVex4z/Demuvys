@@ -74,6 +74,13 @@ MuZicBit es un reproductor de música local **100% offline salvo funciones opcio
    - Cola offline de scrobbles y Likes (`track.love` / `track.unlove`), sincronización por lotes de hasta 50 pistas al reconectar, filtros por fuente/duración/artistas/carpetas y limpieza de `(feat. ...)`.
    - Paneles de **Tu actividad** (resumen, recientes y tops por periodo), **Descubrir** (artistas/canciones similares con reproducción directa si están en tu biblioteca) y biografías/reseñas expandibles con caché local.
 
+7. **Protección auditiva ("Volumen seguro")**
+   - **Límite de volumen por salida (30%–100%)**: topes independientes para altavoz, auriculares con cable, Bluetooth y DAC USB mediante `AudioDeviceMonitor`, aplicados **únicamente mientras MuZicBit reproduce localmente** (respetando Cast y otras apps). Control en el reproductor con zona bloqueada visual, aviso `"Límite de protección activo"` y extensión temporal `"Permitir 10 minutos más"` bajo confirmación explícita.
+   - **Techo digital complementario**: atenúa `ExoPlayer.volume` cuando preamp, EQ, ReplayGain o normalización exceden el techo configurado (`-6.0..0.0 dBFS`).
+   - **Protección contra picos y saltos**: presets rápidos (**Seguro**, **Equilibrado**, **Sin límite** con confirmación), limitador anti-clipping, normalización LUFS, **Modo noche** (compresión suave con restauración del compresor previo), **Arranque suave** (`1–3 s` / `Off`) y **Volumen seguro al conectar auriculares**.
+   - **Estimación de exposición local y bloqueo con PIN**: gráficos de barras diarios y semanales (7 días) por dispositivo y banda de volumen (`Bajo <50%`, `Moderado 50–70%`, `Alto >70%`), recordatorios diarios silenciables (`Silenciar avisos hoy`) y bloqueo opcional con PIN numérico (hash SHA-256 con salt). *Nota: Es una estimación basada en el volumen del dispositivo; el nivel real depende de tus auriculares. No es un dispositivo médico.*
+   - **Terminal**: `safevolume status|on|off|cap <salida> <30-100>|preset <nombre>|stats|night|softstart|override|unlock`.
+
 ---
 
 ## Estructura del proyecto

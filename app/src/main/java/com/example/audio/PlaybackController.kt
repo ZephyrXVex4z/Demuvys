@@ -67,7 +67,8 @@ class PlaybackController(
     private val audioDeviceMonitor: AudioDeviceMonitor,
     private val logManager: ZephyrLogManager? = null,
     private val lastFmRepository: LastFmRepository? = null,
-    private val castManager: ZephyrCastManager? = null
+    private val castManager: ZephyrCastManager? = null,
+    private val hearingProtectionManager: HearingProtectionManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -151,6 +152,10 @@ class PlaybackController(
                         castDeviceName = cast.connectedDeviceName
                     )
                 }
+                hearingProtectionManager?.onPlaybackStateChanged(
+                    isPlaying = mediaController?.isPlaying == true,
+                    isCasting = cast.isCasting
+                )
                 refreshWidgets(force = true)
             }
         }
@@ -260,9 +265,13 @@ class PlaybackController(
     private fun attachPlayerListener(player: Player) {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                val isCasting = castManager?.uiState?.value?.isCasting == true
                 if (isPlaying) {
                     consecutiveErrors = 0
+                    hearingProtectionManager?.onPlaybackStateChanged(isPlaying = true, isCasting = isCasting)
+                    hearingProtectionManager?.onPlaybackStartedOrSeeked(reason = "play_state")
                 } else {
+                    hearingProtectionManager?.onPlaybackStateChanged(isPlaying = false, isCasting = isCasting)
                     flushPendingListeningTime()
                     persistSessionSnapshot()
                 }
@@ -288,11 +297,18 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
 
-                if (crossfadeSeconds > 0 &&
+                val crossSec = if (crossfadeSeconds > 0 &&
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     castManager?.uiState?.value?.isCasting != true
-                ) {
-                    triggerFadeIn(crossfadeSeconds)
+                ) crossfadeSeconds else 0
+
+                if (hearingProtectionManager != null) {
+                    hearingProtectionManager.onPlaybackStartedOrSeeked(
+                        reason = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) "auto_track" else "manual_track",
+                        crossfadeMinSeconds = crossSec
+                    )
+                } else if (crossSec > 0) {
+                    triggerFadeIn(crossSec)
                 } else {
                     equalizerProcessor.setFadeGain(1.0f)
                 }
@@ -801,7 +817,11 @@ class PlaybackController(
     fun seekTo(positionMs: Long) {
         val safePos = positionMs.coerceAtLeast(0L)
         _playbackPositionMs.value = safePos
-        mediaController?.seekTo(safePos)
+        val player = mediaController
+        player?.seekTo(safePos)
+        if (player?.isPlaying == true) {
+            hearingProtectionManager?.onPlaybackStartedOrSeeked(reason = "seek")
+        }
         persistSessionSnapshot()
     }
 

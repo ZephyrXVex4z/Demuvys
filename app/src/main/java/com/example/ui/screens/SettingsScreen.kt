@@ -79,6 +79,7 @@ import com.example.ui.components.BatchLyricsImportReportDialog
 import com.example.ui.components.BetaFeatureWarningDialog
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
+import com.example.ui.components.HearingProtectionSubscreen
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SavedLyricsManagerSheet
@@ -154,12 +155,16 @@ fun SettingsScreen(
     val batchLyricsImportReport by settingsViewModel.batchLyricsImportReport.collectAsStateWithLifecycle()
     val isBatchImportingLyrics by settingsViewModel.isBatchImportingLyrics.collectAsStateWithLifecycle()
     val castUiState by settingsViewModel.castUiState.collectAsStateWithLifecycle()
+    val hearingProtectionState by settingsViewModel.hearingProtectionState.collectAsStateWithLifecycle()
+    val hearingFeedback by settingsViewModel.hearingFeedback.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     val canCast = caps.isEnabled(CapabilityIds.CAST_STREAMING)
+    val canSafeVolumeAdvanced = caps.isEnabled(CapabilityIds.SAFE_VOLUME_ADVANCED)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
     var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
+    var showHearingProtectionPage by rememberSaveable { mutableStateOf(false) }
     var aboutSubPage by rememberSaveable { mutableStateOf(AboutSubPage.NONE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
@@ -197,6 +202,7 @@ fun SettingsScreen(
             activeCategoryId = null
             showHiddenSongsPage = false
             showLyricsProvidersPage = false
+            showHearingProtectionPage = false
             aboutSubPage = AboutSubPage.NONE
         } else {
             if (activeCategory != SettingsCategory.LIBRARY) {
@@ -204,6 +210,9 @@ fun SettingsScreen(
             }
             if (activeCategory != SettingsCategory.LYRICS) {
                 showLyricsProvidersPage = false
+            }
+            if (activeCategory != SettingsCategory.AUDIO_EQ) {
+                showHearingProtectionPage = false
             }
             if (activeCategory != SettingsCategory.ABOUT) {
                 aboutSubPage = AboutSubPage.NONE
@@ -220,6 +229,7 @@ fun SettingsScreen(
     PredictiveBackHandler(
         enabled = showHiddenSongsPage ||
             showLyricsProvidersPage ||
+            showHearingProtectionPage ||
             aboutSubPage != AboutSubPage.NONE ||
             activeCategory != null
     ) { progressFlow ->
@@ -231,6 +241,7 @@ fun SettingsScreen(
             when {
                 showHiddenSongsPage -> showHiddenSongsPage = false
                 showLyricsProvidersPage -> showLyricsProvidersPage = false
+                showHearingProtectionPage -> showHearingProtectionPage = false
                 aboutSubPage != AboutSubPage.NONE -> aboutSubPage = AboutSubPage.NONE
                 else -> activeCategoryId = null
             }
@@ -341,6 +352,7 @@ fun SettingsScreen(
             category = activeCategory,
             hiddenSongs = showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY,
             lyricsProviders = showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS,
+            hearingProtection = showHearingProtectionPage && activeCategory == SettingsCategory.AUDIO_EQ,
             aboutPage = if (activeCategory == SettingsCategory.ABOUT) aboutSubPage else AboutSubPage.NONE
         ),
         transitionSpec = {
@@ -351,6 +363,7 @@ fun SettingsScreen(
                     val forward = (initialState.category == null && targetState.category != null) ||
                         (!initialState.hiddenSongs && targetState.hiddenSongs) ||
                         (!initialState.lyricsProviders && targetState.lyricsProviders) ||
+                        (!initialState.hearingProtection && targetState.hearingProtection) ||
                         (initialState.aboutPage == AboutSubPage.NONE && targetState.aboutPage != AboutSubPage.NONE)
                     if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
@@ -364,7 +377,7 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, activeAboutPage) ->
+    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, showingHearingProtection, activeAboutPage) ->
         if (selectedCategory == null) {
             val filteredCategories = remember(
                 searchQuery,
@@ -539,6 +552,22 @@ fun SettingsScreen(
                         }
                     }
             )
+        } else if (showingHearingProtection && selectedCategory == SettingsCategory.AUDIO_EQ) {
+            HearingProtectionSubscreen(
+                hpState = hearingProtectionState,
+                feedback = hearingFeedback,
+                canAdvanced = canSafeVolumeAdvanced,
+                settingsViewModel = settingsViewModel,
+                onBack = { showHearingProtectionPage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
         } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.PROPRIETARY_LICENSE) {
             MuZicBitLicenseSubscreen(
                 onBack = { aboutSubPage = AboutSubPage.NONE },
@@ -682,7 +711,14 @@ fun SettingsScreen(
                             settingsViewModel = settingsViewModel,
                             onOpenDiagnostics = { showDiagnosticsSheet = true },
                             onOpenDsp = { showDspSheet = true },
-                            onOpenDevices = { showDevicesSheet = true }
+                            onOpenDevices = { showDevicesSheet = true },
+                            hearingProtectionSummary = if (settings.hearingProtection.enabled) {
+                                "Activo (${settings.hearingProtection.activePreset.label}) • Tope actual ${hearingProtectionState.activeCapPercent}% (${hearingProtectionState.activeDeviceType.label})"
+                            } else {
+                                "Desactivada (preset Sin límite)"
+                            },
+                            hearingProtectionEnabled = settings.hearingProtection.enabled,
+                            onOpenHearingProtection = { showHearingProtectionPage = true }
                         )
 
                         SettingsCategory.CAST -> CastSettingsSubscreen(
@@ -967,7 +1003,7 @@ private fun categorySubtitle(
     }
     SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"
     SettingsCategory.LYRICS -> "Preset ${settings.lyrics.presetName} • ${settings.lyrics.wordEffect.label}"
-    SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • DSP 32-bit"
+    SettingsCategory.AUDIO_EQ -> "Crossfade ${settings.crossfadeSeconds}s • ${if (settings.gaplessEnabled) "Gapless" else "Pausado"} • Protección ${if (settings.hearingProtection.enabled) "ON" else "OFF"}"
     SettingsCategory.CAST -> buildString {
         append(if (settings.castSettings.enabled) "Activo" else "Desactivado")
         if (settings.castSettings.transcodeIncompatibleBeta) append(" • Transcodificación BETA")
@@ -993,5 +1029,6 @@ private data class SettingsNavState(
     val category: SettingsCategory?,
     val hiddenSongs: Boolean,
     val lyricsProviders: Boolean,
+    val hearingProtection: Boolean,
     val aboutPage: AboutSubPage
 )

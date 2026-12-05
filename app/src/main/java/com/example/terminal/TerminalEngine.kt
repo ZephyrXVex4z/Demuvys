@@ -2,6 +2,7 @@ package com.example.terminal
 
 import android.content.Context
 import com.example.audio.AudioDeviceMonitor
+import com.example.audio.HearingProtectionManager
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.cast.ZephyrCastManager
@@ -91,7 +92,8 @@ data class CommandExecutionContext(
     val fontRepository: FontRepository? = null,
     val onlineRatingsRepository: OnlineRatingsRepository? = null,
     val castManager: ZephyrCastManager? = null,
-    val performanceMonitor: ZephyrPerformanceMonitor? = null
+    val performanceMonitor: ZephyrPerformanceMonitor? = null,
+    val hearingProtectionManager: HearingProtectionManager? = null
 )
 
 /**
@@ -215,7 +217,8 @@ class TerminalEngine(
     private val fontRepository: FontRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
     private val castManager: ZephyrCastManager? = null,
-    private val performanceMonitor: ZephyrPerformanceMonitor? = null
+    private val performanceMonitor: ZephyrPerformanceMonitor? = null,
+    private val hearingProtectionManager: HearingProtectionManager? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -262,7 +265,8 @@ class TerminalEngine(
             fontRepository = fontRepository,
             onlineRatingsRepository = onlineRatingsRepository,
             castManager = castManager,
-            performanceMonitor = performanceMonitor
+            performanceMonitor = performanceMonitor,
+            hearingProtectionManager = hearingProtectionManager
         )
     }
 

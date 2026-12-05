@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
+import com.example.audio.HearingProtectionManager
 import com.example.audio.OfflineLufsReport
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
@@ -32,6 +33,9 @@ import com.example.model.AudioOutputDeviceType
 import com.example.model.CastDiscoveredDevice
 import com.example.model.CastUiState
 import com.example.model.DetectedAudioDeviceInfo
+import com.example.model.HearingActionResult
+import com.example.model.HearingProtectionUiState
+import com.example.model.SafeVolumePreset
 import com.example.model.LrcDocument
 import com.example.model.LrcParser
 import com.example.model.LufsTelemetry
@@ -78,7 +82,8 @@ class PlayerViewModel(
     private val dspCoordinator: ZephyrDspCoordinator,
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
-    private val castManager: ZephyrCastManager? = null
+    private val castManager: ZephyrCastManager? = null,
+    private val hearingProtectionManager: HearingProtectionManager? = null
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -124,6 +129,12 @@ class PlayerViewModel(
 
     val castEvents: SharedFlow<String> =
         castManager?.events ?: MutableSharedFlow<String>(extraBufferCapacity = 1).asSharedFlow()
+
+    val hearingProtectionState: StateFlow<HearingProtectionUiState> =
+        hearingProtectionManager?.uiState ?: MutableStateFlow(HearingProtectionUiState()).asStateFlow()
+
+    val hearingProtectionEvents: SharedFlow<String> =
+        hearingProtectionManager?.events ?: MutableSharedFlow<String>(extraBufferCapacity = 1).asSharedFlow()
 
     val ratingSettings: StateFlow<RatingSettings> = settingsRepository.settingsFlow
         .map { it.ratingSettings }
@@ -656,5 +667,62 @@ class PlayerViewModel(
 
     fun dismissCastError() {
         castManager?.dismissError()
+    }
+
+    // ==========================================
+    // Protección Auditiva ("Volumen seguro")
+    // ==========================================
+
+    fun refreshSystemVolume() {
+        hearingProtectionManager?.refreshSystemVolumeSnapshot()
+    }
+
+    fun setPlayerVolumePercent(percent: Int) {
+        hearingProtectionManager?.setStreamVolumePercentFromPlayer(percent)
+    }
+
+    fun dismissHearingCapPrompt() {
+        hearingProtectionManager?.dismissCapPrompt()
+    }
+
+    fun dismissHearingExposureAlert() {
+        hearingProtectionManager?.dismissExposureAlert()
+    }
+
+    fun muteHearingAlertsToday() {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            mgr.muteExposureAlertsToday()
+        }
+    }
+
+    fun confirmTenMinuteOverride(
+        pinAttempt: String? = null,
+        onResult: (HearingActionResult) -> Unit = {}
+    ) {
+        val mgr = hearingProtectionManager ?: return
+        val res = mgr.grantTenMinuteOverride(confirmed = true, pinAttempt = pinAttempt)
+        onResult(res)
+    }
+
+    fun cancelTenMinuteOverride() {
+        hearingProtectionManager?.cancelTenMinuteOverride()
+    }
+
+    fun applySafeVolumePreset(
+        preset: SafeVolumePreset,
+        confirmedUnlimited: Boolean = false,
+        pinAttempt: String? = null,
+        onResult: (HearingActionResult) -> Unit = {}
+    ) {
+        val mgr = hearingProtectionManager ?: return
+        viewModelScope.launch {
+            val res = mgr.applyPreset(
+                preset = preset,
+                confirmedUnlimited = confirmedUnlimited,
+                pinAttempt = pinAttempt
+            )
+            onResult(res)
+        }
     }
 }

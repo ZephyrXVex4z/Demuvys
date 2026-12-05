@@ -74,8 +74,37 @@ internal fun AudioEqSettingsSubscreen(
     settingsViewModel: SettingsViewModel,
     onOpenDiagnostics: () -> Unit,
     onOpenDsp: () -> Unit,
-    onOpenDevices: () -> Unit
+    onOpenDevices: () -> Unit,
+    hearingProtectionSummary: String = "",
+    hearingProtectionEnabled: Boolean = true,
+    onOpenHearingProtection: () -> Unit = {}
 ) {
+    SettingsSectionCard(title = "Protección auditiva") {
+        Text(
+            text = if (hearingProtectionSummary.isNotBlank()) {
+                hearingProtectionSummary
+            } else {
+                "Límite máximo por tipo de salida, techo digital, nivelación de saltos, exposición estimada y bloqueo con PIN."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (hearingProtectionEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FilledTonalButton(
+            onClick = onOpenHearingProtection,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_open_hearing_protection")
+        ) {
+            AppVectorIcon(
+                icon = if (hearingProtectionEnabled) AppIcon.SECURITY else AppIcon.SHIELD_OFF,
+                contentDescription = null,
+                size = 18.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Configurar Protección auditiva")
+        }
+    }
+
     SettingsSectionCard(title = if (canTechInfo) "Motor de Audio Hi-Res" else "Reproducción de Audio") {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -521,6 +550,7 @@ internal fun TerminalSettingsSubscreen(
                 "• lyrics latency [bt|speaker|wired|usb] <ms|reset> — compensación audio-visual de letras\n" +
                 "• dj status|load|play|sync|rec|auto ... — consola y mezclas DJ BETA\n" +
                 "• lastfm status|login|logout|sync|queue — estado, sesión y cola Last.fm\n" +
+                "• safevolume status|on|off|cap <salida> <30-100>|preset <nombre>|stats — protección auditiva\n" +
                 "• rate <1-5|0.5..5|clear|status> / ratings top|stats|export — estrellas offline",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1278,6 +1308,13 @@ internal fun AboutSettingsSubscreen(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.testTag("about_lastfm_privacy_notice")
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Protección auditiva: " + com.example.model.HEARING_PROTECTION_DISCLAIMER,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("about_hearing_protection_notice")
                 )
             }
         }
