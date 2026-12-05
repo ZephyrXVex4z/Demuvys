@@ -118,6 +118,8 @@ class PlayerViewModel(
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
     val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = playbackController.playbackFailureNotices
+    val dspAutoBypassNotices: SharedFlow<String> = playbackController.dspAutoBypassNotices
+    val dspBypassedActive: StateFlow<Boolean> = playbackController.dspBypassedActive
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
@@ -300,6 +302,19 @@ class PlayerViewModel(
     fun updateAudioDsp(transform: (AudioDspSettings) -> AudioDspSettings) {
         viewModelScope.launch {
             settingsRepository.updateAudioDsp(transform)
+        }
+    }
+
+    fun reactivateDspAfterError() {
+        playbackController.reactivateDspAfterError()
+    }
+
+    fun setAudioSafeModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAudioSafeModeEnabled(enabled)
+            if (!enabled) {
+                playbackController.reactivateDspAfterError()
+            }
         }
     }
 

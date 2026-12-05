@@ -218,14 +218,10 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        val encoding = inputAudioFormat.encoding
-        if (encoding != C.ENCODING_PCM_FLOAT &&
-            encoding != C.ENCODING_PCM_16BIT &&
-            encoding != C.ENCODING_PCM_24BIT &&
-            encoding != C.ENCODING_PCM_32BIT
-        ) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
+        val encoding = inputAudioFormat.encoding
 
         configuredSampleRateHz = inputAudioFormat.sampleRate
         configuredEncoding = encoding
@@ -414,7 +410,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             // 1. Decodificar frame en scratch preasignado + acumular mono pre-EQ para análisis adaptativo
             var preMonoSum = 0.0
             for (ch in 0 until channels) {
-                val sample = when (inEncoding) {
+                val decoded = when (inEncoding) {
                     C.ENCODING_PCM_FLOAT -> src.float.toDouble()
                     C.ENCODING_PCM_16BIT -> src.short.toDouble() / 32768.0
                     C.ENCODING_PCM_24BIT -> {
@@ -426,6 +422,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                     C.ENCODING_PCM_32BIT -> src.int.toDouble() / 2147483648.0
                     else -> 0.0
                 }
+                val sample = if (decoded.isFinite()) decoded else 0.0
                 preMonoSum += sample
                 if (ch < MAX_CHANNELS) {
                     frameScratch[ch] = sample
@@ -497,7 +494,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                     }
                 }
 
-                frameScratch[ch] = s
+                frameScratch[ch] = if (s.isFinite()) s else 0.0
             }
 
             // 5. Virtualizer estéreo Mid/Side + Balance L/R suave
@@ -534,8 +531,9 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                         sample = tanh(sample)
                     }
                 }
-                postMonoSum += sample
-                output.putFloat(sample.toFloat().coerceIn(-1.0f, 1.0f))
+                val safeOut = PcmFloatIo.sanitizeFloat(sample.toFloat())
+                postMonoSum += safeOut
+                output.putFloat(safeOut)
             }
 
             fftRingBuffer[fftWriteIndex] = (postMonoSum * invChannels).toFloat()

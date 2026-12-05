@@ -39,6 +39,8 @@ import com.example.cast.CastPreparedQueue
 import com.example.cast.ZephyrCastManager
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.LibraryRepository
+import com.example.logging.LogCategory
+import com.example.logging.ZephyrLogManager
 import com.example.model.DecoderPreference
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
@@ -74,6 +76,7 @@ class PlaybackService : MediaLibraryService() {
     private val libraryRepository: LibraryRepository by inject()
     private val castManager: ZephyrCastManager by inject()
     private val hearingProtectionManager: HearingProtectionManager by inject()
+    private val logManager: ZephyrLogManager by inject()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaLibrarySession: MediaLibrarySession? = null
@@ -105,11 +108,27 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var activeDecoderPref: DecoderPreference = DecoderPreference.AUTO
 
+    @Volatile
+    private var activeOutputEncodingPref: OutputEncodingPreference = OutputEncodingPreference.FLOAT_32
+
+    @Volatile
+    private var activeAudioSafeMode: Boolean = false
+
+    @Volatile
+    private var dspBypassedForRecovery: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
 
-        activeDecoderPref = dspCoordinator.dspSettings.value.decoderPreference
-        val player = buildConfiguredExoPlayer(activeDecoderPref)
+        val initialDsp = dspCoordinator.dspSettings.value
+        activeDecoderPref = initialDsp.decoderPreference
+        activeOutputEncodingPref = initialDsp.outputEncodingPreference
+        activeAudioSafeMode = initialDsp.audioSafeModeEnabled
+        val player = buildConfiguredExoPlayer(
+            decoderPref = activeDecoderPref,
+            outputPref = activeOutputEncodingPref,
+            usePurePlayback = activeAudioSafeMode || dspBypassedForRecovery
+        )
         localExoPlayer = player
 
         val notificationProvider = ZephyrMediaNotificationProvider(this) {
@@ -144,9 +163,19 @@ class PlaybackService : MediaLibraryService() {
             settingsRepository.settingsFlow.collect { userSettings ->
                 currentNotifSettings = userSettings.notificationSettings
                 val newPref = userSettings.audioDsp.decoderPreference
-                if (newPref != activeDecoderPref) {
+                val newOutPref = userSettings.audioDsp.outputEncodingPreference
+                val newSafeMode = userSettings.audioDsp.audioSafeModeEnabled
+                if (newPref != activeDecoderPref ||
+                    newOutPref != activeOutputEncodingPref ||
+                    newSafeMode != activeAudioSafeMode
+                ) {
                     activeDecoderPref = newPref
-                    rebuildPlayerWithDecoderPreference(newPref)
+                    activeOutputEncodingPref = newOutPref
+                    activeAudioSafeMode = newSafeMode
+                    if (!newSafeMode) {
+                        dspBypassedForRecovery = false
+                    }
+                    rebuildLocalPlayerPreservingQueue()
                 } else {
                     mediaLibrarySession?.player?.let { updateSessionCustomLayout(it) }
                 }
@@ -343,10 +372,15 @@ class PlaybackService : MediaLibraryService() {
         refreshFavoriteAndLayout(exo)
     }
 
-    private fun buildConfiguredExoPlayer(decoderPref: DecoderPreference): ExoPlayer {
-        val outputPref = dspCoordinator.dspSettings.value.outputEncodingPreference
-        val preferFloatSink = outputPref == OutputEncodingPreference.FLOAT_32 ||
-            outputPref == OutputEncodingPreference.AUTO
+    private fun buildConfiguredExoPlayer(
+        decoderPref: DecoderPreference,
+        outputPref: OutputEncodingPreference = dspCoordinator.dspSettings.value.outputEncodingPreference,
+        usePurePlayback: Boolean = activeAudioSafeMode || dspBypassedForRecovery
+    ): ExoPlayer {
+        val preferFloatSink = !usePurePlayback && (
+            outputPref == OutputEncodingPreference.FLOAT_32 ||
+                outputPref == OutputEncodingPreference.AUTO
+            )
 
         val extensionMode = when (decoderPref) {
             DecoderPreference.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -362,11 +396,20 @@ class PlaybackService : MediaLibraryService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
-                return DefaultAudioSink.Builder(context)
+                val builder = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(preferFloatSink)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(dspCoordinator.buildOrderedProcessors(equalizerProcessor))
-                    .build()
+                if (usePurePlayback) {
+                    builder.setAudioProcessors(emptyArray())
+                } else {
+                    builder.setAudioProcessorChain(
+                        dspCoordinator.buildSafeProcessorChain(
+                            equalizerProcessor = equalizerProcessor,
+                            forcePcm16 = outputPref == OutputEncodingPreference.PCM_16
+                        )
+                    )
+                }
+                return builder.build()
             }
 
             override fun buildAudioRenderers(
@@ -462,23 +505,46 @@ class PlaybackService : MediaLibraryService() {
                 }
                 dspCoordinator.updateActiveDecoder(friendlyLabel, isFfmpeg)
             }
+
+            override fun onAudioSinkError(
+                eventTime: AnalyticsListener.EventTime,
+                audioSinkError: Exception
+            ) {
+                val failingStage = ZephyrDspCoordinator.identifyFailingProcessor(audioSinkError)
+                logManager.e(
+                    LogCategory.AUDIO,
+                    "PlaybackService",
+                    "Error de AudioSink en componente [$failingStage]: ${audioSinkError.message}",
+                    audioSinkError
+                )
+            }
         })
     }
 
-    private fun rebuildPlayerWithDecoderPreference(newPref: DecoderPreference) {
+    private fun rebuildLocalPlayerPreservingQueue(
+        overrideIndex: Int? = null,
+        overridePositionMs: Long? = null,
+        forcePlayWhenReady: Boolean? = null
+    ) {
         val session = mediaLibrarySession ?: return
         val oldExo = localExoPlayer ?: return
         val wasCasting = session.player === castPlayer
 
         val count = oldExo.mediaItemCount
         val savedItems = if (count > 0) (0 until count).map { oldExo.getMediaItemAt(it) } else emptyList()
-        val savedIndex = if (savedItems.isNotEmpty()) oldExo.currentMediaItemIndex.coerceIn(0, savedItems.lastIndex) else 0
-        val savedPos = oldExo.currentPosition.coerceAtLeast(0L)
+        val savedIndex = if (savedItems.isNotEmpty()) {
+            (overrideIndex ?: oldExo.currentMediaItemIndex).coerceIn(0, savedItems.lastIndex)
+        } else 0
+        val savedPos = (overridePositionMs ?: oldExo.currentPosition).coerceAtLeast(0L)
         val savedShuffle = oldExo.shuffleModeEnabled
         val savedRepeat = oldExo.repeatMode
-        val wasPlaying = oldExo.playWhenReady && !wasCasting
+        val wasPlaying = forcePlayWhenReady ?: (oldExo.playWhenReady && !wasCasting)
 
-        val newExo = buildConfiguredExoPlayer(newPref)
+        val newExo = buildConfiguredExoPlayer(
+            decoderPref = activeDecoderPref,
+            outputPref = activeOutputEncodingPref,
+            usePurePlayback = activeAudioSafeMode || dspBypassedForRecovery
+        )
         newExo.shuffleModeEnabled = savedShuffle
         newExo.repeatMode = savedRepeat
         if (savedItems.isNotEmpty()) {
@@ -557,6 +623,8 @@ class PlaybackService : MediaLibraryService() {
             val cmds = base.availableSessionCommands.buildUpon()
                 .add(SessionCommand(ZephyrMediaNotificationProvider.CUSTOM_ACTION_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(ZephyrMediaNotificationProvider.CUSTOM_ACTION_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(CUSTOM_ACTION_AUDIO_BYPASS_RETRY, Bundle.EMPTY))
+                .add(SessionCommand(CUSTOM_ACTION_AUDIO_REACTIVATE_DSP, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -571,6 +639,33 @@ class PlaybackService : MediaLibraryService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
+                CUSTOM_ACTION_AUDIO_BYPASS_RETRY -> {
+                    dspBypassedForRecovery = true
+                    val idx = if (args.containsKey(EXTRA_RETRY_INDEX)) args.getInt(EXTRA_RETRY_INDEX) else null
+                    val pos = if (args.containsKey(EXTRA_RETRY_POSITION_MS)) args.getLong(EXTRA_RETRY_POSITION_MS) else null
+                    rebuildLocalPlayerPreservingQueue(
+                        overrideIndex = idx,
+                        overridePositionMs = pos,
+                        forcePlayWhenReady = true
+                    )
+                    logManager.w(
+                        LogCategory.AUDIO,
+                        "PlaybackService",
+                        "Reintento automático en modo de reproducción pura (procesadores desactivados) para índice=${idx ?: -1}."
+                    )
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                CUSTOM_ACTION_AUDIO_REACTIVATE_DSP -> {
+                    dspBypassedForRecovery = false
+                    activeAudioSafeMode = false
+                    rebuildLocalPlayerPreservingQueue()
+                    logManager.i(
+                        LogCategory.AUDIO,
+                        "PlaybackService",
+                        "Cadena DSP y ecualizador reactivados tras recuperación."
+                    )
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 ZephyrMediaNotificationProvider.CUSTOM_ACTION_SHUFFLE -> {
                     session.player.shuffleModeEnabled = !session.player.shuffleModeEnabled
                     updateSessionCustomLayout(session.player)
@@ -866,6 +961,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        const val CUSTOM_ACTION_AUDIO_BYPASS_RETRY = "com.example.action.AUDIO_BYPASS_RETRY"
+        const val CUSTOM_ACTION_AUDIO_REACTIVATE_DSP = "com.example.action.AUDIO_REACTIVATE_DSP"
+        const val EXTRA_RETRY_INDEX = "retry_index"
+        const val EXTRA_RETRY_POSITION_MS = "retry_position_ms"
+
         private const val NODE_ROOT = "zephyr_root"
         private const val NODE_RECENT = "zephyr_recent"
         private const val NODE_SONGS = "zephyr_songs"

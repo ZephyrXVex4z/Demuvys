@@ -898,7 +898,15 @@ object M4aDiagnostics {
             ?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
             ?.takeIf { it.isNotBlank() }
 
+        val isAudioSinkError = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED
+
         val summary = when {
+            isAudioSinkError -> {
+                val failingStage = com.example.audio.ZephyrDspCoordinator.identifyFailingProcessor(error)
+                "Error de salida AudioTrack/DSP ($failingStage): ${rootCause ?: error.errorCodeName}"
+            }
             inspected?.failureReason != null -> inspected.failureReason
             song.unsupportedReason != null -> song.unsupportedReason
             codec.equals("ALAC", true) && decoderPreference == DecoderPreference.NATIVE_ONLY ->

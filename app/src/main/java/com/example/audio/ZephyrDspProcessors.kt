@@ -52,11 +52,22 @@ data class DspLiveTelemetry(
 )
 
 internal object PcmFloatIo {
+    const val MIN_SAMPLE_RATE_HZ = 8000
+    const val MAX_SAMPLE_RATE_HZ = 384000
+    const val MIN_CHANNELS = 1
+    const val MAX_CHANNELS = 8
+
     fun isSupportedEncoding(encoding: Int): Boolean =
         encoding == C.ENCODING_PCM_FLOAT ||
             encoding == C.ENCODING_PCM_16BIT ||
             encoding == C.ENCODING_PCM_24BIT ||
             encoding == C.ENCODING_PCM_32BIT
+
+    fun isSupportedInputFormat(format: AudioProcessor.AudioFormat): Boolean =
+        format != AudioProcessor.AudioFormat.NOT_SET &&
+            isSupportedEncoding(format.encoding) &&
+            format.sampleRate in MIN_SAMPLE_RATE_HZ..MAX_SAMPLE_RATE_HZ &&
+            format.channelCount in MIN_CHANNELS..MAX_CHANNELS
 
     fun bytesPerSample(encoding: Int): Int = when (encoding) {
         C.ENCODING_PCM_16BIT -> 2
@@ -65,8 +76,14 @@ internal object PcmFloatIo {
         else -> 0
     }
 
+    fun sanitizeFloat(value: Float, minVal: Float = -1.0f, maxVal: Float = 1.0f): Float =
+        if (value.isFinite()) value.coerceIn(minVal, maxVal) else 0f
+
     fun readSampleAsFloat(src: ByteBuffer, encoding: Int): Float = when (encoding) {
-        C.ENCODING_PCM_FLOAT -> src.float
+        C.ENCODING_PCM_FLOAT -> {
+            val s = src.float
+            if (s.isFinite()) s else 0f
+        }
         C.ENCODING_PCM_16BIT -> src.short.toFloat() / 32768.0f
         C.ENCODING_PCM_24BIT -> {
             val b0 = src.get().toInt() and 0xFF
@@ -79,15 +96,20 @@ internal object PcmFloatIo {
         else -> 0f
     }
 
+    fun floatToPcm16(sample: Float): Short {
+        val clamped = sanitizeFloat(sample)
+        return (clamped * 32767.0f).roundToInt().coerceIn(-32768, 32767).toShort()
+    }
+
     fun passthroughToFloat(inputBuffer: ByteBuffer, inEncoding: Int, outBuffer: ByteBuffer) {
-        if (inEncoding == C.ENCODING_PCM_FLOAT) {
-            outBuffer.put(inputBuffer)
+        val bps = bytesPerSample(inEncoding)
+        if (bps <= 0) {
+            inputBuffer.position(inputBuffer.limit())
             return
         }
-        val bps = bytesPerSample(inEncoding).coerceAtLeast(1)
         val count = inputBuffer.remaining() / bps
         for (i in 0 until count) {
-            outBuffer.putFloat(readSampleAsFloat(inputBuffer, inEncoding))
+            outBuffer.putFloat(sanitizeFloat(readSampleAsFloat(inputBuffer, inEncoding)))
         }
     }
 
@@ -132,8 +154,8 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         onDecoderFormatConfigured?.invoke(inputAudioFormat)
         return AudioProcessor.AudioFormat(
@@ -173,6 +195,7 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
         val inEnc = inputAudioFormat.encoding
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val sampleCount = remaining / bps
+        if (sampleCount <= 0) return
         val output = replaceOutputBuffer(sampleCount * 4).order(ByteOrder.LITTLE_ENDIAN)
 
         val gain = computeEffectiveLinearGain()
@@ -181,7 +204,7 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
         } else {
             for (i in 0 until sampleCount) {
                 val s = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc) * gain
-                output.putFloat(s.coerceIn(-1.2f, 1.2f))
+                output.putFloat(PcmFloatIo.sanitizeFloat(s))
             }
         }
         output.flip()
@@ -204,14 +227,15 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
 
     private var rmsSqEnvelope = 0.02
     private var smoothedGain = 1.0
+    private val frameScratch = FloatArray(PcmFloatIo.MAX_CHANNELS)
 
     fun updateSettings(newSettings: AudioDspSettings) {
         settings = newSettings
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         return AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -230,7 +254,7 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val inEnc = inputAudioFormat.encoding
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val channels = inputAudioFormat.channelCount.coerceIn(1, PcmFloatIo.MAX_CHANNELS)
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val frameCount = remaining / (bps * channels)
         if (frameCount <= 0) return
@@ -244,21 +268,21 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+        val sr = inputAudioFormat.sampleRate.coerceIn(PcmFloatIo.MIN_SAMPLE_RATE_HZ, PcmFloatIo.MAX_SAMPLE_RATE_HZ).toDouble()
         val rmsAlpha = 1.0 - exp(-1.0 / (0.40 * sr))
         val gainAlpha = 1.0 - exp(-1.0 / (0.18 * sr))
         val targetRms = PcmFloatIo.dbToLinear(s.normalizationTargetDb).toDouble()
 
-        val frameVals = FloatArray(channels)
         for (f in 0 until frameCount) {
             var powerSum = 0.0
             for (ch in 0 until channels) {
                 val sample = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
-                frameVals[ch] = sample
+                frameScratch[ch] = sample
                 powerSum += (sample * sample).toDouble()
             }
             val meanPower = powerSum / channels
             rmsSqEnvelope += rmsAlpha * (meanPower - rmsSqEnvelope)
+            if (!rmsSqEnvelope.isFinite()) rmsSqEnvelope = 0.02
             val currentRms = sqrt(max(rmsSqEnvelope, 1e-7))
             val desiredGain = if (meanPower < 1e-8) {
                 smoothedGain
@@ -266,11 +290,11 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
                 (targetRms / currentRms).coerceIn(0.25, 3.8)
             }
             smoothedGain += gainAlpha * (desiredGain - smoothedGain)
+            if (!smoothedGain.isFinite()) smoothedGain = 1.0
 
             val g = smoothedGain.toFloat()
             for (ch in 0 until channels) {
-                val out = (frameVals[ch] * g).coerceIn(-0.98f, 0.98f)
-                output.putFloat(out)
+                output.putFloat(PcmFloatIo.sanitizeFloat(frameScratch[ch] * g, -0.98f, 0.98f))
             }
         }
         currentAppliedGainDb = PcmFloatIo.linearToDb(smoothedGain.toFloat())
@@ -287,13 +311,15 @@ class ChannelProcessingAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var settings: AudioDspSettings = AudioDspSettings()
 
+    private val frameScratch = FloatArray(PcmFloatIo.MAX_CHANNELS)
+
     fun updateSettings(newSettings: AudioDspSettings) {
         settings = newSettings
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         return AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -306,7 +332,7 @@ class ChannelProcessingAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val inEnc = inputAudioFormat.encoding
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val channels = inputAudioFormat.channelCount.coerceIn(1, PcmFloatIo.MAX_CHANNELS)
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val frameCount = remaining / (bps * channels)
         if (frameCount <= 0) return
@@ -320,35 +346,34 @@ class ChannelProcessingAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val frameVals = FloatArray(channels)
         for (f in 0 until frameCount) {
             for (ch in 0 until channels) {
-                frameVals[ch] = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
+                frameScratch[ch] = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
             }
             if (s.monoEnabled && channels >= 2) {
                 var sum = 0f
-                for (ch in 0 until channels) sum += frameVals[ch]
+                for (ch in 0 until channels) sum += frameScratch[ch]
                 val mono = sum / channels.toFloat()
-                for (ch in 0 until channels) frameVals[ch] = mono
-            } else if (s.swapChannels && channels == 2) {
-                val tmp = frameVals[0]
-                frameVals[0] = frameVals[1]
-                frameVals[1] = tmp
+                for (ch in 0 until channels) frameScratch[ch] = mono
+            } else if (s.swapChannels && channels >= 2) {
+                val tmp = frameScratch[0]
+                frameScratch[0] = frameScratch[1]
+                frameScratch[1] = tmp
             }
 
             if (s.invertPhaseLeft && channels >= 1) {
-                frameVals[0] = -frameVals[0]
+                frameScratch[0] = -frameScratch[0]
             }
             if (s.invertPhaseRight) {
                 if (channels >= 2) {
-                    frameVals[1] = -frameVals[1]
+                    frameScratch[1] = -frameScratch[1]
                 } else if (channels == 1) {
-                    frameVals[0] = -frameVals[0]
+                    frameScratch[0] = -frameScratch[0]
                 }
             }
 
             for (ch in 0 until channels) {
-                output.putFloat(frameVals[ch].coerceIn(-1.0f, 1.0f))
+                output.putFloat(PcmFloatIo.sanitizeFloat(frameScratch[ch]))
             }
         }
         output.flip()
@@ -377,8 +402,8 @@ class CrossfeedAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         return AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -399,7 +424,7 @@ class CrossfeedAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val inEnc = inputAudioFormat.encoding
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val channels = inputAudioFormat.channelCount.coerceIn(1, PcmFloatIo.MAX_CHANNELS)
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val frameCount = remaining / (bps * channels)
         if (frameCount <= 0) return
@@ -412,7 +437,7 @@ class CrossfeedAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+        val sr = inputAudioFormat.sampleRate.coerceIn(PcmFloatIo.MIN_SAMPLE_RATE_HZ, PcmFloatIo.MAX_SAMPLE_RATE_HZ).toDouble()
         val preset = s.crossfeedPreset
         val lpAlpha = 1.0 - exp(-2.0 * PI * preset.cutoffHz.toDouble() / sr)
         val delaySamples = ((sr * preset.delayUs.toDouble()) / 1_000_000.0)
@@ -432,9 +457,11 @@ class CrossfeedAudioProcessor : BaseAudioProcessor() {
 
             lpL += lpAlpha * (delayL[readIdx].toDouble() - lpL)
             lpR += lpAlpha * (delayR[readIdx].toDouble() - lpR)
+            if (!lpL.isFinite()) lpL = 0.0
+            if (!lpR.isFinite()) lpR = 0.0
 
-            val outL = (l * directGain + lpR * mix).toFloat().coerceIn(-1.0f, 1.0f)
-            val outR = (r * directGain + lpL * mix).toFloat().coerceIn(-1.0f, 1.0f)
+            val outL = PcmFloatIo.sanitizeFloat((l * directGain + lpR * mix).toFloat())
+            val outR = PcmFloatIo.sanitizeFloat((r * directGain + lpL * mix).toFloat())
             output.putFloat(outL)
             output.putFloat(outR)
         }
@@ -456,14 +483,15 @@ class DynamicRangeCompressorAudioProcessor : BaseAudioProcessor() {
         private set
 
     private var envDb = -60.0
+    private val frameScratch = FloatArray(PcmFloatIo.MAX_CHANNELS)
 
     fun updateSettings(newSettings: AudioDspSettings) {
         settings = newSettings
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         return AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -481,7 +509,7 @@ class DynamicRangeCompressorAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val inEnc = inputAudioFormat.encoding
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val channels = inputAudioFormat.channelCount.coerceIn(1, PcmFloatIo.MAX_CHANNELS)
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val frameCount = remaining / (bps * channels)
         if (frameCount <= 0) return
@@ -495,21 +523,20 @@ class DynamicRangeCompressorAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000).toDouble()
+        val sr = inputAudioFormat.sampleRate.coerceIn(PcmFloatIo.MIN_SAMPLE_RATE_HZ, PcmFloatIo.MAX_SAMPLE_RATE_HZ).toDouble()
         val attackCoeff = exp(-1.0 / ((s.compressorAttackMs.coerceAtLeast(1f) / 1000.0) * sr))
         val releaseCoeff = exp(-1.0 / ((s.compressorReleaseMs.coerceAtLeast(10f) / 1000.0) * sr))
         val threshold = s.compressorThresholdDb.toDouble()
         val ratio = s.compressorRatio.coerceAtLeast(1.1f).toDouble()
         val makeupLinear = PcmFloatIo.dbToLinear(s.compressorMakeupGainDb).toDouble()
 
-        val frameVals = FloatArray(channels)
         var lastGrDb = 0.0
 
         for (f in 0 until frameCount) {
             var peak = 0f
             for (ch in 0 until channels) {
                 val sample = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
-                frameVals[ch] = sample
+                frameScratch[ch] = sample
                 peak = max(peak, abs(sample))
             }
 
@@ -519,6 +546,7 @@ class DynamicRangeCompressorAudioProcessor : BaseAudioProcessor() {
             } else {
                 releaseCoeff * envDb + (1.0 - releaseCoeff) * inputDb
             }
+            if (!envDb.isFinite()) envDb = -60.0
 
             val overDb = envDb - threshold
             val reductionDb = if (overDb > 0.0) {
@@ -530,7 +558,7 @@ class DynamicRangeCompressorAudioProcessor : BaseAudioProcessor() {
             val totalGain = PcmFloatIo.dbToLinear((-reductionDb).toFloat()).toDouble() * makeupLinear
 
             for (ch in 0 until channels) {
-                val out = (frameVals[ch] * totalGain).toFloat().coerceIn(-0.99f, 0.99f)
+                val out = PcmFloatIo.sanitizeFloat((frameScratch[ch] * totalGain).toFloat(), -0.99f, 0.99f)
                 output.putFloat(out)
             }
         }
@@ -549,7 +577,7 @@ class DitherAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var settings: AudioDspSettings = AudioDspSettings()
 
-    private val prevError = DoubleArray(8)
+    private val prevError = DoubleArray(PcmFloatIo.MAX_CHANNELS)
     private var rngState: Long = 0x5DEECE66DL
 
     var onOutputFormatConfigured: ((AudioProcessor.AudioFormat) -> Unit)? = null
@@ -559,8 +587,8 @@ class DitherAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         val outFmt = AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -576,7 +604,6 @@ class DitherAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun nextUniformFloat(): Double {
-        // Xorshift64 rápido sin asignaciones de memoria
         var x = rngState
         x = x xor (x shl 13)
         x = x xor (x ushr 7)
@@ -590,7 +617,7 @@ class DitherAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val inEnc = inputAudioFormat.encoding
-        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val channels = inputAudioFormat.channelCount.coerceIn(1, PcmFloatIo.MAX_CHANNELS)
         val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
         val frameCount = remaining / (bps * channels)
         if (frameCount <= 0) return
@@ -610,7 +637,7 @@ class DitherAudioProcessor : BaseAudioProcessor() {
 
         for (f in 0 until frameCount) {
             for (ch in 0 until channels) {
-                val safeCh = ch.coerceAtMost(7)
+                val safeCh = ch.coerceAtMost(PcmFloatIo.MAX_CHANNELS - 1)
                 val x = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc).toDouble()
                 val shapedInput = if (shape) x - 0.5 * prevError[safeCh] else x
                 val tpdf = (nextUniformFloat() + nextUniformFloat()) * invScale
@@ -618,11 +645,199 @@ class DitherAudioProcessor : BaseAudioProcessor() {
                 if (shape) {
                     prevError[safeCh] = (quantized - shapedInput).coerceIn(-invScale * 4.0, invScale * 4.0)
                 }
-                output.putFloat(quantized.toFloat().coerceIn(-1.0f, 1.0f))
+                output.putFloat(PcmFloatIo.sanitizeFloat(quantized.toFloat()))
             }
         }
         output.flip()
     }
+}
+
+/**
+ * Puente seguro para velocidad/tono compatible con PCM Float 32-bit, 16-bit, 24-bit y 32-bit Int.
+ * Evita que SonicAudioProcessor de Media3 lance UnhandledAudioFormatException con entrada ENCODING_PCM_FLOAT (4).
+ */
+@OptIn(UnstableApi::class)
+class FloatSafeSonicAudioProcessor : BaseAudioProcessor() {
+
+    private val sonic = androidx.media3.common.audio.SonicAudioProcessor()
+
+    @Volatile
+    private var speed: Float = 1.0f
+
+    @Volatile
+    private var pitch: Float = 1.0f
+
+    private var pcm16Scratch = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN)
+
+    fun setPlaybackSpeedAndPitch(newSpeed: Float, newPitch: Float) {
+        speed = newSpeed.coerceIn(0.1f, 8.0f)
+        pitch = newPitch.coerceIn(0.1f, 8.0f)
+        sonic.setSpeed(speed)
+        sonic.setPitch(pitch)
+    }
+
+    fun getMediaDuration(playoutDuration: Long): Long =
+        if (isActive()) sonic.getMediaDuration(playoutDuration) else playoutDuration
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        if (abs(speed - 1.0f) < 1e-4f && abs(pitch - 1.0f) < 1e-4f) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        sonic.setSpeed(speed)
+        sonic.setPitch(pitch)
+        val sonicFormat = AudioProcessor.AudioFormat(
+            inputAudioFormat.sampleRate,
+            inputAudioFormat.channelCount,
+            C.ENCODING_PCM_16BIT
+        )
+        runCatching { sonic.configure(sonicFormat) }.getOrElse {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        return AudioProcessor.AudioFormat(
+            inputAudioFormat.sampleRate,
+            inputAudioFormat.channelCount,
+            C.ENCODING_PCM_FLOAT
+        )
+    }
+
+    override fun onFlush() {
+        if (isActive()) {
+            sonic.setSpeed(speed)
+            sonic.setPitch(pitch)
+        }
+        sonic.flush()
+    }
+
+    override fun onReset() {
+        sonic.reset()
+        pcm16Scratch = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN)
+    }
+
+    override fun onQueueEndOfStream() {
+        if (isActive()) {
+            sonic.queueEndOfStream()
+            drainSonicOutput()
+        }
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+        val inEnc = inputAudioFormat.encoding
+        val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
+        val sampleCount = remaining / bps
+        if (sampleCount <= 0) return
+
+        val required16Bytes = sampleCount * 2
+        if (pcm16Scratch.capacity() < required16Bytes) {
+            pcm16Scratch = ByteBuffer.allocateDirect(required16Bytes).order(ByteOrder.LITTLE_ENDIAN)
+        } else {
+            pcm16Scratch.clear()
+        }
+        for (i in 0 until sampleCount) {
+            val f = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
+            pcm16Scratch.putShort(PcmFloatIo.floatToPcm16(f))
+        }
+        pcm16Scratch.flip()
+        sonic.queueInput(pcm16Scratch)
+        drainSonicOutput()
+    }
+
+    private fun drainSonicOutput() {
+        val sonicOut = sonic.output
+        val outBytes = sonicOut.remaining()
+        if (outBytes <= 0) return
+        val sampleCount = outBytes / 2
+        if (sampleCount <= 0) return
+        val output = replaceOutputBuffer(sampleCount * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until sampleCount) {
+            val s = sonicOut.short.toFloat() / 32768.0f
+            output.putFloat(PcmFloatIo.sanitizeFloat(s))
+        }
+        output.flip()
+    }
+}
+
+/**
+ * Conversor final opcional a PCM 16-bit únicamente cuando OutputEncodingPreference.PCM_16 es solicitado.
+ * Acepta PCM 16/24/32/Float y devuelve NOT_SET si el formato no es válido.
+ */
+@OptIn(UnstableApi::class)
+class FloatToPcm16AudioProcessor : BaseAudioProcessor() {
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        return AudioProcessor.AudioFormat(
+            inputAudioFormat.sampleRate,
+            inputAudioFormat.channelCount,
+            C.ENCODING_PCM_16BIT
+        )
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+        val inEnc = inputAudioFormat.encoding
+        val bps = PcmFloatIo.bytesPerSample(inEnc).coerceAtLeast(1)
+        val sampleCount = remaining / bps
+        if (sampleCount <= 0) return
+        val output = replaceOutputBuffer(sampleCount * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until sampleCount) {
+            val f = PcmFloatIo.readSampleAsFloat(inputBuffer, inEnc)
+            output.putShort(PcmFloatIo.floatToPcm16(f))
+        }
+        output.flip()
+    }
+}
+
+/**
+ * AudioProcessorChain personalizada de MuZicBit compatible con PCM Float 32-bit de extremo a extremo.
+ * Reemplaza a DefaultAudioProcessorChain de Media3 (que añadía SilenceSkippingAudioProcessor y SonicAudioProcessor
+ * exclusivos de 16-bit provocando UnhandledAudioFormatException con encoding=4 ENCODING_PCM_FLOAT).
+ */
+@OptIn(UnstableApi::class)
+class ZephyrAudioProcessorChain(
+    private val processors: Array<AudioProcessor>,
+    private val speedPitchProcessor: FloatSafeSonicAudioProcessor = FloatSafeSonicAudioProcessor(),
+    private val targetPcm16Output: Boolean = false
+) : androidx.media3.common.audio.AudioProcessorChain {
+
+    private val finalPcm16Processor = FloatToPcm16AudioProcessor()
+
+    private val chainArray: Array<AudioProcessor> = buildList {
+        addAll(processors)
+        add(speedPitchProcessor)
+        if (targetPcm16Output) {
+            add(finalPcm16Processor)
+        }
+    }.toTypedArray()
+
+    override fun getAudioProcessors(): Array<AudioProcessor> = chainArray
+
+    override fun applyPlaybackParameters(
+        playbackParameters: androidx.media3.common.PlaybackParameters
+    ): androidx.media3.common.PlaybackParameters {
+        speedPitchProcessor.setPlaybackSpeedAndPitch(
+            newSpeed = playbackParameters.speed,
+            newPitch = playbackParameters.pitch
+        )
+        return playbackParameters
+    }
+
+    override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+
+    override fun getMediaDuration(playoutDuration: Long): Long =
+        speedPitchProcessor.getMediaDuration(playoutDuration)
+
+    override fun getSkippedOutputFrameCount(): Long = 0L
 }
 
 /**
@@ -643,6 +858,7 @@ class ZephyrDspCoordinator(
     val compressorProcessor = DynamicRangeCompressorAudioProcessor()
     val zephyrLabProcessor = ZephyrLabAudioProcessor()
     val ditherProcessor = DitherAudioProcessor()
+    val speedPitchProcessor = FloatSafeSonicAudioProcessor()
 
     private val _dspSettings = MutableStateFlow(AudioDspSettings())
     val dspSettings: StateFlow<AudioDspSettings> = _dspSettings.asStateFlow()
@@ -769,9 +985,21 @@ class ZephyrDspCoordinator(
             ditherProcessor
         )
 
+    fun buildSafeProcessorChain(
+        equalizerProcessor: ZephyrEqualizerAudioProcessor,
+        forcePcm16: Boolean = false
+    ): ZephyrAudioProcessorChain = ZephyrAudioProcessorChain(
+        processors = buildOrderedProcessors(equalizerProcessor),
+        speedPitchProcessor = speedPitchProcessor,
+        targetPcm16Output = forcePcm16
+    )
+
     fun activeModulesList(eqEnabled: Boolean): List<String> {
         val s = _dspSettings.value
         val l = _labSettings.value
+        if (s.audioSafeModeEnabled) {
+            return listOf("Modo seguro de audio (Bypass puro)")
+        }
         val active = mutableListOf<String>()
         if (s.replayGainEnabled) active += "ReplayGain (${s.replayGainMode.key})"
         if (s.normalizationEnabled) active += "Normalización (${s.normalizationTargetDb.toInt()} dBFS)"
@@ -794,5 +1022,39 @@ class ZephyrDspCoordinator(
         }
         if (s.ditherEnabled) active += "Dither TPDF ${s.ditherTargetBits}-bit"
         return active
+    }
+
+    companion object {
+        fun identifyFailingProcessor(error: Throwable?): String {
+            var cur = error
+            while (cur != null) {
+                val msg = cur.message.orEmpty()
+                val stackStr = cur.stackTraceToString()
+                when {
+                    "SilenceSkippingAudioProcessor" in stackStr || "SilenceSkipping" in msg ->
+                        return "SilenceSkippingAudioProcessor (Media3)"
+                    "SonicAudioProcessor" in stackStr || "Sonic" in msg ->
+                        return "SonicAudioProcessor (Media3)"
+                    "ReplayGainAudioProcessor" in stackStr -> return "ReplayGainAudioProcessor"
+                    "NormalizationAudioProcessor" in stackStr -> return "NormalizationAudioProcessor"
+                    "ZephyrEqualizerAudioProcessor" in stackStr -> return "ZephyrEqualizerAudioProcessor"
+                    "ChannelProcessingAudioProcessor" in stackStr -> return "ChannelProcessingAudioProcessor"
+                    "CrossfeedAudioProcessor" in stackStr -> return "CrossfeedAudioProcessor"
+                    "DynamicRangeCompressorAudioProcessor" in stackStr -> return "DynamicRangeCompressorAudioProcessor"
+                    "ZephyrLabAudioProcessor" in stackStr -> return "ZephyrLabAudioProcessor"
+                    "DitherAudioProcessor" in stackStr -> return "DitherAudioProcessor"
+                    "FloatSafeSonicAudioProcessor" in stackStr -> return "FloatSafeSonicAudioProcessor"
+                    "FloatToPcm16AudioProcessor" in stackStr -> return "FloatToPcm16AudioProcessor"
+                    "UnhandledAudioFormatException" in cur.javaClass.name ->
+                        return "AudioProcessingPipeline ($msg)"
+                    "AudioSink.InitializationException" in cur.javaClass.name || "InitializationException" in cur.javaClass.simpleName ->
+                        return "DefaultAudioSink / AudioTrack ($msg)"
+                    "AudioSink.ConfigurationException" in cur.javaClass.name || "ConfigurationException" in cur.javaClass.simpleName ->
+                        return "DefaultAudioSink Configuration ($msg)"
+                }
+                cur = cur.cause
+            }
+            return "AudioSink / Cadena DSP"
+        }
     }
 }

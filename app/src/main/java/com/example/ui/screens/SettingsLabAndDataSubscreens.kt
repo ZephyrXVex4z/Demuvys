@@ -125,6 +125,13 @@ internal fun AudioEqSettingsSubscreen(
             checked = settings.gaplessEnabled,
             onCheckedChange = { settingsViewModel.setGaplessEnabled(it) }
         )
+        SettingSwitchRow(
+            title = "Modo seguro de audio",
+            subtitle = "Desactiva EQ, Lab y procesadores DSP para reproducción directa pura",
+            checked = settings.audioDsp.audioSafeModeEnabled,
+            onCheckedChange = { settingsViewModel.setAudioSafeModeEnabled(it) },
+            modifier = Modifier.testTag("settings_audio_safe_mode_switch")
+        )
 
         if (canTechInfo || canDspPro) {
             Spacer(modifier = Modifier.height(6.dp))

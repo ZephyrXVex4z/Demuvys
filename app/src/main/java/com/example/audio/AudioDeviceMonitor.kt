@@ -278,9 +278,13 @@ class AudioDeviceMonitor(
             val decSr = telemetry.decoderSampleRateHz.takeIf { it > 0 } ?: sourceSr
             val decEnc = if (telemetry.decoderEncoding != 0) PcmFloatIo.encodingLabel(telemetry.decoderEncoding) else "PCM"
             add("2. Decodificador: $resolvedDecoderLabel • $decEnc @ ${formatRate(decSr)}")
-            val dspDesc = if (activeModules.isEmpty()) "Bypass (Float 32-bit limpio)" else activeModules.joinToString(" → ")
+            val dspDesc = when {
+                dsp.audioSafeModeEnabled -> "Modo seguro de audio (Bypass puro)"
+                activeModules.isEmpty() -> "Bypass (Float 32-bit limpio)"
+                else -> activeModules.joinToString(" → ")
+            }
             add("3. DSP Zephyr (32-bit Float): $dspDesc")
-            add("4. AudioSink (${dsp.outputEncodingPreference.label}): ${formatRate(effectivePipelineSr)}")
+            add("4. AudioSink (${if (dsp.audioSafeModeEnabled) "PCM Estándar Seguro" else dsp.outputEncodingPreference.label}): ${formatRate(effectivePipelineSr)}")
             if (device != null) {
                 add("5. Salida activa: ${device.productName} (${device.deviceType.label})")
             }
@@ -298,9 +302,13 @@ class AudioDeviceMonitor(
             sourceBitDepth = sourceBits,
             sourceBitrateKbps = song?.bitrateKbps ?: 0,
             sourceChannels = song?.channels ?: 2,
-            requestedOutputFormat = dsp.outputEncodingPreference.label,
+            requestedOutputFormat = if (dsp.audioSafeModeEnabled) "Modo seguro (PCM estándar)" else dsp.outputEncodingPreference.label,
             pipelineSampleRateHz = effectivePipelineSr,
-            pipelineEncodingLabel = "PCM Float 32-bit (${dsp.outputEncodingPreference.label})",
+            pipelineEncodingLabel = if (dsp.audioSafeModeEnabled) {
+                "Modo seguro de audio (Procesadores desactivados)"
+            } else {
+                "PCM Float 32-bit (${dsp.outputEncodingPreference.label})"
+            },
             activeDspModules = activeModules,
             appliedReplayGainDb = telemetry.appliedReplayGainDb,
             normalizationGainDb = telemetry.normalizationGainDb,

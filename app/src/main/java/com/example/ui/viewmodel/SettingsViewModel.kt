@@ -154,6 +154,7 @@ class SettingsViewModel(
     val experienceSwitchResult: StateFlow<ExperienceSwitchResult?> = _experienceSwitchResult.asStateFlow()
 
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
+    val dspBypassedActive: StateFlow<Boolean> = playbackController.dspBypassedActive
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
@@ -842,6 +843,19 @@ class SettingsViewModel(
     // Cadena DSP 32-bit, Dispositivos, Notificación multimedia y Widgets
     fun updateAudioDsp(transform: (AudioDspSettings) -> AudioDspSettings) {
         viewModelScope.launch { settingsRepository.updateAudioDsp(transform) }
+    }
+
+    fun setAudioSafeModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAudioSafeModeEnabled(enabled)
+            if (!enabled) {
+                playbackController.reactivateDspAfterError()
+            }
+        }
+    }
+
+    fun reactivateDspAfterError() {
+        playbackController.reactivateDspAfterError()
     }
 
     fun updateNotificationSettings(transform: (NotificationCustomizationSettings) -> NotificationCustomizationSettings) {

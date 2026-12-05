@@ -142,6 +142,7 @@ fun SettingsScreen(
     val scrobbleCount by settingsViewModel.scrobbleCount.collectAsStateWithLifecycle()
     val artworkCacheBytes by settingsViewModel.artworkCacheSizeBytes.collectAsStateWithLifecycle()
     val dspTelemetry by settingsViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val dspBypassedActive by settingsViewModel.dspBypassedActive.collectAsStateWithLifecycle()
     val lufsTelemetry by settingsViewModel.lufsTelemetry.collectAsStateWithLifecycle()
     val offlineLufsReport by settingsViewModel.offlineLufsReport.collectAsStateWithLifecycle()
     val isAnalyzingLufs by settingsViewModel.isAnalyzingLufs.collectAsStateWithLifecycle()
@@ -819,7 +820,9 @@ fun SettingsScreen(
                 DspEffectsPanel(
                     dsp = settings.audioDsp,
                     telemetry = dspTelemetry,
-                    onUpdateDsp = { settingsViewModel.updateAudioDsp(it) }
+                    onUpdateDsp = { settingsViewModel.updateAudioDsp(it) },
+                    dspBypassedActive = dspBypassedActive,
+                    onReactivateDsp = { settingsViewModel.reactivateDspAfterError() }
                 )
             }
         }

@@ -50,6 +50,7 @@ class EqualizerViewModel(
     val eqLiveDiagnostics: StateFlow<EqualizerLiveDiagnostics> = eqRepository.liveDiagnostics
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
     val dspTelemetry: StateFlow<DspLiveTelemetry> = playbackController.dspTelemetry
+    val dspBypassedActive: StateFlow<Boolean> = playbackController.dspBypassedActive
     val activeDevice: StateFlow<DetectedAudioDeviceInfo?> = playbackController.activeOutputDevice
     val connectedDevices: StateFlow<List<DetectedAudioDeviceInfo>> = playbackController.connectedOutputDevices
 
@@ -242,6 +243,10 @@ class EqualizerViewModel(
         viewModelScope.launch {
             settingsRepository.updateAudioDsp(transform)
         }
+    }
+
+    fun reactivateDspAfterError() {
+        playbackController.reactivateDspAfterError()
     }
 
     fun setDeviceProfilesAutoSwitch(enabled: Boolean) {

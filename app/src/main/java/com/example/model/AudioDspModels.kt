@@ -126,7 +126,10 @@ data class AudioDspSettings(
     // 6. Dither TPDF + Noise Shaping
     val ditherEnabled: Boolean = false,
     val ditherTargetBits: Int = 16,
-    val ditherNoiseShaping: Boolean = true
+    val ditherNoiseShaping: Boolean = true,
+
+    // 7. Modo seguro de audio (desactiva todos los AudioProcessors personalizados para reproducción directa pura)
+    val audioSafeModeEnabled: Boolean = false
 )
 
 /**

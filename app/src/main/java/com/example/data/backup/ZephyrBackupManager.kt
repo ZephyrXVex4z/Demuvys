@@ -811,6 +811,7 @@ class ZephyrBackupManager(
         put("ditherEnabled", d.ditherEnabled)
         put("ditherTargetBits", d.ditherTargetBits)
         put("ditherNoiseShaping", d.ditherNoiseShaping)
+        put("audioSafeModeEnabled", d.audioSafeModeEnabled)
     }
 
     private fun decodeAudioDsp(obj: JSONObject): AudioDspSettings = AudioDspSettings(
@@ -838,7 +839,8 @@ class ZephyrBackupManager(
         compressorMakeupGainDb = obj.optDouble("compressorMakeupGainDb", 3.0).toFloat().coerceIn(0f, 18f),
         ditherEnabled = obj.optBoolean("ditherEnabled", false),
         ditherTargetBits = obj.optInt("ditherTargetBits", 16).coerceIn(16, 24),
-        ditherNoiseShaping = obj.optBoolean("ditherNoiseShaping", true)
+        ditherNoiseShaping = obj.optBoolean("ditherNoiseShaping", true),
+        audioSafeModeEnabled = obj.optBoolean("audioSafeModeEnabled", false)
     )
 
     private fun encodeNotif(n: NotificationCustomizationSettings): JSONObject = JSONObject().apply {

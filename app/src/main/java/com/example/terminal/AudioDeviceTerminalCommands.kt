@@ -21,17 +21,18 @@ object AudioDeviceTerminalCommands {
     private class AudioCommand : TerminalCommand {
         override val name = "audio"
         override val syntax =
-            "audio <diag | status | decoder <auto|native|ffmpeg> | output <float32|pcm24|pcm16|auto> | replaygain <on|off|mode|preamp|fallback|clip> | normalize <on|off|target> | mono <on|off> | swap <on|off> | invert <left|right|both|off> | crossfeed <on|off|preset|level> | compressor <on|off|threshold|ratio|attack|release|makeup> | dither <on|off|bits|shaping> | notif <seek|fav|shuffle|format|colorized> <on|off> | bypass>"
-        override val description = "Diagnóstico de ruta Hi-Res, decodificador, remuestreo y configuración en vivo de los AudioProcessors 32-bit float."
+            "audio <diag | status | decoder <auto|native|ffmpeg> | output <float32|pcm24|pcm16|auto> | safe <on|off|status> | replaygain <on|off|mode|preamp|fallback|clip> | normalize <on|off|target> | mono <on|off> | swap <on|off> | invert <left|right|both|off> | crossfeed <on|off|preset|level> | compressor <on|off|threshold|ratio|attack|release|makeup> | dither <on|off|bits|shaping> | notif <seek|fav|shuffle|format|colorized> <on|off> | bypass>"
+        override val description = "Diagnóstico de ruta Hi-Res, decodificador, remuestreo, modo seguro y configuración en vivo de los AudioProcessors 32-bit float."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
-                "diag", "status", "decoder", "output", "replaygain", "normalize", "mono",
+                "diag", "status", "decoder", "output", "safe", "replaygain", "normalize", "mono",
                 "swap", "invert", "crossfeed", "compressor", "dither", "notif", "bypass"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "decoder" -> DecoderPreference.entries.map { it.key }
                 "output" -> OutputEncodingPreference.entries.map { it.key }
+                "safe" -> listOf("on", "off", "status")
                 "replaygain", "rg" -> listOf("on", "off", "mode", "preamp", "fallback", "clip")
                 "normalize", "norm" -> listOf("on", "off", "target")
                 "mono", "swap" -> listOf("on", "off")
@@ -118,6 +119,33 @@ object AudioDeviceTerminalCommands {
                         ?: return CommandResult("Formato inválido '$arg1'. Opciones: float32, pcm24, pcm16, auto.", isError = true)
                     ctx.settingsRepository.updateAudioDsp { it.copy(outputEncodingPreference = pref) }
                     CommandResult("Salida solicitada configurada en: ${pref.label} (se aplica completamente al reiniciar pista/AudioSink).")
+                }
+
+                "safe" -> {
+                    when (arg1?.lowercase()) {
+                        null, "status", "info" -> {
+                            val safe = ctx.playbackController.dspSettings.value.audioSafeModeEnabled
+                            val bypassed = ctx.playbackController.dspBypassedActive.value
+                            val statusLabel = when {
+                                safe -> "ACTIVO (permanente)"
+                                bypassed -> "BYPASS TEMPORAL POR ERROR DE AUDIO"
+                                else -> "DESACTIVADO (cadena DSP 32-bit float activa)"
+                            }
+                            CommandResult("Modo seguro de audio: $statusLabel")
+                        }
+                        else -> {
+                            val on = parseOnOff(arg1)
+                                ?: return CommandResult("Uso: audio safe <on|off|status>", isError = true)
+                            if (on) {
+                                ctx.settingsRepository.setAudioSafeModeEnabled(true)
+                                CommandResult("Modo seguro de audio ACTIVADO (EQ, Lab y DSP 32-bit en bypass; reproducción directa pura).")
+                            } else {
+                                ctx.settingsRepository.setAudioSafeModeEnabled(false)
+                                ctx.playbackController.reactivateDspAfterError()
+                                CommandResult("Modo seguro de audio DESACTIVADO (cadena DSP 32-bit float reactivada).")
+                            }
+                        }
+                    }
                 }
 
                 "replaygain", "rg" -> handleReplayGain(arg1, arg2, ctx)

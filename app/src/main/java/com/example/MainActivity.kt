@@ -325,6 +325,19 @@ private fun ZephyrRootApp(
         }
     }
     LaunchedEffect(Unit) {
+        playerViewModel.dspAutoBypassNotices.collect { msg ->
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "Reactivar DSP",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                playerViewModel.reactivateDspAfterError()
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
         playerViewModel.deviceEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }

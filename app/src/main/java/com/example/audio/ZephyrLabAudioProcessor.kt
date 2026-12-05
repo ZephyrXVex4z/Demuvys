@@ -77,7 +77,7 @@ internal class BiquadKFilter {
  * Medidor ITU-R BS.1770-4 K-weighted LUFS + True Peak sin asignaciones en la ruta crítica.
  */
 internal class Bs1770LufsMeter(private var sampleRateHz: Int = 48000, private var channelCount: Int = 2) {
-    private val maxChannels = 6
+    private val maxChannels = PcmFloatIo.MAX_CHANNELS
     private val stage1 = Array(maxChannels) { BiquadKFilter() }
     private val stage2 = Array(maxChannels) { BiquadKFilter() }
 
@@ -419,7 +419,7 @@ class ZephyrLabAudioProcessor : BaseAudioProcessor() {
     private val scratchTmpIm = DoubleArray(FFT_SIZE)
 
     private val lufsMeter = Bs1770LufsMeter()
-    private val frameScratch = FloatArray(6)
+    private val frameScratch = FloatArray(PcmFloatIo.MAX_CHANNELS)
 
     // Tap de forma de onda PCM en tiempo real
     private val waveformTap = FloatArray(WAVEFORM_TAP_SIZE)
@@ -446,8 +446,8 @@ class ZephyrLabAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (!PcmFloatIo.isSupportedEncoding(inputAudioFormat.encoding)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (!PcmFloatIo.isSupportedInputFormat(inputAudioFormat)) {
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         lufsMeter.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
         if (rawIrLeftSource.isNotEmpty()) {
@@ -568,7 +568,7 @@ class ZephyrLabAudioProcessor : BaseAudioProcessor() {
             }
 
             for (ch in 0 until channels) {
-                val sample = if (ch < frameScratch.size) frameScratch[ch] else 0f
+                val sample = if (ch < frameScratch.size) PcmFloatIo.sanitizeFloat(frameScratch[ch]) else 0f
                 output.putFloat(sample)
             }
         }

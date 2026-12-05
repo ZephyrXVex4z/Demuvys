@@ -326,15 +326,70 @@ fun DspEffectsPanel(
     dsp: AudioDspSettings,
     telemetry: DspLiveTelemetry,
     onUpdateDsp: ((AudioDspSettings) -> AudioDspSettings) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dspBypassedActive: Boolean = false,
+    onReactivateDsp: (() -> Unit)? = null
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier.fillMaxWidth()) {
-        // 0. Formato de salida solicitado
+        if (dsp.audioSafeModeEnabled || dspBypassedActive) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                ),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = if (dspBypassedActive) {
+                            "Se desactivó el procesamiento por un error de audio"
+                        } else {
+                            "Modo seguro de audio activo"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = "La reproducción está funcionando en ruta directa pura sin EQ, Lab ni filtros DSP.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Button(
+                        onClick = {
+                            if (onReactivateDsp != null) {
+                                onReactivateDsp()
+                            } else {
+                                onUpdateDsp { it.copy(audioSafeModeEnabled = false) }
+                            }
+                        },
+                        modifier = Modifier.testTag("dsp_reactivate_button")
+                    ) {
+                        Text("Reactivar DSP")
+                    }
+                }
+            }
+        }
+
+        // 0. Modo seguro de audio y formato de salida solicitado
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             shape = MaterialTheme.shapes.large
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(16.dp)) {
+                DspHeaderSwitch(
+                    title = "Modo seguro de audio",
+                    subtitle = "Desactiva todos los AudioProcessors para compatibilidad máxima",
+                    checked = dsp.audioSafeModeEnabled,
+                    testTag = "dsp_switch_audio_safe_mode",
+                    onCheckedChange = { enabled ->
+                        if (!enabled && onReactivateDsp != null) {
+                            onReactivateDsp()
+                        } else {
+                            onUpdateDsp { it.copy(audioSafeModeEnabled = enabled) }
+                        }
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
                     text = "Formato de Salida Solicitado (AudioSink)",
                     style = MaterialTheme.typography.titleSmall,

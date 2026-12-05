@@ -10,7 +10,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.cast.CastPrepareOutcome
 import com.example.cast.ZephyrCastManager
@@ -87,6 +90,12 @@ class PlaybackController(
     private val _playbackFailureNotices = MutableSharedFlow<PlaybackFailureNotice>(extraBufferCapacity = 4)
     val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = _playbackFailureNotices.asSharedFlow()
 
+    private val _dspAutoBypassNotices = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val dspAutoBypassNotices: SharedFlow<String> = _dspAutoBypassNotices.asSharedFlow()
+
+    private val _dspBypassedActive = MutableStateFlow(false)
+    val dspBypassedActive: StateFlow<Boolean> = _dspBypassedActive.asStateFlow()
+
     @OptIn(FlowPreview::class)
     val visualizerBars: StateFlow<FloatArray> = equalizerProcessor.visualizerBars
         .sample(33L)
@@ -133,6 +142,8 @@ class PlaybackController(
     private var scrobbledCurrentTrack: Boolean = false
     private var nowPlayingSentForSongId: Long? = null
     private var consecutiveErrors = 0
+    private var consecutiveAudioTrackInitErrors = 0
+    private var attemptedPureRetryForCurrentTrack = false
 
     init {
         connectToService()
@@ -268,6 +279,8 @@ class PlaybackController(
                 val isCasting = castManager?.uiState?.value?.isCasting == true
                 if (isPlaying) {
                     consecutiveErrors = 0
+                    consecutiveAudioTrackInitErrors = 0
+                    attemptedPureRetryForCurrentTrack = false
                     hearingProtectionManager?.onPlaybackStateChanged(isPlaying = true, isCasting = isCasting)
                     hearingProtectionManager?.onPlaybackStartedOrSeeked(reason = "play_state")
                 } else {
@@ -280,6 +293,7 @@ class PlaybackController(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                attemptedPureRetryForCurrentTrack = false
                 flushPendingListeningTime()
                 val idx = player.currentMediaItemIndex
                 val song = currentQueue.getOrNull(idx)
@@ -342,8 +356,44 @@ class PlaybackController(
 
             override fun onPlayerError(error: PlaybackException) {
                 val failingIdx = player.currentMediaItemIndex
+                val savedPos = player.currentPosition.coerceAtLeast(0L)
                 val failingSong = currentQueue.getOrNull(failingIdx)
                 consecutiveErrors++
+
+                val isSinkError = isAudioSinkOrFormatError(error)
+                if (isSinkError) {
+                    val failingStage = ZephyrDspCoordinator.identifyFailingProcessor(error)
+                    logManager?.e(
+                        LogCategory.AUDIO,
+                        "PlaybackController",
+                        "Error AudioTrack/AudioProcessor en [$failingStage] (${error.errorCodeName}) para '${failingSong?.title ?: "pista"}'",
+                        error
+                    )
+                    consecutiveAudioTrackInitErrors++
+
+                    if (consecutiveAudioTrackInitErrors >= 3 && !dspSettings.value.audioSafeModeEnabled) {
+                        scope.launch {
+                            settingsRepository.setAudioSafeModeEnabled(true)
+                        }
+                        _dspBypassedActive.value = true
+                        _playbackEvents.tryEmit("Modo seguro de audio activado automáticamente tras 3 fallos seguidos.")
+                    }
+
+                    if (!attemptedPureRetryForCurrentTrack && !dspSettings.value.audioSafeModeEnabled) {
+                        attemptedPureRetryForCurrentTrack = true
+                        _dspBypassedActive.value = true
+                        val args = Bundle().apply {
+                            putInt(PlaybackService.EXTRA_RETRY_INDEX, failingIdx.coerceAtLeast(0))
+                            putLong(PlaybackService.EXTRA_RETRY_POSITION_MS, savedPos)
+                        }
+                        mediaController?.sendCustomCommand(
+                            SessionCommand(PlaybackService.CUSTOM_ACTION_AUDIO_BYPASS_RETRY, Bundle.EMPTY),
+                            args
+                        )
+                        _dspAutoBypassNotices.tryEmit("Se desactivó el procesamiento por un error de audio")
+                        return
+                    }
+                }
 
                 scope.launch {
                     if (failingSong != null) {
@@ -370,7 +420,7 @@ class PlaybackController(
                             logManager?.e(LogCategory.AUDIO, "PlaybackController", "${notice.diagnosticText}", error)
                             _playbackEvents.tryEmit(msg)
                             _playbackFailureNotices.tryEmit(notice)
-                            if (failingSong.id > 0L) {
+                            if (failingSong.id > 0L && !isSinkError) {
                                 libraryRepository.markSongPlayability(
                                     songId = failingSong.id,
                                     isPlayable = false,
@@ -399,6 +449,40 @@ class PlaybackController(
                 }
             }
         })
+    }
+
+    fun reactivateDspAfterError() {
+        _dspBypassedActive.value = false
+        attemptedPureRetryForCurrentTrack = false
+        consecutiveAudioTrackInitErrors = 0
+        scope.launch {
+            settingsRepository.setAudioSafeModeEnabled(false)
+            mediaController?.sendCustomCommand(
+                SessionCommand(PlaybackService.CUSTOM_ACTION_AUDIO_REACTIVATE_DSP, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+            _playbackEvents.tryEmit("Procesamiento DSP y ecualizador reactivados.")
+        }
+    }
+
+    internal fun isAudioSinkOrFormatError(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED
+        ) {
+            return true
+        }
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is AudioSink.InitializationException ||
+                cur is AudioSink.ConfigurationException ||
+                cur is AudioProcessor.UnhandledAudioFormatException
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun startPositionTicker() {
@@ -567,6 +651,7 @@ class PlaybackController(
         val controller = mediaController ?: return
         sessionRestoreAttempted = true
         consecutiveErrors = 0
+        attemptedPureRetryForCurrentTrack = false
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         val target = songs[safeIndex]
 

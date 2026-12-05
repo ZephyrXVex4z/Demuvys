@@ -107,6 +107,7 @@ fun EqualizerScreen(
     val statusMessage by equalizerViewModel.statusMessage.collectAsStateWithLifecycle()
     val dspSettings by equalizerViewModel.dspSettings.collectAsStateWithLifecycle()
     val dspTelemetry by equalizerViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val dspBypassedActive by equalizerViewModel.dspBypassedActive.collectAsStateWithLifecycle()
     val activeDevice by equalizerViewModel.activeDevice.collectAsStateWithLifecycle()
     val connectedDevices by equalizerViewModel.connectedDevices.collectAsStateWithLifecycle()
     val deviceAutoSwitch by equalizerViewModel.deviceProfilesAutoSwitch.collectAsStateWithLifecycle()
@@ -210,7 +211,9 @@ fun EqualizerScreen(
                 DspEffectsPanel(
                     dsp = dspSettings,
                     telemetry = dspTelemetry,
-                    onUpdateDsp = { equalizerViewModel.updateAudioDsp(it) }
+                    onUpdateDsp = { equalizerViewModel.updateAudioDsp(it) },
+                    dspBypassedActive = dspBypassedActive,
+                    onReactivateDsp = { equalizerViewModel.reactivateDspAfterError() }
                 )
             } else if (canDsp && activeSection == EqTabSection.DEVICES) {
                 DeviceProfilesPanel(

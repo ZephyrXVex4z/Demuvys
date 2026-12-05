@@ -223,6 +223,7 @@ class SettingsRepository(private val context: Context) {
         val DSP_DITHER_ENABLED = booleanPreferencesKey("dsp_dither_enabled")
         val DSP_DITHER_BITS = intPreferencesKey("dsp_dither_bits")
         val DSP_DITHER_SHAPING = booleanPreferencesKey("dsp_dither_shaping")
+        val DSP_AUDIO_SAFE_MODE = booleanPreferencesKey("dsp_audio_safe_mode")
 
         // Perfiles por tipo de dispositivo
         val DEVICE_PROFILES_AUTO_SWITCH = booleanPreferencesKey("device_profiles_auto_switch")
@@ -343,7 +344,8 @@ class SettingsRepository(private val context: Context) {
             compressorMakeupGainDb = (prefs[Keys.DSP_COMP_MAKEUP] ?: 3.0f).coerceIn(0f, 18f),
             ditherEnabled = prefs[Keys.DSP_DITHER_ENABLED] ?: false,
             ditherTargetBits = (prefs[Keys.DSP_DITHER_BITS] ?: 16).coerceIn(16, 24),
-            ditherNoiseShaping = prefs[Keys.DSP_DITHER_SHAPING] ?: true
+            ditherNoiseShaping = prefs[Keys.DSP_DITHER_SHAPING] ?: true,
+            audioSafeModeEnabled = prefs[Keys.DSP_AUDIO_SAFE_MODE] ?: false
         )
 
         val notifSettings = NotificationCustomizationSettings(
@@ -1220,7 +1222,12 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DSP_DITHER_ENABLED] = d.ditherEnabled
             prefs[Keys.DSP_DITHER_BITS] = d.ditherTargetBits.coerceIn(16, 24)
             prefs[Keys.DSP_DITHER_SHAPING] = d.ditherNoiseShaping
+            prefs[Keys.DSP_AUDIO_SAFE_MODE] = d.audioSafeModeEnabled
         }
+    }
+
+    suspend fun setAudioSafeModeEnabled(enabled: Boolean) {
+        updateAudioDsp { it.copy(audioSafeModeEnabled = enabled) }
     }
 
     suspend fun setDeviceProfilesAutoSwitch(enabled: Boolean) {
