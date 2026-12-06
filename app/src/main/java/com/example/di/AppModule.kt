@@ -106,7 +106,7 @@ val appModule = module {
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
-    single { LibraryScanner(androidContext(), get(), get(), get()) }
+    single { LibraryScanner(androidContext(), get(), get(), get(), get()) }
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 

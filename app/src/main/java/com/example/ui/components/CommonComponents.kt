@@ -728,6 +728,21 @@ fun SongTechnicalInfoDialog(
                         )
                     }
                 }
+                if (!song.lastPlaybackError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Último fallo de ejecución registrado: ${song.lastPlaybackError}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 if (showRatingsBlock) {
                     Spacer(modifier = Modifier.height(6.dp))
                     OnlineRatingsSectionCard(

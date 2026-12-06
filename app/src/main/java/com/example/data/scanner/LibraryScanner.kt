@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import com.example.BuildConfig
 import com.example.data.db.FolderDao
 import com.example.data.db.FolderEntity
 import com.example.data.db.HiddenSongDao
 import com.example.data.db.SongDao
 import com.example.data.db.SongEntity
+import com.example.data.db.SongScanMetadataProjection
+import com.example.data.preferences.SettingsRepository
+import com.example.model.DecoderPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +40,8 @@ class LibraryScanner(
     private val context: Context,
     private val songDao: SongDao,
     private val folderDao: FolderDao,
-    private val hiddenSongDao: HiddenSongDao? = null
+    private val hiddenSongDao: HiddenSongDao? = null,
+    private val settingsRepository: SettingsRepository? = null
 ) {
     private val _scanState = MutableStateFlow(ScanProgressState())
     val scanState: StateFlow<ScanProgressState> = _scanState.asStateFlow()
@@ -103,35 +108,58 @@ class LibraryScanner(
 
         _scanState.value = ScanProgressState(isScanning = true, scannedFiles = 0, currentFolder = "Iniciando...")
         var totalNewAdded = 0
+        var totalUpdatedCount = 0
 
         try {
             // Filtrar carpetas duplicadas/subcarpetas por seguridad antes de escanear
             val uniqueFolders = deduplicateFolderHierarchy(folders)
-            val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
-            val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+            val existingMeta = songDao.getAllScanMetadata()
+            val existingByUri = existingMeta.associateByTo(HashMap(existingMeta.size)) { it.uri }
+            val existingByDocId = HashMap<String, SongScanMetadataProjection>(existingMeta.size)
+            existingMeta.forEach { meta ->
+                extractDocIdFromUri(meta.uri)?.let { docId ->
+                    existingByDocId[docId] = meta
+                }
+            }
             val hiddenUrisGlobal = hiddenSongDao?.getAllUris()?.toHashSet() ?: emptySet()
             val hiddenDocIdsGlobal = hiddenUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
 
+            val currentVersionCode = BuildConfig.VERSION_CODE
+            val lastRescanVersion = settingsRepository?.getLastRescanAppVersion() ?: -1
+            val forceReevaluateExisting = lastRescanVersion != currentVersionCode
+            val decoderPreference = settingsRepository?.getCurrentSettings()?.audioDsp?.decoderPreference
+                ?: DecoderPreference.AUTO
+
             uniqueFolders.forEach { folder ->
                 val treeUri = Uri.parse(folder.treeUri)
-                val added = scanTreeFolder(
+                val (added, updated) = scanTreeFolder(
                     treeUri = treeUri,
                     rootDisplayName = folder.displayName,
-                    existingUrisGlobal = existingUrisGlobal,
-                    existingDocIdsGlobal = existingDocIdsGlobal,
+                    existingByUri = existingByUri,
+                    existingByDocId = existingByDocId,
+                    forceReevaluateExisting = forceReevaluateExisting,
+                    decoderPreference = decoderPreference,
                     hiddenUrisGlobal = hiddenUrisGlobal,
                     hiddenDocIdsGlobal = hiddenDocIdsGlobal
                 )
                 totalNewAdded += added
+                totalUpdatedCount += updated
                 val actualFolderCount = songDao.countSongsInFolder(folder.treeUri)
                 folderDao.updateFolderStats(folder.treeUri, actualFolderCount, System.currentTimeMillis())
             }
 
+            settingsRepository?.setLastRescanAppVersion(currentVersionCode)
+
+            val summary = if (totalUpdatedCount > 0) {
+                "Reescaneo completo: $totalNewAdded pistas nuevas, $totalUpdatedCount actualizadas"
+            } else {
+                "Reescaneo completo: $totalNewAdded pistas nuevas"
+            }
             _scanState.value = ScanProgressState(
                 isScanning = false,
                 scannedFiles = totalNewAdded,
                 currentFolder = "",
-                lastResultSummary = "Reescaneo completo: $totalNewAdded pistas nuevas"
+                lastResultSummary = summary
             )
         } catch (e: Exception) {
             _scanState.value = ScanProgressState(
@@ -155,25 +183,44 @@ class LibraryScanner(
         val displayName = doc?.name ?: "Carpeta"
         _scanState.value = ScanProgressState(isScanning = true, scannedFiles = 0, currentFolder = displayName)
 
-        val existingUrisGlobal = songDao.getAllSongUris().toHashSet()
-        val existingDocIdsGlobal = existingUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
+        val existingMeta = songDao.getAllScanMetadata()
+        val existingByUri = existingMeta.associateByTo(HashMap(existingMeta.size)) { it.uri }
+        val existingByDocId = HashMap<String, SongScanMetadataProjection>(existingMeta.size)
+        existingMeta.forEach { meta ->
+            extractDocIdFromUri(meta.uri)?.let { docId ->
+                existingByDocId[docId] = meta
+            }
+        }
         val hiddenUrisGlobal = hiddenSongDao?.getAllUris()?.toHashSet() ?: emptySet()
         val hiddenDocIdsGlobal = hiddenUrisGlobal.mapNotNullTo(HashSet()) { extractDocIdFromUri(it) }
 
-        val addedCount = scanTreeFolder(
+        val currentVersionCode = BuildConfig.VERSION_CODE
+        val lastRescanVersion = settingsRepository?.getLastRescanAppVersion() ?: -1
+        val forceReevaluateExisting = lastRescanVersion != currentVersionCode
+        val decoderPreference = settingsRepository?.getCurrentSettings()?.audioDsp?.decoderPreference
+            ?: DecoderPreference.AUTO
+
+        val (addedCount, updatedCount) = scanTreeFolder(
             treeUri = treeUri,
             rootDisplayName = displayName,
-            existingUrisGlobal = existingUrisGlobal,
-            existingDocIdsGlobal = existingDocIdsGlobal,
+            existingByUri = existingByUri,
+            existingByDocId = existingByDocId,
+            forceReevaluateExisting = forceReevaluateExisting,
+            decoderPreference = decoderPreference,
             hiddenUrisGlobal = hiddenUrisGlobal,
             hiddenDocIdsGlobal = hiddenDocIdsGlobal
         )
         val actualCount = songDao.countSongsInFolder(treeUriStr)
         folderDao.updateFolderStats(treeUriStr, actualCount, System.currentTimeMillis())
+        val summary = if (updatedCount > 0) {
+            "Escaneadas $addedCount pistas nuevas y $updatedCount actualizadas ($actualCount total en $displayName)"
+        } else {
+            "Escaneadas $addedCount pistas nuevas ($actualCount total en $displayName)"
+        }
         _scanState.value = ScanProgressState(
             isScanning = false,
             scannedFiles = addedCount,
-            lastResultSummary = "Escaneadas $addedCount pistas nuevas ($actualCount total en $displayName)"
+            lastResultSummary = summary
         )
         addedCount
     }
@@ -181,11 +228,13 @@ class LibraryScanner(
     private suspend fun scanTreeFolder(
         treeUri: Uri,
         rootDisplayName: String,
-        existingUrisGlobal: MutableSet<String>,
-        existingDocIdsGlobal: MutableSet<String>,
+        existingByUri: MutableMap<String, SongScanMetadataProjection>,
+        existingByDocId: MutableMap<String, SongScanMetadataProjection>,
+        forceReevaluateExisting: Boolean,
+        decoderPreference: DecoderPreference,
         hiddenUrisGlobal: Set<String> = emptySet(),
         hiddenDocIdsGlobal: Set<String> = emptySet()
-    ): Int {
+    ): Pair<Int, Int> {
         val resolver = context.contentResolver
         val treeUriString = treeUri.toString()
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -196,6 +245,7 @@ class LibraryScanner(
         val discoveredUris = HashSet<String>(512)
         val batchBuffer = ArrayList<SongEntity>(250)
         var newFilesCount = 0
+        var updatedFilesCount = 0
 
         // Cola BFS para recorrido iterativo de todas las subcarpetas (sin desbordamiento de pila)
         val dirQueue = ArrayDeque<Pair<String, String>>()
@@ -267,24 +317,86 @@ class LibraryScanner(
                 if (!isHidden) {
                     discoveredUris.add(uriStr)
                 }
-
-                // Comparar contra ocultas y contra URIs (y documentIds) ya guardados
-                if (isHidden || uriStr in existingUrisGlobal || entry.docId in existingDocIdsGlobal) {
+                if (isHidden) {
                     continue
                 }
 
                 val baseName = entry.name.substringBeforeLast('.').lowercase()
                 val matchingLrcUri = lrcFilesByBaseName[baseName]
 
+                val existing = existingByUri[uriStr] ?: existingByDocId[entry.docId]
+                if (existing != null) {
+                    val needsReevaluation = forceReevaluateExisting ||
+                        entry.size != existing.sizeBytes ||
+                        entry.modified != existing.dateModified
+                    if (!needsReevaluation) {
+                        continue
+                    }
+
+                    val parsed = AudioHeaderParser.parse(
+                        context = context,
+                        uri = entry.uri,
+                        fileName = entry.name,
+                        sizeBytes = entry.size,
+                        decoderPreference = decoderPreference
+                    )
+                    songDao.updateRescannedSongInfo(
+                        songId = existing.id,
+                        fileName = entry.name,
+                        folderPath = currentPath,
+                        durationMs = parsed.durationMs,
+                        sizeBytes = entry.size,
+                        format = parsed.format,
+                        containerFormat = parsed.containerFormat,
+                        codecName = parsed.codecName,
+                        bitDepth = parsed.bitDepth,
+                        sampleRate = parsed.sampleRate,
+                        bitrateKbps = parsed.bitrateKbps,
+                        channels = parsed.channels,
+                        lrcUri = matchingLrcUri,
+                        dateModified = entry.modified,
+                        isPlayable = parsed.isPlayable,
+                        unsupportedReason = parsed.unsupportedReason
+                    )
+                    val updatedProjection = existing.copy(
+                        sizeBytes = entry.size,
+                        dateModified = entry.modified,
+                        isPlayable = parsed.isPlayable,
+                        unsupportedReason = parsed.unsupportedReason,
+                        containerFormat = parsed.containerFormat,
+                        codecName = parsed.codecName
+                    )
+                    existingByUri[uriStr] = updatedProjection
+                    existingByDocId[entry.docId] = updatedProjection
+                    updatedFilesCount++
+                    continue
+                }
+
                 val parsed = AudioHeaderParser.parse(
                     context = context,
                     uri = entry.uri,
                     fileName = entry.name,
-                    sizeBytes = entry.size
+                    sizeBytes = entry.size,
+                    decoderPreference = decoderPreference
                 )
 
-                existingUrisGlobal.add(uriStr)
-                existingDocIdsGlobal.add(entry.docId)
+                val insertedStub = SongScanMetadataProjection(
+                    id = 0L,
+                    uri = uriStr,
+                    sizeBytes = entry.size,
+                    dateModified = entry.modified,
+                    isPlayable = parsed.isPlayable,
+                    unsupportedReason = parsed.unsupportedReason,
+                    containerFormat = parsed.containerFormat,
+                    codecName = parsed.codecName,
+                    durationMs = parsed.durationMs,
+                    bitDepth = parsed.bitDepth,
+                    sampleRate = parsed.sampleRate,
+                    bitrateKbps = parsed.bitrateKbps,
+                    channels = parsed.channels
+                )
+                existingByUri[uriStr] = insertedStub
+                existingByDocId[entry.docId] = insertedStub
 
                 batchBuffer += SongEntity(
                     uri = uriStr,
@@ -345,7 +457,7 @@ class LibraryScanner(
             }
         }
 
-        return newFilesCount
+        return newFilesCount to updatedFilesCount
     }
 
     private fun extractTreeDocId(uri: Uri): String? = runCatching {

@@ -12,6 +12,22 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
+data class SongScanMetadataProjection(
+    val id: Long,
+    val uri: String,
+    val sizeBytes: Long,
+    val dateModified: Long,
+    val isPlayable: Boolean,
+    val unsupportedReason: String?,
+    val containerFormat: String,
+    val codecName: String,
+    val durationMs: Long,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val bitrateKbps: Int,
+    val channels: Int
+)
+
 @Dao
 interface SongDao {
 
@@ -240,6 +256,76 @@ interface SongDao {
 
     @Query("UPDATE songs SET isPlayable = :isPlayable, unsupportedReason = :unsupportedReason WHERE id = :songId")
     suspend fun updatePlayability(songId: Long, isPlayable: Boolean, unsupportedReason: String?)
+
+    @Query("UPDATE songs SET lastPlaybackError = :error, lastPlaybackErrorAt = :errorAt WHERE id = :songId")
+    suspend fun recordPlaybackError(songId: Long, error: String?, errorAt: Long)
+
+    @Query(
+        """
+        UPDATE songs
+        SET isPlayable = 1,
+            unsupportedReason = NULL,
+            lastPlaybackError = NULL,
+            lastPlaybackErrorAt = 0
+        WHERE id = :songId
+        """
+    )
+    suspend fun clearPlaybackFailureAndMarkPlayable(songId: Long)
+
+    @Query("UPDATE songs SET lastPlaybackError = NULL, lastPlaybackErrorAt = 0 WHERE id = :songId")
+    suspend fun clearPlaybackError(songId: Long)
+
+    @Query("SELECT * FROM songs WHERE isPlayable = 0 ORDER BY title COLLATE NOCASE ASC")
+    suspend fun getNonPlayableSongsSnapshot(): List<SongEntity>
+
+    @Query(
+        """
+        SELECT id, uri, sizeBytes, dateModified, isPlayable, unsupportedReason,
+               containerFormat, codecName, durationMs, bitDepth, sampleRate, bitrateKbps, channels
+        FROM songs
+        """
+    )
+    suspend fun getAllScanMetadata(): List<SongScanMetadataProjection>
+
+    @Query(
+        """
+        UPDATE songs SET
+            fileName = :fileName,
+            folderPath = :folderPath,
+            durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END,
+            sizeBytes = :sizeBytes,
+            format = :format,
+            containerFormat = :containerFormat,
+            codecName = :codecName,
+            bitDepth = :bitDepth,
+            sampleRate = :sampleRate,
+            bitrateKbps = :bitrateKbps,
+            channels = :channels,
+            lrcUri = COALESCE(:lrcUri, lrcUri),
+            dateModified = :dateModified,
+            isPlayable = :isPlayable,
+            unsupportedReason = :unsupportedReason
+        WHERE id = :songId
+        """
+    )
+    suspend fun updateRescannedSongInfo(
+        songId: Long,
+        fileName: String,
+        folderPath: String,
+        durationMs: Long,
+        sizeBytes: Long,
+        format: String,
+        containerFormat: String,
+        codecName: String,
+        bitDepth: Int,
+        sampleRate: Int,
+        bitrateKbps: Int,
+        channels: Int,
+        lrcUri: String?,
+        dateModified: Long,
+        isPlayable: Boolean,
+        unsupportedReason: String?
+    )
 
     @Query(
         """

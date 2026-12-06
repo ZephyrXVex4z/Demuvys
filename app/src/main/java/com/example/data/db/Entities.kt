@@ -93,7 +93,9 @@ data class SongEntity(
     val containerFormat: String = "",
     val codecName: String = "",
     val isPlayable: Boolean = true,
-    val unsupportedReason: String? = null
+    val unsupportedReason: String? = null,
+    val lastPlaybackError: String? = null,
+    val lastPlaybackErrorAt: Long = 0L
 ) {
     fun toDomain(): Song = Song(
         id = id,
@@ -129,7 +131,9 @@ data class SongEntity(
         containerFormat = containerFormat,
         codecName = codecName,
         isPlayable = isPlayable,
-        unsupportedReason = unsupportedReason
+        unsupportedReason = unsupportedReason,
+        lastPlaybackError = lastPlaybackError,
+        lastPlaybackErrorAt = lastPlaybackErrorAt
     )
 
     companion object {
@@ -167,7 +171,9 @@ data class SongEntity(
             containerFormat = song.containerFormat,
             codecName = song.codecName,
             isPlayable = song.isPlayable,
-            unsupportedReason = song.unsupportedReason
+            unsupportedReason = song.unsupportedReason,
+            lastPlaybackError = song.lastPlaybackError,
+            lastPlaybackErrorAt = song.lastPlaybackErrorAt
         )
     }
 }
@@ -884,6 +890,8 @@ data class HiddenSongEntity(
     val codecName: String = "",
     val isPlayable: Boolean = true,
     val unsupportedReason: String? = null,
+    val lastPlaybackError: String? = null,
+    val lastPlaybackErrorAt: Long = 0L,
     val playlistRefsJson: String = "[]",
     val historyRefsJson: String = "[]",
     val hiddenAt: Long = System.currentTimeMillis()
@@ -922,7 +930,9 @@ data class HiddenSongEntity(
         containerFormat = containerFormat,
         codecName = codecName,
         isPlayable = isPlayable,
-        unsupportedReason = unsupportedReason
+        unsupportedReason = unsupportedReason,
+        lastPlaybackError = lastPlaybackError,
+        lastPlaybackErrorAt = lastPlaybackErrorAt
     )
 
     fun toDomainSong(): Song = toSongEntity(overrideId = originalSongId).toDomain()
@@ -968,6 +978,8 @@ data class HiddenSongEntity(
             codecName = song.codecName,
             isPlayable = song.isPlayable,
             unsupportedReason = song.unsupportedReason,
+            lastPlaybackError = song.lastPlaybackError,
+            lastPlaybackErrorAt = song.lastPlaybackErrorAt,
             playlistRefsJson = HiddenSnapshotCodec.encodePlaylistRefs(playlistRefs),
             historyRefsJson = HiddenSnapshotCodec.encodeHistoryRefs(historyRefs),
             hiddenAt = hiddenAt

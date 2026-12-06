@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.PlayabilityAttemptPrompt
 import com.example.data.scanner.PlaybackFailureNotice
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
@@ -239,6 +240,7 @@ private fun ZephyrRootApp(
     var showRootCapOverrideDialog by remember { mutableStateOf(false) }
     var rootCapOverrideError by remember { mutableStateOf<String?>(null) }
     var activePlaybackFailure by remember { mutableStateOf<PlaybackFailureNotice?>(null) }
+    var activePlayabilityPrompt by remember { mutableStateOf<PlayabilityAttemptPrompt?>(null) }
     val rootContext = LocalContext.current
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -322,6 +324,11 @@ private fun ZephyrRootApp(
     LaunchedEffect(Unit) {
         playerViewModel.playbackFailureNotices.collect { notice ->
             activePlaybackFailure = notice
+        }
+    }
+    LaunchedEffect(Unit) {
+        playerViewModel.playabilityPromptRequests.collect { prompt ->
+            activePlayabilityPrompt = prompt
         }
     }
     LaunchedEffect(Unit) {
@@ -918,6 +925,66 @@ private fun ZephyrRootApp(
                         modifier = Modifier.testTag("dismiss_playback_diagnostic_button")
                     ) {
                         Text("Cerrar")
+                    }
+                }
+            )
+        }
+
+        activePlayabilityPrompt?.let { prompt ->
+            AlertDialog(
+                onDismissRequest = { activePlayabilityPrompt = null },
+                title = {
+                    Text(
+                        text = "Pista marcada como no reproducible",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = prompt.song.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = prompt.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        Text(
+                            text = "¿Quieres intentar reproducirla de todos modos? Si la reproducción inicia correctamente, la marca se quitará automáticamente.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            playerViewModel.confirmPlayMarkedSong(prompt)
+                            activePlayabilityPrompt = null
+                        },
+                        modifier = Modifier.testTag("try_play_marked_anyway_button")
+                    ) {
+                        Text("Intentar de todos modos")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { activePlayabilityPrompt = null },
+                        modifier = Modifier.testTag("cancel_play_marked_button")
+                    ) {
+                        Text("Cancelar")
                     }
                 }
             )

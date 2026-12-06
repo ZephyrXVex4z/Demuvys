@@ -374,7 +374,7 @@ class FluencyAndLyricsOptimizationRobolectricTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbName)
-            .addMigrations(ZephyrDatabase.MIGRATION_14_15)
+            .addMigrations(ZephyrDatabase.MIGRATION_14_15, ZephyrDatabase.MIGRATION_15_16)
             .allowMainThreadQueries()
             .build()
 

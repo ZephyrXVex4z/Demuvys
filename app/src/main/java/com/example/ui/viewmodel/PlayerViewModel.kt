@@ -9,6 +9,7 @@ import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
 import com.example.audio.HearingProtectionManager
 import com.example.audio.OfflineLufsReport
+import com.example.audio.PlayabilityAttemptPrompt
 import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.cast.ZephyrCastManager
@@ -118,6 +119,7 @@ class PlayerViewModel(
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
     val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = playbackController.playbackFailureNotices
+    val playabilityPromptRequests: SharedFlow<PlayabilityAttemptPrompt> = playbackController.playabilityPromptRequests
     val dspAutoBypassNotices: SharedFlow<String> = playbackController.dspAutoBypassNotices
     val dspBypassedActive: StateFlow<Boolean> = playbackController.dspBypassedActive
     val dspSettings: StateFlow<AudioDspSettings> = playbackController.dspSettings
@@ -286,6 +288,7 @@ class PlayerViewModel(
     fun cycleRepeat() = playbackController.cycleRepeatMode()
 
     fun jumpToQueueIndex(index: Int) = playbackController.jumpToQueueIndex(index)
+    fun confirmPlayMarkedSong(prompt: PlayabilityAttemptPrompt) = playbackController.confirmPlayMarkedSong(prompt)
     fun removeFromQueue(index: Int) = playbackController.removeFromQueue(index)
     fun moveQueueItem(from: Int, to: Int) = playbackController.moveQueueItem(from, to)
     fun clearQueue() = playbackController.clearQueue()

@@ -187,6 +187,12 @@ class SettingsViewModel(
     private val _backupStatus = MutableStateFlow<String?>(null)
     val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
 
+    private val _libraryPlayabilityResetStatus = MutableStateFlow<String?>(null)
+    val libraryPlayabilityResetStatus: StateFlow<String?> = _libraryPlayabilityResetStatus.asStateFlow()
+
+    private val _isResettingPlayability = MutableStateFlow(false)
+    val isResettingPlayability: StateFlow<Boolean> = _isResettingPlayability.asStateFlow()
+
     private val _localBackups = MutableStateFlow<List<String>>(emptyList())
     val localBackups: StateFlow<List<String>> = _localBackups.asStateFlow()
 
@@ -1668,5 +1674,43 @@ class SettingsViewModel(
             val res = mgr.clearExposureStats()
             _hearingFeedback.value = res.message
         }
+    }
+
+    // ==========================================
+    // Re-evaluación de canciones marcadas como no reproducibles
+    // ==========================================
+
+    fun resetNonPlayableSongs() {
+        if (_isResettingPlayability.value) return
+        viewModelScope.launch {
+            _isResettingPlayability.value = true
+            try {
+                val report = libraryRepository.resetNonPlayableSongs()
+                playbackController.refreshQueuePlayabilityFromLibrary()
+                _libraryPlayabilityResetStatus.value = when {
+                    report.evaluatedCount == 0 ->
+                        "No hay canciones marcadas como no reproducibles en tu biblioteca."
+                    report.restoredCount > 0 -> {
+                        val extras = buildList {
+                            if (report.stillUnsupportedCount > 0) add("${report.stillUnsupportedCount} con error definitivo")
+                            if (report.inaccessibleCount > 0) add("${report.inaccessibleCount} inaccesible(s)")
+                        }.joinToString(" • ")
+                        val suffix = if (extras.isNotBlank()) " ($extras)" else ""
+                        "Restablecidas ${report.restoredCount} de ${report.evaluatedCount} canciones$suffix."
+                    }
+                    else ->
+                        "Re-evaluadas ${report.evaluatedCount} canciones: todas mantienen error definitivo de cabecera/DRM o son inaccesibles."
+                }
+            } catch (t: Throwable) {
+                _libraryPlayabilityResetStatus.value =
+                    "Error al restablecer canciones: ${t.message ?: "fallo inesperado"}"
+            } finally {
+                _isResettingPlayability.value = false
+            }
+        }
+    }
+
+    fun clearLibraryPlayabilityResetStatus() {
+        _libraryPlayabilityResetStatus.value = null
     }
 }

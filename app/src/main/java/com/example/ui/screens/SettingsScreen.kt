@@ -158,6 +158,8 @@ fun SettingsScreen(
     val castUiState by settingsViewModel.castUiState.collectAsStateWithLifecycle()
     val hearingProtectionState by settingsViewModel.hearingProtectionState.collectAsStateWithLifecycle()
     val hearingFeedback by settingsViewModel.hearingFeedback.collectAsStateWithLifecycle()
+    val isResettingPlayability by settingsViewModel.isResettingPlayability.collectAsStateWithLifecycle()
+    val libraryPlayabilityResetStatus by settingsViewModel.libraryPlayabilityResetStatus.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     val canCast = caps.isEnabled(CapabilityIds.CAST_STREAMING)
     val canSafeVolumeAdvanced = caps.isEnabled(CapabilityIds.SAFE_VOLUME_ADVANCED)
@@ -733,7 +735,9 @@ fun SettingsScreen(
                             artworkCacheBytes = artworkCacheBytes,
                             settingsViewModel = settingsViewModel,
                             hiddenSongsCount = hiddenSongsCount,
-                            onOpenHiddenSongs = { showHiddenSongsPage = true }
+                            onOpenHiddenSongs = { showHiddenSongsPage = true },
+                            isResettingPlayability = isResettingPlayability,
+                            playabilityResetStatus = libraryPlayabilityResetStatus
                         )
 
                         SettingsCategory.TERMINAL -> TerminalSettingsSubscreen(

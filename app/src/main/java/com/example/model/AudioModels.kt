@@ -86,7 +86,9 @@ data class Song(
     val containerFormat: String = "",
     val codecName: String = "",
     val isPlayable: Boolean = true,
-    val unsupportedReason: String? = null
+    val unsupportedReason: String? = null,
+    val lastPlaybackError: String? = null,
+    val lastPlaybackErrorAt: Long = 0L
 ) {
     fun formatInfo(): AudioFormatInfo = AudioFormatInfo(
         format = format,

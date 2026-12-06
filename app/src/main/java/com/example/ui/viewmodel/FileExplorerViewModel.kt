@@ -207,11 +207,6 @@ class FileExplorerViewModel(
                 _events.tryEmit("No se pudo abrir '${item.name}'.")
                 return@launch
             }
-            if (!targetSong.isPlayable) {
-                val reason = targetSong.unsupportedReason ?: "códec no compatible (${targetSong.codecName})"
-                _events.tryEmit("No compatible: $reason")
-                return@launch
-            }
             val queue = if (allAudioInFolder.size <= 1) {
                 listOf(targetSong)
             } else {
@@ -220,8 +215,10 @@ class FileExplorerViewModel(
                     if (idx == startIdx) targetSong else buildLightweightQueueSong(entry)
                 }
             }
+            if (targetSong.isPlayable) {
+                _events.tryEmit("Reproduciendo: ${targetSong.title}")
+            }
             playbackController.playQueue(queue, startIndex = if (queue.size == 1) 0 else startIdx)
-            _events.tryEmit("Reproduciendo: ${targetSong.title}")
         }
     }
 

@@ -124,6 +124,7 @@ class SettingsRepository(private val context: Context) {
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val GAPLESS_ENABLED = booleanPreferencesKey("gapless_enabled")
         val AUTO_SCAN_ON_LAUNCH = booleanPreferencesKey("auto_scan_on_launch")
+        val LAST_RESCAN_APP_VERSION = intPreferencesKey("last_rescan_app_version")
         val SHOW_VISUALIZER = booleanPreferencesKey("show_visualizer")
         val STARTUP_SCRIPT_NAME = stringPreferencesKey("startup_script_name")
 
@@ -621,6 +622,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAutoScanOnLaunch(enabled: Boolean) {
         context.zephyrDataStore.edit { it[Keys.AUTO_SCAN_ON_LAUNCH] = enabled }
+    }
+
+    suspend fun getLastRescanAppVersion(): Int =
+        context.zephyrDataStore.data.map { it[Keys.LAST_RESCAN_APP_VERSION] ?: -1 }.first()
+
+    suspend fun setLastRescanAppVersion(versionCode: Int) {
+        context.zephyrDataStore.edit { it[Keys.LAST_RESCAN_APP_VERSION] = versionCode }
     }
 
     suspend fun setShowVisualizer(enabled: Boolean) {

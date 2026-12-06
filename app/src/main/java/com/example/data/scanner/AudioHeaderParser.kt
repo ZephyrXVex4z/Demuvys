@@ -6,6 +6,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import com.example.model.DecoderPreference
 import com.example.model.ReplayGainMetadata
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -77,11 +78,58 @@ object AudioHeaderParser {
         return normalizedMime.startsWith("audio/") || normalizedMime in extraAudioMimeTypes
     }
 
+    fun isDefinitiveUnsupportedReason(reason: String?): Boolean {
+        val raw = reason?.trim()?.lowercase() ?: return false
+        if (raw.isEmpty()) return false
+        val isPlaybackError = listOf(
+            "audio_track",
+            "audiotrack",
+            "unhandled",
+            "sink",
+            "dsp",
+            "audioprocessor",
+            "error_code_",
+            "error de salida",
+            "error al reproducir",
+            "decodificador no disponible",
+            "fallo de decodificaci",
+            "media3",
+            "mediacodec",
+            "códec o contenedor no soportado",
+            "codec o contenedor no soportado"
+        ).any { it in raw }
+        if (isPlaybackError) return false
+
+        return listOf(
+            "drm",
+            ".m4p",
+            "dañad",
+            "truncad",
+            "incompleto",
+            "malformado",
+            "sin pista de audio",
+            "midi (",
+            "dsdiff comprimido",
+            "wma / asf",
+            "monkey's audio",
+            "wavpack",
+            "true audio",
+            "dts suelto",
+            "aiff-c",
+            "perfil aac no soportado",
+            "en m4a no soportado",
+            "alac incompatible",
+            "archivo demasiado pequeño",
+            "archivo demasiado corto"
+        ).any { it in raw }
+    }
+
     fun parse(
         context: Context,
         uri: Uri,
         fileName: String,
-        sizeBytes: Long
+        sizeBytes: Long,
+        decoderPreference: DecoderPreference = DecoderPreference.AUTO
     ): ParsedAudioMetadata {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         val headBytes = runCatching {
@@ -91,7 +139,7 @@ object AudioHeaderParser {
         }.getOrNull() ?: ByteArray(0)
 
         if (M4aDiagnostics.isMp4Container(headBytes, ext)) {
-            val deep = M4aDiagnostics.inspectUri(context, uri, fileName, sizeBytes)
+            val deep = M4aDiagnostics.inspectUri(context, uri, fileName, sizeBytes, decoderPreference)
             if (deep != null) {
                 return mergeMp4InspectionWithMetadata(
                     deep = deep,

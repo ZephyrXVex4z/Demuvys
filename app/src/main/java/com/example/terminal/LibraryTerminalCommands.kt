@@ -32,11 +32,11 @@ object LibraryTerminalCommands {
 
     private class LibraryCommand : TerminalCommand {
         override val name = "library"
-        override val syntax = "library <stats|quality|duplicates|incomplete|missing|broken|prune|recent|top>"
+        override val syntax = "library <stats|quality|duplicates|incomplete|missing|broken|prune|resetplayable|recent|top>"
         override val description = "Estadísticas de escucha, diagnóstico offline y salud de la biblioteca."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("stats", "quality", "duplicates", "incomplete", "missing", "broken", "prune", "recent", "top")
+            1 -> listOf("stats", "quality", "duplicates", "incomplete", "missing", "broken", "prune", "resetplayable", "recent", "top")
                 .filter { it.startsWith(args[0].lowercase()) }
             else -> emptyList()
         }
@@ -164,6 +164,24 @@ object LibraryTerminalCommands {
                     val ids = broken.map { it.song.id }
                     ctx.libraryRepository.removeSongsByIds(ids)
                     CommandResult("Limpieza completada: ${ids.size} registros inaccesibles/dañados eliminados de Room.")
+                }
+
+                "resetplayable" -> {
+                    val report = ctx.libraryRepository.resetNonPlayableSongs()
+                    ctx.playbackController.refreshQueuePlayabilityFromLibrary()
+                    if (report.evaluatedCount == 0) {
+                        return CommandResult("No había canciones marcadas como no reproducibles.")
+                    }
+                    val text = buildString {
+                        appendLine("=== Restablecer canciones no reproducibles ===")
+                        appendLine("Evaluadas: ${report.evaluatedCount}")
+                        appendLine("Restablecidas como reproducibles: ${report.restoredCount}")
+                        appendLine("Siguen incompatibles (cabecera/códec): ${report.stillUnsupportedCount}")
+                        if (report.inaccessibleCount > 0) {
+                            appendLine("Inaccesibles en almacenamiento: ${report.inaccessibleCount}")
+                        }
+                    }.trimEnd()
+                    CommandResult(text)
                 }
 
                 "recent" -> {

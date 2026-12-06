@@ -37,6 +37,7 @@ import com.example.data.db.SongRatingEntity
 import com.example.data.db.ZephyrDatabase
 import com.example.model.ScrobbleEntry
 import com.example.model.ScrobblerLogFormatter
+import com.example.data.scanner.AudioHeaderParser
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.BatchAudioMetadataEdit
@@ -45,6 +46,7 @@ import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.ScanProgressState
 import com.example.data.scanner.TagEditOutcome
 import com.example.data.preferences.SettingsRepository
+import com.example.model.DecoderPreference
 import com.example.model.LyricsQualityType
 import com.example.model.LyricsVersionChoice
 import com.example.model.OnlineLyricsMode
@@ -142,6 +144,16 @@ data class BatchDeleteResult(
     val failedSongsForHideFallback: List<Song>
         get() = results.filter { !it.deleted && it.canOfferHideFallback }.map { it.song }
 }
+
+/**
+ * Resultado de re-evaluar las canciones marcadas como no reproducibles mediante [AudioHeaderParser].
+ */
+data class ResetPlayabilityReport(
+    val evaluatedCount: Int = 0,
+    val restoredCount: Int = 0,
+    val stillUnsupportedCount: Int = 0,
+    val inaccessibleCount: Int = 0
+)
 
 /**
  * Repositorio central de la biblioteca musical local (Room + SAF Scanner + Historial + Playlists Inteligentes + Editor de Metadatos + LRC).
@@ -615,6 +627,17 @@ class LibraryRepository(
         }
     }
 
+    suspend fun findSongsByUrisSnapshot(uris: List<String>): Map<String, Song> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext emptyMap()
+        val foundMap = HashMap<String, Song>(uris.size)
+        uris.distinct().chunked(400).forEach { chunk ->
+            songDao.getSongsByUris(chunk).forEach { entity ->
+                foundMap[entity.uri] = entity.toDomain()
+            }
+        }
+        foundMap
+    }
+
     fun isUriAccessible(uriStr: String): Boolean {
         return runCatching {
             val uri = Uri.parse(uriStr)
@@ -637,6 +660,66 @@ class LibraryRepository(
         if (songId > 0L) {
             songDao.updatePlayability(songId, isPlayable, unsupportedReason)
         }
+    }
+
+    suspend fun recordPlaybackError(
+        songId: Long,
+        error: String?,
+        errorAt: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        if (songId > 0L) {
+            songDao.recordPlaybackError(songId, error, errorAt)
+        }
+    }
+
+    suspend fun clearPlaybackFailureAndMarkPlayable(songId: Long) = withContext(Dispatchers.IO) {
+        if (songId > 0L) {
+            songDao.clearPlaybackFailureAndMarkPlayable(songId)
+        }
+    }
+
+    /**
+     * Re-evalúa únicamente con [AudioHeaderParser] todas las canciones actualmente marcadas
+     * (`isPlayable = 0`) sin alterar favoritos, calificaciones, historial ni playlists.
+     */
+    suspend fun resetNonPlayableSongs(): ResetPlayabilityReport = withContext(Dispatchers.IO) {
+        val marked = songDao.getNonPlayableSongsSnapshot()
+        if (marked.isEmpty()) return@withContext ResetPlayabilityReport()
+
+        val decoderPref = settingsRepository?.getCurrentSettings()?.audioDsp?.decoderPreference
+            ?: DecoderPreference.AUTO
+        var restored = 0
+        var stillUnsupported = 0
+        var inaccessible = 0
+
+        for (entity in marked) {
+            val uri = Uri.parse(entity.uri)
+            if (!isUriAccessible(entity.uri)) {
+                inaccessible++
+                continue
+            }
+            val parsed = AudioHeaderParser.parse(
+                context = context,
+                uri = uri,
+                fileName = entity.fileName,
+                sizeBytes = entity.sizeBytes,
+                decoderPreference = decoderPref
+            )
+            if (parsed.isPlayable) {
+                songDao.clearPlaybackFailureAndMarkPlayable(entity.id)
+                restored++
+            } else {
+                songDao.updatePlayability(entity.id, false, parsed.unsupportedReason)
+                stillUnsupported++
+            }
+        }
+
+        ResetPlayabilityReport(
+            evaluatedCount = marked.size,
+            restoredCount = restored,
+            stillUnsupportedCount = stillUnsupported,
+            inaccessibleCount = inaccessible
+        )
     }
 
     // ==========================================

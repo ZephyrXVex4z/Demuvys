@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -343,7 +344,9 @@ internal fun LibrarySettingsSubscreen(
     artworkCacheBytes: Long,
     settingsViewModel: SettingsViewModel,
     hiddenSongsCount: Int = 0,
-    onOpenHiddenSongs: () -> Unit = {}
+    onOpenHiddenSongs: () -> Unit = {},
+    isResettingPlayability: Boolean = false,
+    playabilityResetStatus: String? = null
 ) {
     SettingsSectionCard(title = "Escaneo y Carpetas") {
         SettingSwitchRow(
@@ -357,6 +360,51 @@ internal fun LibrarySettingsSubscreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Reproducción y compatibilidad",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "Re-evalúa canciones marcadas como no reproducibles usando la cabecera real del archivo (sin borrar favoritos, playlists ni historial).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(
+            onClick = { settingsViewModel.resetNonPlayableSongs() },
+            enabled = !isResettingPlayability,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_reset_non_playable_button")
+        ) {
+            if (isResettingPlayability) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Re-evaluando canciones...")
+            } else {
+                AppVectorIcon(AppIcon.REFRESH, contentDescription = null, size = 16.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Restablecer canciones no reproducibles")
+            }
+        }
+        if (!playabilityResetStatus.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = playabilityResetStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
     }
 
     SettingsSectionCard(title = "Canciones ocultas") {

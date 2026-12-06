@@ -36,7 +36,7 @@ import com.example.model.DefaultSmartPlaylists
         SongRatingEntity::class,
         OnlineRatingCacheEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -553,6 +553,76 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v15 a v16:
+         * - Añade columnas `lastPlaybackError` y `lastPlaybackErrorAt` a `songs` y `hidden_songs`
+         *   para registrar fallos de ejecución sin bloquear canciones con `isPlayable = 0`.
+         * - Restablece una sola vez (`isPlayable = 1`, `unsupportedReason = NULL`) en canciones
+         *   marcadas previamente por errores de reproducción (AudioTrack, DSP, sink, Media3,
+         *   decodificador, etc.) preservando intactos favoritos, calificaciones, historial y playlists,
+         *   y manteniendo `isPlayable = 0` únicamente en fallos definitivos del analizador de cabecera.
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `lastPlaybackError` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `lastPlaybackErrorAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `hidden_songs` ADD COLUMN `lastPlaybackError` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `hidden_songs` ADD COLUMN `lastPlaybackErrorAt` INTEGER NOT NULL DEFAULT 0")
+
+                val resetCondition = """
+                    isPlayable = 0
+                    AND (
+                        unsupportedReason IS NULL
+                        OR TRIM(unsupportedReason) = ''
+                        OR (
+                            LOWER(unsupportedReason) NOT LIKE '%drm%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%.m4p%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%dañad%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%truncad%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%incompleto%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%malformado%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%sin pista de audio%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%midi (%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%dsdiff comprimido%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%wma / asf%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%monkey''s audio%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%wavpack%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%true audio%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%dts suelto%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%aiff-c%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%perfil aac no soportado%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%en m4a no soportado%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%alac incompatible%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%archivo demasiado pequeño%'
+                            AND LOWER(unsupportedReason) NOT LIKE '%archivo demasiado corto%'
+                        )
+                        OR LOWER(unsupportedReason) LIKE '%audio_track%'
+                        OR LOWER(unsupportedReason) LIKE '%audiotrack%'
+                        OR LOWER(unsupportedReason) LIKE '%unhandled%'
+                        OR LOWER(unsupportedReason) LIKE '%sink%'
+                        OR LOWER(unsupportedReason) LIKE '%dsp%'
+                        OR LOWER(unsupportedReason) LIKE '%audioprocessor%'
+                        OR LOWER(unsupportedReason) LIKE '%error_code_%'
+                        OR LOWER(unsupportedReason) LIKE '%error de salida%'
+                        OR LOWER(unsupportedReason) LIKE '%error al reproducir%'
+                        OR LOWER(unsupportedReason) LIKE '%decodificador no disponible%'
+                        OR LOWER(unsupportedReason) LIKE '%fallo de decodificaci%'
+                        OR LOWER(unsupportedReason) LIKE '%media3%'
+                        OR LOWER(unsupportedReason) LIKE '%mediacodec%'
+                        OR LOWER(unsupportedReason) LIKE '%códec o contenedor no soportado%'
+                        OR LOWER(unsupportedReason) LIKE '%codec o contenedor no soportado%'
+                    )
+                """.trimIndent()
+
+                db.execSQL(
+                    "UPDATE `songs` SET `isPlayable` = 1, `unsupportedReason` = NULL WHERE $resetCondition"
+                )
+                db.execSQL(
+                    "UPDATE `hidden_songs` SET `isPlayable` = 1, `unsupportedReason` = NULL WHERE $resetCondition"
+                )
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -573,7 +643,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
-                    MIGRATION_14_15
+                    MIGRATION_14_15,
+                    MIGRATION_15_16
                 )
                 .build()
         }
