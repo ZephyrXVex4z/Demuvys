@@ -28,4 +28,7 @@
     <string name="cast_wrong_wifi">Conéctate a la misma red Wi-Fi que tu dispositivo Cast para transmitir.</string>
     <string name="cast_connection_lost">Se perdió la conexión con el dispositivo Cast.</string>
     <string name="cast_server_blocked">El puerto del servidor HTTP local está bloqueado o no es accesible en esta red.</string>
+    <string name="notification_channel_updates">Actualizaciones de MuZicBit</string>
+    <string name="notification_channel_updates_desc">Avisos semanales opcionales cuando hay una nueva versión disponible</string>
+    <string name="about_offline_disclosure">100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm)</string>
 </resources>

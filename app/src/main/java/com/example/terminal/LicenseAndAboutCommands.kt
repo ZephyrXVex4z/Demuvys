@@ -3,6 +3,7 @@ package com.example.terminal
 
 import com.example.BuildConfig
 import com.example.model.LicenseCatalog
+import com.example.model.OFFLINE_OPTIONAL_DISCLOSURE
 
 /**
  * Comandos `about` y `license` de MuZicBit Shell para mostrar créditos propietarios
@@ -26,6 +27,7 @@ object LicenseAndAboutCommands {
                 appendLine(LicenseCatalog.CREDITS_MAKER)
                 appendLine(LicenseCatalog.COPYRIGHT_LINE)
                 appendLine("Modelo de licencia: Software propietario (distribución exclusiva desde el sitio web oficial).")
+                appendLine("Privacidad de red: $OFFLINE_OPTIONAL_DISCLOSURE")
                 appendLine("Motor de audio: Media3 AudioSink 32-bit Float + DSP paramétrico propio.")
                 appendLine("Tipografías y bibliotecas de terceros: ${LicenseCatalog.allThirdPartyNotices.size} avisos registrados offline.")
                 append("Usa `license` para leer la licencia de MuZicBit o `license third-party` para listar componentes de terceros.")

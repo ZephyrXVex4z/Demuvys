@@ -669,6 +669,7 @@ class ZephyrBackupManager(
         put("onlineRatingSettings", JSONObject(com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)))
         put("castSettings", com.example.model.CastSettingsCodec.encode(s.castSettings))
         put("hearingProtection", com.example.model.HearingProtectionCodec.encodeSettings(s.hearingProtection, stripPinForBackup = true))
+        put("appUpdate", com.example.model.AppUpdateSettingsCodec.encode(s.appUpdate, includeCachedResponse = false))
         put("showLicenseOnFirstLaunch", s.showLicenseOnFirstLaunch)
         put("hasAcceptedLicense", s.hasAcceptedLicense)
     }
@@ -721,6 +722,9 @@ class ZephyrBackupManager(
                 pinHash = ""
             )
         } ?: com.example.model.HearingProtectionSettings()
+        val appUpdate = obj.optJSONObject("appUpdate")?.let {
+            com.example.model.AppUpdateSettingsCodec.decode(it)
+        } ?: com.example.model.AppUpdateSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -780,6 +784,7 @@ class ZephyrBackupManager(
             onlineRatingSettings = onlineRatingSettings,
             castSettings = castSettings,
             hearingProtection = hearingProtection,
+            appUpdate = appUpdate,
             showLicenseOnFirstLaunch = obj.optBoolean("showLicenseOnFirstLaunch", false),
             hasAcceptedLicense = obj.optBoolean("hasAcceptedLicense", false)
         )

@@ -4,7 +4,7 @@
 **© 2026 Zephyr. Todos los derechos reservados.**  
 Licencia: **Software propietario, todos los derechos reservados** (distribución exclusiva desde el sitio web oficial).
 
-MuZicBit es un reproductor de música local **100% offline salvo funciones opcionales de red** (letras, fuentes o metadatos activables manualmente por el usuario; sin telemetría ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
+MuZicBit es un reproductor de música local **100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm)** (sin telemetría, cookies ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
 
 ---
 
@@ -80,6 +80,13 @@ MuZicBit es un reproductor de música local **100% offline salvo funciones opcio
    - **Protección contra picos y saltos**: presets rápidos (**Seguro**, **Equilibrado**, **Sin límite** con confirmación), limitador anti-clipping, normalización LUFS, **Modo noche** (compresión suave con restauración del compresor previo), **Arranque suave** (`1–3 s` / `Off`) y **Volumen seguro al conectar auriculares**.
    - **Estimación de exposición local y bloqueo con PIN**: gráficos de barras diarios y semanales (7 días) por dispositivo y banda de volumen (`Bajo <50%`, `Moderado 50–70%`, `Alto >70%`), recordatorios diarios silenciables (`Silenciar avisos hoy`) y bloqueo opcional con PIN numérico (hash SHA-256 con salt). *Nota: Es una estimación basada en el volumen del dispositivo; el nivel real depende de tus auriculares. No es un dispositivo médico.*
    - **Terminal**: `safevolume status|on|off|cap <salida> <30-100>|preset <nombre>|stats|night|softstart|override|unlock`.
+
+8. **Avisos opcionales de nueva versión**
+   - **Privacidad total y consentimiento explícito**: al iniciar pregunta si deseas activar los avisos (`"¿Quieres que MuZicBit te avise cuando haya una nueva versión?"` con **Sí / No**). Realiza únicamente un `GET` HTTPS simple sin cookies ni identificadores personales hacia `https://musicfile.site/MuZicBit/version.json`, verificando estrictamente que `apkUrl` y `pageUrl` compartan el mismo host HTTPS.
+   - **Control completo en Ajustes → Acerca de**: botón **"Buscar actualizaciones ahora"**, intervalo configurable (cada 24 h por defecto), opción **Solo Wi-Fi**, insignia discreta cuando hay versión nueva, diálogo con **"Descargar"**, **"Más tarde"** y **"Omitir esta versión"** (oculto si la versión es inferior a `minSupportedVersionCode`, sin bloquear la reproducción) y respuesta cacheada para consulta offline.
+   - **Notificación semanal opcional (desactivada por defecto)**: mediante `WorkManager`; solo solicita `POST_NOTIFICATIONS` si la activas expresamente.
+   - **Instalación dentro de la app (solo modo Avanzado)**: descarga verificada contra `sizeBytes` y `sha256` en almacenamiento privado (`FileProvider`), borrando inmediatamente cualquier archivo si falla la integridad o tras completar la actualización.
+   - **Terminal**: `update check on|off|now|status|url <dirección>`.
 
 ---
 

@@ -36,21 +36,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.audio.OfflineLufsReport
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
+import com.example.model.ALLOWED_UPDATE_INTERVAL_HOURS
 import com.example.model.AppIcon
+import com.example.model.AppUpdateUiState
 import com.example.model.BuiltInFontCatalog
 import com.example.model.ConfigSnapshotSummary
+import com.example.model.DEFAULT_UPDATE_VERSION_URL
 import com.example.model.DecoderPreference
 import com.example.model.DetailCoverStyle
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LufsTelemetry
+import com.example.model.OFFLINE_OPTIONAL_DISCLOSURE
 import com.example.model.PerformanceMode
 import com.example.model.RatingDisplayMode
 import com.example.model.Song
@@ -1328,9 +1342,69 @@ internal fun BackupAndDataSettingsSubscreen(
 internal fun AboutSettingsSubscreen(
     settings: UserSettings,
     settingsViewModel: SettingsViewModel,
+    appUpdateUiState: AppUpdateUiState = AppUpdateUiState(),
+    updateConfigFeedback: String? = null,
+    canAdvancedUpdates: Boolean = false,
     onOpenProprietaryLicense: () -> Unit,
     onOpenThirdPartyLicenses: () -> Unit
 ) {
+    AboutSettingsSubscreenContent(
+        settings = settings,
+        appUpdateUiState = appUpdateUiState,
+        updateConfigFeedback = updateConfigFeedback,
+        canAdvancedUpdates = canAdvancedUpdates,
+        onOpenProprietaryLicense = onOpenProprietaryLicense,
+        onOpenThirdPartyLicenses = onOpenThirdPartyLicenses,
+        onClearUpdateFeedback = { settingsViewModel.clearUpdateConfigFeedback() },
+        onCheckUpdatesNow = { settingsViewModel.checkForUpdatesNow() },
+        onOpenUpdateDialog = { settingsViewModel.openUpdatePromptDialog() },
+        onSetUpdateEnabled = { settingsViewModel.setUpdateCheckEnabled(it) },
+        onSetUpdateIntervalHours = { settingsViewModel.setUpdateIntervalHours(it) },
+        onSetUpdateWifiOnly = { settingsViewModel.setUpdateWifiOnly(it) },
+        onSetWeeklyNotifications = { settingsViewModel.setUpdateWeeklyNotificationsEnabled(it) },
+        onNotificationPermissionDenied = { settingsViewModel.notifyNotificationPermissionDeniedForUpdates() },
+        onSetCustomUrl = { settingsViewModel.setUpdateCustomUrl(it) },
+        onSetShowLicenseOnFirstLaunch = { settingsViewModel.setShowLicenseOnFirstLaunch(it) }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AboutSettingsSubscreenContent(
+    settings: UserSettings,
+    appUpdateUiState: AppUpdateUiState = AppUpdateUiState(),
+    updateConfigFeedback: String? = null,
+    canAdvancedUpdates: Boolean = false,
+    onOpenProprietaryLicense: () -> Unit,
+    onOpenThirdPartyLicenses: () -> Unit,
+    onClearUpdateFeedback: () -> Unit = {},
+    onCheckUpdatesNow: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
+    onSetUpdateEnabled: (Boolean) -> Unit = {},
+    onSetUpdateIntervalHours: (Int) -> Unit = {},
+    onSetUpdateWifiOnly: (Boolean) -> Unit = {},
+    onSetWeeklyNotifications: (Boolean) -> Unit = {},
+    onNotificationPermissionDenied: () -> Unit = {},
+    onSetCustomUrl: (String) -> Unit = {},
+    onSetShowLicenseOnFirstLaunch: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val updateCfg = settings.appUpdate
+    var customUrlInput by rememberSaveable(updateCfg.customVersionUrl) {
+        mutableStateOf(updateCfg.effectiveVersionUrl)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onSetWeeklyNotifications(true)
+        } else {
+            onSetWeeklyNotifications(false)
+            onNotificationPermissionDenied()
+        }
+    }
+
     SettingsSectionCard(title = "Acerca de / Créditos") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AppVectorIcon(AppIcon.INFO, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -1351,11 +1425,27 @@ internal fun AboutSettingsSubscreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "MuZicBit v${BuildConfig.VERSION_NAME} • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
+                    text = "MuZicBit v${BuildConfig.VERSION_NAME} (código ${appUpdateUiState.installedVersionCode}) • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("about_version_text")
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = OFFLINE_OPTIONAL_DISCLOSURE,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("about_offline_disclosure")
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = LASTFM_PRIVACY_DISCLOSURE,
@@ -1396,12 +1486,247 @@ internal fun AboutSettingsSubscreen(
         }
     }
 
+    SettingsSectionCard(title = "Actualizaciones") {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Versión instalada: v${appUpdateUiState.installedVersionName} (código ${appUpdateUiState.installedVersionCode})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("about_installed_version")
+                )
+                val cached = appUpdateUiState.availableManifest ?: appUpdateUiState.cachedManifest
+                val availableLabel = if (cached != null) {
+                    val datePart = if (cached.releasedAt.isNotBlank()) " • ${cached.releasedAt}" else ""
+                    "Versión disponible: v${cached.versionName} (código ${cached.versionCode}) • ${cached.formattedSize()}$datePart"
+                } else {
+                    "Versión disponible: sin consultar aún"
+                }
+                Text(
+                    text = availableLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("about_available_version")
+                )
+            }
+            if (appUpdateUiState.hasDiscreteBadge && appUpdateUiState.availableManifest != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.testTag("about_update_badge")
+                ) {
+                    Text(
+                        text = "Nueva v${appUpdateUiState.availableManifest.versionName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        val combinedFeedback = updateConfigFeedback
+            ?: appUpdateUiState.errorMessage
+            ?: appUpdateUiState.statusMessage
+        val isFeedbackError = appUpdateUiState.errorMessage != null && updateConfigFeedback == null
+
+        combinedFeedback?.let { msg ->
+            Surface(
+                color = if (isFeedbackError) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_update_feedback")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isFeedbackError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onClearUpdateFeedback) {
+                        Text("OK")
+                    }
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Button(
+                onClick = onCheckUpdatesNow,
+                enabled = !appUpdateUiState.isChecking,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("about_check_updates_now_button")
+            ) {
+                if (appUpdateUiState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Buscando...")
+                } else {
+                    AppVectorIcon(AppIcon.REFRESH, contentDescription = null, size = 18.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Buscar actualizaciones ahora")
+                }
+            }
+        }
+
+        if (appUpdateUiState.availableManifest != null) {
+            OutlinedButton(
+                onClick = onOpenUpdateDialog,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_open_update_dialog_button")
+            ) {
+                AppVectorIcon(AppIcon.CLOUD_DOWNLOAD, contentDescription = null, size = 18.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Ver detalles y descargar v${appUpdateUiState.availableManifest.versionName}")
+            }
+        }
+
+        HorizontalDivider()
+
+        SettingSwitchRow(
+            title = "Comprobar al abrir la app",
+            subtitle = "Consulta simple HTTPS sin cookies ni datos personales.",
+            checked = updateCfg.enabled,
+            onCheckedChange = onSetUpdateEnabled,
+            modifier = Modifier.testTag("about_update_enabled_switch")
+        )
+
+        if (updateCfg.enabled) {
+            Text(
+                text = "Frecuencia de comprobación",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ALLOWED_UPDATE_INTERVAL_HOURS.forEach { hours ->
+                    val label = if (hours >= 24 && hours % 24 == 0) {
+                        val days = hours / 24
+                        if (days == 1) "24 h" else "$days días"
+                    } else {
+                        "$hours h"
+                    }
+                    FilterChip(
+                        selected = updateCfg.checkIntervalHours == hours,
+                        onClick = { onSetUpdateIntervalHours(hours) },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("about_update_interval_$hours")
+                    )
+                }
+            }
+        }
+
+        SettingSwitchRow(
+            title = "Solo Wi-Fi",
+            subtitle = "Evita consultar o descargar actualizaciones usando datos móviles.",
+            checked = updateCfg.wifiOnly,
+            onCheckedChange = onSetUpdateWifiOnly,
+            modifier = Modifier.testTag("about_update_wifi_only_switch")
+        )
+
+        SettingSwitchRow(
+            title = "Notificación semanal en segundo plano",
+            subtitle = "Desactivada por defecto. Solo solicita permiso de notificaciones si la activas.",
+            checked = updateCfg.weeklyNotificationsEnabled,
+            onCheckedChange = { enable ->
+                if (!enable) {
+                    onSetWeeklyNotifications(false)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val hasPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasPermission) {
+                        onSetWeeklyNotifications(true)
+                    } else {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                } else {
+                    onSetWeeklyNotifications(true)
+                }
+            },
+            modifier = Modifier.testTag("about_update_weekly_notif_switch")
+        )
+
+        if (canAdvancedUpdates) {
+            HorizontalDivider()
+            Text(
+                text = "Origen de versión HTTPS (Modo Avanzado)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            OutlinedTextField(
+                value = customUrlInput,
+                onValueChange = { customUrlInput = it },
+                singleLine = true,
+                label = { Text("URL de version.json (HTTPS)") },
+                placeholder = { Text(DEFAULT_UPDATE_VERSION_URL) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_update_custom_url_input")
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = { onSetCustomUrl(customUrlInput) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("about_update_save_url_button")
+                ) {
+                    Text("Guardar URL")
+                }
+                OutlinedButton(
+                    onClick = {
+                        customUrlInput = DEFAULT_UPDATE_VERSION_URL
+                        onSetCustomUrl(DEFAULT_UPDATE_VERSION_URL)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("about_update_reset_url_button")
+                ) {
+                    Text("Restablecer")
+                }
+            }
+        }
+    }
+
     SettingsSectionCard(title = "Opciones de licencia") {
         SettingSwitchRow(
             title = "Mostrar licencia al primer inicio",
             subtitle = "Solicita aceptar la licencia propietaria al iniciar por primera vez (desactivado por defecto).",
             checked = settings.showLicenseOnFirstLaunch,
-            onCheckedChange = { settingsViewModel.setShowLicenseOnFirstLaunch(it) },
+            onCheckedChange = onSetShowLicenseOnFirstLaunch,
             modifier = Modifier.testTag("about_first_launch_license_switch")
         )
     }

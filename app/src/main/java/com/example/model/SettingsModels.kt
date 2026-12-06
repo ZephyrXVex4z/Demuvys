@@ -821,6 +821,7 @@ data class UserSettings(
     val onlineRatingSettings: OnlineRatingSettings = OnlineRatingSettings(),
     val castSettings: CastSettings = CastSettings(),
     val hearingProtection: HearingProtectionSettings = HearingProtectionSettings(),
+    val appUpdate: AppUpdateSettings = AppUpdateSettings(),
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false
 ) {

@@ -23,6 +23,7 @@ import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.remote.FontsourceCatalogSnapshot
 import com.example.data.repository.AudioDeleteTarget
+import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.BatchDeleteResult
 import com.example.data.repository.BulkLyricsProgress
 import com.example.data.repository.FontRepository
@@ -41,6 +42,8 @@ import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateManifest
+import com.example.model.AppUpdateUiState
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
@@ -138,7 +141,8 @@ class SettingsViewModel(
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
     private val castManager: ZephyrCastManager? = null,
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
-    private val hearingProtectionManager: HearingProtectionManager? = null
+    private val hearingProtectionManager: HearingProtectionManager? = null,
+    private val appUpdateRepository: AppUpdateRepository? = null
 ) : ViewModel() {
 
     val performanceSnapshot: StateFlow<PerformanceTelemetrySnapshot> =
@@ -149,6 +153,9 @@ class SettingsViewModel(
 
     val capabilities: StateFlow<CapabilitySnapshot?> = capabilityManager.capabilitiesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val appUpdateUiState: StateFlow<AppUpdateUiState> =
+        appUpdateRepository?.uiState ?: MutableStateFlow(AppUpdateUiState()).asStateFlow()
 
     private val _experienceSwitchResult = MutableStateFlow<ExperienceSwitchResult?>(null)
     val experienceSwitchResult: StateFlow<ExperienceSwitchResult?> = _experienceSwitchResult.asStateFlow()
@@ -1713,4 +1720,113 @@ class SettingsViewModel(
     fun clearLibraryPlayabilityResetStatus() {
         _libraryPlayabilityResetStatus.value = null
     }
+
+    // ==========================================
+    // Avisos de nueva versión y actualizaciones
+    // ==========================================
+
+    private val _updateConfigFeedback = MutableStateFlow<String?>(null)
+    val updateConfigFeedback: StateFlow<String?> = _updateConfigFeedback.asStateFlow()
+
+    fun clearUpdateConfigFeedback() {
+        _updateConfigFeedback.value = null
+        appUpdateRepository?.clearFeedbackMessages()
+    }
+
+    fun evaluateUpdatesOnLaunch() {
+        viewModelScope.launch {
+            appUpdateRepository?.evaluateOnAppLaunch()
+        }
+    }
+
+    fun answerUpdateConsent(allow: Boolean) {
+        viewModelScope.launch {
+            appUpdateRepository?.answerUpdateConsent(allow)
+        }
+    }
+
+    fun checkForUpdatesNow() {
+        viewModelScope.launch {
+            appUpdateRepository?.checkForUpdates(isManual = true)
+        }
+    }
+
+    fun setUpdateCheckEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appUpdateRepository?.setUpdateCheckEnabled(enabled)
+        }
+    }
+
+    fun setUpdateIntervalHours(hours: Int) {
+        viewModelScope.launch {
+            appUpdateRepository?.setCheckIntervalHours(hours)
+        }
+    }
+
+    fun setUpdateWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            appUpdateRepository?.setWifiOnly(wifiOnly)
+        }
+    }
+
+    fun setUpdateWeeklyNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appUpdateRepository?.setWeeklyNotificationsEnabled(enabled)
+        }
+    }
+
+    fun notifyNotificationPermissionDeniedForUpdates() {
+        _updateConfigFeedback.value =
+            "Permiso de notificaciones denegado. La notificación semanal permanece desactivada."
+    }
+
+    fun setUpdateCustomUrl(url: String) {
+        val repo = appUpdateRepository ?: return
+        viewModelScope.launch {
+            val res = repo.setCustomVersionUrl(url)
+            _updateConfigFeedback.value = res.fold(
+                onSuccess = { "URL de versión guardada: $it" },
+                onFailure = { it.message ?: "URL inválida." }
+            )
+        }
+    }
+
+    fun snoozeUpdateUntilTomorrow() {
+        viewModelScope.launch {
+            appUpdateRepository?.snoozeUntilTomorrow()
+        }
+    }
+
+    fun skipUpdateVersion(versionCode: Long) {
+        viewModelScope.launch {
+            appUpdateRepository?.skipVersion(versionCode)
+        }
+    }
+
+    fun openUpdatePromptDialog() {
+        appUpdateRepository?.openPromptDialogFromUserAction()
+    }
+
+    fun dismissUpdatePromptTemporarily() {
+        appUpdateRepository?.dismissPromptDialogTemporarily()
+    }
+
+    fun startInAppApkDownload(manifest: AppUpdateManifest) {
+        appUpdateRepository?.startInAppApkDownload(manifest)
+    }
+
+    fun cancelInAppApkDownload() {
+        appUpdateRepository?.cancelInAppApkDownload()
+    }
+
+    fun refreshInstallPermissionAndProceed() {
+        appUpdateRepository?.refreshInstallPermissionAndProceed()
+    }
+
+    fun launchSystemInstaller(apkPath: String) {
+        appUpdateRepository?.launchSystemInstaller(File(apkPath))
+    }
+
+    fun buildUnknownSourcesSettingsIntent(): Intent? =
+        appUpdateRepository?.buildUnknownSourcesSettingsIntent()
 }

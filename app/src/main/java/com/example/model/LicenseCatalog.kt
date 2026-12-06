@@ -218,6 +218,15 @@ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
             licenseText = APACHE_2_FULL_TEXT
         ),
         ThirdPartyNotice(
+            id = "workmanager",
+            name = "AndroidX WorkManager",
+            version = "2.10.0",
+            category = "Tareas en segundo plano",
+            licenseName = "Apache License 2.0",
+            copyrightOwner = "AOSP / Google LLC",
+            licenseText = APACHE_2_FULL_TEXT
+        ),
+        ThirdPartyNotice(
             id = "core_ktx",
             name = "AndroidX Core KTX",
             version = "1.18.0",

@@ -16,10 +16,12 @@ import com.example.data.explorer.FileExplorerRepository
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.AppUpdateClient
 import com.example.data.remote.DiscogsApiClient
 import com.example.data.remote.FontsourceApiClient
 import com.example.data.remote.LastFmApiClient
 import com.example.data.remote.MusicBrainzApiClient
+import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.FontRepository
 import com.example.data.repository.LastFmRepository
@@ -85,6 +87,8 @@ val appModule = module {
     single { LastFmApiClient() }
     single { MusicBrainzApiClient() }
     single { DiscogsApiClient() }
+    single { AppUpdateClient() }
+    single { AppUpdateRepository(androidContext(), get(), get(), get(), get()) }
     single { LastFmRepository(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single {
         OnlineRatingsRepository(
@@ -191,6 +195,7 @@ val appModule = module {
             castManager = get(),
             performanceMonitor = get(),
             hearingProtectionManager = get(),
+            appUpdateRepository = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -207,6 +212,6 @@ val appModule = module {
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
 }

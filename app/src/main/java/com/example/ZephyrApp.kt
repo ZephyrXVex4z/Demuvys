@@ -94,6 +94,15 @@ class ZephyrApp : Application(), ImageLoaderFactory {
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm?.createNotificationChannel(channel)
+
+            val updatesChannel = NotificationChannel(
+                UPDATES_CHANNEL_ID,
+                getString(R.string.notification_channel_updates),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = getString(R.string.notification_channel_updates_desc)
+            }
+            nm?.createNotificationChannel(updatesChannel)
         }
     }
 
@@ -125,5 +134,6 @@ class ZephyrApp : Application(), ImageLoaderFactory {
 
     companion object {
         const val PLAYBACK_CHANNEL_ID = "zephyr_playback"
+        const val UPDATES_CHANNEL_ID = "muzicbit_updates"
     }
 }

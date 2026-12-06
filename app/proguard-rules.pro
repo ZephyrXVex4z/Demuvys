@@ -51,8 +51,9 @@
     volatile <fields>;
 }
 
-# Widgets y receptores del sistema
+# Widgets, workers de actualización y receptores del sistema
 -keep class com.example.widget.** { *; }
+-keep class com.example.worker.** { *; }
 
 # Google Cast SDK, Media3 Cast, MediaRouter y servidor HTTP local (NanoHTTPD)
 -keep class com.example.cast.** { *; }

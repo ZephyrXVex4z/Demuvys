@@ -18,6 +18,8 @@ import com.example.model.AdaptiveEqSettings
 import com.example.model.AdaptiveEqSpeed
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateSettings
+import com.example.model.AppUpdateSettingsCodec
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
@@ -253,6 +255,7 @@ class SettingsRepository(private val context: Context) {
         val CAST_SETTINGS_JSON = stringPreferencesKey("cast_settings_json")
         val HEARING_PROTECTION_JSON = stringPreferencesKey("hearing_protection_json")
         val EXPOSURE_STATS_JSON = stringPreferencesKey("hearing_exposure_stats_json")
+        val APP_UPDATE_JSON = stringPreferencesKey("app_update_json")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -434,6 +437,7 @@ class SettingsRepository(private val context: Context) {
             onlineRatingSettings = com.example.model.OnlineRatingSettingsCodec.decode(prefs[Keys.ONLINE_RATING_SETTINGS_JSON]),
             castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON]),
             hearingProtection = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON]),
+            appUpdate = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON]),
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
@@ -1089,6 +1093,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ONLINE_RATING_SETTINGS_JSON] = com.example.model.OnlineRatingSettingsCodec.encode(s.onlineRatingSettings)
             prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(s.castSettings).toString()
             prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(s.hearingProtection).toString()
+            prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(s.appUpdate).toString()
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
@@ -1131,6 +1136,16 @@ class SettingsRepository(private val context: Context) {
             val current = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON])
             val next = transform(current)
             prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(next).toString()
+        }
+    }
+
+    suspend fun updateAppUpdateSettings(
+        transform: (AppUpdateSettings) -> AppUpdateSettings
+    ) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON])
+            val next = transform(current)
+            prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(next).toString()
         }
     }
 

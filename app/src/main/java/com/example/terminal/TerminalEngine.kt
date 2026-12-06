@@ -11,6 +11,7 @@ import com.example.data.db.DjDao
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.EqRepository
 import com.example.data.repository.FontRepository
 import com.example.data.repository.LastFmRepository
@@ -93,7 +94,8 @@ data class CommandExecutionContext(
     val onlineRatingsRepository: OnlineRatingsRepository? = null,
     val castManager: ZephyrCastManager? = null,
     val performanceMonitor: ZephyrPerformanceMonitor? = null,
-    val hearingProtectionManager: HearingProtectionManager? = null
+    val hearingProtectionManager: HearingProtectionManager? = null,
+    val appUpdateRepository: AppUpdateRepository? = null
 )
 
 /**
@@ -218,7 +220,8 @@ class TerminalEngine(
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
     private val castManager: ZephyrCastManager? = null,
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
-    private val hearingProtectionManager: HearingProtectionManager? = null
+    private val hearingProtectionManager: HearingProtectionManager? = null,
+    private val appUpdateRepository: AppUpdateRepository? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -266,7 +269,8 @@ class TerminalEngine(
             onlineRatingsRepository = onlineRatingsRepository,
             castManager = castManager,
             performanceMonitor = performanceMonitor,
-            hearingProtectionManager = hearingProtectionManager
+            hearingProtectionManager = hearingProtectionManager,
+            appUpdateRepository = appUpdateRepository
         )
     }
 

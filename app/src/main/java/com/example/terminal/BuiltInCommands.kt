@@ -70,6 +70,7 @@ object BuiltInCommands {
         LicenseAndAboutCommands.registerAll(registry)
         registry.register(CastTerminalCommand())
         registry.register(SafeVolumeTerminalCommand())
+        registry.register(UpdateTerminalCommand())
     }
 
     private class HelpCommand : TerminalCommand {
@@ -79,7 +80,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "about", "license", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
+                "about", "license", "update", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "perf", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"

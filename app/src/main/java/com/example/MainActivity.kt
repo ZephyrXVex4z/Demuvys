@@ -95,6 +95,7 @@ import com.example.audio.PlayabilityAttemptPrompt
 import com.example.data.scanner.PlaybackFailureNotice
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
+import com.example.experience.ExperienceMode
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
@@ -104,6 +105,7 @@ import com.example.model.PlaybackUiState
 import com.example.performance.ZephyrPerformanceMonitor
 import com.example.model.CapLimitPrompt
 import com.example.shortcut.ZephyrShortcutManager
+import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.CapLimitConfirmationDialog
 import com.example.ui.components.CastCompatibilityDialog
 import com.example.ui.components.CastDevicePickerSheet
@@ -111,6 +113,8 @@ import com.example.ui.components.CastRouteIconButton
 import com.example.ui.components.ExposureAlertDialog
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.UpdateConsentDialog
+import com.example.worker.AppUpdateWorker
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.screens.DjConsoleScreen
 import com.example.ui.screens.EqualizerScreen
@@ -220,6 +224,7 @@ private fun ZephyrRootApp(
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
     val capabilities by settingsViewModel.capabilities.collectAsStateWithLifecycle()
+    val appUpdateUiState by settingsViewModel.appUpdateUiState.collectAsStateWithLifecycle()
     val experienceSwitchResult by settingsViewModel.experienceSwitchResult.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
     val albumPalette by playerViewModel.albumPalette.collectAsStateWithLifecycle()
@@ -306,8 +311,17 @@ private fun ZephyrRootApp(
                 nowPlayingLaunchTrigger++
                 showNowPlaying = true
             }
+            AppUpdateWorker.ACTION_SHOW_UPDATE_PROMPT -> {
+                settingsViewModel.openUpdatePromptDialog()
+            }
         }
         onIntentConsumed()
+    }
+
+    LaunchedEffect(capabilities?.hasSelectedExperience, settings.appUpdate.consentAnswered) {
+        if (capabilities?.hasSelectedExperience == true) {
+            settingsViewModel.evaluateUpdatesOnLaunch()
+        }
     }
 
     LaunchedEffect(experienceSwitchResult) {
@@ -802,10 +816,39 @@ private fun ZephyrRootApp(
             }
         }
 
-        if (settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense) {
+        val showingLicenseGate = settings.showLicenseOnFirstLaunch && !settings.hasAcceptedLicense
+        if (showingLicenseGate) {
             FirstLaunchLicenseDialog(
                 onAccept = { settingsViewModel.acceptAppLicense() }
             )
+        } else if (capabilities?.hasSelectedExperience == true && appUpdateUiState.shouldShowConsentDialog) {
+            UpdateConsentDialog(
+                onAllow = { settingsViewModel.answerUpdateConsent(allow = true) },
+                onDecline = { settingsViewModel.answerUpdateConsent(allow = false) }
+            )
+        } else if (capabilities?.hasSelectedExperience == true && appUpdateUiState.shouldShowPromptDialog) {
+            appUpdateUiState.availableManifest?.let { updateManifest ->
+                AppUpdateAvailableDialog(
+                    manifest = updateManifest,
+                    installedVersionCode = appUpdateUiState.installedVersionCode,
+                    installedVersionName = appUpdateUiState.installedVersionName,
+                    isMandatory = appUpdateUiState.isMandatory,
+                    canAdvancedMode = capabilities?.mode?.includes(ExperienceMode.ADVANCED) == true,
+                    downloadState = appUpdateUiState.downloadState,
+                    onSnoozeTomorrow = { settingsViewModel.snoozeUpdateUntilTomorrow() },
+                    onSkipVersion = { settingsViewModel.skipUpdateVersion(updateManifest.versionCode) },
+                    onDismissTemporarily = { settingsViewModel.dismissUpdatePromptTemporarily() },
+                    onStartInAppDownload = { settingsViewModel.startInAppApkDownload(updateManifest) },
+                    onCancelInAppDownload = { settingsViewModel.cancelInAppApkDownload() },
+                    onInstallApk = { apkPath -> settingsViewModel.launchSystemInstaller(apkPath) },
+                    onOpenInstallPermissionSettings = {
+                        settingsViewModel.buildUnknownSourcesSettingsIntent()?.let { intent ->
+                            runCatching { rootContext.startActivity(intent) }
+                        }
+                    },
+                    onRefreshInstallPermission = { settingsViewModel.refreshInstallPermissionAndProceed() }
+                )
+            }
         }
 
         if (showRootCapOverrideDialog && !showNowPlaying) {
@@ -1314,7 +1357,6 @@ private fun RequestAudioAndNotificationPermissions() {
     val requiredPermissions = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.READ_MEDIA_AUDIO)
-            add(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }

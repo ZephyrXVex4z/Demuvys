@@ -71,6 +71,7 @@ import com.example.experience.CapabilityDescriptor
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
+import com.example.model.AppUpdateUiState
 import com.example.model.LastFmCredentialStatus
 import com.example.model.LastFmQueueSummary
 import com.example.model.UserSettings
@@ -160,9 +161,12 @@ fun SettingsScreen(
     val hearingFeedback by settingsViewModel.hearingFeedback.collectAsStateWithLifecycle()
     val isResettingPlayability by settingsViewModel.isResettingPlayability.collectAsStateWithLifecycle()
     val libraryPlayabilityResetStatus by settingsViewModel.libraryPlayabilityResetStatus.collectAsStateWithLifecycle()
+    val appUpdateUiState by settingsViewModel.appUpdateUiState.collectAsStateWithLifecycle()
+    val updateConfigFeedback by settingsViewModel.updateConfigFeedback.collectAsStateWithLifecycle()
     val canAutoLyrics = caps.isEnabled(CapabilityIds.ONLINE_LYRICS_AUTO)
     val canCast = caps.isEnabled(CapabilityIds.CAST_STREAMING)
     val canSafeVolumeAdvanced = caps.isEnabled(CapabilityIds.SAFE_VOLUME_ADVANCED)
+    val canAdvancedUpdates = caps.mode.includes(com.example.experience.ExperienceMode.ADVANCED)
 
     var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
@@ -390,7 +394,8 @@ fun SettingsScreen(
                 scrobbleCount,
                 lastFmCred,
                 lastFmQueue,
-                hiddenSongsCount
+                hiddenSongsCount,
+                appUpdateUiState
             ) {
                 val q = searchQuery.trim().lowercase()
                 if (q.isEmpty()) {
@@ -405,7 +410,8 @@ fun SettingsScreen(
                                 scrobbleCount = scrobbleCount,
                                 lastFmCred = lastFmCred,
                                 lastFmQueue = lastFmQueue,
-                                hiddenSongsCount = hiddenSongsCount
+                                hiddenSongsCount = hiddenSongsCount,
+                                appUpdateUiState = appUpdateUiState
                             ).lowercase().contains(q) ||
                             cat.keywords.lowercase().contains(q)
                     }
@@ -520,8 +526,13 @@ fun SettingsScreen(
                                     scrobbleCount = scrobbleCount,
                                     lastFmCred = lastFmCred,
                                     lastFmQueue = lastFmQueue,
-                                    hiddenSongsCount = hiddenSongsCount
+                                    hiddenSongsCount = hiddenSongsCount,
+                                    appUpdateUiState = appUpdateUiState
                                 ),
+                                badgeText = if (category == SettingsCategory.ABOUT && appUpdateUiState.hasDiscreteBadge) {
+                                    "v${appUpdateUiState.availableManifest?.versionName.orEmpty()}".trimEnd('v')
+                                        .let { if (it.isNotBlank()) "Nueva" else null }
+                                } else null,
                                 onClick = { activeCategoryId = category.id }
                             )
                         }
@@ -785,6 +796,9 @@ fun SettingsScreen(
                         SettingsCategory.ABOUT -> AboutSettingsSubscreen(
                             settings = settings,
                             settingsViewModel = settingsViewModel,
+                            appUpdateUiState = appUpdateUiState,
+                            updateConfigFeedback = updateConfigFeedback,
+                            canAdvancedUpdates = canAdvancedUpdates,
                             onOpenProprietaryLicense = { aboutSubPage = AboutSubPage.PROPRIETARY_LICENSE },
                             onOpenThirdPartyLicenses = { aboutSubPage = AboutSubPage.THIRD_PARTY_LICENSES }
                         )
@@ -934,6 +948,7 @@ fun SettingsScreen(
 private fun SettingsCategoryCard(
     category: SettingsCategory,
     subtitle: String,
+    badgeText: String? = null,
     onClick: () -> Unit
 ) {
     Card(
@@ -967,13 +982,33 @@ private fun SettingsCategoryCard(
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = category.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = category.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.testTag("settings_category_${category.id}_badge")
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
@@ -999,7 +1034,8 @@ private fun categorySubtitle(
     scrobbleCount: Int,
     lastFmCred: LastFmCredentialStatus,
     lastFmQueue: LastFmQueueSummary,
-    hiddenSongsCount: Int = 0
+    hiddenSongsCount: Int = 0,
+    appUpdateUiState: AppUpdateUiState = AppUpdateUiState()
 ): String = when (category) {
     SettingsCategory.EXPERIENCE -> "Modo actual: $experienceLabel (Simple, Avanzado, Experimental)"
     SettingsCategory.APPEARANCE -> buildString {
@@ -1029,7 +1065,14 @@ private fun categorySubtitle(
         else -> "Last.fm activo (sin sesión) • Red ${if (settings.lastFm.networkEnabled) "ON" else "OFF"}"
     }
     SettingsCategory.BACKUP_DATA -> "JSON offline • $scrobbleCount scrobbles registrados"
-    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} • © 2026 Zephyr • Software propietario"
+    SettingsCategory.ABOUT -> {
+        val avail = appUpdateUiState.availableManifest
+        if (appUpdateUiState.hasDiscreteBadge && avail != null) {
+            "v${BuildConfig.VERSION_NAME} • Nueva v${avail.versionName} disponible"
+        } else {
+            "v${BuildConfig.VERSION_NAME} • © 2026 Zephyr • Software propietario"
+        }
+    }
 }
 
 private data class SettingsNavState(
