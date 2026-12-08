@@ -39,6 +39,7 @@ import com.example.dj.audio.DjAudioRecorder
 import com.example.dj.mix.AutoDjPlanner
 import com.example.dj.mix.MixOfflineRenderer
 import com.example.dj.mix.MixRenderCoordinator
+import com.example.dj.mix.MixedPlaylistPlaybackController
 import com.example.experience.CapabilityManager
 import com.example.logging.ZephyrLogManager
 import com.example.performance.ZephyrPerformanceMonitor
@@ -76,6 +77,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().fontDao() }
     single { get<ZephyrDatabase>().songRatingDao() }
     single { get<ZephyrDatabase>().onlineRatingCacheDao() }
+    single { get<ZephyrDatabase>().playlistTransitionDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { ZephyrPerformanceMonitor() }
@@ -142,7 +144,8 @@ val appModule = module {
             hiddenSongDao = get(),
             eqPresetDao = get(),
             pendingLyricsDao = get(),
-            songRatingDao = get()
+            songRatingDao = get(),
+            playlistTransitionDao = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }
@@ -153,14 +156,15 @@ val appModule = module {
     single { CastAudioTranscoder(androidContext()) }
     single { ZephyrCastManager(androidContext(), get(), get(), get(), get(), get()) }
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     // Motor DJ BETA completamente aislado del reproductor principal
     single { DjAudioRecorder(androidContext(), get(), get()) }
     single { DjAudioEngine(androidContext(), get(), get(), get()) }
     single { AutoDjPlanner(androidContext(), get()) }
-    single { MixOfflineRenderer(androidContext(), get(), get()) }
+    single { MixOfflineRenderer(androidContext(), get(), get(), get()) }
     single { MixRenderCoordinator(get()) }
+    single { MixedPlaylistPlaybackController(androidContext(), get(), get(), get(), get()) }
 
     single {
         CommandRegistry().also { registry ->
@@ -196,6 +200,7 @@ val appModule = module {
             performanceMonitor = get(),
             hearingProtectionManager = get(),
             appUpdateRepository = get(),
+            mixedPlaylistPlaybackController = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -207,9 +212,9 @@ val appModule = module {
         )
     }
 
-    viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), androidContext()) }
     viewModel { FileExplorerViewModel(get(), get()) }
-    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }

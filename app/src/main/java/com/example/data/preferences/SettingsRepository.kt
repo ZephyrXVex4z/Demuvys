@@ -256,6 +256,7 @@ class SettingsRepository(private val context: Context) {
         val HEARING_PROTECTION_JSON = stringPreferencesKey("hearing_protection_json")
         val EXPOSURE_STATS_JSON = stringPreferencesKey("hearing_exposure_stats_json")
         val APP_UPDATE_JSON = stringPreferencesKey("app_update_json")
+        val TRANSITION_JSON = stringPreferencesKey("transition_settings_json")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -438,6 +439,7 @@ class SettingsRepository(private val context: Context) {
             castSettings = com.example.model.CastSettingsCodec.decode(prefs[Keys.CAST_SETTINGS_JSON]),
             hearingProtection = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON]),
             appUpdate = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON]),
+            transition = com.example.model.TransitionSettingsCodec.decode(prefs[Keys.TRANSITION_JSON]),
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
@@ -1094,6 +1096,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CAST_SETTINGS_JSON] = com.example.model.CastSettingsCodec.encode(s.castSettings).toString()
             prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(s.hearingProtection).toString()
             prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(s.appUpdate).toString()
+            prefs[Keys.TRANSITION_JSON] = com.example.model.TransitionSettingsCodec.encode(s.transition)
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
@@ -1146,6 +1149,22 @@ class SettingsRepository(private val context: Context) {
             val current = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON])
             val next = transform(current)
             prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(next).toString()
+        }
+    }
+
+    suspend fun updateTransitionSettings(
+        transform: (com.example.model.TransitionSettings) -> com.example.model.TransitionSettings
+    ) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = com.example.model.TransitionSettingsCodec.decode(prefs[Keys.TRANSITION_JSON])
+            val next = transform(current).normalized()
+            prefs[Keys.TRANSITION_JSON] = com.example.model.TransitionSettingsCodec.encode(next)
+            // Mantener sincronizada la clave clásica crossfadeSeconds para compatibilidad retroactiva
+            prefs[Keys.CROSSFADE_SECONDS] = if (next.naturalMode != com.example.model.NaturalTransitionMode.OFF) {
+                next.realCrossfadeSeconds.coerceIn(1, 12)
+            } else {
+                0
+            }
         }
     }
 

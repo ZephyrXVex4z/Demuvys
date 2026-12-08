@@ -6,16 +6,24 @@ package com.example.ui.screens
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,11 +43,19 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import com.example.model.MixedPlaybackUiState
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +85,7 @@ import com.example.model.AppIcon
 import com.example.model.AppThemeMode
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CapLimitPrompt
+import com.example.model.EffectsLevel
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.FontStyle
 import com.example.model.FontZone
@@ -154,6 +171,7 @@ fun NowPlayingScreen(
     val canRatings = caps.isEnabled(CapabilityIds.RATINGS_CORE)
     val canRatingsOnline = caps.isEnabled(CapabilityIds.RATINGS_ONLINE)
     val canSafeVolumeCore = caps.isEnabled(CapabilityIds.SAFE_VOLUME_CORE)
+    val canAutoMix = caps.isEnabled(CapabilityIds.AUTO_MIX_PLAYLISTS)
     val typographyConfig = LocalTypographyConfig.current
     val fontResolver = LocalFontResolver.current
 
@@ -168,6 +186,8 @@ fun NowPlayingScreen(
 
     // Estado estructural sin flujos de alta frecuencia (positionMs/FFT/waveform/LUFS)
     val playbackState by playerViewModel.playbackMetaState.collectAsStateWithLifecycle()
+    val mixedState by playerViewModel.mixedPlaybackState.collectAsStateWithLifecycle()
+    val transitionSettings by playerViewModel.transitionSettings.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
     val lyricsResolution by playerViewModel.lyricsResolution.collectAsStateWithLifecycle()
     val albumAccentColor by playerViewModel.albumAccentColor.collectAsStateWithLifecycle()
@@ -242,7 +262,10 @@ fun NowPlayingScreen(
         }
     }
 
-    val song = playbackState.currentSong
+    val isMixMode = mixedState.isActive
+    val song = if (isMixMode) mixedState.currentSong ?: playbackState.currentSong else playbackState.currentSong
+    val effectiveIsPlaying = if (isMixMode) mixedState.isPlaying else playbackState.isPlaying
+    val effectiveDurationMs = if (isMixMode) mixedState.trackDurationMs.coerceAtLeast(1L) else playbackState.durationMs
     val activeDeviceType = activeDevice?.deviceType ?: AudioOutputDeviceType.SPEAKER
 
     LaunchedEffect(song?.id, onlineRatingSettings.enabled, canRatingsOnline) {
@@ -279,10 +302,11 @@ fun NowPlayingScreen(
     val dragScale = (1f - (animatedDragY / 1800f).coerceIn(0f, 0.08f) - predictiveBackProgress * 0.06f)
         .coerceIn(0.88f, 1f)
 
-    var prevTrackIndex by remember { mutableIntStateOf(playbackState.currentIndex) }
+    val activeTrackIndex = if (isMixMode) mixedState.currentSongIndex else playbackState.currentIndex
+    var prevTrackIndex by remember { mutableIntStateOf(activeTrackIndex) }
     var slideDirection by remember { mutableIntStateOf(1) }
-    LaunchedEffect(song?.id, playbackState.currentIndex) {
-        val nextIdx = playbackState.currentIndex
+    LaunchedEffect(song?.id, activeTrackIndex) {
+        val nextIdx = activeTrackIndex
         slideDirection = if (nextIdx >= prevTrackIndex) 1 else -1
         prevTrackIndex = nextIdx
     }
@@ -355,7 +379,7 @@ fun NowPlayingScreen(
             LiveCavaVisualizer(
                 barsFlow = playerViewModel.visualizerBars,
                 config = effectivePersonalization.cava,
-                isPlaying = playbackState.isPlaying,
+                isPlaying = effectiveIsPlaying,
                 albumAccentColor = albumAccentColor ?: albumPalette?.primary,
                 backgroundMode = true,
                 modifier = Modifier
@@ -406,12 +430,24 @@ fun NowPlayingScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "REPRODUCIENDO AHORA",
+                        text = if (isMixMode) "REPRODUCTOR DE MEZCLA" else "REPRODUCIENDO AHORA",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (isMixMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                     )
-                    if (canTechInfo) {
+                    if (isMixMode) {
+                        Text(
+                            text = if (mixedState.isTransitioning && mixedState.activeTransitionLabel.isNotBlank()) {
+                                "${mixedState.activeTransitionLabel} • ${(mixedState.transitionProgress * 100f).roundToInt()}%"
+                            } else {
+                                "${mixedState.playlistName} (${mixedState.currentSongIndex + 1}/${mixedState.songs.size})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (canTechInfo) {
                         Text(
                             text = buildString {
                                 append(playbackState.outputEncodingLabel)
@@ -526,12 +562,25 @@ fun NowPlayingScreen(
                     onSetLyricsFullscreen = { isLyricsFullscreen = it },
                     onCloseLyrics = { showLyricsMode = false },
                     onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
-                    onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                    onNext = { playerViewModel.next() },
-                    onPrevious = { playerViewModel.previous() },
+                    onTogglePlayPause = {
+                        if (isMixMode) playerViewModel.toggleMixedPlayPause() else playerViewModel.togglePlayPause()
+                    },
+                    onNext = {
+                        if (isMixMode) playerViewModel.nextMixedTrack() else playerViewModel.next()
+                    },
+                    onPrevious = {
+                        if (isMixMode) playerViewModel.prevMixedTrack() else playerViewModel.previous()
+                    },
                     onToggleShuffle = { playerViewModel.toggleShuffle() },
                     onCycleRepeat = { playerViewModel.cycleRepeat() },
-                    onSeekTo = { playerViewModel.seekTo(it) },
+                    onSeekTo = { pos ->
+                        if (isMixMode) {
+                            val trackBase = (mixedState.mixPositionMs - mixedState.trackPositionMs).coerceAtLeast(0L)
+                            playerViewModel.seekMixedPosition(trackBase + pos)
+                        } else {
+                            playerViewModel.seekTo(pos)
+                        }
+                    },
                     onAdjustOffset = { delta -> settingsViewModel.adjustSongLyricsOffset(song.uri, delta) },
                     onOpenOptions = { showLyricsOptionsSheet = true },
                     onOpenOnlineSearch = { showOnlineLyricsSearchSheet = true },
@@ -543,10 +592,17 @@ fun NowPlayingScreen(
                     waveformSection = { compact ->
                         NowPlayingWaveformAndTimeSection(
                             songSeed = song.id,
-                            durationMs = playbackState.durationMs,
+                            durationMs = effectiveDurationMs,
                             positionMsFlow = playerViewModel.playbackPositionMs,
                             waveformConfig = effectivePersonalization.waveform,
-                            onSeekTo = { playerViewModel.seekTo(it) },
+                            onSeekTo = { pos ->
+                                if (isMixMode) {
+                                    val trackBase = (mixedState.mixPositionMs - mixedState.trackPositionMs).coerceAtLeast(0L)
+                                    playerViewModel.seekMixedPosition(trackBase + pos)
+                                } else {
+                                    playerViewModel.seekTo(pos)
+                                }
+                            },
                             compact = compact
                         )
                     },
@@ -653,7 +709,11 @@ fun NowPlayingScreen(
                     if (useSkeuomorphicDeck) {
                         NowPlayingSkeuomorphicContainer(
                             song = song,
-                            playbackState = playbackState,
+                            playbackState = playbackState.copy(
+                                currentSong = song,
+                                isPlaying = effectiveIsPlaying,
+                                durationMs = effectiveDurationMs
+                            ),
                             positionMsFlow = playerViewModel.playbackPositionMs,
                             visualizerBarsFlow = playerViewModel.visualizerBars,
                             showVisualizer = effectiveShowVisualizer,
@@ -663,10 +723,23 @@ fun NowPlayingScreen(
                             isDarkTheme = isDarkTheme,
                             isAmoledTheme = isAmoledTheme,
                             canTechInfo = canTechInfo,
-                            onSeekTo = { playerViewModel.seekTo(it) },
-                            onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                            onNext = { playerViewModel.next() },
-                            onPrevious = { playerViewModel.previous() },
+                            onSeekTo = { pos ->
+                                if (isMixMode) {
+                                    val trackBase = (mixedState.mixPositionMs - mixedState.trackPositionMs).coerceAtLeast(0L)
+                                    playerViewModel.seekMixedPosition(trackBase + pos)
+                                } else {
+                                    playerViewModel.seekTo(pos)
+                                }
+                            },
+                            onTogglePlayPause = {
+                                if (isMixMode) playerViewModel.toggleMixedPlayPause() else playerViewModel.togglePlayPause()
+                            },
+                            onNext = {
+                                if (isMixMode) playerViewModel.nextMixedTrack() else playerViewModel.next()
+                            },
+                            onPrevious = {
+                                if (isMixMode) playerViewModel.prevMixedTrack() else playerViewModel.previous()
+                            },
                             onToggleShuffle = { playerViewModel.toggleShuffle() },
                             onCycleRepeat = { playerViewModel.cycleRepeat() },
                             onToggleFavorite = { playerViewModel.toggleFavoriteCurrent() },
@@ -709,7 +782,7 @@ fun NowPlayingScreen(
                     } else {
                         ArtworkBassPulseHero(
                             song = song,
-                            isPlaying = playbackState.isPlaying,
+                            isPlaying = effectiveIsPlaying,
                             playerStyle = effectivePlayerStyle,
                             animLevel = animLevel,
                             fxLevel = fxLevel,
@@ -718,14 +791,19 @@ fun NowPlayingScreen(
                             artworkSharedModifier = sharedArtworkModifier,
                             gestures = effectivePersonalization.gestures,
                             onSeekDeltaMs = { deltaMs ->
-                                val curPos = playerViewModel.playbackPositionMs.value
-                                val nextPos = (curPos + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
-                                playerViewModel.seekTo(nextPos)
+                                if (isMixMode) {
+                                    playerViewModel.seekMixedPosition((mixedState.mixPositionMs + deltaMs).coerceIn(0L, mixedState.mixTotalDurationMs.coerceAtLeast(1L)))
+                                } else {
+                                    val curPos = playerViewModel.playbackPositionMs.value
+                                    val nextPos = (curPos + deltaMs).coerceIn(0L, playbackState.durationMs.coerceAtLeast(1L))
+                                    playerViewModel.seekTo(nextPos)
+                                }
                             },
-                            onNextTrack = { playerViewModel.next() },
-                            onPrevTrack = { playerViewModel.previous() },
+                            onNextTrack = { if (isMixMode) playerViewModel.nextMixedTrack() else playerViewModel.next() },
+                            onPrevTrack = { if (isMixMode) playerViewModel.prevMixedTrack() else playerViewModel.previous() },
                             onMinimize = onClose,
-                            onOpenLyrics = { showLyricsMode = true }
+                            onOpenLyrics = { showLyricsMode = true },
+                            visualCoverTransitionEnabled = transitionSettings.visualCoverTransitionEnabled
                         )
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -736,7 +814,7 @@ fun NowPlayingScreen(
                                 cavaConfig = effectivePersonalization.cava,
                                 albumAccentColor = albumAccentColor ?: albumPalette?.primary,
                                 style = effectiveVisualizerStyle,
-                                isPlaying = playbackState.isPlaying,
+                                isPlaying = effectiveIsPlaying,
                                 barsFlow = playerViewModel.visualizerBars,
                                 waveformSamplesFlow = playerViewModel.waveformSamples,
                                 lufsFlow = playerViewModel.lufsTelemetry
@@ -748,41 +826,58 @@ fun NowPlayingScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                val playerZoneConfig = typographyConfig.styleForZone(FontZone.PLAYER)
-                                val titleTextStyle = fontResolver.resolveZoneTextStyle(
-                                    baseStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    zone = FontZone.PLAYER,
-                                    settings = typographyConfig,
-                                    advancedZonesEnabled = canAdvancedFonts,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    fallbackColor = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = fontResolver.applyTransform(song.title, playerZoneConfig.textTransform),
-                                    style = titleTextStyle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                val subtitleBase = if (canSingles && song.isSingle) {
-                                    "${song.artist} • Sencillo"
-                                } else {
-                                    "${song.artist} — ${song.album}"
-                                }
-                                Text(
-                                    text = subtitleBase,
-                                    style = fontResolver.resolveZoneTextStyle(
-                                        baseStyle = MaterialTheme.typography.bodyMedium,
+                            val titleAnimSpec = if (
+                                transitionSettings.visualCoverTransitionEnabled &&
+                                animLevel != AnimationLevel.OFF &&
+                                fxLevel != EffectsLevel.OFF
+                            ) {
+                                fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                            } else {
+                                fadeIn(snap()) togetherWith fadeOut(snap())
+                            }
+                            AnimatedContent(
+                                targetState = song,
+                                contentKey = { it.id to it.uri },
+                                transitionSpec = { titleAnimSpec },
+                                label = "now_playing_title_fade",
+                                modifier = Modifier.weight(1f)
+                            ) { animSong ->
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    val playerZoneConfig = typographyConfig.styleForZone(FontZone.PLAYER)
+                                    val titleTextStyle = fontResolver.resolveZoneTextStyle(
+                                        baseStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                         zone = FontZone.PLAYER,
                                         settings = typographyConfig,
                                         advancedZonesEnabled = canAdvancedFonts,
                                         accentColor = MaterialTheme.colorScheme.primary,
-                                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                        fallbackColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = fontResolver.applyTransform(animSong.title, playerZoneConfig.textTransform),
+                                        style = titleTextStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    val subtitleBase = if (canSingles && animSong.isSingle) {
+                                        "${animSong.artist} • Sencillo"
+                                    } else {
+                                        "${animSong.artist} — ${animSong.album}"
+                                    }
+                                    Text(
+                                        text = subtitleBase,
+                                        style = fontResolver.resolveZoneTextStyle(
+                                            baseStyle = MaterialTheme.typography.bodyMedium,
+                                            zone = FontZone.PLAYER,
+                                            settings = typographyConfig,
+                                            advancedZonesEnabled = canAdvancedFonts,
+                                            accentColor = MaterialTheme.colorScheme.primary,
+                                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             if (canEditMeta) {
                                 IconButton(
@@ -875,18 +970,28 @@ fun NowPlayingScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        NowPlayingWaveformAndTimeSection(
-                            songSeed = song.id,
-                            durationMs = playbackState.durationMs,
-                            positionMsFlow = playerViewModel.playbackPositionMs,
-                            waveformConfig = effectivePersonalization.waveform,
-                            onSeekTo = { playerViewModel.seekTo(it) }
-                        )
+                        if (isMixMode) {
+                            MixedPlaylistTimelineCard(
+                                mixedState = mixedState,
+                                onSeekMix = { playerViewModel.seekMixedPosition(it) },
+                                onJumpToPair = { playerViewModel.jumpToMixedPair(it) },
+                                onStopMix = { playerViewModel.stopMixedPlayback() }
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                        } else {
+                            NowPlayingWaveformAndTimeSection(
+                                songSeed = song.id,
+                                durationMs = playbackState.durationMs,
+                                positionMsFlow = playerViewModel.playbackPositionMs,
+                                waveformConfig = effectivePersonalization.waveform,
+                                onSeekTo = { playerViewModel.seekTo(it) }
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(14.dp))
 
                         val playPauseCorner by animateDpAsState(
-                            targetValue = if (playbackState.isPlaying) 20.dp else 38.dp,
+                            targetValue = if (effectiveIsPlaying) 20.dp else 38.dp,
                             animationSpec = ZephyrMotion.snappySpring(animLevel),
                             label = "np_play_pause_morph"
                         )
@@ -912,7 +1017,7 @@ fun NowPlayingScreen(
                             IconButton(
                                 onClick = {
                                     if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    playerViewModel.previous()
+                                    if (isMixMode) playerViewModel.prevMixedTrack() else playerViewModel.previous()
                                 },
                                 modifier = Modifier.size(56.dp)
                             ) {
@@ -922,7 +1027,7 @@ fun NowPlayingScreen(
                             FilledIconButton(
                                 onClick = {
                                     if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    playerViewModel.togglePlayPause()
+                                    if (isMixMode) playerViewModel.toggleMixedPlayPause() else playerViewModel.togglePlayPause()
                                 },
                                 shape = RoundedCornerShape(playPauseCorner),
                                 modifier = Modifier
@@ -930,8 +1035,8 @@ fun NowPlayingScreen(
                                     .testTag("now_playing_play_pause")
                             ) {
                                 AppVectorIcon(
-                                    icon = if (playbackState.isPlaying) AppIcon.PAUSE else AppIcon.PLAY,
-                                    contentDescription = if (playbackState.isPlaying) "Pausar" else "Reproducir",
+                                    icon = if (effectiveIsPlaying) AppIcon.PAUSE else AppIcon.PLAY,
+                                    contentDescription = if (effectiveIsPlaying) "Pausar" else "Reproducir",
                                     size = 42.dp
                                 )
                             }
@@ -939,7 +1044,7 @@ fun NowPlayingScreen(
                             IconButton(
                                 onClick = {
                                     if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    playerViewModel.next()
+                                    if (isMixMode) playerViewModel.nextMixedTrack() else playerViewModel.next()
                                 },
                                 modifier = Modifier.size(56.dp)
                             ) {
@@ -1153,7 +1258,9 @@ fun NowPlayingScreen(
         showSleepDialog = showSleepDialog,
         onDismissSleepDialog = { showSleepDialog = false },
         onOpenEqualizer = onOpenEqualizer,
-        onLaunchBatchLyricsImport = { importBatchLyricsLauncher.launch(arrayOf("*/*")) }
+        onLaunchBatchLyricsImport = { importBatchLyricsLauncher.launch(arrayOf("*/*")) },
+        canAutoMix = canAutoMix,
+        onAutoMixQueue = { playerViewModel.applyAutoMixToCurrentQueue() }
     )
 
     if (showSafeVolumeSheet) {
@@ -1239,3 +1346,142 @@ fun NowPlayingScreen(
         )
     }
 }
+
+@Composable
+private fun MixedPlaylistTimelineCard(
+    mixedState: MixedPlaybackUiState,
+    onSeekMix: (Long) -> Unit,
+    onJumpToPair: (Int) -> Unit,
+    onStopMix: () -> Unit
+) {
+    val totalMs = mixedState.mixTotalDurationMs.coerceAtLeast(1L)
+    val posMs = mixedState.mixPositionMs.coerceIn(0L, totalMs)
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val trackBg = MaterialTheme.colorScheme.surfaceVariant
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("mixed_playlist_timeline_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    AppVectorIcon(AppIcon.DJ, contentDescription = null, size = 16.dp, tint = tertiary)
+                    Text(
+                        text = if (mixedState.isTransitioning) {
+                            mixedState.activeTransitionLabel.ifBlank { "Transición activa" }
+                        } else {
+                            "Mezcla continua • ${mixedState.playlistName}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (mixedState.isTransitioning) tertiary else primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (abs(mixedState.tempoMatchRatio - 1f) > 0.004f) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.2f× BPM", mixedState.tempoMatchRatio),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onStopMix,
+                    modifier = Modifier.testTag("stop_mixed_playback_button")
+                ) {
+                    Text("Salir")
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                drawLine(trackBg, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                mixedState.markers.forEach { marker ->
+                    val startFrac = (marker.startMsInMix.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                    val endFrac = ((marker.startMsInMix + marker.durationMs).toFloat() / totalMs.toFloat()).coerceIn(startFrac, 1f)
+                    drawLine(
+                        color = tertiary.copy(alpha = 0.78f),
+                        start = Offset(startFrac * w, h * 0.5f),
+                        end = Offset(maxOf(startFrac * w + 4f, endFrac * w), h * 0.5f),
+                        strokeWidth = 6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                val progFrac = (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                drawLine(primary, Offset(0f, h * 0.5f), Offset(progFrac * w, h * 0.5f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            }
+
+            Slider(
+                value = posMs.toFloat(),
+                onValueChange = { onSeekMix(it.toLong()) },
+                valueRange = 0f..totalMs.toFloat(),
+                modifier = Modifier.testTag("mixed_timeline_seek_slider")
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "${formatDurationMs(mixedState.trackPositionMs)} / ${formatDurationMs(mixedState.trackDurationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Set: ${formatDurationMs(posMs)} / ${formatDurationMs(totalMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (mixedState.markers.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    mixedState.markers.forEach { marker ->
+                        val isNear = posMs in (marker.startMsInMix - 2_000L)..(marker.startMsInMix + marker.durationMs + 1_000L)
+                        FilterChip(
+                            selected = isNear,
+                            onClick = { onJumpToPair(marker.pairIndex) },
+                            label = { Text("${marker.pairIndex + 1}→${marker.pairIndex + 2} (${marker.transitionType.label})") },
+                            modifier = Modifier.testTag("mixed_marker_chip_${marker.pairIndex}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

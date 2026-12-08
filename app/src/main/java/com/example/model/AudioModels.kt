@@ -210,7 +210,10 @@ data class PlaylistSummary(
     val songCount: Int,
     val createdAt: Long,
     val description: String = "",
-    val coverImagePath: String = ""
+    val coverImagePath: String = "",
+    val isMixed: Boolean = false,
+    val autoMixEnabled: Boolean = false,
+    val autoMixSortModeKey: String = "harmonic"
 )
 
 /**

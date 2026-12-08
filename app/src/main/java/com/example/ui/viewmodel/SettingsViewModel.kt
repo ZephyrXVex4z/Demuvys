@@ -104,6 +104,11 @@ import com.example.model.RatingDisplayMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import com.example.dj.model.MixTransitionCurve
+import com.example.model.AutoMixIntensity
+import com.example.model.ManualTransitionMode
+import com.example.model.NaturalTransitionMode
+import com.example.model.TransitionSettings
 import com.example.model.ZephyrLabSettings
 import com.example.performance.PerformanceTelemetrySnapshot
 import com.example.performance.ZephyrPerformanceMonitor
@@ -429,7 +434,76 @@ class SettingsViewModel(
     fun setPlayerStyle(style: PlayerStyle) = viewModelScope.launch { settingsRepository.setPlayerStyle(style) }
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
-    fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch { settingsRepository.setCrossfadeSeconds(seconds) }
+    fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {
+        val safe = seconds.coerceIn(0, 12)
+        settingsRepository.updateTransitionSettings { cur ->
+            if (safe == 0) {
+                cur.copy(naturalMode = NaturalTransitionMode.OFF, realCrossfadeEnabled = false)
+            } else {
+                val nextMode = if (cur.naturalMode == NaturalTransitionMode.OFF) {
+                    NaturalTransitionMode.SIMPLE_FADE
+                } else {
+                    cur.naturalMode
+                }
+                cur.copy(naturalMode = nextMode, realCrossfadeSeconds = safe)
+            }
+        }
+    }
+
+    fun updateTransitionSettings(transform: (TransitionSettings) -> TransitionSettings) = viewModelScope.launch {
+        settingsRepository.updateTransitionSettings(transform)
+    }
+
+    fun setManualTransitionMode(mode: ManualTransitionMode) = updateTransitionSettings { cur ->
+        cur.copy(
+            manualMode = mode,
+            manualFadeOutMs = if (mode == ManualTransitionMode.CUSTOM) cur.manualFadeOutMs else mode.defaultFadeOutMs.coerceAtLeast(50),
+            manualFadeInMs = if (mode == ManualTransitionMode.CUSTOM) cur.manualFadeInMs else mode.defaultFadeInMs.coerceAtLeast(50)
+        )
+    }
+
+    fun setManualFadeDurations(fadeOutMs: Int, fadeInMs: Int) = updateTransitionSettings { cur ->
+        cur.copy(
+            manualMode = ManualTransitionMode.CUSTOM,
+            manualFadeOutMs = fadeOutMs.coerceIn(50, 1500),
+            manualFadeInMs = fadeInMs.coerceIn(50, 1500)
+        )
+    }
+
+    fun setManualTransitionCurve(curve: MixTransitionCurve) = updateTransitionSettings { cur ->
+        cur.copy(manualCurve = curve)
+    }
+
+    fun setVisualCoverTransitionEnabled(enabled: Boolean) = updateTransitionSettings { cur ->
+        cur.copy(visualCoverTransitionEnabled = enabled)
+    }
+
+    fun setNaturalTransitionMode(mode: NaturalTransitionMode) = updateTransitionSettings { cur ->
+        cur.copy(
+            naturalMode = mode,
+            realCrossfadeEnabled = mode == NaturalTransitionMode.REAL_CROSSFADE
+        )
+    }
+
+    fun setRealCrossfadeSeconds(seconds: Int) = updateTransitionSettings { cur ->
+        cur.copy(realCrossfadeSeconds = seconds.coerceIn(1, 12))
+    }
+
+    fun setRealCrossfadeOnManualSkip(enabled: Boolean) = updateTransitionSettings { cur ->
+        cur.copy(realCrossfadeOnManualSkip = enabled)
+    }
+
+    fun setRealCrossfadeSkipIntroSilence(enabled: Boolean) = updateTransitionSettings { cur ->
+        cur.copy(realCrossfadeSkipIntroSilence = enabled)
+    }
+
+    fun setAutoMixDefaults(intensity: AutoMixIntensity, maxSeconds: Int) = updateTransitionSettings { cur ->
+        cur.copy(
+            autoMixDefaultIntensity = intensity,
+            autoMixMaxSeconds = maxSeconds.coerceIn(2, 16)
+        )
+    }
+
     fun setGaplessEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setGaplessEnabled(enabled) }
     fun setDecoderPreference(pref: DecoderPreference) = viewModelScope.launch {
         settingsRepository.updateAudioDsp { it.copy(decoderPreference = pref) }

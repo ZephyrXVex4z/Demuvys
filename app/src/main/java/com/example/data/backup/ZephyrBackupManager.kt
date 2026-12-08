@@ -9,6 +9,8 @@ import com.example.data.db.EqPresetEntity
 import com.example.data.db.PlaylistDao
 import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.PlaylistTransitionDao
+import com.example.data.db.PlaylistTransitionEntity
 import com.example.data.db.SmartPlaylistDao
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
@@ -106,7 +108,8 @@ class ZephyrBackupManager(
     private val smartPlaylistDao: SmartPlaylistDao,
     private val songDao: SongDao,
     private val logManager: ZephyrLogManager? = null,
-    private val songRatingDao: SongRatingDao? = null
+    private val songRatingDao: SongRatingDao? = null,
+    private val playlistTransitionDao: PlaylistTransitionDao? = null
 ) {
 
     private val backupsDir: File
@@ -148,10 +151,14 @@ class ZephyrBackupManager(
             put("playlists", JSONArray().apply {
                 playlists.forEach { pl ->
                     val plSongs = playlistDao.getPlaylistSongsSnapshot(pl.id)
+                    val plTransitions = playlistTransitionDao?.getTransitionsSnapshot(pl.id).orEmpty()
                     val plObj = JSONObject().apply {
                         put("name", pl.name)
                         put("description", pl.description)
                         put("createdAt", pl.createdAt)
+                        put("isMixed", pl.isMixed)
+                        put("autoMixEnabled", pl.autoMixEnabled)
+                        put("autoMixSortModeKey", pl.autoMixSortModeKey)
                         put("tracks", JSONArray().apply {
                             plSongs.forEach { s ->
                                 put(
@@ -162,6 +169,29 @@ class ZephyrBackupManager(
                                 )
                             }
                         })
+                        if (plTransitions.isNotEmpty()) {
+                            val idToUri = plSongs.associate { it.id to it.uri }
+                            put("transitions", JSONArray().apply {
+                                plTransitions.forEach { tr ->
+                                    put(
+                                        JSONObject()
+                                            .put("pairIndex", tr.pairIndex)
+                                            .put("fromUri", idToUri[tr.fromSongId].orEmpty())
+                                            .put("toUri", idToUri[tr.toSongId].orEmpty())
+                                            .put("transitionTypeKey", tr.transitionTypeKey)
+                                            .put("transitionCurveKey", tr.transitionCurveKey)
+                                            .put("effectTypeKey", tr.effectTypeKey)
+                                            .put("effectParam", tr.effectParam.toDouble())
+                                            .put("useBeats", tr.useBeats)
+                                            .put("durationMs", tr.durationMs)
+                                            .put("beats", tr.beats.toDouble())
+                                            .put("cueOutMs", tr.cueOutMs)
+                                            .put("cueInMs", tr.cueInMs)
+                                            .put("matchBpm", tr.matchBpm)
+                                    )
+                                }
+                            })
+                        }
                     }
                     put(plObj)
                 }
@@ -264,24 +294,33 @@ class ZephyrBackupManager(
                 val plName = plObj.optString("name").trim()
                 if (plName.isEmpty()) continue
                 val plDesc = plObj.optString("description", "")
+                val isMixed = plObj.optBoolean("isMixed", false)
+                val autoMixEnabled = plObj.optBoolean("autoMixEnabled", false)
+                val autoMixSortMode = plObj.optString("autoMixSortModeKey", "harmonic")
                 val existingPl = playlistDao.getPlaylistByName(plName)
                 val plId = if (existingPl != null) {
                     if (plDesc.isNotBlank()) {
                         playlistDao.updatePlaylistDetails(existingPl.id, plName, plDesc)
                     }
+                    playlistDao.setPlaylistMixed(existingPl.id, isMixed)
+                    playlistDao.setPlaylistAutoMix(existingPl.id, autoMixEnabled, autoMixSortMode)
                     existingPl.id
                 } else {
                     playlistDao.createPlaylist(
                         PlaylistEntity(
                             name = plName,
                             description = plDesc,
-                            createdAt = plObj.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = plObj.optLong("createdAt", System.currentTimeMillis()),
+                            isMixed = isMixed,
+                            autoMixEnabled = autoMixEnabled,
+                            autoMixSortModeKey = autoMixSortMode
                         )
                     )
                 }
                 playlistDao.clearPlaylistSongs(plId)
 
                 val tracks = plObj.optJSONArray("tracks") ?: JSONArray()
+                val restoredSongsInOrder = mutableListOf<Long>()
                 for (t in 0 until tracks.length()) {
                     val tr = tracks.optJSONObject(t) ?: continue
                     val uri = tr.optString("uri")
@@ -290,8 +329,36 @@ class ZephyrBackupManager(
                     val match = byUri[uri] ?: byTitleArtist["${title.lowercase()}|${artist.lowercase()}"]
                     if (match != null) {
                         playlistDao.addSongToPlaylist(PlaylistSongCrossRef(plId, match.id, t))
+                        restoredSongsInOrder += match.id
                         tracksMatched++
                     }
+                }
+                val transitionsArr = plObj.optJSONArray("transitions")
+                if (playlistTransitionDao != null && transitionsArr != null && restoredSongsInOrder.size >= 2) {
+                    val trEntities = mutableListOf<PlaylistTransitionEntity>()
+                    for (idx in 0 until transitionsArr.length()) {
+                        val trObj = transitionsArr.optJSONObject(idx) ?: continue
+                        val pIdx = trObj.optInt("pairIndex", idx).coerceIn(0, restoredSongsInOrder.size - 2)
+                        val fromId = byUri[trObj.optString("fromUri")]?.id ?: restoredSongsInOrder[pIdx]
+                        val toId = byUri[trObj.optString("toUri")]?.id ?: restoredSongsInOrder[pIdx + 1]
+                        trEntities += PlaylistTransitionEntity(
+                            playlistId = plId,
+                            pairIndex = pIdx,
+                            fromSongId = fromId,
+                            toSongId = toId,
+                            transitionTypeKey = trObj.optString("transitionTypeKey", "crossfade"),
+                            transitionCurveKey = trObj.optString("transitionCurveKey", "equal_power"),
+                            effectTypeKey = trObj.optString("effectTypeKey", "none"),
+                            effectParam = trObj.optDouble("effectParam", 0.55).toFloat().coerceIn(0f, 1f),
+                            useBeats = trObj.optBoolean("useBeats", true),
+                            durationMs = trObj.optLong("durationMs", 6000L).coerceIn(300L, 24_000L),
+                            beats = trObj.optDouble("beats", 16.0).toFloat().coerceIn(1f, 64f),
+                            cueOutMs = trObj.optLong("cueOutMs", 0L).coerceAtLeast(0L),
+                            cueInMs = trObj.optLong("cueInMs", 0L).coerceAtLeast(0L),
+                            matchBpm = trObj.optBoolean("matchBpm", true)
+                        )
+                    }
+                    playlistTransitionDao.replaceForPlaylist(plId, trEntities.distinctBy { it.pairIndex })
                 }
                 playlistsRestored++
             }
@@ -670,6 +737,7 @@ class ZephyrBackupManager(
         put("castSettings", com.example.model.CastSettingsCodec.encode(s.castSettings))
         put("hearingProtection", com.example.model.HearingProtectionCodec.encodeSettings(s.hearingProtection, stripPinForBackup = true))
         put("appUpdate", com.example.model.AppUpdateSettingsCodec.encode(s.appUpdate, includeCachedResponse = false))
+        put("transition", JSONObject(com.example.model.TransitionSettingsCodec.encode(s.transition)))
         put("showLicenseOnFirstLaunch", s.showLicenseOnFirstLaunch)
         put("hasAcceptedLicense", s.hasAcceptedLicense)
     }
@@ -725,6 +793,9 @@ class ZephyrBackupManager(
         val appUpdate = obj.optJSONObject("appUpdate")?.let {
             com.example.model.AppUpdateSettingsCodec.decode(it)
         } ?: com.example.model.AppUpdateSettings()
+        val transitionSettings = obj.optJSONObject("transition")?.let {
+            com.example.model.TransitionSettingsCodec.decode(it.toString())
+        } ?: com.example.model.TransitionSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -785,6 +856,7 @@ class ZephyrBackupManager(
             castSettings = castSettings,
             hearingProtection = hearingProtection,
             appUpdate = appUpdate,
+            transition = transitionSettings,
             showLicenseOnFirstLaunch = obj.optBoolean("showLicenseOnFirstLaunch", false),
             hasAcceptedLicense = obj.optBoolean("hasAcceptedLicense", false)
         )

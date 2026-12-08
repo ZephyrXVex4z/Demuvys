@@ -305,7 +305,7 @@ class HearingProtectionManager(
             0
         }
         val now = System.currentTimeMillis()
-        if (reason == "play_state" && softStartFadeJob?.isActive == true && (now - lastFadeTriggerAtMs) < 250L) {
+        if (reason == "play_state" && (now - lastFadeTriggerAtMs) < 250L) {
             return
         }
         val durationSec = maxOf(hpSeconds, overrideMinSeconds.coerceAtLeast(0))
@@ -315,18 +315,7 @@ class HearingProtectionManager(
             return
         }
         lastFadeTriggerAtMs = now
-        softStartFadeJob = scope.launch {
-            val steps = (durationSec * 25).coerceIn(10, 80)
-            val stepDelayMs = ((durationSec * 1000L) / steps).coerceAtLeast(16L)
-            equalizerProcessor.setFadeGain(0.06f)
-            for (i in 1..steps) {
-                val progress = i.toFloat() / steps.toFloat()
-                val curved = 0.06f + 0.94f * (progress * progress)
-                equalizerProcessor.setFadeGain(curved.coerceIn(0.06f, 1.0f))
-                delay(stepDelayMs)
-            }
-            equalizerProcessor.setFadeGain(1.0f)
-        }
+        equalizerProcessor.scheduleSoftStartRamp(durationSec * 1000)
     }
 
     fun refreshSystemVolumeSnapshot() {

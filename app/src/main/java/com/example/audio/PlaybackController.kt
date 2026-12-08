@@ -23,20 +23,25 @@ import com.example.data.repository.LibraryRepository
 import com.example.data.scanner.AudioHeaderParser
 import com.example.data.scanner.M4aDiagnostics
 import com.example.data.scanner.PlaybackFailureNotice
+import com.example.dj.model.MixTransitionCurve
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.LufsTelemetry
+import com.example.model.ManualTransitionMode
+import com.example.model.NaturalTransitionMode
 import com.example.model.PlaybackSessionSnapshot
 import com.example.model.PlaybackUiState
 import com.example.model.ReplayGainMetadata
 import com.example.model.RepeatMode
 import com.example.model.ScrobbleRecordRule
 import com.example.model.Song
+import com.example.model.TransitionSettings
 import com.example.widget.ZephyrWidgetUpdater
 import com.google.common.util.concurrent.ListenableFuture
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -140,8 +145,15 @@ class PlaybackController(
 
     private var currentQueue: MutableList<Song> = mutableListOf()
     private var crossfadeSeconds: Int = 0
+    private var transitionSettings: TransitionSettings = TransitionSettings()
     private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
+    private var manualTransitionJob: Job? = null
+    private var pureFallbackVolumeJob: Job? = null
+    private var pendingManualQueueIndex: Int? = null
+    private var suppressAutoFadeResetUntilMs: Long = 0L
+    private var naturalSimpleFadeOutSongId: Long? = null
+    private var onMixedPlaybackTakeoverCallback: (() -> Unit)? = null
     private var onTrackChangedCallback: (suspend (Song) -> Unit)? = null
 
     // Estado para restauración de última sesión sin sobrescribir al iniciar
@@ -170,6 +182,19 @@ class PlaybackController(
         observeSampleRate()
         observeActiveDeviceForWidgets()
         observeCastState()
+        observeRealCrossfadeFallbackNotices()
+    }
+
+    private fun observeRealCrossfadeFallbackNotices() {
+        scope.launch {
+            PlaybackService.realCrossfadeFallbackEvents.collect { msg ->
+                _playbackEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun setOnMixedPlaybackTakeoverCallback(callback: (() -> Unit)?) {
+        onMixedPlaybackTakeoverCallback = callback
     }
 
     private fun observeCastState() {
@@ -198,6 +223,7 @@ class PlaybackController(
     private fun observeSettings() {
         scope.launch {
             settingsRepository.settingsFlow.collect { settings ->
+                transitionSettings = settings.transition
                 crossfadeSeconds = settings.crossfadeSeconds
                 _uiState.update {
                     it.copy(outputEncodingLabel = settings.audioDsp.outputEncodingPreference.label)
@@ -391,20 +417,29 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
 
-                val crossSec = if (crossfadeSeconds > 0 &&
-                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                val nowMs = System.currentTimeMillis()
+                val manualSuppressActive = nowMs < suppressAutoFadeResetUntilMs
+                val naturalSimpleWindowSec = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    transitionSettings.naturalMode == NaturalTransitionMode.SIMPLE_FADE &&
                     castManager?.uiState?.value?.isCasting != true
-                ) crossfadeSeconds else 0
+                ) transitionSettings.realCrossfadeSeconds.coerceIn(1, 12) else 0
 
-                if (hearingProtectionManager != null) {
-                    hearingProtectionManager.onPlaybackStartedOrSeeked(
-                        reason = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) "auto_track" else "manual_track",
-                        crossfadeMinSeconds = crossSec
-                    )
-                } else if (crossSec > 0) {
-                    triggerFadeIn(crossSec)
-                } else {
-                    equalizerProcessor.setFadeGain(1.0f)
+                if (!manualSuppressActive) {
+                    if (hearingProtectionManager != null) {
+                        hearingProtectionManager.onPlaybackStartedOrSeeked(
+                            reason = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) "auto_track" else "manual_track",
+                            crossfadeMinSeconds = naturalSimpleWindowSec
+                        )
+                    } else if (naturalSimpleWindowSec > 0) {
+                        equalizerProcessor.rampFadeGain(
+                            targetGain = 1.0f,
+                            durationMs = naturalSimpleWindowSec * 500,
+                            curve = transitionSettings.manualCurve,
+                            fromImmediateGain = 0.02f
+                        )
+                    } else if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !player.isPlaying) {
+                        equalizerProcessor.setFadeGain(1.0f)
+                    }
                 }
 
                 if (song != null) {
@@ -477,16 +512,36 @@ class PlaybackController(
 
                 scope.launch {
                     if (failingSong != null) {
-                        val accessible = withContext(Dispatchers.IO) {
-                            libraryRepository.isUriAccessible(failingSong.uri)
+                        val decoderPref = dspSettings.value.decoderPreference
+                        val diagnosedOutcome = withContext(Dispatchers.IO) {
+                            val accessible = libraryRepository.isUriAccessible(failingSong.uri)
+                            if (!accessible) {
+                                if (failingSong.id > 0L) {
+                                    libraryRepository.removeSongsByIds(listOf(failingSong.id))
+                                }
+                                null
+                            } else {
+                                val notice = M4aDiagnostics.diagnosePlaybackFailure(
+                                    context = context,
+                                    song = failingSong,
+                                    error = error,
+                                    decoderPreference = decoderPref
+                                )
+                                val nowMs = System.currentTimeMillis()
+                                if (failingSong.id > 0L) {
+                                    libraryRepository.recordPlaybackError(
+                                        songId = failingSong.id,
+                                        error = notice.summaryMessage,
+                                        errorAt = nowMs
+                                    )
+                                }
+                                notice to nowMs
+                            }
                         }
-                        if (!accessible) {
+                        if (diagnosedOutcome == null) {
                             val msg = "Archivo eliminado o inaccesible: '${failingSong.title}'. Se omitió de la cola."
                             logManager?.w(LogCategory.AUDIO, "PlaybackController", msg)
                             _playbackEvents.tryEmit(msg)
-                            if (failingSong.id > 0L) {
-                                libraryRepository.removeSongsByIds(listOf(failingSong.id))
-                            }
                             if (failingIdx in currentQueue.indices) {
                                 currentQueue.removeAt(failingIdx)
                                 player.removeMediaItem(failingIdx)
@@ -500,15 +555,7 @@ class PlaybackController(
                                 player.play()
                             }
                         } else {
-                            val notice = withContext(Dispatchers.IO) {
-                                M4aDiagnostics.diagnosePlaybackFailure(
-                                    context = context,
-                                    song = failingSong,
-                                    error = error,
-                                    decoderPreference = dspSettings.value.decoderPreference
-                                )
-                            }
-                            val nowMs = System.currentTimeMillis()
+                            val (notice, nowMs) = diagnosedOutcome
                             val msg = "No se puede reproducir '${failingSong.title}': ${notice.summaryMessage}"
                             logManager?.e(LogCategory.AUDIO, "PlaybackController", "${notice.diagnosticText}", error)
                             _playbackEvents.tryEmit(msg)
@@ -516,13 +563,6 @@ class PlaybackController(
 
                             // Nunca bloquear canciones (isPlayable = false) por errores de ejecución:
                             // se registra el error aparte y se mantiene la pista en la cola (en especial si es AudioSink/DSP).
-                            if (failingSong.id > 0L) {
-                                libraryRepository.recordPlaybackError(
-                                    songId = failingSong.id,
-                                    error = notice.summaryMessage,
-                                    errorAt = nowMs
-                                )
-                            }
                             if (failingIdx in currentQueue.indices) {
                                 currentQueue[failingIdx] = currentQueue[failingIdx].copy(
                                     lastPlaybackError = notice.summaryMessage,
@@ -654,16 +694,25 @@ class PlaybackController(
                         }
                     }
 
-                    if (crossfadeSeconds > 0 &&
-                        player.isPlaying &&
-                        dur > crossfadeSeconds * 1000L * 2 &&
+                    val simpleNaturalActive = transitionSettings.naturalMode == NaturalTransitionMode.SIMPLE_FADE &&
+                        !isPurePlaybackFallbackActive() &&
                         castManager?.uiState?.value?.isCasting != true
+                    val fadeSec = transitionSettings.realCrossfadeSeconds.coerceIn(1, 12)
+                    if (simpleNaturalActive &&
+                        player.isPlaying &&
+                        curSong != null &&
+                        player.hasNextMediaItem() &&
+                        dur > fadeSec * 1000L * 2L
                     ) {
                         val remainingMs = dur - pos
-                        val fadeWindowMs = crossfadeSeconds * 1000L
-                        if (remainingMs in 1..fadeWindowMs) {
-                            val gain = (remainingMs.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.05f, 1f)
-                            equalizerProcessor.setFadeGain(gain)
+                        val fadeWindowMs = fadeSec * 1000L
+                        if (remainingMs in 80L..fadeWindowMs && naturalSimpleFadeOutSongId != curSong.id) {
+                            naturalSimpleFadeOutSongId = curSong.id
+                            equalizerProcessor.rampFadeGain(
+                                targetGain = 0.0f,
+                                durationMs = remainingMs.toInt().coerceIn(250, fadeWindowMs.toInt()),
+                                curve = transitionSettings.manualCurve
+                            )
                         }
                     }
                 }
@@ -714,15 +763,131 @@ class PlaybackController(
         }
     }
 
-    private fun triggerFadeIn(seconds: Int) {
-        scope.launch {
-            val steps = (seconds * 10).coerceAtLeast(5)
-            val stepDelay = (seconds * 1000L) / steps
+    private fun isPurePlaybackFallbackActive(): Boolean =
+        dspSettings.value.audioSafeModeEnabled || _dspBypassedActive.value
+
+    private fun effectiveHpSoftStartMs(): Int {
+        val hp = hearingProtectionManager?.uiState?.value?.settings ?: return 0
+        return if (hp.enabled && hp.activePreset != com.example.model.SafeVolumePreset.UNLIMITED) {
+            hp.softStartSeconds.coerceIn(0, 3) * 1000
+        } else {
+            0
+        }
+    }
+
+    private fun maxAllowedPlayerVolume(): Float =
+        hearingProtectionManager?.digitalGainFactor?.value?.coerceIn(0.10f, 1.0f) ?: 1.0f
+
+    private fun startPurePlaybackVolumeRamp(fromGain: Float, toGain: Float, durationMs: Int, onFinished: (() -> Unit)? = null) {
+        val player = activePlayer ?: return
+        pureFallbackVolumeJob?.cancel()
+        val maxVol = maxAllowedPlayerVolume()
+        val startVol = (fromGain * maxVol).coerceIn(0f, maxVol)
+        val targetVol = (toGain * maxVol).coerceIn(0f, maxVol)
+        if (durationMs <= 0) {
+            player.volume = targetVol
+            onFinished?.invoke()
+            return
+        }
+        pureFallbackVolumeJob = scope.launch {
+            val steps = (durationMs / 16).coerceIn(3, 60)
+            val stepDelay = (durationMs.toLong() / steps).coerceAtLeast(10L)
             for (i in 1..steps) {
-                equalizerProcessor.setFadeGain(i.toFloat() / steps.toFloat())
+                val p = (i.toDouble() / steps.toDouble())
+                val v = TransitionRampController.evaluateRampValue(
+                    start = startVol.toDouble(),
+                    target = targetVol.toDouble(),
+                    progress = p,
+                    curve = transitionSettings.manualCurve
+                ).toFloat().coerceIn(0f, maxVol)
+                player.volume = v
                 delay(stepDelay)
             }
+            player.volume = targetVol
+            onFinished?.invoke()
+        }
+    }
+
+    private fun performManualFadeSwitch(
+        player: Player,
+        immediateAction: (Player) -> Unit,
+        postSwitchResumePlay: Boolean = false
+    ) {
+        val cfg = transitionSettings
+        val fadeOutMs = cfg.effectiveManualFadeOutMs()
+        val fadeInMs = maxOf(cfg.effectiveManualFadeInMs(), effectiveHpSoftStartMs())
+        val curve = cfg.manualCurve
+        val isCasting = castManager?.uiState?.value?.isCasting == true
+        val useDsp = !isPurePlaybackFallbackActive()
+
+        if (!player.isPlaying || isCasting || cfg.manualMode == ManualTransitionMode.NONE || (fadeOutMs <= 0 && fadeInMs <= 0)) {
+            manualTransitionJob?.cancel()
+            pendingManualQueueIndex = null
             equalizerProcessor.setFadeGain(1.0f)
+            if (!useDsp) {
+                player.volume = maxAllowedPlayerVolume()
+            }
+            immediateAction(player)
+            if (postSwitchResumePlay) player.play()
+            return
+        }
+
+        manualTransitionJob?.cancel()
+        manualTransitionJob = scope.launch {
+            val startGain = if (useDsp) {
+                equalizerProcessor.currentFadeGain().coerceIn(0.02f, 1.0f)
+            } else {
+                (player.volume / maxAllowedPlayerVolume()).coerceIn(0.02f, 1.0f)
+            }
+            val effectiveOutMs = if (fadeOutMs > 0) {
+                (fadeOutMs * startGain).roundToLong().toInt().coerceIn(24, fadeOutMs)
+            } else {
+                0
+            }
+
+            if (effectiveOutMs > 0) {
+                if (useDsp) {
+                    equalizerProcessor.rampFadeGain(
+                        targetGain = 0.0f,
+                        durationMs = effectiveOutMs,
+                        curve = curve,
+                        fromImmediateGain = startGain
+                    )
+                } else {
+                    startPurePlaybackVolumeRamp(startGain, 0.02f, effectiveOutMs)
+                }
+                delay(effectiveOutMs.toLong())
+            }
+
+            val finalTargetIdx = pendingManualQueueIndex
+            pendingManualQueueIndex = null
+            suppressAutoFadeResetUntilMs = System.currentTimeMillis() + 650L
+            if (finalTargetIdx != null && finalTargetIdx in currentQueue.indices) {
+                player.seekToDefaultPosition(finalTargetIdx)
+            } else {
+                immediateAction(player)
+            }
+            if (postSwitchResumePlay) {
+                player.play()
+            }
+
+            if (fadeInMs > 0 && player.isPlaying) {
+                if (useDsp) {
+                    equalizerProcessor.rampFadeGain(
+                        targetGain = 1.0f,
+                        durationMs = fadeInMs,
+                        curve = curve,
+                        fromImmediateGain = 0.02f
+                    )
+                } else {
+                    startPurePlaybackVolumeRamp(0.02f, 1.0f, fadeInMs)
+                }
+            } else {
+                equalizerProcessor.setFadeGain(1.0f)
+                if (!useDsp) {
+                    player.volume = maxAllowedPlayerVolume()
+                }
+            }
         }
     }
 
@@ -793,7 +958,15 @@ class PlaybackController(
                 return@launch
             }
 
+            onMixedPlaybackTakeoverCallback?.invoke()
             flushPendingListeningTime()
+            val wasPlayingLocally = controller.isPlaying && castManager?.uiState?.value?.isCasting != true
+            val fadeOutMs = transitionSettings.effectiveManualFadeOutMs()
+            val fadeInMs = maxOf(transitionSettings.effectiveManualFadeInMs(), effectiveHpSoftStartMs())
+            val useManualTransition = wasPlayingLocally &&
+                transitionSettings.manualMode != ManualTransitionMode.NONE &&
+                (fadeOutMs > 0 || fadeInMs > 0)
+
             currentQueue = songs.toMutableList()
             castManager?.updateActiveQueueSnapshot(currentQueue.toList())
             val isCastingNow = castManager?.uiState?.value?.isCasting == true
@@ -818,10 +991,40 @@ class PlaybackController(
                 }
             } else {
                 val mediaItems = songs.map { it.toMediaItem() }
-                equalizerProcessor.setFadeGain(1.0f)
-                controller.setMediaItems(mediaItems, safeIndex, 0L)
-                controller.prepare()
-                controller.play()
+                if (useManualTransition) {
+                    manualTransitionJob?.cancel()
+                    pendingManualQueueIndex = null
+                    val startGain = equalizerProcessor.currentFadeGain().coerceIn(0.02f, 1.0f)
+                    if (fadeOutMs > 0 && !isPurePlaybackFallbackActive()) {
+                        equalizerProcessor.rampFadeGain(
+                            targetGain = 0.0f,
+                            durationMs = fadeOutMs,
+                            curve = transitionSettings.manualCurve,
+                            fromImmediateGain = startGain
+                        )
+                        delay((fadeOutMs * startGain).roundToLong().coerceIn(24L, fadeOutMs.toLong()))
+                    }
+                    suppressAutoFadeResetUntilMs = System.currentTimeMillis() + 650L
+                    equalizerProcessor.setFadeGain(0.02f)
+                    controller.setMediaItems(mediaItems, safeIndex, 0L)
+                    controller.prepare()
+                    controller.play()
+                    if (fadeInMs > 0 && !isPurePlaybackFallbackActive()) {
+                        equalizerProcessor.rampFadeGain(
+                            targetGain = 1.0f,
+                            durationMs = fadeInMs,
+                            curve = transitionSettings.manualCurve,
+                            fromImmediateGain = 0.02f
+                        )
+                    } else {
+                        equalizerProcessor.setFadeGain(1.0f)
+                    }
+                } else {
+                    equalizerProcessor.setFadeGain(1.0f)
+                    controller.setMediaItems(mediaItems, safeIndex, 0L)
+                    controller.prepare()
+                    controller.play()
+                }
             }
             resetPlayTracking(target.id)
             equalizerProcessor.setTrackGenre(target.genre)
@@ -988,12 +1191,21 @@ class PlaybackController(
             return
         }
         val controller = activePlayer ?: return
-        controller.seekToDefaultPosition(index)
-        controller.play()
+        if (controller.isPlaying && tryDispatchManualRealCrossfade(index)) {
+            return
+        }
+        pendingManualQueueIndex = index
+        performManualFadeSwitch(
+            player = controller,
+            immediateAction = { p -> p.seekToDefaultPosition(index) },
+            postSwitchResumePlay = true
+        )
     }
 
     fun clearQueue() {
         val controller = activePlayer ?: return
+        manualTransitionJob?.cancel()
+        pendingManualQueueIndex = null
         flushPendingListeningTime()
         resetPlayTracking(null)
         currentQueue.clear()
@@ -1029,18 +1241,98 @@ class PlaybackController(
 
     fun next() {
         val controller = activePlayer ?: return
-        if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
+        if (!controller.hasNextMediaItem() && pendingManualQueueIndex == null) return
+        val baseIdx = pendingManualQueueIndex ?: controller.currentMediaItemIndex
+        val nextIdx = (baseIdx + 1).let { cand ->
+            when {
+                cand < currentQueue.size -> cand
+                controller.repeatMode == Player.REPEAT_MODE_ALL && currentQueue.isNotEmpty() -> 0
+                else -> controller.nextMediaItemIndex
+            }
+        }
+        if (nextIdx !in currentQueue.indices && !controller.hasNextMediaItem()) return
+
+        if (controller.isPlaying && manualTransitionJob?.isActive == true && pendingManualQueueIndex != null && nextIdx in currentQueue.indices) {
+            pendingManualQueueIndex = nextIdx
+            return
+        }
+
+        if (controller.isPlaying && nextIdx in currentQueue.indices && tryDispatchManualRealCrossfade(nextIdx)) {
+            return
+        }
+        pendingManualQueueIndex = if (nextIdx in currentQueue.indices) nextIdx else null
+        performManualFadeSwitch(
+            player = controller,
+            immediateAction = { p ->
+                if (nextIdx in currentQueue.indices && p.currentMediaItemIndex != nextIdx) {
+                    p.seekToDefaultPosition(nextIdx)
+                } else if (p.hasNextMediaItem()) {
+                    p.seekToNextMediaItem()
+                }
+            }
+        )
     }
 
     fun previous() {
         val controller = activePlayer ?: return
-        if (controller.currentPosition > 3000L) {
+        if (controller.currentPosition > 3000L && manualTransitionJob?.isActive != true) {
             controller.seekTo(0L)
-        } else if (controller.hasPreviousMediaItem()) {
-            controller.seekToPreviousMediaItem()
-        } else {
-            controller.seekTo(0L)
+            return
         }
+        val baseIdx = pendingManualQueueIndex ?: controller.currentMediaItemIndex
+        val prevIdx = (baseIdx - 1).let { cand ->
+            when {
+                cand >= 0 -> cand
+                controller.repeatMode == Player.REPEAT_MODE_ALL && currentQueue.isNotEmpty() -> currentQueue.lastIndex
+                else -> controller.previousMediaItemIndex
+            }
+        }
+        if (prevIdx !in currentQueue.indices && !controller.hasPreviousMediaItem()) {
+            controller.seekTo(0L)
+            return
+        }
+
+        if (controller.isPlaying && manualTransitionJob?.isActive == true && pendingManualQueueIndex != null && prevIdx in currentQueue.indices) {
+            pendingManualQueueIndex = prevIdx
+            return
+        }
+
+        if (controller.isPlaying && prevIdx in currentQueue.indices && tryDispatchManualRealCrossfade(prevIdx)) {
+            return
+        }
+        pendingManualQueueIndex = if (prevIdx in currentQueue.indices) prevIdx else null
+        performManualFadeSwitch(
+            player = controller,
+            immediateAction = { p ->
+                if (prevIdx in currentQueue.indices && p.currentMediaItemIndex != prevIdx) {
+                    p.seekToDefaultPosition(prevIdx)
+                } else if (p.hasPreviousMediaItem()) {
+                    p.seekToPreviousMediaItem()
+                } else {
+                    p.seekTo(0L)
+                }
+            }
+        )
+    }
+
+    private fun tryDispatchManualRealCrossfade(targetIndex: Int): Boolean {
+        val cfg = transitionSettings
+        if (cfg.naturalMode != NaturalTransitionMode.REAL_CROSSFADE || !cfg.realCrossfadeOnManualSkip) {
+            return false
+        }
+        if (castManager?.uiState?.value?.isCasting == true || isPurePlaybackFallbackActive()) {
+            return false
+        }
+        val mc = mediaController ?: return false
+        val args = Bundle().apply {
+            putInt(PlaybackService.EXTRA_TARGET_INDEX, targetIndex)
+            putInt(PlaybackService.EXTRA_CROSSFADE_DURATION_MS, cfg.realCrossfadeSeconds.coerceIn(1, 12) * 1000)
+        }
+        mc.sendCustomCommand(
+            SessionCommand(PlaybackService.CUSTOM_ACTION_REAL_CROSSFADE_TO_INDEX, Bundle.EMPTY),
+            args
+        )
+        return true
     }
 
     fun setShuffle(enabled: Boolean) {

@@ -352,6 +352,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = false
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.TRANSITION_MANUAL_BASIC,
+                    title = "Transición suave al cambiar de canción",
+                    description = "Fundido por muestra sin chasquidos al saltar manualmente entre pistas (50–1500 ms).",
+                    minimumMode = ExperienceMode.SIMPLE,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = false
+                ),
 
                 // === AVANZADO ===
                 CapabilityDescriptor(
@@ -474,6 +482,14 @@ class CapabilityManager(
                     stability = FeatureStability.STABLE,
                     canBeDisabledIndividually = true
                 ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.MIXED_PLAYLISTS_CUSTOM,
+                    title = "Playlists mixeadas con transiciones por par",
+                    description = "Configura transiciones personalizadas (Crossfade, Filtro, Eco, Reverb, Corte, beats/ms, cue-in/out y BPM) en cada playlist y reprodúcelas o expórtalas.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.STABLE,
+                    canBeDisabledIndividually = true
+                ),
 
                 // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===
                 CapabilityDescriptor(
@@ -556,6 +572,26 @@ class CapabilityManager(
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.UNSTABLE,
                     warningMessage = "El Constructor de Mezclas y AutoDJ está en fase INESTABLE/BETA: decodifica y mezcla pistas completas fuera de línea en PCM 32-bit float, consumiendo memoria y batería adicionales durante el render.",
+                    canBeDisabledIndividually = true,
+                    enabledByDefault = false
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.TRANSITION_REAL_CROSSFADE,
+                    title = "Crossfade real superpuesto (BETA)",
+                    description = "Superpone la cola de la pista saliente con la entrada de la siguiente usando un segundo motor de audio sincronizado.",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "El Crossfade real está en fase BETA: abre temporalmente un segundo decodificador y cadena DSP aislada durante cada transición. Si ocurre un error o usas Cast, cae al fundido simple.",
+                    canBeDisabledIndividually = true,
+                    enabledByDefault = false
+                ),
+                CapabilityDescriptor(
+                    id = CapabilityIds.AUTO_MIX_PLAYLISTS,
+                    title = "Mezcla automática de playlists (BETA)",
+                    description = "Analiza BPM, tonalidad Camelot y energía para elegir transiciones y emparejar tempo (±8%) automáticamente.",
+                    minimumMode = ExperienceMode.EXPERIMENTAL,
+                    stability = FeatureStability.BETA,
+                    warningMessage = "La Mezcla automática está en fase BETA: analiza tus pistas en segundo plano y ajusta automáticamente tipos, duración y tempo (±8% máx.) entre pares.",
                     canBeDisabledIndividually = true,
                     enabledByDefault = false
                 ),

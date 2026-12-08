@@ -304,7 +304,9 @@ interface SongDao {
             lrcUri = COALESCE(:lrcUri, lrcUri),
             dateModified = :dateModified,
             isPlayable = :isPlayable,
-            unsupportedReason = :unsupportedReason
+            unsupportedReason = :unsupportedReason,
+            lastPlaybackError = CASE WHEN :isPlayable = 1 THEN NULL ELSE lastPlaybackError END,
+            lastPlaybackErrorAt = CASE WHEN :isPlayable = 1 THEN 0 ELSE lastPlaybackErrorAt END
         WHERE id = :songId
         """
     )
@@ -602,7 +604,8 @@ interface FolderDao {
 interface PlaylistDao {
     @Query(
         """
-        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath
+        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath,
+               p.isMixed, p.autoMixEnabled, p.autoMixSortModeKey
         FROM playlists p
         LEFT JOIN playlist_songs ps ON p.id = ps.playlistId
         GROUP BY p.id
@@ -613,7 +616,8 @@ interface PlaylistDao {
 
     @Query(
         """
-        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath
+        SELECT p.id, p.name, COUNT(ps.songId) AS songCount, p.createdAt, p.description, p.coverImagePath,
+               p.isMixed, p.autoMixEnabled, p.autoMixSortModeKey
         FROM playlists p
         LEFT JOIN playlist_songs ps ON p.id = ps.playlistId
         WHERE p.id = :playlistId
@@ -642,6 +646,12 @@ interface PlaylistDao {
 
     @Query("UPDATE playlists SET coverImagePath = :coverImagePath WHERE id = :playlistId")
     suspend fun updatePlaylistCover(playlistId: Long, coverImagePath: String)
+
+    @Query("UPDATE playlists SET isMixed = :isMixed WHERE id = :playlistId")
+    suspend fun setPlaylistMixed(playlistId: Long, isMixed: Boolean)
+
+    @Query("UPDATE playlists SET autoMixEnabled = :enabled, autoMixSortModeKey = :sortModeKey WHERE id = :playlistId")
+    suspend fun setPlaylistAutoMix(playlistId: Long, enabled: Boolean, sortModeKey: String)
 
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: Long)
@@ -951,4 +961,33 @@ interface OnlineRatingCacheDao {
 
     @Query("DELETE FROM online_ratings_cache")
     suspend fun clearAll()
+}
+
+@Dao
+interface PlaylistTransitionDao {
+    @Query("SELECT * FROM playlist_transitions WHERE playlistId = :playlistId ORDER BY pairIndex ASC")
+    fun observeTransitionsForPlaylist(playlistId: Long): Flow<List<PlaylistTransitionEntity>>
+
+    @Query("SELECT * FROM playlist_transitions WHERE playlistId = :playlistId ORDER BY pairIndex ASC")
+    suspend fun getTransitionsSnapshot(playlistId: Long): List<PlaylistTransitionEntity>
+
+    @Query("SELECT * FROM playlist_transitions ORDER BY playlistId ASC, pairIndex ASC")
+    suspend fun getAllSnapshot(): List<PlaylistTransitionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransition(entity: PlaylistTransitionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<PlaylistTransitionEntity>)
+
+    @Query("DELETE FROM playlist_transitions WHERE playlistId = :playlistId")
+    suspend fun deleteByPlaylistId(playlistId: Long)
+
+    @Transaction
+    suspend fun replaceForPlaylist(playlistId: Long, entities: List<PlaylistTransitionEntity>) {
+        deleteByPlaylistId(playlistId)
+        if (entities.isNotEmpty()) {
+            upsertAll(entities)
+        }
+    }
 }

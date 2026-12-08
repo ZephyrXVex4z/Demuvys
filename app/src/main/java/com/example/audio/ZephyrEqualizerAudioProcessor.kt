@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.example.dj.model.MixTransitionCurve
 import com.example.model.AdaptiveEqBands
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSettings
@@ -106,8 +107,13 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var userSnapshot: UserEqFilterSnapshot = createFlatUserSnapshot(0, EqState())
 
+    val transitionRampController = TransitionRampController()
+
     @Volatile
-    private var fadeGainLinear: Float = 1.0f
+    private var activeDelegate: ZephyrEqualizerAudioProcessor? = null
+
+    @Volatile
+    var mirrorHost: ZephyrEqualizerAudioProcessor? = null
 
     // Buffers preasignados de la cadena biquad (cero asignaciones en el hilo de audio)
     private val biquadStates = Array(TOTAL_BIQUAD_SLOTS) { BiquadState(MAX_CHANNELS) }
@@ -179,8 +185,19 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     private val fftMagnitudes = FloatArray(FFT_SIZE / 2)
     private val prevSpectrum = FloatArray(SPECTRUM_BAR_COUNT) { 0.03f }
 
+    fun setActiveDelegate(delegate: ZephyrEqualizerAudioProcessor?) {
+        activeDelegate = delegate
+        delegate?.mirrorHost = this
+        if (delegate != null) {
+            delegate.updateEqState(currentEqState)
+            delegate.setTrackGenre(currentTrackGenre)
+            delegate.setAdaptiveCapabilityEnabled(adaptiveCapabilityEnabled)
+        }
+    }
+
     fun updateEqState(newState: EqState) {
         currentEqState = newState
+        activeDelegate?.updateEqState(newState)
         val sr = configuredSampleRateHz.takeIf { it > 0 } ?: inputAudioFormat.sampleRate
         if (sr > 0) {
             configuredSampleRateHz = sr
@@ -193,6 +210,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
 
     fun setTrackGenre(genre: String?) {
         val clean = genre?.trim().orEmpty()
+        activeDelegate?.setTrackGenre(clean)
         if (clean != currentTrackGenre) {
             currentTrackGenre = clean
             adaptiveEnergySeeded = false
@@ -202,6 +220,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     }
 
     fun setAdaptiveCapabilityEnabled(enabled: Boolean) {
+        activeDelegate?.setAdaptiveCapabilityEnabled(enabled)
         if (adaptiveCapabilityEnabled != enabled) {
             adaptiveCapabilityEnabled = enabled
             publishDiagnosticsSnapshot()
@@ -209,12 +228,76 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     }
 
     fun getCurrentAdaptiveOffsetsList(): List<Float> =
-        List(ADAPTIVE_BAND_COUNT) { idx ->
+        activeDelegate?.getCurrentAdaptiveOffsetsList() ?: List(ADAPTIVE_BAND_COUNT) { idx ->
             ((adaptiveCurrentDb[idx] * 100.0).roundToInt() / 100.0f)
         }
 
     fun setFadeGain(gain: Float) {
-        fadeGainLinear = gain.coerceIn(0f, 1f)
+        val delegate = activeDelegate
+        if (delegate != null) {
+            delegate.setFadeGain(gain)
+        } else {
+            transitionRampController.setImmediateGain(gain)
+        }
+    }
+
+    fun setDirectFadeGain(gain: Float) {
+        transitionRampController.setImmediateGain(gain)
+    }
+
+    fun rampFadeGain(
+        targetGain: Float,
+        durationMs: Int,
+        curve: MixTransitionCurve = MixTransitionCurve.EQUAL_POWER,
+        fromImmediateGain: Float? = null
+    ) {
+        val delegate = activeDelegate
+        if (delegate != null) {
+            delegate.rampFadeGain(targetGain, durationMs, curve, fromImmediateGain)
+        } else {
+            transitionRampController.scheduleRamp(
+                targetGain = targetGain,
+                durationMs = durationMs,
+                curve = curve,
+                fromImmediateGain = fromImmediateGain
+            )
+        }
+    }
+
+    fun rampDirectFadeGain(
+        targetGain: Float,
+        durationMs: Int,
+        curve: MixTransitionCurve = MixTransitionCurve.EQUAL_POWER,
+        fromImmediateGain: Float? = null
+    ) {
+        transitionRampController.scheduleRamp(
+            targetGain = targetGain,
+            durationMs = durationMs,
+            curve = curve,
+            fromImmediateGain = fromImmediateGain
+        )
+    }
+
+    fun scheduleSoftStartRamp(durationMs: Int) {
+        val delegate = activeDelegate
+        if (delegate != null) {
+            delegate.scheduleSoftStartRamp(durationMs)
+        } else {
+            transitionRampController.scheduleSoftStart(durationMs)
+        }
+    }
+
+    fun currentFadeGain(): Float = activeDelegate?.currentFadeGain() ?: transitionRampController.activeGain
+
+    internal fun receiveForwardedSpectrum(bars: FloatArray, sampleRateHz: Int) {
+        _visualizerBars.value = bars
+        if (sampleRateHz > 0 && _activeSampleRateHz.value != sampleRateHz) {
+            _activeSampleRateHz.value = sampleRateHz
+        }
+    }
+
+    internal fun receiveForwardedDiagnostics(diag: EqualizerLiveDiagnostics) {
+        _liveDiagnostics.value = diag
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -380,7 +463,6 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        val fade = fadeGainLinear.toDouble()
         val smoothBlockAlpha = 1.0 - exp(-SMOOTH_BLOCK_SIZE.toDouble() / (GAIN_SMOOTH_TAU_SEC * sampleRate))
         val integrationTau = adaptiveCfg.speed.integrationSec.coerceIn(1.5, 6.0)
         val energyAlpha = 1.0 - exp(-1.0 / (integrationTau * sampleRate))
@@ -391,6 +473,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
         var blockFrameCounter = 0
 
         for (frame in 0 until frameCount) {
+            val fade = transitionRampController.nextFrameGain(sampleRate)
             // Actualizar suavizado cada SMOOTH_BLOCK_SIZE muestras (~0.17 ms a 96 kHz) para ahorro de CPU y 0 chasquidos
             if (blockFrameCounter == 0) {
                 currPreampLinear += smoothBlockAlpha * (snap.preampLinear - currPreampLinear)
@@ -555,6 +638,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             maybePublishAdaptiveDiagnostics(adaptiveAllowed)
         }
 
+        transitionRampController.publishSnapshotAfterBlock()
         inputBuffer.position(inputBuffer.limit())
         output.flip()
     }
@@ -864,7 +948,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
         val totalFilters = if (snap.enabled) snap.activeUserFilterCount + adaptiveCount else 0
         val profile = AdaptiveGenreProfile.fromMetadataGenre(currentTrackGenre)
 
-        _liveDiagnostics.value = EqualizerLiveDiagnostics(
+        val diag = EqualizerLiveDiagnostics(
             processorActive = isProcActive,
             eqEnabled = eq.enabled,
             sampleRateHz = sr,
@@ -881,6 +965,8 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             },
             adaptiveCompensationDb = if (adaptiveActive) ((currentAdaptiveCompDb * 100.0).roundToInt() / 100.0f) else 0f
         )
+        _liveDiagnostics.value = diag
+        mirrorHost?.receiveForwardedDiagnostics(diag)
     }
 
     private fun computeSpectrumSnapshot(sampleRate: Int) {
@@ -969,6 +1055,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             outBars[bar] = smoothed
         }
         _visualizerBars.value = outBars
+        mirrorHost?.receiveForwardedSpectrum(outBars, sampleRate)
     }
 
     companion object {

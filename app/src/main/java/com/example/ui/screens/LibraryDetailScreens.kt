@@ -24,34 +24,58 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.dj.model.AutoDjSortMode
+import com.example.dj.model.DjExportFormat
+import com.example.dj.model.DjTrackAnalysis
+import com.example.experience.CapabilityIds
+import com.example.experience.FeatureStability
 import com.example.model.AlbumSummary
 import com.example.model.AppIcon
+import com.example.model.AutoMixIntensity
 import com.example.model.LastFmAlbumInfo
 import com.example.model.LastFmArtistInfo
 import com.example.model.OnlineRatingKeyHelper
 import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaylistSummary
+import com.example.model.PlaylistTransitionPair
 import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.LastFmInfoCard
+import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
@@ -60,8 +84,11 @@ import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SquareImageCropDialog
+import com.example.ui.components.StabilityBadge
 import com.example.ui.components.buildDetailStatsLine
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.LibraryViewModel
+import kotlin.math.roundToInt
 
 @Composable
 fun AlbumDetailScreen(
@@ -341,14 +368,32 @@ fun PlaylistDetailScreen(
 
     val songs by libraryViewModel.observePlaylistSongs(playlist.id)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val transitions by libraryViewModel.observePlaylistTransitions(playlist.id)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val mixRenderState by libraryViewModel.mixRenderState.collectAsStateWithLifecycle()
+    val autoMixProgress by libraryViewModel.autoMixProgress.collectAsStateWithLifecycle()
+    val autoMixStatusText by libraryViewModel.autoMixStatusText.collectAsStateWithLifecycle()
     val ratingLookup by libraryViewModel.ratingLookup.collectAsStateWithLifecycle()
     val ratingSettings by libraryViewModel.ratingSettings.collectAsStateWithLifecycle()
     val onlineRatingLookup by libraryViewModel.onlineRatingLookup.collectAsStateWithLifecycle()
+
+    val caps = LocalCapabilities.current
+    val canMixedPlaylists = caps.isEnabled(CapabilityIds.MIXED_PLAYLISTS_CUSTOM)
+    val canAutoMix = caps.isEnabled(CapabilityIds.AUTO_MIX_PLAYLISTS)
 
     var showEditDetailsDialog by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var showAddCollectionToPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     var songToRate by remember { mutableStateOf<Song?>(null) }
+    var showMixEditorSheet by remember { mutableStateOf(false) }
+    var showAutoMixDialog by remember { mutableStateOf(false) }
+    var showRenderMixDialog by remember { mutableStateOf(false) }
+    var cachedAnalyses by remember { mutableStateOf<Map<String, DjTrackAnalysis>>(emptyMap()) }
+    LaunchedEffect(songs, showMixEditorSheet) {
+        if ((showMixEditorSheet || playlist.isMixed) && songs.isNotEmpty()) {
+            cachedAnalyses = libraryViewModel.loadCachedAnalysesForSongs(songs)
+        }
+    }
 
     // Android Photo Picker (cero permisos de almacenamiento)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -471,7 +516,27 @@ fun PlaylistDetailScreen(
         ratingLookup = ratingLookup,
         onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
-        showCollectionRatingHeader = true
+        showCollectionRatingHeader = true,
+        extraHeaderContent = if (canMixedPlaylists || canAutoMix) {
+            {
+                PlaylistMixedControlsCard(
+                    playlist = playlist,
+                    songCount = songs.size,
+                    transitionCount = transitions.size,
+                    canMixedPlaylists = canMixedPlaylists,
+                    canAutoMix = canAutoMix,
+                    autoMixProgress = autoMixProgress,
+                    autoMixStatusText = autoMixStatusText,
+                    mixRenderState = mixRenderState,
+                    onToggleMixed = { enabled -> libraryViewModel.setPlaylistMixed(playlist.id, enabled) },
+                    onPlayMixed = { libraryViewModel.playMixedPlaylist(playlist) },
+                    onOpenEditor = { showMixEditorSheet = true },
+                    onOpenAutoMix = { showAutoMixDialog = true },
+                    onOpenRender = { showRenderMixDialog = true },
+                    onCancelRender = { libraryViewModel.cancelMixedPlaylistRender() }
+                )
+            }
+        } else null
     )
 
     if (showEditDetailsDialog) {
@@ -518,6 +583,369 @@ fun PlaylistDetailScreen(
             onDismiss = { songToRate = null }
         )
     }
+
+    if (showMixEditorSheet) {
+        PlaylistMixEditorSheet(
+            playlist = playlist,
+            songs = songs,
+            transitions = transitions,
+            analyses = cachedAnalyses,
+            isPreviewing = mixRenderState.isPreviewingTransition,
+            onSavePair = { pair ->
+                libraryViewModel.setPlaylistMixed(playlist.id, true)
+                libraryViewModel.savePlaylistTransitionPair(pair)
+                libraryViewModel.emitStatus("Transición ${pair.pairIndex + 1} guardada.")
+            },
+            onApplyPresetToAll = { preset ->
+                libraryViewModel.applyTransitionPresetToAll(playlist.id, songs, preset)
+            },
+            onApplyPairToAll = { template ->
+                if (songs.size >= 2) {
+                    libraryViewModel.setPlaylistMixed(playlist.id, true)
+                    for (idx in 0 until songs.lastIndex) {
+                        libraryViewModel.savePlaylistTransitionPair(
+                            template.copy(
+                                id = 0L,
+                                playlistId = playlist.id,
+                                pairIndex = idx,
+                                fromSongId = songs[idx].id,
+                                toSongId = songs[idx + 1].id
+                            )
+                        )
+                    }
+                    libraryViewModel.emitStatus("Ajuste aplicado a todas las transiciones.")
+                }
+            },
+            onPreviewPair = { pair ->
+                libraryViewModel.previewPlaylistTransition(songs, pair, playlist.name)
+            },
+            onStopPreview = { libraryViewModel.stopPlaylistTransitionPreview() },
+            onDismiss = { showMixEditorSheet = false }
+        )
+    }
+
+    if (showAutoMixDialog) {
+        PlaylistAutoMixConfigDialog(
+            playlistName = playlist.name,
+            onConfirm = { sortMode, intensity, maxSec, reanalyze, playAfter ->
+                showAutoMixDialog = false
+                libraryViewModel.generatePlaylistAutoMix(
+                    playlist = playlist,
+                    sortMode = sortMode,
+                    intensity = intensity,
+                    maxTransitionSec = maxSec,
+                    forceReanalyze = reanalyze,
+                    playAfter = playAfter
+                )
+            },
+            onDismiss = { showAutoMixDialog = false }
+        )
+    }
+
+    if (showRenderMixDialog) {
+        RenderMixedPlaylistFormatDialog(
+            playlistName = playlist.name,
+            onSelectFormat = { format ->
+                showRenderMixDialog = false
+                libraryViewModel.renderMixedPlaylistToFile(playlist, format)
+            },
+            onDismiss = { showRenderMixDialog = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaylistMixedControlsCard(
+    playlist: PlaylistSummary,
+    songCount: Int,
+    transitionCount: Int,
+    canMixedPlaylists: Boolean,
+    canAutoMix: Boolean,
+    autoMixProgress: Pair<Int, Int>?,
+    autoMixStatusText: String?,
+    mixRenderState: com.example.dj.model.MixRenderState,
+    onToggleMixed: (Boolean) -> Unit,
+    onPlayMixed: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onOpenAutoMix: () -> Unit,
+    onOpenRender: () -> Unit,
+    onCancelRender: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .testTag("playlist_mixed_controls_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppVectorIcon(AppIcon.DJ, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "Playlist mixeada",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (playlist.autoMixEnabled) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "AutoMix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (playlist.isMixed) {
+                            "Activa ($transitionCount transiciones configuradas)"
+                        } else {
+                            "Reproduce con transiciones continuas y efectos entre cada par de pistas"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (canMixedPlaylists) {
+                    Switch(
+                        checked = playlist.isMixed,
+                        onCheckedChange = onToggleMixed,
+                        modifier = Modifier.testTag("playlist_mixed_switch")
+                    )
+                }
+            }
+
+            if (autoMixProgress != null) {
+                val (cur, total) = autoMixProgress
+                LinearProgressIndicator(
+                    progress = { (cur.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = autoMixStatusText ?: "Analizando pistas ($cur/$total)...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (mixRenderState.isRendering) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = mixRenderState.statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onCancelRender) {
+                        Text("Cancelar")
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { mixRenderState.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else if (!mixRenderState.completedPathOrUri.isNullOrBlank()) {
+                Text(
+                    text = "Mezcla exportada: ${mixRenderState.completedPathOrUri}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (canMixedPlaylists && playlist.isMixed) {
+                    Button(
+                        onClick = onPlayMixed,
+                        enabled = songCount >= 2,
+                        modifier = Modifier.testTag("playlist_play_mixed_button")
+                    ) {
+                        AppVectorIcon(AppIcon.PLAY, null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reproducir mezcla")
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenEditor,
+                        enabled = songCount >= 2,
+                        modifier = Modifier.testTag("playlist_edit_transitions_button")
+                    ) {
+                        AppVectorIcon(AppIcon.TUNE, null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Editar transiciones")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenRender,
+                        enabled = songCount >= 2 && !mixRenderState.isRendering,
+                        modifier = Modifier.testTag("playlist_render_mix_button")
+                    ) {
+                        AppVectorIcon(AppIcon.SAVE, null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Renderizar mezcla")
+                    }
+                }
+                if (canAutoMix) {
+                    FilledTonalButton(
+                        onClick = onOpenAutoMix,
+                        enabled = songCount >= 2 && autoMixProgress == null,
+                        modifier = Modifier.testTag("playlist_auto_mix_button")
+                    ) {
+                        AppVectorIcon(AppIcon.AUTO_AWESOME, null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (playlist.autoMixEnabled) "Rehacer AutoMix" else "Mezcla automática (BETA)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaylistAutoMixConfigDialog(
+    playlistName: String,
+    onConfirm: (AutoDjSortMode, AutoMixIntensity, Int, Boolean, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var sortMode by remember { mutableStateOf(AutoDjSortMode.HARMONIC_BPM) }
+    var intensity by remember { mutableStateOf(AutoMixIntensity.NORMAL) }
+    var maxSec by remember(intensity) { mutableIntStateOf(intensity.defaultMaxSeconds) }
+    var forceReanalyze by remember { mutableStateOf(false) }
+    var playAfter by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Mezcla automática", modifier = Modifier.weight(1f, fill = false))
+                StabilityBadge(FeatureStability.BETA)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Analiza BPM, tonalidad Camelot y energía en '$playlistName' para planificar transiciones coherentes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("Orden de pistas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AutoDjSortMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = sortMode == mode,
+                            onClick = { sortMode = mode },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                Text("Intensidad", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AutoMixIntensity.entries.forEach { lvl ->
+                        FilterChip(
+                            selected = intensity == lvl,
+                            onClick = { intensity = lvl },
+                            label = { Text(lvl.label) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Duración máxima de transición: $maxSec s",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = maxSec.toFloat(),
+                    onValueChange = { maxSec = it.roundToInt() },
+                    valueRange = 2f..16f,
+                    steps = 13
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(checked = forceReanalyze, onCheckedChange = { forceReanalyze = it })
+                    Text("Rehacer análisis aunque ya exista caché", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(checked = playAfter, onCheckedChange = { playAfter = it })
+                    Text("Reproducir mezcla al terminar", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(sortMode, intensity, maxSec, forceReanalyze, playAfter) },
+                modifier = Modifier.testTag("playlist_auto_mix_confirm")
+            ) {
+                Text("Generar mezcla")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun RenderMixedPlaylistFormatDialog(
+    playlistName: String,
+    onSelectFormat: (DjExportFormat) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Renderizar mezcla a archivo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Exporta '$playlistName' como un único archivo continuo en Música/MuZicBit Mixes usando el motor 32-bit float.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DjExportFormat.entries.forEach { fmt ->
+                    OutlinedButton(
+                        onClick = { onSelectFormat(fmt) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("${fmt.label} (.${fmt.extension})")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cerrar") }
+        }
+    )
 }
 
 @Composable

@@ -14,16 +14,27 @@ import com.example.dj.model.MixProject
 import com.example.dj.model.MixTimelineTrack
 import com.example.dj.model.MixTransitionCurve
 import com.example.dj.model.MixTransitionType
+import com.example.model.AutoMixIntensity
+import com.example.model.MixTransitionEffect
+import com.example.model.PlaylistTransitionPair
 import com.example.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
+data class AutoMixPlanResult(
+    val orderedSongs: List<Song>,
+    val pairs: List<PlaylistTransitionPair>,
+    val timelineTracks: List<MixTimelineTrack>,
+    val analyses: Map<String, DjTrackAnalysis>
+)
+
 /**
- * Planificador inteligente de mezclas AutoDJ:
+ * Planificador inteligente de mezclas AutoDJ y Transiciones Automáticas (BETA):
  * - Analiza (o recupera de Room) BPM, beatgrid, tonalidad Camelot y energía de cada pista
  * - Reordena según AutoDjSortMode (armónico Camelot + cercanía BPM, energía creciente, BPM creciente o orden original)
- * - Recorta silencios finales y calcula cues de entrada/salida, duración de transición en beats y tipo/curva
+ * - Genera pares de transición para playlists mixeadas o cola activa respetando ritmo claro,
+ *   compatibilidad Camelot, saltos de BPM (máx ±8% tempo match) e intensidad elegida.
  */
 class AutoDjPlanner(
     private val context: Context,
@@ -70,10 +81,51 @@ class AutoDjPlanner(
         )
     }
 
-    suspend fun ensureAnalysis(song: Song, sampleRateHz: Int = 48_000): DjTrackAnalysis {
-        val cached = withContext(Dispatchers.IO) {
-            djDao.getTrackAnalysis(song.uri)?.toDomain()
+    suspend fun generatePlaylistAutoMix(
+        playlistId: Long,
+        songs: List<Song>,
+        sortMode: AutoDjSortMode = AutoDjSortMode.HARMONIC_BPM,
+        intensity: AutoMixIntensity = AutoMixIntensity.NORMAL,
+        maxTransitionSec: Int = intensity.defaultMaxSeconds,
+        forceReanalyze: Boolean = false,
+        targetSampleRateHz: Int = 48_000,
+        onProgress: ((Int, Int, String) -> Unit)? = null
+    ): AutoMixPlanResult = withContext(Dispatchers.Default) {
+        if (songs.isEmpty()) {
+            return@withContext AutoMixPlanResult(emptyList(), emptyList(), emptyList(), emptyMap())
         }
+        val analyses = LinkedHashMap<String, DjTrackAnalysis>(songs.size)
+        songs.forEachIndexed { idx, song ->
+            onProgress?.invoke(idx + 1, songs.size, "Analizando ${song.title}...")
+            analyses[song.uri] = ensureAnalysis(song, targetSampleRateHz, forceReanalyze = forceReanalyze)
+        }
+        val ordered = sortSongsForAutoDj(songs, analyses, sortMode)
+        val pairs = buildPlaylistTransitionPairs(
+            playlistId = playlistId,
+            orderedSongs = ordered,
+            analyses = analyses,
+            intensity = intensity,
+            maxTransitionSec = maxTransitionSec.coerceIn(2, 16)
+        )
+        val timelineTracks = buildTimelineTracks(ordered, analyses, intensity, maxTransitionSec.coerceIn(2, 16))
+        AutoMixPlanResult(
+            orderedSongs = ordered,
+            pairs = pairs,
+            timelineTracks = timelineTracks,
+            analyses = analyses
+        )
+    }
+
+    suspend fun ensureAnalysis(
+        song: Song,
+        sampleRateHz: Int = 48_000,
+        forceReanalyze: Boolean = false
+    ): DjTrackAnalysis {
+        val cached = if (!forceReanalyze) {
+            withContext(Dispatchers.IO) {
+                djDao.getTrackAnalysis(song.uri)?.toDomain()
+            }
+        } else null
         if (cached != null && cached.bpm > 20f && cached.waveformPeaks.isNotEmpty()) {
             return cached
         }
@@ -100,7 +152,7 @@ class AutoDjPlanner(
                 songUri = song.uri,
                 bpm = 120f,
                 firstBeatMs = 0L,
-                beatGridMs = DjTrackAnalyzer.buildBeatGrid(120f, 0L, dur),
+                beatGridMs = emptyList(),
                 musicalKey = "8A Am",
                 energyScore = 0.5f,
                 waveformPeaks = FloatArray(120) { 0.45f },
@@ -136,7 +188,6 @@ class AutoDjPlanner(
             analyses: Map<String, DjTrackAnalysis>
         ): List<Song> {
             val remaining = songs.toMutableList()
-            // Empezar con la pista de energía moderada-baja y BPM cercano al primer cuartil
             val start = remaining.minByOrNull { s ->
                 val a = analyses[s.uri]
                 val e = a?.energyScore ?: 0.5f
@@ -162,7 +213,6 @@ class AutoDjPlanner(
                     val cEnergy = ca?.energyScore ?: 0.5f
 
                     val keyDist = DjTrackAnalyzer.camelotDistance(curKey, cKey) * 14f
-                    // Permitir también coincidencia a doble/mitad de tiempo
                     val directBpmDiff = abs(cBpm - curBpm)
                     val halfDiff = abs(cBpm * 2f - curBpm)
                     val dblDiff = abs(cBpm * 0.5f - curBpm)
@@ -177,46 +227,185 @@ class AutoDjPlanner(
             return ordered
         }
 
+        private fun hasClearRhythm(analysis: DjTrackAnalysis?): Boolean {
+            if (analysis == null) return false
+            if (analysis.bpm <= 20f || analysis.beatGridMs.size < 4) return false
+            val avgPeak = if (analysis.waveformPeaks.isNotEmpty()) {
+                analysis.waveformPeaks.average().toFloat()
+            } else 0f
+            return avgPeak >= 0.04f
+        }
+
+        fun planPairDecision(
+            playlistId: Long,
+            pairIndex: Int,
+            fromSong: Song,
+            toSong: Song,
+            fromAn: DjTrackAnalysis?,
+            toAn: DjTrackAnalysis?,
+            intensity: AutoMixIntensity,
+            maxTransitionSec: Int
+        ): PlaylistTransitionPair {
+            val fromDur = (fromAn?.durationMs ?: fromSong.durationMs).coerceAtLeast(4_000L)
+            val toDur = (toAn?.durationMs ?: toSong.durationMs).coerceAtLeast(4_000L)
+            val maxAllowedMs = (maxTransitionSec.coerceIn(2, 16) * 1000L)
+                .coerceAtMost((fromDur * 0.42f).toLong().coerceAtLeast(1_200L))
+            val rhythmClear = hasClearRhythm(fromAn) && hasClearRhythm(toAn)
+            val fromBpm = fromAn?.bpm ?: 120f
+            val toBpm = toAn?.bpm ?: 120f
+            val bpmRatio = if (fromBpm > 20f && toBpm > 20f) fromBpm / toBpm else 1f
+            val canBeatmatch = rhythmClear && bpmRatio in 0.92f..1.08f
+            val bpmDiff = abs(fromBpm - toBpm)
+            val keyDist = if (fromAn != null && toAn != null) {
+                DjTrackAnalyzer.camelotDistance(fromAn.musicalKey, toAn.musicalKey)
+            } else 3
+
+            val cueOutMs = estimateOutroTrimMs(fromAn, fromDur)
+            val cueInMs = (toAn?.firstBeatMs ?: 0L).coerceIn(0L, (toDur * 0.15f).toLong())
+
+            if (!rhythmClear) {
+                val safeMs = maxAllowedMs.coerceAtMost(
+                    when (intensity) {
+                        AutoMixIntensity.SUBTLE -> 2_800L
+                        AutoMixIntensity.NORMAL -> 3_500L
+                        AutoMixIntensity.PRONOUNCED -> 4_500L
+                    }
+                )
+                return PlaylistTransitionPair(
+                    playlistId = playlistId,
+                    pairIndex = pairIndex,
+                    fromSongId = fromSong.id,
+                    toSongId = toSong.id,
+                    transitionType = MixTransitionType.SIMPLE_FADE,
+                    transitionCurve = MixTransitionCurve.S_CURVE,
+                    effectType = MixTransitionEffect.NONE,
+                    effectParam = 0.25f,
+                    useBeats = false,
+                    durationMs = safeMs,
+                    beats = 4f,
+                    cueOutMs = cueOutMs,
+                    cueInMs = cueInMs,
+                    matchBpm = false
+                )
+            }
+
+            val largeBpmJump = !canBeatmatch && bpmDiff > 16f
+            val chosenType = when {
+                largeBpmJump -> if (intensity == AutoMixIntensity.SUBTLE) MixTransitionType.CUT else MixTransitionType.ECHO
+                keyDist >= 4 && intensity != AutoMixIntensity.SUBTLE -> MixTransitionType.FILTER
+                else -> MixTransitionType.CROSSFADE
+            }
+            val chosenEffect = when {
+                intensity == AutoMixIntensity.SUBTLE -> MixTransitionEffect.NONE
+                chosenType == MixTransitionType.ECHO -> MixTransitionEffect.ECHO
+                chosenType == MixTransitionType.FILTER -> MixTransitionEffect.FILTER
+                keyDist <= 1 && intensity == AutoMixIntensity.PRONOUNCED -> MixTransitionEffect.REVERB
+                else -> MixTransitionEffect.NONE
+            }
+            val chosenCurve = when (chosenType) {
+                MixTransitionType.CUT -> MixTransitionCurve.LINEAR
+                MixTransitionType.FILTER -> MixTransitionCurve.S_CURVE
+                else -> MixTransitionCurve.EQUAL_POWER
+            }
+            val baseBeats = when {
+                chosenType == MixTransitionType.CUT -> 2f
+                largeBpmJump -> 6f
+                keyDist <= 1 && canBeatmatch -> when (intensity) {
+                    AutoMixIntensity.SUBTLE -> 8f
+                    AutoMixIntensity.NORMAL -> 16f
+                    AutoMixIntensity.PRONOUNCED -> 24f
+                }
+                else -> when (intensity) {
+                    AutoMixIntensity.SUBTLE -> 6f
+                    AutoMixIntensity.NORMAL -> 12f
+                    AutoMixIntensity.PRONOUNCED -> 16f
+                }
+            }
+            val beatDurMs = ((60_000f / fromBpm.coerceIn(55f, 190f)) * baseBeats).toLong()
+            val clampedMs = beatDurMs.coerceIn(800L, maxAllowedMs)
+            val fittedBeats = (clampedMs.toFloat() / (60_000f / fromBpm.coerceIn(55f, 190f))).coerceIn(1f, 32f)
+
+            return PlaylistTransitionPair(
+                playlistId = playlistId,
+                pairIndex = pairIndex,
+                fromSongId = fromSong.id,
+                toSongId = toSong.id,
+                transitionType = chosenType,
+                transitionCurve = chosenCurve,
+                effectType = chosenEffect,
+                effectParam = when (intensity) {
+                    AutoMixIntensity.SUBTLE -> 0.30f
+                    AutoMixIntensity.NORMAL -> 0.55f
+                    AutoMixIntensity.PRONOUNCED -> 0.78f
+                },
+                useBeats = true,
+                durationMs = clampedMs,
+                beats = fittedBeats,
+                cueOutMs = cueOutMs,
+                cueInMs = cueInMs,
+                matchBpm = canBeatmatch
+            )
+        }
+
+        fun buildPlaylistTransitionPairs(
+            playlistId: Long,
+            orderedSongs: List<Song>,
+            analyses: Map<String, DjTrackAnalysis>,
+            intensity: AutoMixIntensity = AutoMixIntensity.NORMAL,
+            maxTransitionSec: Int = 10
+        ): List<PlaylistTransitionPair> {
+            if (orderedSongs.size < 2) return emptyList()
+            return (0 until orderedSongs.lastIndex).map { idx ->
+                val fromSong = orderedSongs[idx]
+                val toSong = orderedSongs[idx + 1]
+                planPairDecision(
+                    playlistId = playlistId,
+                    pairIndex = idx,
+                    fromSong = fromSong,
+                    toSong = toSong,
+                    fromAn = analyses[fromSong.uri],
+                    toAn = analyses[toSong.uri],
+                    intensity = intensity,
+                    maxTransitionSec = maxTransitionSec
+                )
+            }
+        }
+
+        private fun estimateOutroTrimMs(an: DjTrackAnalysis?, dur: Long): Long {
+            val peaks = an?.waveformPeaks
+            return if (peaks != null && peaks.size > 16) {
+                var lastActiveBin = peaks.lastIndex
+                while (lastActiveBin > peaks.size / 2 && peaks[lastActiveBin] < 0.08f) {
+                    lastActiveBin--
+                }
+                (((lastActiveBin + 1).toFloat() / peaks.size.toFloat()) * dur).toLong()
+                    .coerceIn((dur * 0.65f).toLong(), dur)
+            } else dur
+        }
+
         fun buildTimelineTracks(
             orderedSongs: List<Song>,
-            analyses: Map<String, DjTrackAnalysis>
+            analyses: Map<String, DjTrackAnalysis>,
+            intensity: AutoMixIntensity = AutoMixIntensity.NORMAL,
+            maxTransitionSec: Int = 12
         ): List<MixTimelineTrack> {
+            val pairs = buildPlaylistTransitionPairs(
+                playlistId = 0L,
+                orderedSongs = orderedSongs,
+                analyses = analyses,
+                intensity = intensity,
+                maxTransitionSec = maxTransitionSec
+            )
             return orderedSongs.mapIndexed { idx, song ->
                 val an = analyses[song.uri]
                 val dur = (an?.durationMs ?: song.durationMs).coerceAtLeast(10_000L)
                 val bpm = an?.bpm ?: 120f
                 val cueIn = (an?.firstBeatMs ?: 0L).coerceIn(0L, (dur * 0.15f).toLong())
-                // Evitar silencio final largo si la energía al final cae mucho
-                val peaks = an?.waveformPeaks
-                val estimatedOutroTrimMs = if (peaks != null && peaks.size > 16) {
-                    var lastActiveBin = peaks.lastIndex
-                    while (lastActiveBin > peaks.size / 2 && peaks[lastActiveBin] < 0.08f) {
-                        lastActiveBin--
-                    }
-                    (((lastActiveBin + 1).toFloat() / peaks.size.toFloat()) * dur).toLong()
-                        .coerceIn((dur * 0.65f).toLong(), dur)
-                } else dur
-
-                val nextSong = orderedSongs.getOrNull(idx + 1)
-                val nextAn = nextSong?.let { analyses[it.uri] }
-                val bpmDiff = if (nextAn != null) abs(bpm - nextAn.bpm) else 0f
-                val keyDist = if (an != null && nextAn != null) {
-                    DjTrackAnalyzer.camelotDistance(an.musicalKey, nextAn.musicalKey)
-                } else 0
-
-                val transitionType = when {
-                    bpmDiff > 16f -> MixTransitionType.ECHO
-                    keyDist >= 4 -> MixTransitionType.FILTER
-                    else -> MixTransitionType.CROSSFADE
-                }
-                val transitionBeats = when {
-                    dur < 45_000L -> 8f
-                    bpmDiff > 14f -> 8f
-                    else -> 16f
-                }
+                val pair = pairs.getOrNull(idx)
+                val outro = pair?.cueOutMs ?: estimateOutroTrimMs(an, dur)
 
                 MixTimelineTrack(
-                    id = "mix_${song.id}_${idx}",
+                    id = "mix_${song.id}_$idx",
                     songUri = song.uri,
                     title = song.title,
                     artist = song.artist,
@@ -225,13 +414,15 @@ class AutoDjPlanner(
                     musicalKey = an?.musicalKey ?: "—",
                     energyScore = an?.energyScore ?: 0.5f,
                     cueInMs = cueIn,
-                    cueOutMs = estimatedOutroTrimMs.coerceAtLeast(cueIn + 4_000L).coerceAtMost(dur),
-                    transitionDurationMs = ((60_000f / bpm.coerceIn(60f, 190f)) * transitionBeats).toLong(),
-                    transitionBeats = transitionBeats,
-                    useBeatsForTransition = true,
-                    transitionType = transitionType,
-                    transitionCurve = MixTransitionCurve.EQUAL_POWER,
-                    transitionEffectParam = 0.55f
+                    cueOutMs = outro.coerceAtLeast(cueIn + 4_000L).coerceAtMost(dur),
+                    transitionDurationMs = pair?.durationMs ?: 6000L,
+                    transitionBeats = pair?.beats ?: 16f,
+                    useBeatsForTransition = pair?.useBeats ?: true,
+                    transitionType = pair?.transitionType ?: MixTransitionType.CROSSFADE,
+                    transitionCurve = pair?.transitionCurve ?: MixTransitionCurve.EQUAL_POWER,
+                    transitionEffectParam = pair?.effectParam ?: 0.55f,
+                    transitionEffectKey = pair?.effectType?.key ?: MixTransitionEffect.NONE.key,
+                    matchBpm = pair?.matchBpm ?: true
                 )
             }
         }

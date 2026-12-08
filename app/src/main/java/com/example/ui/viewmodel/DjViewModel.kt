@@ -287,7 +287,10 @@ class DjViewModel(
         durationMs: Long? = null,
         useBeats: Boolean? = null,
         cueInMs: Long? = null,
-        cueOutMs: Long? = null
+        cueOutMs: Long? = null,
+        effectKey: String? = null,
+        effectParam: Float? = null,
+        matchBpm: Boolean? = null
     ) {
         updateMixTrack(trackId) { t ->
             val nextCueIn = (cueInMs ?: t.cueInMs).coerceIn(0L, t.durationMs - 2_000L)
@@ -299,9 +302,31 @@ class DjViewModel(
                 transitionDurationMs = durationMs?.coerceIn(500L, 32_000L) ?: t.transitionDurationMs,
                 useBeatsForTransition = useBeats ?: t.useBeatsForTransition,
                 cueInMs = nextCueIn,
-                cueOutMs = nextCueOut
+                cueOutMs = nextCueOut,
+                transitionEffectKey = effectKey ?: t.transitionEffectKey,
+                transitionEffectParam = effectParam?.coerceIn(0f, 1f) ?: t.transitionEffectParam,
+                matchBpm = matchBpm ?: t.matchBpm
             )
         }
+    }
+
+    fun applyTransitionToAllTracks(template: MixTimelineTrack) {
+        _activeMixProject.update { cur ->
+            val updated = cur.tracks.map { tr ->
+                tr.copy(
+                    transitionType = template.transitionType,
+                    transitionCurve = template.transitionCurve,
+                    transitionBeats = template.transitionBeats,
+                    transitionDurationMs = template.transitionDurationMs,
+                    useBeatsForTransition = template.useBeatsForTransition,
+                    transitionEffectKey = template.transitionEffectKey,
+                    transitionEffectParam = template.transitionEffectParam,
+                    matchBpm = template.matchBpm
+                )
+            }
+            cur.copy(tracks = updated, updatedAtMs = System.currentTimeMillis())
+        }
+        _events.tryEmit("Transición aplicada a todas las pistas del set.")
     }
 
     fun generateAutoDjFromPlaylist(playlist: PlaylistSummary, sortMode: AutoDjSortMode) {

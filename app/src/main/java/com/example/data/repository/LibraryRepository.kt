@@ -23,6 +23,8 @@ import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistDao
 import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistSongCrossRef
+import com.example.data.db.PlaylistTransitionDao
+import com.example.data.db.PlaylistTransitionEntity
 import com.example.data.db.SavedLyricsDao
 import com.example.data.db.SavedLyricsEntity
 import com.example.data.db.ScrobbleDao
@@ -67,6 +69,7 @@ import com.example.model.LrcParser
 import com.example.model.MusicFolder
 import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.PlaylistTransitionPair
 import com.example.model.RatingActionResult
 import com.example.model.RatingBatchResult
 import com.example.model.RatingFilter
@@ -175,7 +178,8 @@ class LibraryRepository(
     private val hiddenSongDao: HiddenSongDao? = null,
     private val eqPresetDao: EqPresetDao? = null,
     private val pendingLyricsDao: PendingLyricsDao? = null,
-    private val songRatingDao: SongRatingDao? = null
+    private val songRatingDao: SongRatingDao? = null,
+    private val playlistTransitionDao: PlaylistTransitionDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -1167,12 +1171,59 @@ class LibraryRepository(
             songCount = count,
             createdAt = pl.createdAt,
             description = pl.description,
-            coverImagePath = pl.coverImagePath
+            coverImagePath = pl.coverImagePath,
+            isMixed = pl.isMixed,
+            autoMixEnabled = pl.autoMixEnabled,
+            autoMixSortModeKey = pl.autoMixSortModeKey
         )
     }
 
     suspend fun getPlaylistSongsSnapshot(playlistId: Long): List<Song> = withContext(Dispatchers.IO) {
         playlistDao.getPlaylistSongsSnapshot(playlistId).map { it.toDomain() }
+    }
+
+    fun observePlaylistTransitions(playlistId: Long): Flow<List<PlaylistTransitionPair>> =
+        playlistTransitionDao?.observeTransitionsForPlaylist(playlistId)
+            ?.map { list -> list.map { it.toDomain() } }
+            ?: flowOf(emptyList())
+
+    suspend fun getPlaylistTransitionsSnapshot(playlistId: Long): List<PlaylistTransitionPair> =
+        withContext(Dispatchers.IO) {
+            playlistTransitionDao?.getTransitionsSnapshot(playlistId)?.map { it.toDomain() } ?: emptyList()
+        }
+
+    suspend fun setPlaylistMixed(playlistId: Long, isMixed: Boolean) = withContext(Dispatchers.IO) {
+        playlistDao.setPlaylistMixed(playlistId, isMixed)
+    }
+
+    suspend fun setPlaylistAutoMix(playlistId: Long, enabled: Boolean, sortModeKey: String) =
+        withContext(Dispatchers.IO) {
+            playlistDao.setPlaylistAutoMix(playlistId, enabled, sortModeKey)
+        }
+
+    suspend fun savePlaylistTransitions(playlistId: Long, pairs: List<PlaylistTransitionPair>) =
+        withContext(Dispatchers.IO) {
+            val dao = playlistTransitionDao ?: return@withContext
+            val normalized = pairs.sortedBy { it.pairIndex }.mapIndexed { idx, pair ->
+                PlaylistTransitionEntity.fromDomain(
+                    pair.copy(
+                        id = 0L,
+                        playlistId = playlistId,
+                        pairIndex = idx
+                    )
+                )
+            }
+            dao.replaceForPlaylist(playlistId, normalized)
+        }
+
+    suspend fun upsertPlaylistTransitionPair(pair: PlaylistTransitionPair) = withContext(Dispatchers.IO) {
+        val dao = playlistTransitionDao ?: return@withContext
+        val current = dao.getTransitionsSnapshot(pair.playlistId).toMutableList()
+        val existingIdx = current.indexOfFirst { it.pairIndex == pair.pairIndex }
+        val entity = PlaylistTransitionEntity.fromDomain(
+            pair.copy(id = if (existingIdx >= 0) current[existingIdx].id else 0L)
+        )
+        dao.upsertTransition(entity)
     }
 
     suspend fun addSongToPlaylist(playlistId: Long, songId: Long) {
@@ -1209,7 +1260,10 @@ class LibraryRepository(
             PlaylistEntity(
                 name = candidateName,
                 description = source.description,
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                isMixed = source.isMixed,
+                autoMixEnabled = source.autoMixEnabled,
+                autoMixSortModeKey = source.autoMixSortModeKey
             )
         )
         var copiedCoverPath = ""
@@ -1227,13 +1281,23 @@ class LibraryRepository(
         if (sourceSongs.isNotEmpty()) {
             playlistDao.replacePlaylistOrder(newId, sourceSongs.map { it.id })
         }
+        val sourceTransitions = playlistTransitionDao?.getTransitionsSnapshot(playlistId).orEmpty()
+        if (sourceTransitions.isNotEmpty()) {
+            playlistTransitionDao?.replaceForPlaylist(
+                newId,
+                sourceTransitions.map { it.copy(id = 0L, playlistId = newId) }
+            )
+        }
         PlaylistSummary(
             id = newId,
             name = candidateName,
             songCount = sourceSongs.size,
             createdAt = System.currentTimeMillis(),
             description = source.description,
-            coverImagePath = copiedCoverPath
+            coverImagePath = copiedCoverPath,
+            isMixed = source.isMixed,
+            autoMixEnabled = source.autoMixEnabled,
+            autoMixSortModeKey = source.autoMixSortModeKey
         )
     }
 

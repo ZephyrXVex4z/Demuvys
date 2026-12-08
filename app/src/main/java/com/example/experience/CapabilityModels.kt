@@ -71,6 +71,7 @@ object CapabilityIds {
     const val RATINGS_CORE = "ratings_core"
     const val CAST_STREAMING = "cast_streaming"
     const val SAFE_VOLUME_CORE = "safe_volume_core"
+    const val TRANSITION_MANUAL_BASIC = "transition_manual_basic"
 
     // Avanzado (Simple + todo lo avanzado)
     const val EQ_PARAMETRIC = "eq_parametric"
@@ -92,6 +93,7 @@ object CapabilityIds {
     const val RATINGS_ADVANCED = "ratings_advanced"
     const val RATINGS_ONLINE = "ratings_online"
     const val SAFE_VOLUME_ADVANCED = "safe_volume_advanced"
+    const val MIXED_PLAYLISTS_CUSTOM = "mixed_playlists_custom"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"
@@ -103,6 +105,8 @@ object CapabilityIds {
     const val LAB_VISUALIZERS = "lab_visualizers"
     const val LAB_DJ_MODE = "lab_dj_mode"
     const val LAB_DJ_MIX_BUILDER = "lab_dj_mix_builder"
+    const val TRANSITION_REAL_CROSSFADE = "transition_real_crossfade"
+    const val AUTO_MIX_PLAYLISTS = "auto_mix_playlists"
     const val DEVELOPER_TOOLS = "developer_tools"
 
     // Funciones futuras declaradas (no simuladas)

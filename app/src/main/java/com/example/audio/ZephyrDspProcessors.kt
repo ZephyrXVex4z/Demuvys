@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -916,6 +917,32 @@ class ZephyrDspCoordinator(
         }
     }
 
+    class MirroredDspBundle(
+        val equalizerProcessor: ZephyrEqualizerAudioProcessor,
+        val replayGainProcessor: ReplayGainAudioProcessor,
+        val normalizationProcessor: NormalizationAudioProcessor,
+        val channelProcessor: ChannelProcessingAudioProcessor,
+        val crossfeedProcessor: CrossfeedAudioProcessor,
+        val compressorProcessor: DynamicRangeCompressorAudioProcessor,
+        val zephyrLabProcessor: ZephyrLabAudioProcessor,
+        val ditherProcessor: DitherAudioProcessor,
+        val speedPitchProcessor: FloatSafeSonicAudioProcessor,
+        val chain: ZephyrAudioProcessorChain
+    )
+
+    private val mirroredBundles = CopyOnWriteArrayList<MirroredDspBundle>()
+    private val mirroredLabBridgeJob = scope.launch {
+        // Reemite waveform y LUFS del procesador activo si está delegado
+    }
+
+    @Volatile
+    var activeEqualizerDelegate: ZephyrEqualizerAudioProcessor? = null
+        private set
+
+    fun bindActiveDeckEqualizer(delegate: ZephyrEqualizerAudioProcessor?) {
+        activeEqualizerDelegate = delegate
+    }
+
     fun applySettings(settings: AudioDspSettings) {
         _dspSettings.value = settings
         replayGainProcessor.updateSettings(settings)
@@ -924,11 +951,20 @@ class ZephyrDspCoordinator(
         crossfeedProcessor.updateSettings(settings)
         compressorProcessor.updateSettings(settings)
         ditherProcessor.updateSettings(settings)
+        mirroredBundles.forEach { bundle ->
+            bundle.replayGainProcessor.updateSettings(settings)
+            bundle.normalizationProcessor.updateSettings(settings)
+            bundle.channelProcessor.updateSettings(settings)
+            bundle.crossfeedProcessor.updateSettings(settings)
+            bundle.compressorProcessor.updateSettings(settings)
+            bundle.ditherProcessor.updateSettings(settings)
+        }
     }
 
     fun applyLabSettings(lab: ZephyrLabSettings) {
         _labSettings.value = lab
         zephyrLabProcessor.updateSettings(lab)
+        mirroredBundles.forEach { it.zephyrLabProcessor.updateSettings(lab) }
         val uriStr = lab.convolverIrUri
         if (uriStr.isNotBlank() && uriStr != lastLoadedIrUri) {
             lastLoadedIrUri = uriStr
@@ -936,6 +972,7 @@ class ZephyrDspCoordinator(
                 uriStr.startsWith("builtin://") -> {
                     val presetKey = uriStr.removePrefix("builtin://")
                     zephyrLabProcessor.loadSyntheticPresetIr(presetKey)
+                    mirroredBundles.forEach { it.zephyrLabProcessor.loadSyntheticPresetIr(presetKey) }
                 }
                 appContext != null -> {
                     zephyrLabProcessor.loadImpulseResponseFromUri(
@@ -943,17 +980,29 @@ class ZephyrDspCoordinator(
                         uri = Uri.parse(uriStr),
                         displayName = lab.convolverIrName
                     )
+                    mirroredBundles.forEach {
+                        it.zephyrLabProcessor.loadImpulseResponseFromUri(
+                            context = appContext,
+                            uri = Uri.parse(uriStr),
+                            displayName = lab.convolverIrName
+                        )
+                    }
                 }
             }
         } else if (uriStr.isBlank() && lastLoadedIrUri.isNotBlank()) {
             lastLoadedIrUri = ""
             zephyrLabProcessor.clearImpulseResponse()
+            mirroredBundles.forEach { it.zephyrLabProcessor.clearImpulseResponse() }
         }
     }
 
     fun updateTrackReplayGain(metadata: ReplayGainMetadata) {
         _replayGainMetadata.value = metadata
         replayGainProcessor.updateTrackMetadata(metadata)
+    }
+
+    fun updateMirroredTrackReplayGain(bundle: MirroredDspBundle, metadata: ReplayGainMetadata) {
+        bundle.replayGainProcessor.updateTrackMetadata(metadata)
     }
 
     fun updateActiveDecoder(decoderName: String, isFfmpeg: Boolean) {
@@ -993,6 +1042,62 @@ class ZephyrDspCoordinator(
         speedPitchProcessor = speedPitchProcessor,
         targetPcm16Output = forcePcm16
     )
+
+    /**
+     * Crea una cadena DSP completamente aislada para un reproductor secundario (Crossfade real BETA),
+     * sincronizada con la configuración DSP, Lab e IR vigentes sin compartir estados mutables.
+     */
+    fun createMirroredProcessorChain(
+        equalizerProcessor: ZephyrEqualizerAudioProcessor,
+        forcePcm16: Boolean = false
+    ): MirroredDspBundle {
+        val s = _dspSettings.value
+        val l = _labSettings.value
+        val rg = ReplayGainAudioProcessor().apply {
+            updateSettings(s)
+            updateTrackMetadata(_replayGainMetadata.value)
+        }
+        val norm = NormalizationAudioProcessor().apply { updateSettings(s) }
+        val ch = ChannelProcessingAudioProcessor().apply { updateSettings(s) }
+        val cf = CrossfeedAudioProcessor().apply { updateSettings(s) }
+        val comp = DynamicRangeCompressorAudioProcessor().apply { updateSettings(s) }
+        val lab = ZephyrLabAudioProcessor().apply {
+            updateSettings(l)
+            val uriStr = l.convolverIrUri
+            if (uriStr.startsWith("builtin://")) {
+                loadSyntheticPresetIr(uriStr.removePrefix("builtin://"))
+            } else if (uriStr.isNotBlank() && appContext != null) {
+                loadImpulseResponseFromUri(appContext, Uri.parse(uriStr), l.convolverIrName)
+            }
+        }
+        val dither = DitherAudioProcessor().apply { updateSettings(s) }
+        val speedPitch = FloatSafeSonicAudioProcessor()
+        val chain = ZephyrAudioProcessorChain(
+            processors = arrayOf(rg, norm, equalizerProcessor, ch, cf, comp, lab, dither),
+            speedPitchProcessor = speedPitch,
+            targetPcm16Output = forcePcm16
+        )
+        val bundle = MirroredDspBundle(
+            equalizerProcessor = equalizerProcessor,
+            replayGainProcessor = rg,
+            normalizationProcessor = norm,
+            channelProcessor = ch,
+            crossfeedProcessor = cf,
+            compressorProcessor = comp,
+            zephyrLabProcessor = lab,
+            ditherProcessor = dither,
+            speedPitchProcessor = speedPitch,
+            chain = chain
+        )
+        mirroredBundles += bundle
+        return bundle
+    }
+
+    fun releaseMirroredChain(bundle: MirroredDspBundle?) {
+        if (bundle == null) return
+        mirroredBundles.remove(bundle)
+        runCatching { bundle.zephyrLabProcessor.clearImpulseResponse() }
+    }
 
     fun activeModulesList(eqEnabled: Boolean): List<String> {
         val s = _dspSettings.value

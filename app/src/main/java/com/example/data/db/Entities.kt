@@ -21,7 +21,11 @@ import com.example.model.MusicFolder
 import com.example.model.OnlineMatchCandidateCodec
 import com.example.model.OnlineRatingRecord
 import com.example.model.OnlineRatingTargetType
+import com.example.dj.model.MixTransitionCurve
+import com.example.dj.model.MixTransitionType
+import com.example.model.MixTransitionEffect
 import com.example.model.PlaylistSummary
+import com.example.model.PlaylistTransitionPair
 import com.example.model.ScrobbleEntry
 import com.example.model.SmartPlaylist
 import com.example.model.SmartRuleCodec
@@ -205,7 +209,10 @@ data class PlaylistEntity(
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
     val description: String = "",
-    val coverImagePath: String = ""
+    val coverImagePath: String = "",
+    val isMixed: Boolean = false,
+    val autoMixEnabled: Boolean = false,
+    val autoMixSortModeKey: String = "harmonic"
 )
 
 @Entity(
@@ -355,7 +362,10 @@ data class PlaylistWithCountProjection(
     val songCount: Int,
     val createdAt: Long,
     val description: String = "",
-    val coverImagePath: String = ""
+    val coverImagePath: String = "",
+    val isMixed: Boolean = false,
+    val autoMixEnabled: Boolean = false,
+    val autoMixSortModeKey: String = "harmonic"
 ) {
     fun toDomain(): PlaylistSummary = PlaylistSummary(
         id = id,
@@ -363,8 +373,85 @@ data class PlaylistWithCountProjection(
         songCount = songCount,
         createdAt = createdAt,
         description = description,
-        coverImagePath = coverImagePath
+        coverImagePath = coverImagePath,
+        isMixed = isMixed,
+        autoMixEnabled = autoMixEnabled,
+        autoMixSortModeKey = autoMixSortModeKey
     )
+}
+
+/**
+ * Parámetros persistentes por cada par consecutivo (A -> B) de una Playlist mixeada.
+ */
+@Entity(
+    tableName = "playlist_transitions",
+    foreignKeys = [
+        ForeignKey(
+            entity = PlaylistEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["playlistId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["playlistId"]),
+        Index(value = ["playlistId", "pairIndex"], unique = true)
+    ]
+)
+data class PlaylistTransitionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val playlistId: Long,
+    val pairIndex: Int,
+    val fromSongId: Long,
+    val toSongId: Long,
+    val transitionTypeKey: String = MixTransitionType.CROSSFADE.key,
+    val transitionCurveKey: String = MixTransitionCurve.EQUAL_POWER.key,
+    val effectTypeKey: String = MixTransitionEffect.NONE.key,
+    val effectParam: Float = 0.55f,
+    val useBeats: Boolean = true,
+    val durationMs: Long = 6000L,
+    val beats: Float = 16f,
+    val cueOutMs: Long = 0L,
+    val cueInMs: Long = 0L,
+    val matchBpm: Boolean = true
+) {
+    fun toDomain(): PlaylistTransitionPair = PlaylistTransitionPair(
+        id = id,
+        playlistId = playlistId,
+        pairIndex = pairIndex,
+        fromSongId = fromSongId,
+        toSongId = toSongId,
+        transitionType = MixTransitionType.fromKey(transitionTypeKey),
+        transitionCurve = MixTransitionCurve.fromKey(transitionCurveKey),
+        effectType = MixTransitionEffect.fromKey(effectTypeKey),
+        effectParam = effectParam.coerceIn(0f, 1f),
+        useBeats = useBeats,
+        durationMs = durationMs.coerceIn(300L, 24_000L),
+        beats = beats.coerceIn(1f, 64f),
+        cueOutMs = cueOutMs.coerceAtLeast(0L),
+        cueInMs = cueInMs.coerceAtLeast(0L),
+        matchBpm = matchBpm
+    )
+
+    companion object {
+        fun fromDomain(pair: PlaylistTransitionPair): PlaylistTransitionEntity = PlaylistTransitionEntity(
+            id = pair.id,
+            playlistId = pair.playlistId,
+            pairIndex = pair.pairIndex,
+            fromSongId = pair.fromSongId,
+            toSongId = pair.toSongId,
+            transitionTypeKey = pair.transitionType.key,
+            transitionCurveKey = pair.transitionCurve.key,
+            effectTypeKey = pair.effectType.key,
+            effectParam = pair.effectParam.coerceIn(0f, 1f),
+            useBeats = pair.useBeats,
+            durationMs = pair.durationMs.coerceIn(300L, 24_000L),
+            beats = pair.beats.coerceIn(1f, 64f),
+            cueOutMs = pair.cueOutMs.coerceAtLeast(0L),
+            cueInMs = pair.cueInMs.coerceAtLeast(0L),
+            matchBpm = pair.matchBpm
+        )
+    }
 }
 
 /**

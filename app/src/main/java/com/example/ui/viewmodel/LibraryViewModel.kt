@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -7,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.audio.PlaybackController
+import com.example.data.db.DjDao
 import com.example.data.db.HiddenSongEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.AudioDeleteTarget
@@ -16,15 +18,29 @@ import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.BatchAudioMetadataEdit
 import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.data.scanner.ScanProgressState
+import com.example.dj.mix.AutoDjPlanner
+import com.example.dj.mix.DjMixRenderService
+import com.example.dj.mix.MixOfflineRenderer
+import com.example.dj.mix.MixRenderCoordinator
+import com.example.dj.mix.MixedPlaylistPlaybackController
+import com.example.dj.model.AutoDjSortMode
+import com.example.dj.model.DjExportFormat
+import com.example.dj.model.DjTrackAnalysis
+import com.example.dj.model.MixProject
+import com.example.dj.model.MixRenderState
+import com.example.dj.model.MixTimelineTrack
 import com.example.model.AlbumSummary
 import com.example.model.ArtistSummary
+import com.example.model.AutoMixIntensity
 import com.example.model.GenreSummary
 import com.example.model.LibraryHealthSummary
 import com.example.model.ListeningStatsSummary
 import com.example.model.MusicFolder
 import com.example.model.PlaybackHistoryEntry
 import com.example.model.PlaylistSummary
+import com.example.model.PlaylistTransitionPair
 import com.example.model.ScrobbleEntry
+import com.example.model.TransitionPresetKind
 import com.example.data.repository.LastFmRepository
 import com.example.data.repository.OnlineRatingsRepository
 import com.example.model.CollectionCommunitySort
@@ -79,7 +95,12 @@ class LibraryViewModel(
     private val settingsRepository: SettingsRepository,
     private val toolsAnalyzer: LibraryToolsAnalyzer,
     private val lastFmRepository: LastFmRepository? = null,
-    private val onlineRatingsRepository: OnlineRatingsRepository? = null
+    private val onlineRatingsRepository: OnlineRatingsRepository? = null,
+    private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
+    private val autoDjPlanner: AutoDjPlanner? = null,
+    private val mixRenderCoordinator: MixRenderCoordinator? = null,
+    private val djDao: DjDao? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -129,6 +150,15 @@ class LibraryViewModel(
 
     private val _onlineLoadingKeys = MutableStateFlow<Set<String>>(emptySet())
     val onlineLoadingKeys: StateFlow<Set<String>> = _onlineLoadingKeys.asStateFlow()
+
+    private val _autoMixProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val autoMixProgress: StateFlow<Pair<Int, Int>?> = _autoMixProgress.asStateFlow()
+
+    private val _autoMixStatusText = MutableStateFlow<String?>(null)
+    val autoMixStatusText: StateFlow<String?> = _autoMixStatusText.asStateFlow()
+
+    val mixRenderState: StateFlow<MixRenderState> =
+        mixRenderCoordinator?.renderState ?: MutableStateFlow(MixRenderState()).asStateFlow()
 
     val lastFmSettings: StateFlow<LastFmSettings> = settingsRepository.settingsFlow
         .map { it.lastFm }
@@ -767,6 +797,222 @@ class LibraryViewModel(
 
     fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<Long>) {
         viewModelScope.launch { libraryRepository.reorderPlaylistSongs(playlistId, orderedSongIds) }
+    }
+
+    // ==========================================
+    // Playlists Mixeadas y Mezcla Automática (BETA)
+    // ==========================================
+
+    fun observePlaylistTransitions(playlistId: Long): Flow<List<PlaylistTransitionPair>> =
+        libraryRepository.observePlaylistTransitions(playlistId)
+
+    suspend fun loadCachedAnalysesForSongs(songs: List<Song>): Map<String, DjTrackAnalysis> {
+        val dao = djDao ?: return emptyMap()
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            songs.mapNotNull { s ->
+                dao.getTrackAnalysis(s.uri)?.toDomain()?.let { s.uri to it }
+            }.toMap()
+        }
+    }
+
+    fun setPlaylistMixed(playlistId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            libraryRepository.setPlaylistMixed(playlistId, enabled)
+            _statusMessages.tryEmit(
+                if (enabled) "Playlist marcada como mixeada."
+                else "Playlist en modo normal."
+            )
+        }
+    }
+
+    fun savePlaylistTransitionPair(pair: PlaylistTransitionPair) {
+        viewModelScope.launch {
+            libraryRepository.upsertPlaylistTransitionPair(pair)
+        }
+    }
+
+    fun applyTransitionPresetToAll(
+        playlistId: Long,
+        songs: List<Song>,
+        preset: TransitionPresetKind
+    ) {
+        if (songs.size < 2) return
+        viewModelScope.launch {
+            val pairs = (0 until songs.lastIndex).map { idx ->
+                PlaylistTransitionPair(
+                    playlistId = playlistId,
+                    pairIndex = idx,
+                    fromSongId = songs[idx].id,
+                    toSongId = songs[idx + 1].id,
+                    transitionType = preset.type,
+                    transitionCurve = preset.curve,
+                    effectType = preset.effect,
+                    effectParam = preset.effectParam,
+                    useBeats = false,
+                    durationMs = preset.durationMs,
+                    beats = preset.beats,
+                    matchBpm = preset.matchBpm
+                )
+            }
+            libraryRepository.setPlaylistMixed(playlistId, true)
+            libraryRepository.savePlaylistTransitions(playlistId, pairs)
+            _statusMessages.tryEmit("Preset '${preset.label}' aplicado a ${pairs.size} transiciones.")
+        }
+    }
+
+    fun previewPlaylistTransition(
+        songs: List<Song>,
+        pair: PlaylistTransitionPair,
+        playlistName: String
+    ) {
+        val coordinator = mixRenderCoordinator ?: return
+        val fromSong = songs.getOrNull(pair.pairIndex) ?: return
+        val toSong = songs.getOrNull(pair.pairIndex + 1) ?: return
+        if (coordinator.renderState.value.isPreviewingTransition) {
+            coordinator.stopPreview()
+            return
+        }
+        viewModelScope.launch {
+            val analyses = loadCachedAnalysesForSongs(listOf(fromSong, toSong))
+            val project = MixOfflineRenderer.buildMixProjectFromPlaylist(
+                playlist = PlaylistSummary(
+                    id = pair.playlistId,
+                    name = playlistName,
+                    songCount = 2,
+                    createdAt = 0L,
+                    isMixed = true
+                ),
+                songs = listOf(fromSong, toSong),
+                transitions = listOf(pair.copy(pairIndex = 0)),
+                analyses = analyses
+            )
+            coordinator.previewTransition(project, 0)
+        }
+    }
+
+    fun stopPlaylistTransitionPreview() {
+        mixRenderCoordinator?.stopPreview()
+    }
+
+    fun playMixedPlaylist(playlist: PlaylistSummary, startIndex: Int = 0) {
+        val controller = mixedPlaylistPlaybackController
+        viewModelScope.launch {
+            val songs = libraryRepository.getPlaylistSongsSnapshot(playlist.id)
+            if (songs.isEmpty()) {
+                _statusMessages.tryEmit("La playlist '${playlist.name}' está vacía.")
+                return@launch
+            }
+            if (controller == null) {
+                playbackController.playQueue(songs, startIndex.coerceIn(0, songs.lastIndex))
+                return@launch
+            }
+            val pairs = libraryRepository.getPlaylistTransitionsSnapshot(playlist.id)
+            controller.playPlaylistMix(
+                playlist = playlist,
+                songs = songs,
+                transitions = pairs,
+                startIndex = startIndex
+            )
+        }
+    }
+
+    fun generatePlaylistAutoMix(
+        playlist: PlaylistSummary,
+        sortMode: AutoDjSortMode,
+        intensity: AutoMixIntensity,
+        maxTransitionSec: Int,
+        forceReanalyze: Boolean,
+        playAfter: Boolean
+    ) {
+        val planner = autoDjPlanner ?: run {
+            _statusMessages.tryEmit("AutoMix no disponible en este perfil.")
+            return
+        }
+        if (_autoMixProgress.value != null) return
+        viewModelScope.launch {
+            try {
+                val songs = libraryRepository.getPlaylistSongsSnapshot(playlist.id)
+                if (songs.size < 2) {
+                    _statusMessages.tryEmit("La playlist '${playlist.name}' necesita al menos 2 canciones.")
+                    return@launch
+                }
+                _autoMixProgress.value = 0 to songs.size
+                _autoMixStatusText.value = "Iniciando análisis de ${songs.size} pistas..."
+                val res = planner.generatePlaylistAutoMix(
+                    playlistId = playlist.id,
+                    songs = songs,
+                    sortMode = sortMode,
+                    intensity = intensity,
+                    maxTransitionSec = maxTransitionSec,
+                    forceReanalyze = forceReanalyze,
+                    onProgress = { cur, total, msg ->
+                        _autoMixProgress.value = cur to total
+                        _autoMixStatusText.value = msg
+                    }
+                )
+                if (res.orderedSongs.map { it.id } != songs.map { it.id }) {
+                    libraryRepository.reorderPlaylistSongs(playlist.id, res.orderedSongs.map { it.id })
+                }
+                libraryRepository.setPlaylistMixed(playlist.id, true)
+                libraryRepository.setPlaylistAutoMix(playlist.id, true, sortMode.key)
+                libraryRepository.savePlaylistTransitions(playlist.id, res.pairs)
+                _statusMessages.tryEmit(
+                    "Mezcla automática aplicada a '${playlist.name}' (${res.pairs.size} transiciones, ${intensity.label})."
+                )
+                if (playAfter && mixedPlaylistPlaybackController != null) {
+                    mixedPlaylistPlaybackController.playPlaylistMix(
+                        playlist = playlist.copy(isMixed = true, autoMixEnabled = true, autoMixSortModeKey = sortMode.key),
+                        songs = res.orderedSongs,
+                        transitions = res.pairs,
+                        startIndex = 0
+                    )
+                }
+            } finally {
+                _autoMixProgress.value = null
+                _autoMixStatusText.value = null
+            }
+        }
+    }
+
+    fun renderMixedPlaylistToFile(
+        playlist: PlaylistSummary,
+        format: DjExportFormat,
+        safFolderUri: String = ""
+    ) {
+        val coordinator = mixRenderCoordinator
+        val ctx = appContext
+        if (coordinator == null || ctx == null) {
+            _statusMessages.tryEmit("Renderizado de mezcla no disponible.")
+            return
+        }
+        if (coordinator.renderState.value.isRendering) {
+            _statusMessages.tryEmit("Ya hay un renderizado en progreso.")
+            return
+        }
+        viewModelScope.launch {
+            val songs = libraryRepository.getPlaylistSongsSnapshot(playlist.id)
+            if (songs.size < 2) {
+                _statusMessages.tryEmit("Necesitas al menos 2 canciones en la playlist para renderizar una mezcla.")
+                return@launch
+            }
+            val pairs = libraryRepository.getPlaylistTransitionsSnapshot(playlist.id)
+            val analyses = loadCachedAnalysesForSongs(songs)
+            val project = MixOfflineRenderer.buildMixProjectFromPlaylist(
+                playlist = playlist,
+                songs = songs,
+                transitions = pairs,
+                analyses = analyses,
+                targetSampleRateHz = 48_000,
+                exportFormat = format
+            )
+            coordinator.prepareRender(project, safFolderUri)
+            DjMixRenderService.startRender(ctx)
+            _statusMessages.tryEmit("Exportando '${playlist.name}' (${format.label}) en segundo plano...")
+        }
+    }
+
+    fun cancelMixedPlaylistRender() {
+        mixRenderCoordinator?.requestCancel()
     }
 
     fun saveSmartPlaylist(playlist: SmartPlaylist) {

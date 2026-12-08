@@ -52,9 +52,11 @@ import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
+import com.example.dj.model.MixTransitionCurve
 import com.example.model.ALLOWED_UPDATE_INTERVAL_HOURS
 import com.example.model.AppIcon
 import com.example.model.AppUpdateUiState
+import com.example.model.AutoMixIntensity
 import com.example.model.BuiltInFontCatalog
 import com.example.model.ConfigSnapshotSummary
 import com.example.model.DEFAULT_UPDATE_VERSION_URL
@@ -64,12 +66,15 @@ import com.example.model.DetectedAudioDeviceInfo
 import com.example.model.ExperimentalVisualizerStyle
 import com.example.model.LASTFM_PRIVACY_DISCLOSURE
 import com.example.model.LufsTelemetry
+import com.example.model.ManualTransitionMode
+import com.example.model.NaturalTransitionMode
 import com.example.model.OFFLINE_OPTIONAL_DISCLOSURE
 import com.example.model.PerformanceMode
 import com.example.model.RatingDisplayMode
 import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.components.CapabilityDeveloperInspectorCard
+import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.SupportedFormatsInfoDialog
 import com.example.ui.icons.AppVectorIcon
@@ -120,20 +125,152 @@ internal fun AudioEqSettingsSubscreen(
         }
     }
 
-    SettingsSectionCard(title = if (canTechInfo) "Motor de Audio Hi-Res" else "Reproducción de Audio") {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Crossfade entre canciones", style = MaterialTheme.typography.bodyMedium)
-            Text("${settings.crossfadeSeconds} s", color = MaterialTheme.colorScheme.primary)
+    val caps = LocalCapabilities.current
+    val transition = settings.transition
+    val canManualTransition = caps.isEnabled(CapabilityIds.TRANSITION_MANUAL_BASIC)
+    val canRealCrossfade = caps.isEnabled(CapabilityIds.TRANSITION_REAL_CROSSFADE)
+
+    if (canManualTransition) {
+        SettingsSectionCard(title = "Transición al cambiar de canción") {
+            Text(
+                text = "Aplica al pulsar Siguiente, Anterior, elegir pista o saltar en la cola (no al terminar la canción).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ManualTransitionMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = transition.manualMode == mode,
+                        onClick = { settingsViewModel.setManualTransitionMode(mode) },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.testTag("settings_manual_transition_${mode.key}")
+                    )
+                }
+            }
+            if (transition.manualMode == ManualTransitionMode.CUSTOM) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Fade out al salir", style = MaterialTheme.typography.bodySmall)
+                    Text("${transition.manualFadeOutMs} ms", color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = transition.manualFadeOutMs.toFloat(),
+                    onValueChange = { outMs ->
+                        settingsViewModel.setManualFadeDurations(
+                            fadeOutMs = (outMs / 50f).roundToInt() * 50,
+                            fadeInMs = transition.manualFadeInMs
+                        )
+                    },
+                    valueRange = 50f..1500f,
+                    steps = 28
+                )
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Fade in al entrar", style = MaterialTheme.typography.bodySmall)
+                    Text("${transition.manualFadeInMs} ms", color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = transition.manualFadeInMs.toFloat(),
+                    onValueChange = { inMs ->
+                        settingsViewModel.setManualFadeDurations(
+                            fadeOutMs = transition.manualFadeOutMs,
+                            fadeInMs = (inMs / 50f).roundToInt() * 50
+                        )
+                    },
+                    valueRange = 50f..1500f,
+                    steps = 28
+                )
+            }
+            if (transition.manualMode != ManualTransitionMode.NONE) {
+                Text("Curva del fundido", style = MaterialTheme.typography.labelMedium)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MixTransitionCurve.entries.forEach { curve ->
+                        FilterChip(
+                            selected = transition.manualCurve == curve,
+                            onClick = { settingsViewModel.setManualTransitionCurve(curve) },
+                            label = { Text(curve.label) }
+                        )
+                    }
+                }
+            }
+            SettingSwitchRow(
+                title = "Transición visual de carátula y título",
+                subtitle = "Anima suavemente portada y textos al cambiar de canción",
+                checked = transition.visualCoverTransitionEnabled,
+                onCheckedChange = { settingsViewModel.setVisualCoverTransitionEnabled(it) },
+                modifier = Modifier.testTag("settings_visual_cover_transition_switch")
+            )
         }
-        Slider(
-            value = settings.crossfadeSeconds.toFloat(),
-            onValueChange = { settingsViewModel.setCrossfadeSeconds(it.roundToInt()) },
-            valueRange = 0f..12f,
-            steps = 11
-        )
+    }
+
+    SettingsSectionCard(title = "Fin de pista y Crossfade") {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            NaturalTransitionMode.entries.forEach { mode ->
+                val allowed = mode != NaturalTransitionMode.REAL_CROSSFADE || canRealCrossfade
+                FilterChip(
+                    selected = transition.naturalMode == mode,
+                    enabled = allowed,
+                    onClick = {
+                        if (allowed) settingsViewModel.setNaturalTransitionMode(mode)
+                    },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("settings_natural_transition_${mode.key}")
+                )
+            }
+        }
+        if (!canRealCrossfade) {
+            Text(
+                text = "El Crossfade real superpuesto (BETA) se activa desde Experiencia / Funciones en pruebas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (transition.naturalMode != NaturalTransitionMode.OFF) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Duración de crossfade", style = MaterialTheme.typography.bodyMedium)
+                Text("${transition.realCrossfadeSeconds} s", color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = transition.realCrossfadeSeconds.toFloat(),
+                onValueChange = { settingsViewModel.setRealCrossfadeSeconds(it.roundToInt()) },
+                valueRange = 1f..12f,
+                steps = 10,
+                modifier = Modifier.testTag("settings_crossfade_duration_slider")
+            )
+        }
+        if (transition.naturalMode == NaturalTransitionMode.REAL_CROSSFADE && canRealCrossfade) {
+            SettingSwitchRow(
+                title = "Usar también al cambiar manualmente",
+                subtitle = "Superpone la siguiente canción también en saltos manuales si no hay Cast ni modo seguro",
+                checked = transition.realCrossfadeOnManualSkip,
+                onCheckedChange = { settingsViewModel.setRealCrossfadeOnManualSkip(it) }
+            )
+            SettingSwitchRow(
+                title = "Saltar silencio inicial si hay análisis",
+                subtitle = "Arranca la pista entrante cerca del primer beat cuando ya fue analizada",
+                checked = transition.realCrossfadeSkipIntroSilence,
+                onCheckedChange = { settingsViewModel.setRealCrossfadeSkipIntroSilence(it) }
+            )
+        }
+    }
+
+    SettingsSectionCard(title = if (canTechInfo) "Motor de Audio Hi-Res" else "Reproducción de Audio") {
         SettingSwitchRow(
             title = "Gapless playback",
             subtitle = "Reproducción continua sin silencios entre pistas",
@@ -745,6 +882,108 @@ internal fun BetaLabSettingsSubscreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (isDjEnabled) "Abrir Consola DJ" else "Activar y abrir Consola DJ (BETA)")
                     }
+                }
+            }
+        }
+
+        val isRealCrossfadeBeta = capabilities.isEnabled(CapabilityIds.TRANSITION_REAL_CROSSFADE)
+        val isAutoMixBeta = capabilities.isEnabled(CapabilityIds.AUTO_MIX_PLAYLISTS)
+        val transition = settings.transition
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.40f)),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_transitions_beta_section")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppVectorIcon(AppIcon.AUTO_AWESOME, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Transiciones Avanzadas y AutoMix",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        StabilityBadge(FeatureStability.BETA)
+                    }
+                }
+                SettingSwitchRow(
+                    title = "Crossfade real superpuesto (BETA)",
+                    subtitle = "Reproduce simultáneamente la pista saliente y la entrante con doble ExoPlayer y mezcla de igual potencia",
+                    checked = isRealCrossfadeBeta,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.TRANSITION_REAL_CROSSFADE) {
+                                settingsViewModel.togglePluginCapability(CapabilityIds.TRANSITION_REAL_CROSSFADE, true)
+                            }
+                        } else {
+                            settingsViewModel.togglePluginCapability(CapabilityIds.TRANSITION_REAL_CROSSFADE, false)
+                            if (transition.naturalMode == NaturalTransitionMode.REAL_CROSSFADE) {
+                                settingsViewModel.setNaturalTransitionMode(NaturalTransitionMode.SIMPLE_FADE)
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("lab_real_crossfade_switch")
+                )
+                SettingSwitchRow(
+                    title = "Mezcla automática en playlists y cola (BETA)",
+                    subtitle = "Analiza BPM, Camelot y energía para crear transiciones coherentes automáticamente",
+                    checked = isAutoMixBeta,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            runWithBetaWarning(CapabilityIds.AUTO_MIX_PLAYLISTS) {
+                                settingsViewModel.togglePluginCapability(CapabilityIds.AUTO_MIX_PLAYLISTS, true)
+                            }
+                        } else {
+                            settingsViewModel.togglePluginCapability(CapabilityIds.AUTO_MIX_PLAYLISTS, false)
+                        }
+                    },
+                    modifier = Modifier.testTag("lab_auto_mix_switch")
+                )
+                if (isAutoMixBeta) {
+                    Text("Intensidad por defecto de Mezcla automática", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoMixIntensity.entries.forEach { level ->
+                            FilterChip(
+                                selected = transition.autoMixDefaultIntensity == level,
+                                onClick = {
+                                    settingsViewModel.setAutoMixDefaults(level, transition.autoMixMaxSeconds)
+                                },
+                                label = { Text(level.label) }
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Duración máxima AutoMix", style = MaterialTheme.typography.bodySmall)
+                        Text("${transition.autoMixMaxSeconds} s", color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = transition.autoMixMaxSeconds.toFloat(),
+                        onValueChange = {
+                            settingsViewModel.setAutoMixDefaults(
+                                transition.autoMixDefaultIntensity,
+                                it.roundToInt()
+                            )
+                        },
+                        valueRange = 2f..16f,
+                        steps = 13
+                    )
                 }
             }
         }

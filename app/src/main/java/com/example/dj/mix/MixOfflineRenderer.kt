@@ -10,18 +10,26 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import com.example.audio.HearingProtectionManager
 import com.example.data.repository.LibraryRepository
+import com.example.dj.audio.DeckFxRackUnit
 import com.example.dj.audio.DjAudioFileWriter
 import com.example.dj.audio.DjPcmDecoder
 import com.example.dj.audio.DjPitchAndTempoDeckReader
 import com.example.dj.audio.DjStereoBiquad
 import com.example.dj.audio.InMemoryStereoPcmSource
 import com.example.dj.audio.MasterLimiterUnit
+import com.example.dj.model.DjEffectSettings
 import com.example.dj.model.DjExportFormat
+import com.example.dj.model.DjTrackAnalysis
 import com.example.dj.model.MixProject
 import com.example.dj.model.MixTimelineTrack
 import com.example.dj.model.MixTransitionCurve
 import com.example.dj.model.MixTransitionType
+import com.example.model.MixTransitionEffect
+import com.example.model.PlaylistSummary
+import com.example.model.PlaylistTransitionPair
+import com.example.model.Song
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +64,8 @@ data class MixRenderResult(
 class MixOfflineRenderer(
     private val context: Context,
     private val libraryRepository: LibraryRepository,
-    private val logManager: ZephyrLogManager? = null
+    private val logManager: ZephyrLogManager? = null,
+    private val hearingProtectionManager: HearingProtectionManager? = null
 ) {
     private val previewCancelled = AtomicBoolean(false)
     @Volatile private var previewTrack: AudioTrack? = null
@@ -116,18 +125,18 @@ class MixOfflineRenderer(
             val cueOutFrame = ((t.cueOutMs / 1000.0) * sr).roundToInt().coerceIn(cueInFrame + 1, src.frameCount.toInt())
             val sliceFrames = (cueOutFrame - cueInFrame).coerceAtLeast(1)
 
-            // Si la pista anterior hace transición hacia ésta y los BPM están en rango ±14%, igualar BPM del arranque suavemente
+            // Si la pista anterior hace transición con emparejamiento de BPM (±8% máx.), ajustar suavemente
             val prev = if (i > 0) tracks[i - 1] else null
-            val stretchTempoRatio = if (prev != null && t.bpm > 20f && prev.bpm > 20f) {
+            val stretchTempoRatio = if (prev != null && prev.matchBpm && t.bpm > 20f && prev.bpm > 20f) {
                 val ratio = (prev.bpm / t.bpm)
-                if (ratio in 0.86f..1.14f) ratio else 1f
+                if (ratio in 0.92f..1.08f) ratio else 1f
             } else 1f
 
             val rawAll = src.rawInterleaved()
             val segment = FloatArray(sliceFrames * 2)
             System.arraycopy(rawAll, cueInFrame * 2, segment, 0, sliceFrames * 2)
 
-            if (kotlin.math.abs(stretchTempoRatio - 1f) > 0.01f && i > 0) {
+            if (kotlin.math.abs(stretchTempoRatio - 1f) > 0.008f && i > 0) {
                 // Ajustar los primeros ~20s al tempo saliente usando WSOLA offline para beatmatching limpio
                 val matchFrames = min(sliceFrames, (sr * 22))
                 val introStretched = stretchIntroSegment(segment, matchFrames, stretchTempoRatio, sr)
@@ -183,7 +192,8 @@ class MixOfflineRenderer(
                     sampleRateHz = sr,
                     type = tCfg.transitionType,
                     curve = tCfg.transitionCurve,
-                    effectParam = tCfg.transitionEffectParam
+                    effectParam = tCfg.transitionEffectParam,
+                    effectType = MixTransitionEffect.fromKey(tCfg.transitionEffectKey)
                 )
                 System.arraycopy(blended, 0, mixStereo, incomingStart * 2, blended.size)
             }
@@ -202,9 +212,18 @@ class MixOfflineRenderer(
             onProgress(0.55f + 0.15f * ((i + 1).toFloat() / decodedSegments.size), "Transición ${i + 1} completada...")
         }
 
-        // Limitador Master final anti-clipping
+        // Limitador Master final anti-clipping (respetando techo del limitador de protección si está activo)
+        val hpSettings = hearingProtectionManager?.uiState?.value?.settings
         val limiter = MasterLimiterUnit(sr)
         limiter.processBlock(mixStereo, actualTotalFrames.toInt(), masterGainDb = 0f)
+        if (hpSettings != null && hpSettings.enabled && hpSettings.peakLimiterEnabled && hpSettings.peakLimiterThresholdDb < -0.35f) {
+            val ceilingLin = 10.0.pow(hpSettings.peakLimiterThresholdDb / 20.0).toFloat().coerceIn(0.15f, 0.966f)
+            val limitSamples = (actualTotalFrames * 2L).coerceAtMost(mixStereo.size.toLong()).toInt()
+            for (k in 0 until limitSamples) {
+                if (mixStereo[k] > ceilingLin) mixStereo[k] = ceilingLin
+                else if (mixStereo[k] < -ceilingLin) mixStereo[k] = -ceilingLin
+            }
+        }
 
         if (isCancelled()) return@withContext Result.failure(InterruptedException("Renderizado cancelado."))
         onProgress(0.74f, "Codificando archivo (${project.exportFormat.label})...")
@@ -337,7 +356,8 @@ class MixOfflineRenderer(
             sampleRateHz = sr,
             type = outgoing.transitionType,
             curve = outgoing.transitionCurve,
-            effectParam = outgoing.transitionEffectParam
+            effectParam = outgoing.transitionEffectParam,
+            effectType = MixTransitionEffect.fromKey(outgoing.transitionEffectKey)
         )
         System.arraycopy(blended, 0, previewBuf, preFrames * 2, blended.size)
 
@@ -348,6 +368,12 @@ class MixOfflineRenderer(
         }
 
         MasterLimiterUnit(sr).processBlock(previewBuf, totalPreviewFrames, 0f)
+        val hpGain = hearingProtectionManager?.digitalGainFactor?.value?.coerceIn(0.10f, 1.0f) ?: 1.0f
+        if (hpGain < 0.999f) {
+            for (k in previewBuf.indices) {
+                previewBuf[k] *= hpGain
+            }
+        }
 
         val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
         val track = AudioTrack.Builder()
@@ -595,8 +621,64 @@ class MixOfflineRenderer(
 
     companion object {
         /**
+         * Convierte una playlist mixeada + su lista de pares (A -> B) en un [MixProject]
+         * directamente renderizable por [MixOfflineRenderer] y [DjMixRenderService].
+         */
+        fun buildMixProjectFromPlaylist(
+            playlist: PlaylistSummary,
+            songs: List<Song>,
+            transitions: List<PlaylistTransitionPair>,
+            analyses: Map<String, DjTrackAnalysis> = emptyMap(),
+            targetSampleRateHz: Int = 48_000,
+            exportFormat: DjExportFormat = DjExportFormat.WAV_24
+        ): MixProject {
+            val pairsByIdx = transitions.associateBy { it.pairIndex }
+            val timelineTracks = songs.mapIndexed { idx, song ->
+                val analysis = analyses[song.uri]
+                val dur = (analysis?.durationMs ?: song.durationMs).coerceAtLeast(4_000L)
+                val pair = pairsByIdx[idx]
+                val prevPair = if (idx > 0) pairsByIdx[idx - 1] else null
+                val defaultCueIn = (analysis?.firstBeatMs ?: 0L).coerceIn(0L, (dur * 0.15f).toLong())
+                val cueIn = (prevPair?.cueInMs?.takeIf { it > 0L } ?: defaultCueIn)
+                    .coerceIn(0L, (dur - 1_000L).coerceAtLeast(0L))
+                val cueOut = (pair?.cueOutMs?.takeIf { it > cueIn + 800L } ?: dur)
+                    .coerceIn((cueIn + 800L).coerceAtMost(dur), dur)
+
+                MixTimelineTrack(
+                    id = "pl_${playlist.id}_${song.id}_$idx",
+                    songUri = song.uri,
+                    title = song.title,
+                    artist = song.artist,
+                    durationMs = dur,
+                    bpm = analysis?.bpm ?: 120f,
+                    musicalKey = analysis?.musicalKey ?: "—",
+                    energyScore = analysis?.energyScore ?: 0.5f,
+                    cueInMs = cueIn,
+                    cueOutMs = cueOut,
+                    transitionDurationMs = pair?.durationMs ?: 6000L,
+                    transitionBeats = pair?.beats ?: 16f,
+                    useBeatsForTransition = pair?.useBeats ?: true,
+                    transitionType = pair?.transitionType ?: MixTransitionType.CROSSFADE,
+                    transitionCurve = pair?.transitionCurve ?: MixTransitionCurve.EQUAL_POWER,
+                    transitionEffectParam = pair?.effectParam ?: 0.55f,
+                    transitionEffectKey = pair?.effectType?.key ?: MixTransitionEffect.NONE.key,
+                    matchBpm = pair?.matchBpm ?: true
+                )
+            }
+            return MixProject(
+                id = 0L,
+                name = "${playlist.name} (Mezcla)",
+                description = "Mezcla exportada desde playlist '${playlist.name}'",
+                tracks = timelineTracks,
+                targetSampleRateHz = if (targetSampleRateHz == 44_100) 44_100 else 48_000,
+                exportFormat = exportFormat
+            )
+        }
+
+        /**
          * Mezcla pura sobre un bloque de transición estéreo entrelazado.
-         * Implementa curvas LINEAL / EQUAL_POWER / S_CURVE y tipos CROSSFADE / FILTER / ECHO / CUT.
+         * Implementa curvas LINEAL / EQUAL_POWER / S_CURVE, tipos SIMPLE_FADE / CROSSFADE / FILTER / ECHO / CUT
+         * y efectos opcionales adicionales (FILTER, ECHO, REVERB vía DeckFxRackUnit).
          */
         fun applyTransitionMixBlock(
             outgoing: FloatArray,
@@ -605,7 +687,8 @@ class MixOfflineRenderer(
             sampleRateHz: Int,
             type: MixTransitionType,
             curve: MixTransitionCurve,
-            effectParam: Float
+            effectParam: Float,
+            effectType: MixTransitionEffect = MixTransitionEffect.NONE
         ): FloatArray {
             val out = FloatArray(frames * 2)
             if (frames <= 0) return out
@@ -614,6 +697,12 @@ class MixOfflineRenderer(
             val echoBufL = FloatArray(echoDelaySamples)
             val echoBufR = FloatArray(echoDelaySamples)
             var echoIdx = 0
+
+            val applyFilter = type == MixTransitionType.FILTER || effectType == MixTransitionEffect.FILTER
+            val applyEcho = type == MixTransitionType.ECHO || effectType == MixTransitionEffect.ECHO
+            val applyReverb = effectType == MixTransitionEffect.REVERB
+            val reverbRack = if (applyReverb) DeckFxRackUnit(sampleRateHz) else null
+            val reverbScratch = if (applyReverb) FloatArray(2) else null
 
             val filterStep = (frames / 32).coerceAtLeast(1)
 
@@ -626,31 +715,43 @@ class MixOfflineRenderer(
                 val lIn = incoming[i * 2]
                 val rIn = incoming[i * 2 + 1]
 
-                when (type) {
-                    MixTransitionType.FILTER -> {
-                        if (i % filterStep == 0) {
-                            // Barrido HPF progresivo sobre pista saliente según avanza la transición
-                            val freq = 85f * (7_500f / 85f).pow(p)
-                            filterOut.setHighPass(sampleRateHz, freq, q = 1.35f)
-                        }
-                        val f = filterOut.processSample(lOut, rOut)
-                        lOut = f.first
-                        rOut = f.second
+                if (applyFilter) {
+                    if (i % filterStep == 0) {
+                        val freq = 85f * (7_500f / 85f).pow(p)
+                        filterOut.setHighPass(sampleRateHz, freq, q = 1.35f)
                     }
+                    val f = filterOut.processSample(lOut, rOut)
+                    lOut = f.first
+                    rOut = f.second
+                }
 
-                    MixTransitionType.ECHO -> {
-                        val wet = p * (0.35f + 0.5f * effectParam)
-                        val fb = (0.35f + 0.35f * effectParam).coerceIn(0f, 0.78f)
-                        val dL = echoBufL[echoIdx]
-                        val dR = echoBufR[echoIdx]
-                        echoBufL[echoIdx] = (lOut * gOut + dR * fb).coerceIn(-1.5f, 1.5f)
-                        echoBufR[echoIdx] = (rOut * gOut + dL * fb).coerceIn(-1.5f, 1.5f)
-                        echoIdx = (echoIdx + 1) % echoDelaySamples
-                        lOut += dL * wet
-                        rOut += dR * wet
-                    }
+                if (applyEcho) {
+                    val wet = p * (0.35f + 0.5f * effectParam)
+                    val fb = (0.35f + 0.35f * effectParam).coerceIn(0f, 0.78f)
+                    val dL = echoBufL[echoIdx]
+                    val dR = echoBufR[echoIdx]
+                    echoBufL[echoIdx] = (lOut * gOut + dR * fb).coerceIn(-1.5f, 1.5f)
+                    echoBufR[echoIdx] = (rOut * gOut + dL * fb).coerceIn(-1.5f, 1.5f)
+                    echoIdx = (echoIdx + 1) % echoDelaySamples
+                    lOut += dL * wet
+                    rOut += dR * wet
+                }
 
-                    MixTransitionType.CROSSFADE, MixTransitionType.CUT -> Unit
+                if (applyReverb && reverbRack != null && reverbScratch != null) {
+                    reverbScratch[0] = lOut
+                    reverbScratch[1] = rOut
+                    reverbRack.processBlock(
+                        interleaved = reverbScratch,
+                        frameCount = 1,
+                        fx = DjEffectSettings(
+                            reverbEnabled = true,
+                            reverbWet = (p * (0.30f + 0.50f * effectParam)).coerceIn(0f, 0.85f),
+                            reverbRoomSize = 0.68f,
+                            reverbDamping = 0.45f
+                        )
+                    )
+                    lOut = reverbScratch[0]
+                    rOut = reverbScratch[1]
                 }
 
                 out[i * 2] = (lOut * gOut + lIn * gIn).coerceIn(-1f, 1f)
@@ -659,7 +760,7 @@ class MixOfflineRenderer(
             return out
         }
 
-        private fun computeCurveGains(
+        fun computeCurveGains(
             progress: Float,
             curve: MixTransitionCurve,
             type: MixTransitionType
@@ -673,6 +774,15 @@ class MixOfflineRenderer(
                     (1f - t) to t
                 }
             }
+            if (type == MixTransitionType.SIMPLE_FADE) {
+                return if (p < 0.5f) {
+                    val t = (p * 2f).coerceIn(0f, 1f)
+                    singleCurveOut(t, curve) to 0f
+                } else {
+                    val t = ((p - 0.5f) * 2f).coerceIn(0f, 1f)
+                    0f to singleCurveIn(t, curve)
+                }
+            }
             return when (curve) {
                 MixTransitionCurve.LINEAR -> (1f - p) to p
                 MixTransitionCurve.EQUAL_POWER -> {
@@ -684,6 +794,18 @@ class MixOfflineRenderer(
                     (1f - s) to s
                 }
             }
+        }
+
+        private fun singleCurveOut(t: Float, curve: MixTransitionCurve): Float = when (curve) {
+            MixTransitionCurve.LINEAR -> 1f - t
+            MixTransitionCurve.EQUAL_POWER -> cos(t * (PI / 2.0)).toFloat()
+            MixTransitionCurve.S_CURVE -> 1f - (t * t * (3f - 2f * t))
+        }
+
+        private fun singleCurveIn(t: Float, curve: MixTransitionCurve): Float = when (curve) {
+            MixTransitionCurve.LINEAR -> t
+            MixTransitionCurve.EQUAL_POWER -> sin(t * (PI / 2.0)).toFloat()
+            MixTransitionCurve.S_CURVE -> t * t * (3f - 2f * t)
         }
     }
 }

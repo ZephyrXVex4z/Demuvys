@@ -321,6 +321,7 @@ data class DjRecordingState(
 // ==================================================
 
 enum class MixTransitionType(val key: String, val label: String) {
+    SIMPLE_FADE("simple_fade", "Fundido simple"),
     CROSSFADE("crossfade", "Crossfade"),
     FILTER("filter", "Filtro Sweep"),
     ECHO("echo", "Eco Out"),
@@ -371,7 +372,9 @@ data class MixTimelineTrack(
     val useBeatsForTransition: Boolean = true,
     val transitionType: MixTransitionType = MixTransitionType.CROSSFADE,
     val transitionCurve: MixTransitionCurve = MixTransitionCurve.EQUAL_POWER,
-    val transitionEffectParam: Float = 0.55f
+    val transitionEffectParam: Float = 0.55f,
+    val transitionEffectKey: String = "none",
+    val matchBpm: Boolean = true
 ) {
     fun effectivePlayableMs(): Long = (cueOutMs - cueInMs).coerceAtLeast(1000L)
 
@@ -445,6 +448,8 @@ object MixProjectCodec {
                     put("transitionType", t.transitionType.key)
                     put("transitionCurve", t.transitionCurve.key)
                     put("transitionEffectParam", t.transitionEffectParam.toDouble())
+                    put("transitionEffectKey", t.transitionEffectKey)
+                    put("matchBpm", t.matchBpm)
                 }
             )
         }
@@ -474,7 +479,9 @@ object MixProjectCodec {
                     useBeatsForTransition = obj.optBoolean("useBeatsForTransition", true),
                     transitionType = MixTransitionType.fromKey(obj.optString("transitionType", "crossfade")),
                     transitionCurve = MixTransitionCurve.fromKey(obj.optString("transitionCurve", "equal_power")),
-                    transitionEffectParam = obj.optDouble("transitionEffectParam", 0.55).toFloat().coerceIn(0f, 1f)
+                    transitionEffectParam = obj.optDouble("transitionEffectParam", 0.55).toFloat().coerceIn(0f, 1f),
+                    transitionEffectKey = obj.optString("transitionEffectKey", "none"),
+                    matchBpm = obj.optBoolean("matchBpm", true)
                 )
             }
         }

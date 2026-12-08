@@ -37,14 +37,21 @@ import com.example.audio.alac.AlacMedia3Decoder
 import com.example.cast.CastPrepareOutcome
 import com.example.cast.CastPreparedQueue
 import com.example.cast.ZephyrCastManager
+import com.example.data.db.DjDao
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.EqRepository
 import com.example.data.repository.LibraryRepository
+import com.example.dj.model.MixTransitionCurve
+import com.example.experience.CapabilityIds
+import com.example.experience.CapabilityManager
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
 import com.example.model.DecoderPreference
+import com.example.model.NaturalTransitionMode
 import com.example.model.NotificationCustomizationSettings
 import com.example.model.OutputEncodingPreference
 import com.example.model.Song
+import com.example.model.TransitionSettings
 import com.example.shortcut.ZephyrShortcutManager
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -56,8 +63,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
 /**
@@ -74,6 +85,9 @@ class PlaybackService : MediaLibraryService() {
     private val dspCoordinator: ZephyrDspCoordinator by inject()
     private val settingsRepository: SettingsRepository by inject()
     private val libraryRepository: LibraryRepository by inject()
+    private val eqRepository: EqRepository by inject()
+    private val djDao: DjDao by inject()
+    private val capabilityManager: CapabilityManager by inject()
     private val castManager: ZephyrCastManager by inject()
     private val hearingProtectionManager: HearingProtectionManager by inject()
     private val logManager: ZephyrLogManager by inject()
@@ -81,6 +95,13 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var localExoPlayer: ExoPlayer? = null
+    private var activeLocalEq: ZephyrEqualizerAudioProcessor? = null
+    private var activeLocalMirroredBundle: ZephyrDspCoordinator.MirroredDspBundle? = null
+    private var secondaryCrossfadePlayer: ExoPlayer? = null
+    private var secondaryCrossfadeBundle: ZephyrDspCoordinator.MirroredDspBundle? = null
+    private var externalMixedSessionPlayer: Player? = null
+    private var crossfadeMonitorJob: Job? = null
+    private var activeCrossfadeJob: Job? = null
     private var castPlayer: CastPlayer? = null
     private var castSnapshotJob: Job? = null
 
@@ -103,6 +124,12 @@ class PlaybackService : MediaLibraryService() {
     private var currentNotifSettings: NotificationCustomizationSettings = NotificationCustomizationSettings()
 
     @Volatile
+    private var currentTransitionSettings: TransitionSettings = TransitionSettings()
+
+    @Volatile
+    private var realCrossfadeCapabilityEnabled: Boolean = false
+
+    @Volatile
     private var currentTrackIsFavorite: Boolean = false
 
     @Volatile
@@ -117,6 +144,12 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var dspBypassedForRecovery: Boolean = false
 
+    @Volatile
+    private var isRealCrossfadeRunning: Boolean = false
+
+    @Volatile
+    private var crossfadeTriggeredForItemKey: String = ""
+
     override fun onCreate() {
         super.onCreate()
 
@@ -124,6 +157,7 @@ class PlaybackService : MediaLibraryService() {
         activeDecoderPref = initialDsp.decoderPreference
         activeOutputEncodingPref = initialDsp.outputEncodingPreference
         activeAudioSafeMode = initialDsp.audioSafeModeEnabled
+        activeLocalEq = equalizerProcessor
         val player = buildConfiguredExoPlayer(
             decoderPref = activeDecoderPref,
             outputPref = activeOutputEncodingPref,
@@ -152,16 +186,30 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         initializeCastIntegration()
+        registerMixedSessionBridge()
 
         serviceScope.launch {
             hearingProtectionManager.digitalGainFactor.collect { gain ->
-                localExoPlayer?.volume = gain.coerceIn(0.10f, 1.0f)
+                val clamped = gain.coerceIn(0.10f, 1.0f)
+                if (!isRealCrossfadeRunning) {
+                    localExoPlayer?.volume = clamped
+                } else {
+                    localExoPlayer?.volume = clamped * OVERLAP_CEILING_ATTENUATION
+                    secondaryCrossfadePlayer?.volume = clamped * OVERLAP_CEILING_ATTENUATION
+                }
+            }
+        }
+
+        serviceScope.launch {
+            capabilityManager.capabilitiesFlow.collect { caps ->
+                realCrossfadeCapabilityEnabled = caps.isEnabled(CapabilityIds.TRANSITION_REAL_CROSSFADE)
             }
         }
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collect { userSettings ->
                 currentNotifSettings = userSettings.notificationSettings
+                currentTransitionSettings = userSettings.transition
                 val newPref = userSettings.audioDsp.decoderPreference
                 val newOutPref = userSettings.audioDsp.outputEncodingPreference
                 val newSafeMode = userSettings.audioDsp.audioSafeModeEnabled
@@ -181,6 +229,8 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+
+        startRealCrossfadeMonitor()
     }
 
     private fun initializeCastIntegration() {
@@ -375,7 +425,9 @@ class PlaybackService : MediaLibraryService() {
     private fun buildConfiguredExoPlayer(
         decoderPref: DecoderPreference,
         outputPref: OutputEncodingPreference = dspCoordinator.dspSettings.value.outputEncodingPreference,
-        usePurePlayback: Boolean = activeAudioSafeMode || dspBypassedForRecovery
+        usePurePlayback: Boolean = activeAudioSafeMode || dspBypassedForRecovery,
+        customEqualizer: ZephyrEqualizerAudioProcessor = equalizerProcessor,
+        customMirroredChain: ZephyrAudioProcessorChain? = null
     ): ExoPlayer {
         val preferFloatSink = !usePurePlayback && (
             outputPref == OutputEncodingPreference.FLOAT_32 ||
@@ -403,8 +455,8 @@ class PlaybackService : MediaLibraryService() {
                     builder.setAudioProcessors(emptyArray())
                 } else {
                     builder.setAudioProcessorChain(
-                        dspCoordinator.buildSafeProcessorChain(
-                            equalizerProcessor = equalizerProcessor,
+                        customMirroredChain ?: dspCoordinator.buildSafeProcessorChain(
+                            equalizerProcessor = customEqualizer,
                             forcePcm16 = outputPref == OutputEncodingPreference.PCM_16
                         )
                     )
@@ -521,6 +573,226 @@ class PlaybackService : MediaLibraryService() {
         })
     }
 
+    private fun startRealCrossfadeMonitor() {
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = serviceScope.launch {
+            while (true) {
+                val player = localExoPlayer
+                val sessionPlayer = mediaLibrarySession?.player
+                val settings = currentTransitionSettings
+                val fadeSec = settings.realCrossfadeSeconds.coerceIn(1, 12)
+                val isEligible = realCrossfadeCapabilityEnabled &&
+                    settings.naturalMode == NaturalTransitionMode.REAL_CROSSFADE &&
+                    !activeAudioSafeMode &&
+                    !dspBypassedForRecovery &&
+                    externalMixedSessionPlayer == null &&
+                    sessionPlayer === player &&
+                    player != null &&
+                    player.isPlaying &&
+                    !isRealCrossfadeRunning &&
+                    player.repeatMode != Player.REPEAT_MODE_ONE
+
+                if (isEligible && player != null) {
+                    val dur = player.duration
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val fadeMs = fadeSec * 1000L
+                    val nextIdx = player.nextMediaItemIndex
+                    val itemKey = "${player.currentMediaItemIndex}:${player.currentMediaItem?.mediaId.orEmpty()}"
+                    if (nextIdx != C.INDEX_UNSET &&
+                        dur > fadeMs * 2L + 1500L &&
+                        (dur - pos) in 120L..fadeMs &&
+                        crossfadeTriggeredForItemKey != itemKey
+                    ) {
+                        crossfadeTriggeredForItemKey = itemKey
+                        launchRealCrossfade(
+                            targetIndex = nextIdx,
+                            requestedDurationMs = (dur - pos).coerceIn(800L, fadeMs).toInt(),
+                            allowFallbackNotice = true
+                        )
+                    }
+                }
+                delay(140L)
+            }
+        }
+    }
+
+    private fun launchRealCrossfade(
+        targetIndex: Int,
+        requestedDurationMs: Int,
+        allowFallbackNotice: Boolean
+    ) {
+        val outgoingExo = localExoPlayer ?: return
+        val session = mediaLibrarySession ?: return
+        if (isRealCrossfadeRunning || session.player !== outgoingExo || targetIndex !in 0 until outgoingExo.mediaItemCount) {
+            return
+        }
+        val outgoingEq = activeLocalEq ?: equalizerProcessor
+        val outgoingBundle = activeLocalMirroredBundle
+        val targetItem = outgoingExo.getMediaItemAt(targetIndex)
+        val targetUri = targetItem.localConfiguration?.uri?.toString().orEmpty()
+        val fadeMs = requestedDurationMs.coerceIn(500, 12_000)
+
+        activeCrossfadeJob?.cancel()
+        isRealCrossfadeRunning = true
+        activeCrossfadeJob = serviceScope.launch {
+            var incomingExo: ExoPlayer? = null
+            var incomingBundle: ZephyrDspCoordinator.MirroredDspBundle? = null
+            var incomingFailed = false
+            try {
+                val introSkipMs = if (currentTransitionSettings.realCrossfadeSkipIntroSilence && targetUri.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val analysis = djDao.getTrackAnalysis(targetUri)
+                        val firstBeat = analysis?.firstBeatMs ?: 0L
+                        if (firstBeat in 180L..8000L) firstBeat else 0L
+                    }
+                } else {
+                    0L
+                }
+
+                val incomingEq = ZephyrEqualizerAudioProcessor().apply {
+                    updateEqState(eqRepository.eqState.value)
+                    setTrackGenre(targetItem.mediaMetadata.genre?.toString())
+                    setAdaptiveCapabilityEnabled(capabilityManager.getCurrentSnapshot().isEnabled(CapabilityIds.EQ_ADAPTIVE))
+                    setDirectFadeGain(0.0f)
+                }
+                val forcePcm16 = activeOutputEncodingPref == OutputEncodingPreference.PCM_16
+                incomingBundle = dspCoordinator.createMirroredProcessorChain(incomingEq, forcePcm16)
+
+                incomingExo = buildConfiguredExoPlayer(
+                    decoderPref = activeDecoderPref,
+                    outputPref = activeOutputEncodingPref,
+                    usePurePlayback = activeAudioSafeMode || dspBypassedForRecovery,
+                    customEqualizer = incomingEq,
+                    customMirroredChain = incomingBundle.chain
+                )
+                val items = (0 until outgoingExo.mediaItemCount).map { outgoingExo.getMediaItemAt(it) }
+                incomingExo.shuffleModeEnabled = outgoingExo.shuffleModeEnabled
+                incomingExo.repeatMode = outgoingExo.repeatMode
+                incomingExo.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        incomingFailed = true
+                    }
+                })
+                incomingExo.setMediaItems(items, targetIndex, introSkipMs)
+                incomingExo.prepare()
+                incomingExo.playWhenReady = true
+
+                var waitedMs = 0L
+                while (waitedMs < 1800L && !incomingFailed && incomingExo.playbackState == Player.STATE_BUFFERING) {
+                    delay(40L)
+                    waitedMs += 40L
+                }
+                if (incomingFailed || incomingExo.playbackState == Player.STATE_IDLE || externalMixedSessionPlayer != null || session.player === castPlayer) {
+                    throw IllegalStateException("El reproductor entrante no pudo prepararse a tiempo")
+                }
+
+                val baseHpGain = hearingProtectionManager.digitalGainFactor.value.coerceIn(0.10f, 1.0f)
+                val overlapVol = (baseHpGain * OVERLAP_CEILING_ATTENUATION).coerceIn(0.10f, 1.0f)
+                outgoingExo.volume = overlapVol
+                incomingExo.volume = overlapVol
+
+                val curve = currentTransitionSettings.manualCurve
+                outgoingEq.rampDirectFadeGain(0.0f, fadeMs, curve, fromImmediateGain = outgoingEq.currentFadeGain())
+                incomingEq.rampDirectFadeGain(1.0f, fadeMs, curve, fromImmediateGain = 0.0f)
+
+                session.player = incomingExo
+                refreshFavoriteAndLayout(incomingExo)
+                equalizerProcessor.setActiveDelegate(if (incomingEq === equalizerProcessor) null else incomingEq)
+                dspCoordinator.bindActiveDeckEqualizer(incomingEq)
+
+                var elapsed = 0L
+                while (elapsed < fadeMs && !incomingFailed && session.player === incomingExo && externalMixedSessionPlayer == null) {
+                    delay(80L)
+                    elapsed += 80L
+                }
+                if (incomingFailed) {
+                    throw IllegalStateException("Fallo en pista entrante durante crossfade")
+                }
+
+                // Promover reproductor entrante como reproductor local principal
+                if (session.player === incomingExo) {
+                    localExoPlayer = incomingExo
+                    activeLocalEq = incomingEq
+                    activeLocalMirroredBundle = incomingBundle
+                    incomingExo.volume = hearingProtectionManager.digitalGainFactor.value.coerceIn(0.10f, 1.0f)
+                    outgoingExo.pause()
+                    outgoingExo.release()
+                    dspCoordinator.releaseMirroredChain(outgoingBundle)
+                } else {
+                    incomingExo.release()
+                    dspCoordinator.releaseMirroredChain(incomingBundle)
+                }
+            } catch (t: Throwable) {
+                logManager.w(
+                    LogCategory.AUDIO,
+                    "PlaybackService",
+                    "Fallback de Crossfade real BETA a transición simple: ${t.message}"
+                )
+                runCatching { incomingExo?.release() }
+                dspCoordinator.releaseMirroredChain(incomingBundle)
+                if (session.player !== outgoingExo && externalMixedSessionPlayer == null && session.player !== castPlayer) {
+                    session.player = outgoingExo
+                }
+                equalizerProcessor.setActiveDelegate(if (outgoingEq === equalizerProcessor) null else outgoingEq)
+                dspCoordinator.bindActiveDeckEqualizer(outgoingEq)
+                outgoingExo.volume = hearingProtectionManager.digitalGainFactor.value.coerceIn(0.10f, 1.0f)
+                outgoingEq.rampDirectFadeGain(1.0f, 220, MixTransitionCurve.EQUAL_POWER)
+                if (allowFallbackNotice) {
+                    val title = targetItem.mediaMetadata.title?.toString().orEmpty().ifBlank { "siguiente pista" }
+                    _realCrossfadeFallbackEvents.tryEmit(
+                        "Crossfade real no disponible para '$title'; se aplicó fundido simple."
+                    )
+                }
+                if (targetIndex in 0 until outgoingExo.mediaItemCount && outgoingExo.currentMediaItemIndex != targetIndex) {
+                    outgoingExo.seekToDefaultPosition(targetIndex)
+                    outgoingExo.play()
+                }
+            } finally {
+                isRealCrossfadeRunning = false
+            }
+        }
+    }
+
+    private fun cancelActiveCrossfadeAndRestorePrimary() {
+        activeCrossfadeJob?.cancel()
+        isRealCrossfadeRunning = false
+        secondaryCrossfadePlayer?.let { sec ->
+            runCatching { sec.release() }
+            secondaryCrossfadePlayer = null
+        }
+        dspCoordinator.releaseMirroredChain(secondaryCrossfadeBundle)
+        secondaryCrossfadeBundle = null
+        val curEq = activeLocalEq ?: equalizerProcessor
+        curEq.setDirectFadeGain(1.0f)
+        localExoPlayer?.volume = hearingProtectionManager.digitalGainFactor.value.coerceIn(0.10f, 1.0f)
+    }
+
+    private fun registerMixedSessionBridge() {
+        mixedSessionBridge = object : MixedSessionHostBridge {
+            override fun attachMixedSessionPlayer(player: Player) {
+                val session = mediaLibrarySession ?: return
+                if (session.player === castPlayer) return
+                cancelActiveCrossfadeAndRestorePrimary()
+                localExoPlayer?.pause()
+                externalMixedSessionPlayer = player
+                session.player = player
+                updateSessionCustomLayout(player)
+                hearingProtectionManager.onPlaybackStateChanged(isPlaying = player.isPlaying, isCasting = false)
+            }
+
+            override fun detachMixedSessionPlayer() {
+                val session = mediaLibrarySession ?: return
+                externalMixedSessionPlayer = null
+                val exo = localExoPlayer ?: return
+                if (session.player !== exo && session.player !== castPlayer) {
+                    session.player = exo
+                    refreshFavoriteAndLayout(exo)
+                    hearingProtectionManager.onPlaybackStateChanged(isPlaying = exo.isPlaying, isCasting = false)
+                }
+            }
+        }
+    }
+
     private fun rebuildLocalPlayerPreservingQueue(
         overrideIndex: Int? = null,
         overridePositionMs: Long? = null,
@@ -529,6 +801,7 @@ class PlaybackService : MediaLibraryService() {
         val session = mediaLibrarySession ?: return
         val oldExo = localExoPlayer ?: return
         val wasCasting = session.player === castPlayer
+        cancelActiveCrossfadeAndRestorePrimary()
 
         val count = oldExo.mediaItemCount
         val savedItems = if (count > 0) (0 until count).map { oldExo.getMediaItemAt(it) } else emptyList()
@@ -539,6 +812,12 @@ class PlaybackService : MediaLibraryService() {
         val savedShuffle = oldExo.shuffleModeEnabled
         val savedRepeat = oldExo.repeatMode
         val wasPlaying = forcePlayWhenReady ?: (oldExo.playWhenReady && !wasCasting)
+
+        equalizerProcessor.setActiveDelegate(null)
+        dspCoordinator.bindActiveDeckEqualizer(null)
+        dspCoordinator.releaseMirroredChain(activeLocalMirroredBundle)
+        activeLocalMirroredBundle = null
+        activeLocalEq = equalizerProcessor
 
         val newExo = buildConfiguredExoPlayer(
             decoderPref = activeDecoderPref,
@@ -554,7 +833,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         localExoPlayer = newExo
-        if (!wasCasting) {
+        if (!wasCasting && externalMixedSessionPlayer == null) {
             session.player = newExo
             updateSessionCustomLayout(newExo)
         }
@@ -597,6 +876,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mixedSessionBridge = null
+        crossfadeMonitorJob?.cancel()
+        activeCrossfadeJob?.cancel()
         castSnapshotJob?.cancel()
         castManager.serviceBridge = null
         castManager.localServer.stopSession()
@@ -607,8 +889,15 @@ class PlaybackService : MediaLibraryService() {
         }
         castPlayer?.release()
         castPlayer = null
+        secondaryCrossfadePlayer?.release()
+        secondaryCrossfadePlayer = null
+        dspCoordinator.releaseMirroredChain(secondaryCrossfadeBundle)
+        secondaryCrossfadeBundle = null
         localExoPlayer?.release()
         localExoPlayer = null
+        dspCoordinator.releaseMirroredChain(activeLocalMirroredBundle)
+        activeLocalMirroredBundle = null
+        equalizerProcessor.setActiveDelegate(null)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -625,6 +914,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(ZephyrMediaNotificationProvider.CUSTOM_ACTION_SHUFFLE, Bundle.EMPTY))
                 .add(SessionCommand(CUSTOM_ACTION_AUDIO_BYPASS_RETRY, Bundle.EMPTY))
                 .add(SessionCommand(CUSTOM_ACTION_AUDIO_REACTIVATE_DSP, Bundle.EMPTY))
+                .add(SessionCommand(CUSTOM_ACTION_REAL_CROSSFADE_TO_INDEX, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -639,6 +929,25 @@ class PlaybackService : MediaLibraryService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
+                CUSTOM_ACTION_REAL_CROSSFADE_TO_INDEX -> {
+                    val targetIdx = args.getInt(EXTRA_TARGET_INDEX, -1)
+                    val fadeMs = args.getInt(EXTRA_CROSSFADE_DURATION_MS, currentTransitionSettings.realCrossfadeSeconds * 1000)
+                    val eligible = realCrossfadeCapabilityEnabled &&
+                        !activeAudioSafeMode &&
+                        !dspBypassedForRecovery &&
+                        session.player === localExoPlayer &&
+                        externalMixedSessionPlayer == null &&
+                        targetIdx >= 0
+                    if (eligible) {
+                        launchRealCrossfade(
+                            targetIndex = targetIdx,
+                            requestedDurationMs = fadeMs,
+                            allowFallbackNotice = true
+                        )
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                }
                 CUSTOM_ACTION_AUDIO_BYPASS_RETRY -> {
                     dspBypassedForRecovery = true
                     val idx = if (args.containsKey(EXTRA_RETRY_INDEX)) args.getInt(EXTRA_RETRY_INDEX) else null
@@ -960,11 +1269,26 @@ class PlaybackService : MediaLibraryService() {
         return mediaId.removePrefix(PREFIX_SONG).toLongOrNull()
     }
 
+    interface MixedSessionHostBridge {
+        fun attachMixedSessionPlayer(player: Player)
+        fun detachMixedSessionPlayer()
+    }
+
     companion object {
         const val CUSTOM_ACTION_AUDIO_BYPASS_RETRY = "com.example.action.AUDIO_BYPASS_RETRY"
         const val CUSTOM_ACTION_AUDIO_REACTIVATE_DSP = "com.example.action.AUDIO_REACTIVATE_DSP"
+        const val CUSTOM_ACTION_REAL_CROSSFADE_TO_INDEX = "com.example.action.REAL_CROSSFADE_TO_INDEX"
         const val EXTRA_RETRY_INDEX = "retry_index"
         const val EXTRA_RETRY_POSITION_MS = "retry_position_ms"
+        const val EXTRA_TARGET_INDEX = "target_index"
+        const val EXTRA_CROSSFADE_DURATION_MS = "crossfade_duration_ms"
+        private const val OVERLAP_CEILING_ATTENUATION = 0.78f
+
+        @Volatile
+        internal var mixedSessionBridge: MixedSessionHostBridge? = null
+
+        private val _realCrossfadeFallbackEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val realCrossfadeFallbackEvents: SharedFlow<String> = _realCrossfadeFallbackEvents.asSharedFlow()
 
         private const val NODE_ROOT = "zephyr_root"
         private const val NODE_RECENT = "zephyr_recent"

@@ -22,6 +22,7 @@ import com.example.data.scanner.LibraryToolsAnalyzer
 import com.example.dj.audio.DjAudioEngine
 import com.example.dj.mix.AutoDjPlanner
 import com.example.dj.mix.MixRenderCoordinator
+import com.example.dj.mix.MixedPlaylistPlaybackController
 import com.example.experience.CapabilityManager
 import com.example.logging.LogCategory
 import com.example.logging.ZephyrLogManager
@@ -95,7 +96,8 @@ data class CommandExecutionContext(
     val castManager: ZephyrCastManager? = null,
     val performanceMonitor: ZephyrPerformanceMonitor? = null,
     val hearingProtectionManager: HearingProtectionManager? = null,
-    val appUpdateRepository: AppUpdateRepository? = null
+    val appUpdateRepository: AppUpdateRepository? = null,
+    val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null
 )
 
 /**
@@ -221,7 +223,8 @@ class TerminalEngine(
     private val castManager: ZephyrCastManager? = null,
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
     private val hearingProtectionManager: HearingProtectionManager? = null,
-    private val appUpdateRepository: AppUpdateRepository? = null
+    private val appUpdateRepository: AppUpdateRepository? = null,
+    private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -270,7 +273,8 @@ class TerminalEngine(
             castManager = castManager,
             performanceMonitor = performanceMonitor,
             hearingProtectionManager = hearingProtectionManager,
-            appUpdateRepository = appUpdateRepository
+            appUpdateRepository = appUpdateRepository,
+            mixedPlaylistPlaybackController = mixedPlaylistPlaybackController
         )
     }
 

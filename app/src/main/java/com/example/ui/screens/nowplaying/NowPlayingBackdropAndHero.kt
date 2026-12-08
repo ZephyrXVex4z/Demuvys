@@ -292,7 +292,8 @@ internal fun ArtworkBassPulseHero(
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
     onMinimize: () -> Unit,
-    onOpenLyrics: () -> Unit
+    onOpenLyrics: () -> Unit,
+    visualCoverTransitionEnabled: Boolean = true
 ) {
     val bassEnergy = if (isPlaying && animLevel == AnimationLevel.NORMAL) {
         val visualizerBars by visualizerBarsFlow.collectAsStateWithLifecycle()
@@ -334,7 +335,8 @@ internal fun ArtworkBassPulseHero(
         onNextTrack = onNextTrack,
         onPrevTrack = onPrevTrack,
         onMinimize = onMinimize,
-        onOpenLyrics = onOpenLyrics
+        onOpenLyrics = onOpenLyrics,
+        visualCoverTransitionEnabled = visualCoverTransitionEnabled
     )
 }
 
@@ -353,7 +355,8 @@ private fun PlayerArtworkHero(
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
     onMinimize: () -> Unit,
-    onOpenLyrics: () -> Unit
+    onOpenLyrics: () -> Unit,
+    visualCoverTransitionEnabled: Boolean = true
 ) {
     val spinActive = playerStyle == PlayerStyle.VINYL && isPlaying && animLevel != AnimationLevel.OFF
     val angle = if (spinActive) {
@@ -456,7 +459,8 @@ private fun PlayerArtworkHero(
         AnimatedContent(
             targetState = song.id to song.uri,
             transitionSpec = {
-                when (animLevel) {
+                val effectiveLevel = if (!visualCoverTransitionEnabled) AnimationLevel.OFF else animLevel
+                when (effectiveLevel) {
                     AnimationLevel.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())
                     AnimationLevel.REDUCED -> fadeIn(tween(140)) togetherWith fadeOut(tween(140))
                     AnimationLevel.NORMAL -> {

@@ -62,6 +62,7 @@ import com.example.dj.model.MixTransitionCurve
 import com.example.dj.model.MixTransitionType
 import com.example.experience.FeatureStability
 import com.example.model.AppIcon
+import com.example.model.MixTransitionEffect
 import com.example.model.Song
 import com.example.ui.components.DjBadgePill
 import com.example.ui.components.StabilityBadge
@@ -401,7 +402,7 @@ fun DjMixBuilderSheet(
                             previewingIndex = index
                             djViewModel.previewTransition(index)
                         },
-                        onUpdateTrack = { type, curve, beats, durMs, useBeats, cueIn, cueOut ->
+                        onUpdateTrack = { type, curve, beats, durMs, useBeats, cueIn, cueOut, effectKey, effectParam, matchBpm ->
                             djViewModel.updateMixTrackTransition(
                                 trackId = track.id,
                                 type = type,
@@ -410,9 +411,13 @@ fun DjMixBuilderSheet(
                                 durationMs = durMs,
                                 useBeats = useBeats,
                                 cueInMs = cueIn,
-                                cueOutMs = cueOut
+                                cueOutMs = cueOut,
+                                effectKey = effectKey,
+                                effectParam = effectParam,
+                                matchBpm = matchBpm
                             )
-                        }
+                        },
+                        onApplyToAll = { djViewModel.applyTransitionToAllTracks(track) }
                     )
                 }
             }
@@ -584,8 +589,12 @@ private fun TimelineTrackCard(
         durationMs: Long?,
         useBeats: Boolean?,
         cueInMs: Long?,
-        cueOutMs: Long?
-    ) -> Unit
+        cueOutMs: Long?,
+        effectKey: String?,
+        effectParam: Float?,
+        matchBpm: Boolean?
+    ) -> Unit,
+    onApplyToAll: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -709,11 +718,11 @@ private fun TimelineTrackCard(
                         text = "Recorte Cue In: ${formatMixDuration(track.cueInMs)}  —  Cue Out: ${formatMixDuration(track.cueOutMs)}",
                         style = MaterialTheme.typography.labelMedium
                     )
-                    Slider(
+                        Slider(
                         value = track.cueInMs.toFloat(),
                         onValueChange = { newIn ->
                             val clamped = newIn.toLong().coerceIn(0L, track.cueOutMs - 2_000L)
-                            onUpdateTrack(null, null, null, null, null, clamped, null)
+                            onUpdateTrack(null, null, null, null, null, clamped, null, null, null, null)
                         },
                         valueRange = 0f..(track.cueOutMs - 2_000L).coerceAtLeast(1000L).toFloat()
                     )
@@ -721,7 +730,7 @@ private fun TimelineTrackCard(
                         value = track.cueOutMs.toFloat(),
                         onValueChange = { newOut ->
                             val clamped = newOut.toLong().coerceIn(track.cueInMs + 2_000L, track.durationMs)
-                            onUpdateTrack(null, null, null, null, null, null, clamped)
+                            onUpdateTrack(null, null, null, null, null, null, clamped, null, null, null)
                         },
                         valueRange = (track.cueInMs + 2_000L).coerceAtMost(track.durationMs).toFloat()..durF
                     )
@@ -735,7 +744,7 @@ private fun TimelineTrackCard(
                             Text("Medir transición en beats", style = MaterialTheme.typography.bodySmall)
                             Switch(
                                 checked = track.useBeatsForTransition,
-                                onCheckedChange = { onUpdateTrack(null, null, null, null, it, null, null) }
+                                onCheckedChange = { onUpdateTrack(null, null, null, null, it, null, null, null, null, null) }
                             )
                         }
 
@@ -746,7 +755,7 @@ private fun TimelineTrackCard(
                             )
                             Slider(
                                 value = track.transitionBeats,
-                                onValueChange = { b -> onUpdateTrack(null, null, b.roundToInt().toFloat(), null, null, null, null) },
+                                onValueChange = { b -> onUpdateTrack(null, null, b.roundToInt().toFloat(), null, null, null, null, null, null, null) },
                                 valueRange = 2f..32f,
                                 steps = 14
                             )
@@ -757,7 +766,7 @@ private fun TimelineTrackCard(
                             )
                             Slider(
                                 value = (track.transitionDurationMs / 1000f),
-                                onValueChange = { s -> onUpdateTrack(null, null, null, (s * 1000f).toLong(), null, null, null) },
+                                onValueChange = { s -> onUpdateTrack(null, null, null, (s * 1000f).toLong(), null, null, null, null, null, null) },
                                 valueRange = 1f..24f
                             )
                         }
@@ -767,7 +776,7 @@ private fun TimelineTrackCard(
                             MixTransitionType.entries.forEach { tType ->
                                 FilterChip(
                                     selected = track.transitionType == tType,
-                                    onClick = { onUpdateTrack(tType, null, null, null, null, null, null) },
+                                    onClick = { onUpdateTrack(tType, null, null, null, null, null, null, null, null, null) },
                                     label = { Text(tType.label) }
                                 )
                             }
@@ -778,10 +787,52 @@ private fun TimelineTrackCard(
                             MixTransitionCurve.entries.forEach { curve ->
                                 FilterChip(
                                     selected = track.transitionCurve == curve,
-                                    onClick = { onUpdateTrack(null, curve, null, null, null, null, null) },
+                                    onClick = { onUpdateTrack(null, curve, null, null, null, null, null, null, null, null) },
                                     label = { Text(curve.label) }
                                 )
                             }
+                        }
+
+                        val activeEffect = MixTransitionEffect.fromKey(track.transitionEffectKey)
+                        Text("Efecto adicional:", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MixTransitionEffect.entries.forEach { fx ->
+                                FilterChip(
+                                    selected = activeEffect == fx,
+                                    onClick = { onUpdateTrack(null, null, null, null, null, null, null, fx.key, null, null) },
+                                    label = { Text(fx.label) }
+                                )
+                            }
+                        }
+                        if (activeEffect != MixTransitionEffect.NONE) {
+                            Text(
+                                text = "Intensidad efecto: ${(track.transitionEffectParam * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Slider(
+                                value = track.transitionEffectParam.coerceIn(0f, 1f),
+                                onValueChange = { p -> onUpdateTrack(null, null, null, null, null, null, null, null, p, null) },
+                                valueRange = 0f..1f
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Emparejar BPM (±8% máx.)", style = MaterialTheme.typography.bodySmall)
+                            Switch(
+                                checked = track.matchBpm,
+                                onCheckedChange = { onUpdateTrack(null, null, null, null, null, null, null, null, null, it) }
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onApplyToAll,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Aplicar esta transición a todas las pistas")
                         }
                     }
                 }

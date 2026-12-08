@@ -34,9 +34,10 @@ import com.example.model.DefaultSmartPlaylists
         FontFamilyEntity::class,
         FontVariantEntity::class,
         SongRatingEntity::class,
-        OnlineRatingCacheEntity::class
+        OnlineRatingCacheEntity::class,
+        PlaylistTransitionEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -55,6 +56,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun fontDao(): FontDao
     abstract fun songRatingDao(): SongRatingDao
     abstract fun onlineRatingCacheDao(): OnlineRatingCacheDao
+    abstract fun playlistTransitionDao(): PlaylistTransitionDao
 
     companion object {
         /**
@@ -623,6 +625,48 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v16 a v17:
+         * - Agrega flags de playlist mixeada y mezcla automática a `playlists`.
+         * - Crea la tabla `playlist_transitions` con parámetros de transición por par consecutivo (A -> B).
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `isMixed` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `autoMixEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `autoMixSortModeKey` TEXT NOT NULL DEFAULT 'harmonic'")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playlist_transitions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `playlistId` INTEGER NOT NULL,
+                        `pairIndex` INTEGER NOT NULL,
+                        `fromSongId` INTEGER NOT NULL,
+                        `toSongId` INTEGER NOT NULL,
+                        `transitionTypeKey` TEXT NOT NULL,
+                        `transitionCurveKey` TEXT NOT NULL,
+                        `effectTypeKey` TEXT NOT NULL,
+                        `effectParam` REAL NOT NULL,
+                        `useBeats` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `beats` REAL NOT NULL,
+                        `cueOutMs` INTEGER NOT NULL,
+                        `cueInMs` INTEGER NOT NULL,
+                        `matchBpm` INTEGER NOT NULL,
+                        FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_playlist_transitions_playlistId` ON `playlist_transitions` (`playlistId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_playlist_transitions_playlistId_pairIndex` ON `playlist_transitions` (`playlistId`, `pairIndex`)"
+                )
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -644,7 +688,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
-                    MIGRATION_15_16
+                    MIGRATION_15_16,
+                    MIGRATION_16_17
                 )
                 .build()
         }

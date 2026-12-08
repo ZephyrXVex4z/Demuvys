@@ -107,7 +107,9 @@ internal fun NowPlayingSheetsAndDialogs(
     showSleepDialog: Boolean,
     onDismissSleepDialog: () -> Unit,
     onOpenEqualizer: () -> Unit,
-    onLaunchBatchLyricsImport: () -> Unit
+    onLaunchBatchLyricsImport: () -> Unit,
+    canAutoMix: Boolean = false,
+    onAutoMixQueue: () -> Unit = {}
 ) {
     if (showMetadataEditor && song != null) {
         SingleMetadataEditorSheet(
@@ -355,6 +357,11 @@ internal fun NowPlayingSheetsAndDialogs(
     if (showQueueSheet) {
         QueueBottomSheet(
             playbackState = playbackState,
+            canAutoMix = canAutoMix,
+            onAutoMixQueue = {
+                onDismissQueueSheet()
+                onAutoMixQueue()
+            },
             onClearQueue = { playerViewModel.clearQueue() },
             onJumpToIndex = { playerViewModel.jumpToQueueIndex(it) },
             onMoveItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
@@ -381,6 +388,8 @@ internal fun NowPlayingSheetsAndDialogs(
 @Composable
 private fun QueueBottomSheet(
     playbackState: PlaybackUiState,
+    canAutoMix: Boolean,
+    onAutoMixQueue: () -> Unit,
     onClearQueue: () -> Unit,
     onJumpToIndex: (Int) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
@@ -403,6 +412,16 @@ private fun QueueBottomSheet(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                if (canAutoMix && playbackState.queue.size >= 2) {
+                    FilledTonalButton(
+                        onClick = onAutoMixQueue,
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        AppVectorIcon(AppIcon.AUTO_AWESOME, contentDescription = null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("AutoMix")
+                    }
+                }
                 TextButton(onClick = onClearQueue) {
                     Text("Limpiar")
                 }

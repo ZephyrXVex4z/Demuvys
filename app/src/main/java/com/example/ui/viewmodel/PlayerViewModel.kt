@@ -27,10 +27,14 @@ import com.example.data.repository.OnlineRatingsRepository
 import com.example.data.scanner.AudioMetadataEdit
 import com.example.data.scanner.CoverArtUpdate
 import com.example.data.scanner.PlaybackFailureNotice
+import com.example.dj.mix.AutoDjPlanner
+import com.example.dj.mix.MixedPlaylistPlaybackController
+import com.example.dj.model.AutoDjSortMode
 import com.example.lyrics.LyricsImportPreview
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
+import com.example.model.AutoMixIntensity
 import com.example.model.CastDiscoveredDevice
 import com.example.model.CastUiState
 import com.example.model.DetectedAudioDeviceInfo
@@ -42,6 +46,7 @@ import com.example.model.LrcParser
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsPanelSize
 import com.example.model.LyricsVersionChoice
+import com.example.model.MixedPlaybackUiState
 import com.example.model.OnlineMatchCandidate
 import com.example.model.OnlineRatingKeyHelper
 import com.example.model.OnlineRatingLookup
@@ -49,10 +54,12 @@ import com.example.model.OnlineRatingRecord
 import com.example.model.OnlineRatingSettings
 import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaybackUiState
+import com.example.model.PlaylistSummary
 import com.example.model.RatingKeyHelper
 import com.example.model.RatingLookup
 import com.example.model.RatingSettings
 import com.example.model.Song
+import com.example.model.TransitionSettings
 import com.example.shortcut.ZephyrShortcutManager
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -84,7 +91,9 @@ class PlayerViewModel(
     private val onlineLyricsRepository: OnlineLyricsRepository? = null,
     private val onlineRatingsRepository: OnlineRatingsRepository? = null,
     private val castManager: ZephyrCastManager? = null,
-    private val hearingProtectionManager: HearingProtectionManager? = null
+    private val hearingProtectionManager: HearingProtectionManager? = null,
+    private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
+    private val autoDjPlanner: AutoDjPlanner? = null
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -139,6 +148,13 @@ class PlayerViewModel(
 
     val hearingProtectionEvents: SharedFlow<String> =
         hearingProtectionManager?.events ?: MutableSharedFlow<String>(extraBufferCapacity = 1).asSharedFlow()
+
+    val mixedPlaybackState: StateFlow<MixedPlaybackUiState> =
+        mixedPlaylistPlaybackController?.uiState ?: MutableStateFlow(MixedPlaybackUiState()).asStateFlow()
+
+    val transitionSettings: StateFlow<TransitionSettings> = settingsRepository.settingsFlow
+        .map { it.transition }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TransitionSettings())
 
     val ratingSettings: StateFlow<RatingSettings> = settingsRepository.settingsFlow
         .map { it.ratingSettings }
@@ -276,6 +292,15 @@ class PlayerViewModel(
         viewModelScope.launch {
             libraryRepository.observePlaylists().collect { playlists ->
                 ZephyrShortcutManager.updateDynamicShortcuts(context, playlists)
+            }
+        }
+
+        // Reenviar avisos del reproductor de mezcla hacia la UI
+        if (mixedPlaylistPlaybackController != null) {
+            viewModelScope.launch {
+                mixedPlaylistPlaybackController.events.collect { msg ->
+                    _editorFeedback.tryEmit(msg)
+                }
             }
         }
     }
@@ -741,6 +766,65 @@ class PlayerViewModel(
                 pinAttempt = pinAttempt
             )
             onResult(res)
+        }
+    }
+
+    // ==========================================
+    // Reproductor de Mezcla y Mezcla Automática de Cola (BETA)
+    // ==========================================
+
+    fun toggleMixedPlayPause() = mixedPlaylistPlaybackController?.togglePlayPause()
+    fun nextMixedTrack() = mixedPlaylistPlaybackController?.skipToNextTrack()
+    fun prevMixedTrack() = mixedPlaylistPlaybackController?.skipToPrevTrack()
+    fun seekMixedPosition(ms: Long) = mixedPlaylistPlaybackController?.seekToMixPosition(ms)
+    fun jumpToMixedPair(pairIndex: Int) = mixedPlaylistPlaybackController?.jumpToPairTransition(pairIndex)
+    fun stopMixedPlayback() = mixedPlaylistPlaybackController?.stop(detachSession = true)
+
+    fun applyAutoMixToCurrentQueue(
+        sortMode: AutoDjSortMode = AutoDjSortMode.HARMONIC_BPM,
+        intensity: AutoMixIntensity = transitionSettings.value.autoMixDefaultIntensity,
+        maxTransitionSec: Int = transitionSettings.value.autoMixMaxSeconds,
+        startMixedPlayback: Boolean = true
+    ) {
+        val planner = autoDjPlanner ?: run {
+            _editorFeedback.tryEmit("El planificador AutoMix no está disponible en esta sesión.")
+            return
+        }
+        val queue = playbackState.value.queue
+        if (queue.size < 2) {
+            _editorFeedback.tryEmit("La cola necesita al menos 2 canciones para generar mezcla automática.")
+            return
+        }
+        viewModelScope.launch {
+            _editorFeedback.tryEmit("Analizando cola (${queue.size} pistas) para mezcla automática...")
+            val result = planner.generatePlaylistAutoMix(
+                playlistId = -1L,
+                songs = queue,
+                sortMode = sortMode,
+                intensity = intensity,
+                maxTransitionSec = maxTransitionSec
+            )
+            if (startMixedPlayback && mixedPlaylistPlaybackController != null) {
+                val queuePlaylist = PlaylistSummary(
+                    id = -1L,
+                    name = "Cola AutoMix",
+                    songCount = result.orderedSongs.size,
+                    createdAt = System.currentTimeMillis(),
+                    isMixed = true,
+                    autoMixEnabled = true,
+                    autoMixSortModeKey = sortMode.key
+                )
+                mixedPlaylistPlaybackController.playPlaylistMix(
+                    playlist = queuePlaylist,
+                    songs = result.orderedSongs,
+                    transitions = result.pairs,
+                    startIndex = 0
+                )
+                _editorFeedback.tryEmit("Mezcla automática activa (${result.orderedSongs.size} pistas • ${intensity.label}).")
+            } else {
+                playbackController.playQueue(result.orderedSongs, 0)
+                _editorFeedback.tryEmit("Cola reordenada armónicamente (${sortMode.label}).")
+            }
         }
     }
 }

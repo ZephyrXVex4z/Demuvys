@@ -163,7 +163,7 @@ class PlayabilityRecoveryMigrationTest {
         sqlite.close()
 
         val roomDb = Room.databaseBuilder(context, ZephyrDatabase::class.java, dbName)
-            .addMigrations(ZephyrDatabase.MIGRATION_15_16)
+            .addMigrations(ZephyrDatabase.MIGRATION_15_16, ZephyrDatabase.MIGRATION_16_17)
             .allowMainThreadQueries()
             .build()
 
