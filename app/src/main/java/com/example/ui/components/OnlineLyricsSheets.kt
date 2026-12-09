@@ -24,7 +24,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -51,6 +50,7 @@ import com.example.model.LyricsQualityType
 import com.example.model.OnlineLyricsMode
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -80,7 +80,7 @@ fun OnlineLyricsSearchSheet(
         )
     }
 
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -387,7 +387,7 @@ fun SavedLyricsManagerSheet(
         }
     }
 
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {

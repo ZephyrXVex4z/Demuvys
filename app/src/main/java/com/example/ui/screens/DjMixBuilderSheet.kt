@@ -4,12 +4,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,12 +46,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +75,14 @@ import com.example.model.Song
 import com.example.ui.components.DjBadgePill
 import com.example.ui.components.StabilityBadge
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.DjViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -108,6 +123,18 @@ fun DjMixBuilderSheet(
     ) { uri ->
         if (uri != null) djViewModel.importProjectJsonFromUri(uri)
     }
+
+    val mixHazeState = rememberHazeState()
+    val listState = rememberLazyListState()
+    val isScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
+    }
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
     Scaffold(
         topBar = {
@@ -151,24 +178,39 @@ fun DjMixBuilderSheet(
                         AppVectorIcon(AppIcon.SAVE, contentDescription = "Guardar proyecto")
                     }
                 },
+                windowInsets = WindowInsets(0),
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                    containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+                ),
+                modifier = Modifier
+                    .onSizeChanged { topBarHeightPx = it.height }
+                    .zephyrGlassSurface(
+                        hazeState = mixHazeState,
+                        surfaceType = ZephyrGlassSurfaceType.BAR,
+                        isActive = isScrolled,
+                        tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                        fallbackColor = MaterialTheme.colorScheme.surface,
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 1f,
+                            endIntensity = 0.72f
+                        )
+                    )
             )
         },
         modifier = modifier.fillMaxSize()
-    ) { innerPadding ->
+    ) { _ ->
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(
                 start = 14.dp,
                 end = 14.dp,
-                top = 8.dp,
-                bottom = 32.dp
+                top = topBarHeightDp + 8.dp,
+                bottom = maxOf(32.dp, bottomOverlayPadding + 24.dp)
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .hazeSource(state = mixHazeState, zIndex = 0f)
         ) {
             // Cabecera de proyecto + JSON export/import
             item(key = "project_meta") {

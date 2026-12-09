@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,8 +91,15 @@ import com.example.ui.components.DjVuMeterBar
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.components.StabilityBadge
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.DjViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -224,11 +234,189 @@ fun DjConsoleScreen(
         return
     }
 
-    Column(
+    val djHazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val wideScrollA = rememberScrollState()
+    val wideScrollMid = rememberScrollState()
+    val wideScrollB = rememberScrollState()
+    val compactScroll = rememberScrollState()
+    val isDjScrolled = wideScrollA.value > 8 ||
+        wideScrollMid.value > 8 ||
+        wideScrollB.value > 8 ||
+        compactScroll.value > 8
+    val topBarGlassActive = isDjScrolled && barPolicy.isGlassVisualEnabled
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .testTag("dj_console_screen")
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = djHazeState, zIndex = 0f)
+                .padding(top = topBarHeightDp)
+        ) {
+            // Barra superior de Grabación en Vivo (REC) + Zoom
+            LiveRecordingAndZoomBar(
+                recState = recState,
+                selectedFormat = selectedFormat,
+                flacSupported = mixer.flacEncodingSupported,
+                waveformZoom = mixer.waveformZoom,
+                onSelectFormat = { selectedFormat = it },
+                onToggleRec = { djViewModel.toggleLiveRecording(selectedFormat) },
+                onChangeZoom = { djViewModel.setWaveformZoom(it) }
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                val isWide = maxWidth >= 680.dp
+
+                if (isWide) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(wideScrollA)
+                                .padding(bottom = maxOf(24.dp, bottomOverlayPadding + 16.dp))
+                        ) {
+                            DeckConsolePanel(
+                                deck = deckA,
+                                mixer = mixer,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                onPickTrack = { trackPickerForDeck = DeckId.A },
+                                djViewModel = djViewModel
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .width(260.dp)
+                                .verticalScroll(wideScrollMid)
+                                .padding(bottom = maxOf(24.dp, bottomOverlayPadding + 16.dp))
+                        ) {
+                            CenterMixerPanel(
+                                deckA = deckA,
+                                deckB = deckB,
+                                mixer = mixer,
+                                djViewModel = djViewModel
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(wideScrollB)
+                                .padding(bottom = maxOf(24.dp, bottomOverlayPadding + 16.dp))
+                        ) {
+                            DeckConsolePanel(
+                                deck = deckB,
+                                mixer = mixer,
+                                accentColor = MaterialTheme.colorScheme.tertiary,
+                                onPickTrack = { trackPickerForDeck = DeckId.B },
+                                djViewModel = djViewModel
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        // Vista dual siempre visible en formato compacto: ondas A/B + crossfader
+                        DualMiniWaveformHeader(
+                            deckA = deckA,
+                            deckB = deckB,
+                            mixer = mixer,
+                            onSeekA = { djViewModel.seekToMs(DeckId.A, it) },
+                            onSeekB = { djViewModel.seekToMs(DeckId.B, it) },
+                            onCrossfaderChange = { djViewModel.setCrossfader(it) }
+                        )
+
+                        TabRow(selectedTabIndex = compactTabIndex) {
+                            Tab(
+                                selected = compactTabIndex == 0,
+                                onClick = { compactTabIndex = 0 },
+                                text = { Text("Deck A", maxLines = 1) },
+                                modifier = Modifier.testTag("dj_tab_deck_a")
+                            )
+                            Tab(
+                                selected = compactTabIndex == 1,
+                                onClick = { compactTabIndex = 1 },
+                                text = { Text("Mixer & FX", maxLines = 1) },
+                                modifier = Modifier.testTag("dj_tab_mixer")
+                            )
+                            Tab(
+                                selected = compactTabIndex == 2,
+                                onClick = { compactTabIndex = 2 },
+                                text = { Text("Deck B", maxLines = 1) },
+                                modifier = Modifier.testTag("dj_tab_deck_b")
+                            )
+                        }
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(compactScroll)
+                                .padding(bottom = maxOf(24.dp, bottomOverlayPadding + 16.dp))
+                        ) {
+                        when (compactTabIndex) {
+                            0 -> DeckConsolePanel(
+                                deck = deckA,
+                                mixer = mixer,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                onPickTrack = { trackPickerForDeck = DeckId.A },
+                                djViewModel = djViewModel
+                            )
+                            1 -> {
+                                CenterMixerPanel(
+                                    deckA = deckA,
+                                    deckB = deckB,
+                                    mixer = mixer,
+                                    djViewModel = djViewModel
+                                )
+                                FxRackCard(
+                                    title = "Rack de Efectos — Deck A",
+                                    fx = deckA.effects,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    hapticsEnabled = mixer.hapticsEnabled,
+                                    onUpdateFx = { t -> djViewModel.updateEffects(DeckId.A, t) }
+                                )
+                                FxRackCard(
+                                    title = "Rack de Efectos — Deck B",
+                                    fx = deckB.effects,
+                                    accentColor = MaterialTheme.colorScheme.tertiary,
+                                    hapticsEnabled = mixer.hapticsEnabled,
+                                    onUpdateFx = { t -> djViewModel.updateEffects(DeckId.B, t) }
+                                )
+                            }
+                            else -> DeckConsolePanel(
+                                deck = deckB,
+                                mixer = mixer,
+                                accentColor = MaterialTheme.colorScheme.tertiary,
+                                onPickTrack = { trackPickerForDeck = DeckId.B },
+                                djViewModel = djViewModel
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        }
+
         TopAppBar(
             title = {
                 Row(
@@ -287,162 +475,25 @@ fun DjConsoleScreen(
                     AppVectorIcon(AppIcon.TUNE, contentDescription = "Ajustes de motor DJ")
                 }
             },
+            windowInsets = WindowInsets(0),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
-
-        // Barra superior de Grabación en Vivo (REC) + Zoom
-        LiveRecordingAndZoomBar(
-            recState = recState,
-            selectedFormat = selectedFormat,
-            flacSupported = mixer.flacEncodingSupported,
-            waveformZoom = mixer.waveformZoom,
-            onSelectFormat = { selectedFormat = it },
-            onToggleRec = { djViewModel.toggleLiveRecording(selectedFormat) },
-            onChangeZoom = { djViewModel.setWaveformZoom(it) }
-        )
-
-        BoxWithConstraints(
+                containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+            ),
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            val isWide = maxWidth >= 680.dp
-
-            if (isWide) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        DeckConsolePanel(
-                            deck = deckA,
-                            mixer = mixer,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            onPickTrack = { trackPickerForDeck = DeckId.A },
-                            djViewModel = djViewModel
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .width(260.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        CenterMixerPanel(
-                            deckA = deckA,
-                            deckB = deckB,
-                            mixer = mixer,
-                            djViewModel = djViewModel
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        DeckConsolePanel(
-                            deck = deckB,
-                            mixer = mixer,
-                            accentColor = MaterialTheme.colorScheme.tertiary,
-                            onPickTrack = { trackPickerForDeck = DeckId.B },
-                            djViewModel = djViewModel
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    // Vista dual siempre visible en formato compacto: ondas A/B + crossfader
-                    DualMiniWaveformHeader(
-                        deckA = deckA,
-                        deckB = deckB,
-                        mixer = mixer,
-                        onSeekA = { djViewModel.seekToMs(DeckId.A, it) },
-                        onSeekB = { djViewModel.seekToMs(DeckId.B, it) },
-                        onCrossfaderChange = { djViewModel.setCrossfader(it) }
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = djHazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = isDjScrolled,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
                     )
-
-                    TabRow(selectedTabIndex = compactTabIndex) {
-                        Tab(
-                            selected = compactTabIndex == 0,
-                            onClick = { compactTabIndex = 0 },
-                            text = { Text("Deck A", maxLines = 1) },
-                            modifier = Modifier.testTag("dj_tab_deck_a")
-                        )
-                        Tab(
-                            selected = compactTabIndex == 1,
-                            onClick = { compactTabIndex = 1 },
-                            text = { Text("Mixer & FX", maxLines = 1) },
-                            modifier = Modifier.testTag("dj_tab_mixer")
-                        )
-                        Tab(
-                            selected = compactTabIndex == 2,
-                            onClick = { compactTabIndex = 2 },
-                            text = { Text("Deck B", maxLines = 1) },
-                            modifier = Modifier.testTag("dj_tab_deck_b")
-                        )
-                    }
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 24.dp)
-                    ) {
-                        when (compactTabIndex) {
-                            0 -> DeckConsolePanel(
-                                deck = deckA,
-                                mixer = mixer,
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                onPickTrack = { trackPickerForDeck = DeckId.A },
-                                djViewModel = djViewModel
-                            )
-                            1 -> {
-                                CenterMixerPanel(
-                                    deckA = deckA,
-                                    deckB = deckB,
-                                    mixer = mixer,
-                                    djViewModel = djViewModel
-                                )
-                                FxRackCard(
-                                    title = "Rack de Efectos — Deck A",
-                                    fx = deckA.effects,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    hapticsEnabled = mixer.hapticsEnabled,
-                                    onUpdateFx = { t -> djViewModel.updateEffects(DeckId.A, t) }
-                                )
-                                FxRackCard(
-                                    title = "Rack de Efectos — Deck B",
-                                    fx = deckB.effects,
-                                    accentColor = MaterialTheme.colorScheme.tertiary,
-                                    hapticsEnabled = mixer.hapticsEnabled,
-                                    onUpdateFx = { t -> djViewModel.updateEffects(DeckId.B, t) }
-                                )
-                            }
-                            else -> DeckConsolePanel(
-                                deck = deckB,
-                                mixer = mixer,
-                                accentColor = MaterialTheme.colorScheme.tertiary,
-                                onPickTrack = { trackPickerForDeck = DeckId.B },
-                                djViewModel = djViewModel
-                            )
-                        }
-                    }
-                }
-            }
-        }
+                )
+        )
     }
 
     trackPickerForDeck?.let { targetDeck ->

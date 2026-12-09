@@ -65,6 +65,7 @@ import com.example.model.FontFamilyRecord
 import com.example.model.FontStyle
 import com.example.model.FontZone
 import com.example.model.FontsourceDetail
+import com.example.model.GlassStyle
 import com.example.model.HearingActionResult
 import com.example.model.HearingProtectionUiState
 import com.example.model.AppIconStyle
@@ -433,6 +434,7 @@ class SettingsViewModel(
     fun setOnlineLyricsSearchEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setOnlineLyricsSearchEnabled(enabled) }
     fun setPlayerStyle(style: PlayerStyle) = viewModelScope.launch { settingsRepository.setPlayerStyle(style) }
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
+    fun setGlassStyle(style: GlassStyle) = viewModelScope.launch { settingsRepository.setGlassStyle(style) }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
     fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {
         val safe = seconds.coerceIn(0, 12)

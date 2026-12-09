@@ -98,6 +98,23 @@ enum class CornerStyle(val key: String, val label: String, val cardRadiusDp: Int
     }
 }
 
+enum class GlassStyle(val key: String, val label: String, val description: String) {
+    OFF("off", "Desactivado", "Superficies sólidas sin desenfoque en tiempo real"),
+    SUBTLE("subtle", "Sutil", "Vidrio esmerilado ligero con radio reducido y máximo rendimiento"),
+    NORMAL("normal", "Normal", "Vidrio translúcido equilibrado con contraste Material 3"),
+    STRONG("strong", "Intenso", "Efecto vidrio profundo de alta densidad para barras y hojas");
+
+    companion object {
+        fun fromKey(key: String?): GlassStyle? = when (key?.trim()?.lowercase()) {
+            "off", "none", "desactivado", "ninguno" -> OFF
+            "subtle", "sutil", "soft", "suave", "light", "ligero" -> SUBTLE
+            "normal", "medium", "medio", "default" -> NORMAL
+            "strong", "intenso", "heavy", "high", "alto", "ultra" -> STRONG
+            else -> null
+        }
+    }
+}
+
 enum class PlayerStyle(val key: String, val label: String) {
     MODERN("modern", "Moderno"),
     VINYL("vinyl", "Vinilo giratorio"),
@@ -793,6 +810,7 @@ data class UserSettings(
     val onlineLyricsWifiOnly: Boolean = false,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
+    val glassStyle: GlassStyle = GlassStyle.NORMAL,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),
     val crossfadeSeconds: Int = 0,
     val gaplessEnabled: Boolean = true,

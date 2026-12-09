@@ -39,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -112,6 +111,7 @@ import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.AmoledBackground
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalTypographyConfig
+import com.example.ui.theme.ZephyrModalBottomSheet
 import com.example.ui.theme.parseHexColorOrDefault
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.ui.viewmodel.SettingsViewModel
@@ -555,7 +555,7 @@ fun LyricsCustomizationSheet(
     onImportBatchLyrics: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         scrimColor = Color.Black.copy(alpha = 0.24f)

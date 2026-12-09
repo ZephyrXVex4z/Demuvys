@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +35,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,10 +56,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +82,15 @@ import com.example.model.PinHashHelper
 import com.example.model.SafeVolumePreset
 import com.example.model.VolumeBand
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.ZephyrModalBottomSheet
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -366,7 +377,7 @@ fun SafeVolumePresetSheet(
     onDismiss: () -> Unit
 ) {
     val s = hpState.settings
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -898,39 +909,28 @@ fun HearingProtectionSubscreen(
     var showPinDialogMode by remember { mutableStateOf<String?>(null) } // "unlock", "set", "remove"
     var pinDialogError by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = "Protección auditiva",
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("hearing_protection_back_button")
-                ) {
-                    AppVectorIcon(
-                        icon = AppIcon.ARROW_BACK,
-                        contentDescription = "Volver a Audio"
-                    )
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
+    val scrollState = rememberScrollState()
+    val hazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled = scrollState.value > 8
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
+    Box(modifier = modifier.fillMaxSize()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .padding(bottom = 120.dp)
+                .hazeSource(state = hazeState, zIndex = 0f)
+                .verticalScroll(scrollState)
+                .padding(
+                    top = topBarHeightDp + 8.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+                )
         ) {
             HearingProtectionDisclaimerBanner()
 
@@ -1359,6 +1359,47 @@ fun HearingProtectionSubscreen(
                 }
             }
         }
+
+        val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+        TopAppBar(
+            title = {
+                Text(
+                    text = "Protección auditiva",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("hearing_protection_back_button")
+                ) {
+                    AppVectorIcon(
+                        icon = AppIcon.ARROW_BACK,
+                        contentDescription = "Volver a Audio"
+                    )
+                }
+            },
+            windowInsets = WindowInsets(0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = topBarGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        )
     }
 
     if (showUnlimitedWarning) {

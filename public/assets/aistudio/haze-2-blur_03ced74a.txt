@@ -1,0 +1,3994 @@
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/BlurRenderEffect.android.kt =====
+
+// Copyright 2023, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.RuntimeShader
+import android.graphics.Shader.TileMode.REPEAT
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ScaleFactor
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.PlatformContext
+import dev.chrisbanes.haze.PlatformRenderEffect
+import dev.chrisbanes.haze.createBlendRenderEffect
+import dev.chrisbanes.haze.createColorFilterRenderEffect
+import dev.chrisbanes.haze.createRuntimeEffect
+import dev.chrisbanes.haze.createRuntimeShaderRenderEffect
+import dev.chrisbanes.haze.createShaderRenderEffect
+import dev.chrisbanes.haze.then
+import dev.chrisbanes.haze.trace
+import dev.chrisbanes.haze.wrapRuntimeShaderConstruction
+
+private var noiseTexture: Bitmap? = null
+
+internal actual fun ShaderBrush.createScaledShader(size: Size, scale: ScaleFactor, offset: Offset): Shader {
+  val shader = createShader(size)
+  if (scale.scaleX == 1f && scale.scaleY == 1f && offset == Offset.Zero) return shader
+
+  if (!isCustomShaderBrush()) {
+    return shader.apply { setLocalMatrix(Matrix().apply { setValues(floatArrayOf(scale.scaleX, 0f, offset.x, 0f, scale.scaleY, offset.y, 0f, 0f, 1f)) }) }
+  }
+  if (Build.VERSION.SDK_INT >= 33) {
+    return wrapRuntimeShaderConstruction {
+      RuntimeShader(
+        """
+          uniform shader source;
+          uniform float2 scale;
+          uniform float2 origin;
+          half4 main(float2 coord) { return source.eval((coord - origin) / scale); }
+        """.trimIndent(),
+      )
+    }.apply {
+      setInputShader("source", shader)
+      setFloatUniform("scale", scale.scaleX, scale.scaleY)
+      setFloatUniform("origin", offset.x, offset.y)
+    }
+  }
+  error("API 31/32 custom shaders require logical output-stage styling")
+}
+
+internal actual fun BlurVisualEffect.constrainInputScaleForBrushes(scale: Float): Float {
+  if (Build.VERSION.SDK_INT !in 31..32 || scale == 1f) return scale
+
+  // API 31–32 cannot transform an arbitrary shader without changing its local matrices.
+  // Keep capture and filtering at the same full resolution for these brushes.
+  return if (hasCustomShaderBrush()) BLUR_FULL_RESOLUTION_SCALE else scale
+}
+
+/**
+ * Whether a mask, progressive brush or brush tint uses a custom shader, which API 31–32 and the
+ * runtime-shader fallback draw logically.
+ */
+internal fun BlurVisualEffect.hasCustomShaderBrush(): Boolean =
+  mask?.isCustomShaderBrush() == true ||
+    (progressive as? HazeProgressive.Brush)?.brush?.isCustomShaderBrush() == true ||
+    colorEffects.any { it is TintBrushHazeColorEffect && it.brush.isCustomShaderBrush() }
+
+internal const val COMBINED_NOISE_TINT_SKSL = """
+  uniform shader content;
+  uniform shader noise;
+  uniform float noiseAlpha;
+  layout(color) uniform half4 tintColor;
+
+  half guardedDivide(half numerator, half denominator) {
+    return denominator == 0.0 ? 0.0 : numerator / denominator;
+  }
+
+  half softLightComponent(half2 source, half2 destination) {
+    if (2.0 * source.x <= source.y) {
+      return guardedDivide(
+        destination.x * destination.x * (source.y - 2.0 * source.x),
+        destination.y
+      ) + (1.0 - destination.y) * source.x
+        + destination.x * (-source.y + 2.0 * source.x + 1.0);
+    } else if (4.0 * destination.x <= destination.y) {
+      half destinationSquared = destination.x * destination.x;
+      half destinationCubed = destinationSquared * destination.x;
+      half destinationAlphaSquared = destination.y * destination.y;
+      half destinationAlphaCubed = destinationAlphaSquared * destination.y;
+      return guardedDivide(
+        destinationAlphaSquared
+          * (source.x - destination.x * (3.0 * source.y - 6.0 * source.x - 1.0))
+          + 12.0 * destination.y * destinationSquared * (source.y - 2.0 * source.x)
+          - 16.0 * destinationCubed * (source.y - 2.0 * source.x)
+          - destinationAlphaCubed * source.x,
+        destinationAlphaSquared
+      );
+    } else {
+      return destination.x * (source.y - 2.0 * source.x + 1.0)
+        + source.x
+        - sqrt(destination.y * destination.x) * (source.y - 2.0 * source.x)
+        - destination.y * source.x;
+    }
+  }
+
+  half4 softLight(half4 source, half4 destination) {
+    if (destination.a == 0.0) {
+      return source;
+    }
+    return half4(
+      softLightComponent(source.ra, destination.ra),
+      softLightComponent(source.ga, destination.ga),
+      softLightComponent(source.ba, destination.ba),
+      source.a + (1.0 - source.a) * destination.a
+    );
+  }
+
+  half4 main(float2 coord) {
+    half4 blurred = content.eval(coord);
+    half4 noiseColor = noise.eval(coord) * noiseAlpha;
+    half4 withNoise = softLight(noiseColor, blurred);
+    half4 tint = tintColor.rgb1 * tintColor.a;
+    return tint + withNoise * (1.0 - tintColor.a);
+  }
+"""
+
+internal fun Context.getNoiseTexture(): Bitmap {
+  val cached = noiseTexture
+  if (cached != null && !cached.isRecycled) {
+    return cached
+  }
+
+  return BitmapFactory.decodeResource(resources, R.drawable.haze_noise).also { decoded ->
+    noiseTexture = decoded
+  }
+}
+
+// One texel per pixel of the surface the noise is drawn on; scaling the texture enlarges the grain.
+internal fun Context.createNoiseShader(): BitmapShader = BitmapShader(getNoiseTexture(), REPEAT, REPEAT)
+
+@RequiresApi(31)
+internal actual fun createCombinedNoiseTintRenderEffectOrNull(
+  context: PlatformContext,
+  input: PlatformRenderEffect,
+  noiseFactor: Float,
+  tintColor: Color,
+): PlatformRenderEffect? {
+  if (Build.VERSION.SDK_INT < 33) return null
+
+  return trace("HazeBlur.combinedNoiseTint") {
+    // Animated styles miss the node effect cache every frame; compile this source once per process.
+    val postProcess = createRuntimeShaderRenderEffect(
+      effect = CombinedNoiseTintEffect,
+      shaderNames = arrayOf("content"),
+      inputs = arrayOf(null),
+    ) {
+      setChildShader("noise", context.createNoiseShader())
+      setFloatUniform("noiseAlpha", noiseFactor.coerceIn(0f, 1f))
+      // Keep the packed sRGB tint that the per-effect RuntimeShader received.
+      setColorUniform("tintColor", Color(tintColor.toArgb()))
+    }
+    input.then(postProcess)
+  }
+}
+
+private val CombinedNoiseTintEffect = createRuntimeEffect(COMBINED_NOISE_TINT_SKSL)
+
+@RequiresApi(31)
+internal actual fun createNoiseEffect(
+  context: PlatformContext,
+  noiseFactor: Float,
+  mask: Shader?,
+): PlatformRenderEffect {
+  val noiseAlpha = noiseFactor.coerceIn(0f, 1f)
+  val baseNoiseEffect = createShaderRenderEffect(context.createNoiseShader())
+  val noiseEffect = if (noiseAlpha < 1f) {
+    val matrix = ColorMatrix().apply { setScale(1f, 1f, 1f, noiseAlpha) }
+    createColorFilterRenderEffect(ColorMatrixColorFilter(matrix), baseNoiseEffect)
+  } else {
+    baseNoiseEffect
+  }
+
+  return when {
+    mask != null -> {
+      // If we have a mask, we need to apply it to the noise bitmap shader via a blend mode
+      createBlendRenderEffect(
+        blendMode = BlendMode.SrcIn,
+        background = createShaderRenderEffect(mask),
+        foreground = noiseEffect,
+      )
+    }
+    else -> noiseEffect
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/BlurVisualEffect.android.kt =====
+
+// Copyright 2024, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import android.os.Build
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+
+internal actual fun BlurVisualEffect.updateDelegate(
+  context: HazeEffectRuntimeDrawScope,
+  drawScope: DrawScope,
+): BlurVisualEffect.Delegate {
+  val isHardwareAccelerated = drawScope.drawContext.canvas.nativeCanvas.isHardwareAccelerated
+  if (!needsDelegateSelection && selectedForHardwareCanvas == isHardwareAccelerated) return delegate
+  selectedForHardwareCanvas = isHardwareAccelerated
+
+  val canUseRenderEffect = canUseRenderEffect(
+    sdkInt = Build.VERSION.SDK_INT,
+    isHardwareAccelerated = isHardwareAccelerated,
+  )
+
+  val blurEnabled = blurEnabled
+
+  if (blurEnabled && canUseRenderEffect) {
+    return when (delegate) {
+      is RenderEffectBlurVisualEffectDelegate -> delegate
+      else -> RenderEffectBlurVisualEffectDelegate(this)
+    }
+  }
+
+  if (blurEnabled) {
+    val newDelegate = when (delegate) {
+      is RenderScriptBlurVisualEffectDelegate -> delegate
+      else -> RenderScriptBlurVisualEffectDelegate.createOrNull(this, context)
+    }
+    if (newDelegate != null) {
+      return newDelegate
+    }
+  }
+
+  // If we reach here, this is the fallback case of using a scrim
+  return if (delegate is ScrimBlurVisualEffectDelegate) {
+    delegate
+  } else {
+    ScrimBlurVisualEffectDelegate(this)
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/HazeBlurDefaults.android.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import android.os.Build
+
+/**
+ * By default we only enable blurring on SDK Level 31 and above, at the moment. You can override
+ * this via [BlurVisualEffect.blurEnabled] if required.
+ */
+internal actual fun platformIsBlurEnabledByDefault(): Boolean = Build.VERSION.SDK_INT >= 31
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/LogicalCustomBlur.android.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(dev.chrisbanes.haze.InternalHazeApi::class, dev.chrisbanes.haze.ExperimentalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import android.os.Build
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.withSaveLayer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
+import androidx.compose.ui.unit.toSize
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.drawScaledContent
+import dev.chrisbanes.haze.scaledContentScale
+
+internal actual fun RenderEffectBlurVisualEffectDelegate.drawLogicalCustomStyle(
+  drawScope: DrawScope,
+  contentLayer: GraphicsLayer,
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float,
+): Boolean {
+  if (Build.VERSION.SDK_INT !in 31..32 && !runtimeShaderFallback) return false
+  val effect = blurVisualEffect
+  if (!effect.hasCustomShaderBrush()) return false
+
+  if (!logicalPathActive) {
+    effectSlot.apply(contentLayer, null)
+    effectSlot.reset()
+    logicalPathActive = true
+  }
+  contentLayer.alpha = 1f
+  val captureScale = scaledContentScale(context.layerSize, inputScale)
+  val offset = context.layerOffset
+  val expandedSize = context.layerSize
+  val bounds = Rect(-offset, expandedSize)
+  val clip = effect.shouldClipToNodeBounds()
+
+  fun DrawScope.present(layer: GraphicsLayer) {
+    drawScaledContent(offset = -offset, captureScale = captureScale, clip = false) { drawLayer(layer) }
+  }
+
+  fun DrawScope.prepare(layer: GraphicsLayer, slot: BlurRenderEffectSlot, intensity: Float) {
+    layer.record(contentLayer.size) { drawLayer(contentLayer) }
+    layer.alpha = 1f
+    layer.clip = false
+    slot.apply(
+      layer,
+      effect.getOrCreateRenderEffect(
+        context = context,
+        inputScale = inputScale,
+        captureScale = captureScale,
+        captureSize = contentLayer.size.toSize(),
+        blurRadius = effect.blurRadius.takeOrElse { 0.dp } * intensity,
+        noiseFactor = 0f,
+        colorEffects = emptyList(),
+        mask = null,
+        progressiveMask = null,
+        progressive = null,
+        slot = slot,
+      ),
+    )
+  }
+
+  // A ShaderBrush keeps the shader it built for the last size, so passing the node size reuses it.
+  fun DrawScope.drawLogicalRect(brush: Brush, alpha: Float, blendMode: BlendMode) {
+    // applyTo drops the shader for an empty size, which would draw an opaque rect.
+    if (brush is ShaderBrush && context.size.isEmpty()) return
+    brush.applyTo(context.size, LogicalRectPaint, alpha)
+    LogicalRectPaint.blendMode = blendMode
+    drawContext.canvas.drawRect(bounds, LogicalRectPaint)
+    // The shared paint must not keep a brush's shader, and its bitmap, alive.
+    LogicalRectPaint.shader = null
+  }
+
+  fun DrawScope.mask(brush: Brush) = drawLogicalRect(brush, 1f, BlendMode.DstIn)
+
+  fun DrawScope.style(layer: GraphicsLayer, intensity: Float) {
+    val effects = effect.colorEffects
+    val canvas = drawContext.canvas
+
+    // shortcut: stacked color filters replay prior draws exponentially; retain stages if this becomes common.
+    fun DrawScope.drawStack(count: Int) {
+      if (count == 0) {
+        present(layer)
+        val noiseFactor = effect.noiseFactor * intensity
+        if (noiseFactor.hasVisibleNoise()) {
+          PaintPool.usePaint { paint ->
+            paint.blendMode = BlendMode.Softlight
+            canvas.withSaveLayer(bounds, paint) {
+              // Presentation space, so the grain does not follow the capture scale.
+              val noise = ShaderBrush(LogicalNoiseShaders.get(context.requirePlatformContext()))
+              translate(-offset.x, -offset.y) {
+                drawRect(brush = noise, size = expandedSize, alpha = noiseFactor.coerceIn(0f, 1f))
+              }
+            }
+          }
+        }
+        return
+      }
+      drawStack(count - 1)
+      when (val colorEffect = effects[count - 1]) {
+        is TintBrushHazeColorEffect ->
+          drawLogicalRect(colorEffect.brush, intensity.coerceIn(0f, 1f), colorEffect.blendMode)
+        is TintColorHazeColorEffect -> {
+          colorEffect.resolveColor(intensity)?.let { color ->
+            drawRect(color, topLeft = -offset, size = expandedSize, blendMode = colorEffect.blendMode)
+          }
+        }
+        is ColorFilterHazeColorEffect -> PaintPool.usePaint { blend ->
+          blend.blendMode = colorEffect.blendMode
+          // The composite, not the filtered layer, fades, as the RenderEffect route's DstIn does.
+          blend.alpha = intensity
+          canvas.withSaveLayer(bounds, blend) {
+            PaintPool.usePaint { filter ->
+              filter.colorFilter = colorEffect.colorFilter
+              canvas.withSaveLayer(bounds, filter) { drawStack(count - 1) }
+            }
+          }
+        }
+      }
+    }
+    drawStack(effects.size)
+  }
+
+  fun DrawScope.drawOutput() {
+    val canvas = drawContext.canvas
+    PaintPool.usePaint { alpha ->
+      alpha.alpha = effect.alpha
+      canvas.withSaveLayer(bounds, alpha) {
+        val progressive = effect.progressive
+        if (progressive is HazeProgressive.LinearGradient && shouldDrawProgressiveWithLayers(progressive, inputScale)) {
+          logicalSlot.reset()
+          logicalLayer.release()
+          var band = 0
+          drawProgressiveWithMultipleLayers(progressive, masks = bandMasks) { bandMask, intensity ->
+            val index = band++
+            val layer = bandLayer(index).acquire(context.requireGraphicsContext())
+            prepare(layer, bandSlot(index), intensity)
+            canvas.withSaveLayer(bounds, LogicalLayerPaint) {
+              style(layer, intensity)
+              mask(bandMask)
+            }
+          }
+          trimBandSlots(band)
+        } else {
+          trimBandSlots(0)
+          val layer = logicalLayer.acquire(context.requireGraphicsContext())
+          prepare(layer, logicalSlot, 1f)
+          if (progressive is HazeProgressive.LinearGradient) present(contentLayer)
+          if (progressive != null) {
+            canvas.withSaveLayer(bounds, LogicalLayerPaint) {
+              style(layer, 1f)
+              effect.progressiveBrush?.let { mask(it) }
+            }
+          } else {
+            style(layer, 1f)
+          }
+        }
+        effect.mask?.let { mask(it) }
+      }
+    }
+  }
+
+  with(drawScope) {
+    if (clip) clipRect { drawOutput() } else drawOutput()
+  }
+  return true
+}
+
+// Draws run on one thread, as for PaintPool. Canvas reads a paint when called, so reuse is safe.
+private val LogicalLayerPaint = Paint()
+private val LogicalRectPaint = Paint()
+internal val LogicalNoiseShaders = NoiseShaderCache()
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/NoiseShaderCache.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+
+/**
+ * Keeps the noise [BitmapShader] a draw uses, so a draw does not allocate a shader each
+ * time. The shader is rebuilt when the decoded noise texture changes, and is never
+ * mutated after it is built.
+ */
+internal class NoiseShaderCache {
+  private var texture: Bitmap? = null
+  private var shader: BitmapShader? = null
+
+  /** How many shaders this cache has built. */
+  var buildCount: Int = 0
+    private set
+
+  fun get(context: Context): BitmapShader {
+    val currentTexture = context.getNoiseTexture()
+    shader?.takeIf { texture === currentTexture }?.let { return it }
+
+    return context.createNoiseShader().also {
+      texture = currentTexture
+      shader = it
+      buildCount++
+    }
+  }
+
+  fun clear() {
+    texture = null
+    shader = null
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/Paint.android.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import android.graphics.Paint as FrameworkPaint
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativePaint
+
+internal actual fun Paint.reset() {
+  nativePaint.reset()
+  // Compose caches shader, filter, path effect and blend mode, and the native reset drops the
+  // flags Compose's Paint() sets, so restore both to match a fresh Paint().
+  nativePaint.flags = nativePaint.flags or
+    FrameworkPaint.ANTI_ALIAS_FLAG or FrameworkPaint.FILTER_BITMAP_FLAG or FrameworkPaint.DITHER_FLAG
+  shader = null
+  colorFilter = null
+  pathEffect = null
+  blendMode = BlendMode.SrcOver
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/RenderEffectBlurVisualEffectDelegate.android.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class, ExperimentalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
+import androidx.compose.ui.unit.toSize
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.HazeProgressive as RootHazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.scaledContentScale
+
+internal actual fun BlurVisualEffect.invalidateRenderEffectOnInputChange() {
+  if (Build.VERSION.SDK_INT == 31) {
+    // API 31 can retain blurred pixels after a nested source layer changes, even when the
+    // input is re-recorded. A fresh RenderEffect refreshes the output without replacing the
+    // capture layer, which another effect may be sampling.
+    clearRenderEffectCache()
+  }
+}
+
+@RequiresApi(31)
+internal actual fun RenderEffectBlurVisualEffectDelegate.drawProgressiveEffect(
+  drawScope: DrawScope,
+  progressive: RootHazeProgressive,
+  contentLayer: GraphicsLayer,
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float,
+) {
+  if (Build.VERSION.SDK_INT >= 33 && !runtimeShaderFallback) {
+    trimBandSlots(0)
+    with(drawScope) {
+      effectSlot.apply(
+        contentLayer,
+        blurVisualEffect.getOrCreateRenderEffect(
+          context = context,
+          inputScale = inputScale,
+          captureScale = scaledContentScale(context.layerSize, inputScale),
+          captureSize = contentLayer.size.toSize(),
+          progressive = progressive,
+          slot = effectSlot,
+        ),
+      )
+      contentLayer.alpha = blurVisualEffect.alpha
+
+      // Finally draw the layer
+      drawLayer(contentLayer)
+    }
+  } else if (
+    progressive is RootHazeProgressive.LinearGradient &&
+    shouldDrawProgressiveWithLayers(progressive, inputScale)
+  ) {
+    // Full-resolution linear gradients use our slower, layered approximation.
+    drawLinearGradientProgressiveEffectUsingLayers(
+      drawScope = drawScope,
+      progressive = progressive,
+      contentLayer = contentLayer,
+      context = context,
+      inputScale = inputScale,
+    )
+  } else {
+    // Otherwise draw the masked blur over its input, preserving unblurred regions.
+    trimBandSlots(0)
+    with(drawScope) {
+      effectSlot.apply(
+        contentLayer,
+        blurVisualEffect.getOrCreateRenderEffect(
+          context = context,
+          inputScale = inputScale,
+          captureScale = scaledContentScale(context.layerSize, inputScale),
+          captureSize = contentLayer.size.toSize(),
+          progressiveMask = checkNotNull(blurVisualEffect.progressiveBrush),
+          retainInputWhenMasked = progressive is RootHazeProgressive.LinearGradient,
+          slot = effectSlot,
+        ),
+      )
+      contentLayer.alpha = blurVisualEffect.alpha
+
+      // Finally draw the layer
+      drawLayer(contentLayer)
+    }
+  }
+}
+
+private fun RenderEffectBlurVisualEffectDelegate.drawLinearGradientProgressiveEffectUsingLayers(
+  drawScope: DrawScope,
+  progressive: RootHazeProgressive.LinearGradient,
+  contentLayer: GraphicsLayer,
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float,
+) = with(drawScope) {
+  // The retained capture may have been drawn through the ordinary or masked path.
+  // Record the unprocessed input so its prior effect and alpha do not compound here.
+  effectSlot.apply(contentLayer, null)
+  contentLayer.alpha = 1f
+
+  val colorEffects = blurVisualEffect.colorEffects
+  val noiseFactor = blurVisualEffect.noiseFactor
+  val blurRadius = blurVisualEffect.blurRadius.takeOrElse { 0.dp }
+
+  // Bands overlap, so fade their composite once: masking or fading each band would not be equivalent.
+  val userMask = blurVisualEffect.mask
+  val alpha = blurVisualEffect.alpha
+  val layerSize = contentLayer.size.toSize()
+  val compositeLayer = userMask != null || alpha < 1f
+  if (compositeLayer) {
+    PaintPool.usePaint { paint ->
+      paint.alpha = alpha
+      drawContext.canvas.saveLayer(Rect(Offset.Zero, layerSize), paint)
+    }
+  }
+  try {
+    var band = 0
+    drawProgressiveWithMultipleLayers(progressive, masks = bandMasks) { mask, intensity ->
+      val index = band++
+      val slot = bandSlot(index)
+      val layer = bandLayer(index).acquire(context.requireGraphicsContext())
+      layer.record(contentLayer.size) {
+        drawLayer(contentLayer)
+      }
+
+      HazeLogger.d(RenderEffectBlurVisualEffectDelegate.TAG) {
+        "drawLinearGradientProgressiveEffectUsingLayers. mask=$mask, intensity=$intensity"
+      }
+
+      slot.apply(
+        layer,
+        blurVisualEffect.getOrCreateRenderEffect(
+          context = context,
+          inputScale = inputScale,
+          captureScale = scaledContentScale(context.layerSize, inputScale),
+          captureSize = contentLayer.size.toSize(),
+          blurRadius = blurRadius * intensity,
+          noiseFactor = noiseFactor * intensity,
+          colorEffects = colorEffects,
+          colorEffectsAlphaModulate = intensity,
+          mask = mask,
+          slot = slot,
+        ),
+      )
+      layer.alpha = 1f
+
+      // Since we included a border around the content, we need to translate so that
+      // we don't see it (but it still affects the RenderEffect)
+      drawLayer(layer)
+    }
+
+    trimBandSlots(band)
+
+    if (userMask != null) {
+      val captureScale = scaledContentScale(context.layerSize, inputScale)
+      val offset = Offset(context.layerOffset.x * captureScale.scaleX, context.layerOffset.y * captureScale.scaleY)
+      // Resolve the mask at the content size, positioned by the capture transform, and cover the
+      // whole layer so the expanded margin is masked too.
+      withTransform({
+        translate(offset.x, offset.y)
+        scale(captureScale.scaleX, captureScale.scaleY, pivot = Offset.Zero)
+      }) {
+        PaintPool.usePaint { paint ->
+          userMask.applyTo(context.size, paint, 1f)
+          paint.blendMode = BlendMode.DstIn
+          drawContext.canvas.drawRect(
+            Rect(
+              left = -offset.x / captureScale.scaleX,
+              top = -offset.y / captureScale.scaleY,
+              right = (layerSize.width - offset.x) / captureScale.scaleX,
+              bottom = (layerSize.height - offset.y) / captureScale.scaleY,
+            ),
+            paint,
+          )
+        }
+      }
+    }
+  } finally {
+    if (compositeLayer) drawContext.canvas.restore()
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/RenderScriptBlurVisualEffectDelegate.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:Suppress("DEPRECATION")
+@file:OptIn(InternalHazeApi::class, ExperimentalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.os.Build
+import android.renderscript.RSRuntimeException
+import android.renderscript.RenderScript
+import android.view.Surface
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
+import androidx.compose.ui.unit.toIntSize
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeEffectInputSnapshot
+import dev.chrisbanes.haze.HazeEffectLifecycleScope
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.PlatformContext
+import dev.chrisbanes.haze.Poko
+import dev.chrisbanes.haze.TrimMemoryLevel
+import dev.chrisbanes.haze.createScaledContentLayer
+import dev.chrisbanes.haze.drawScaledContent
+import dev.chrisbanes.haze.scaledContentScale
+import dev.chrisbanes.haze.trace
+import dev.chrisbanes.haze.traceAsync
+import dev.chrisbanes.haze.translate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class RenderScriptBlurVisualEffectDelegate(
+  private val blurVisualEffect: BlurVisualEffect,
+  private val graphicsContext: GraphicsContext,
+  private val platformContext: PlatformContext,
+) : BlurVisualEffect.Delegate {
+
+  // The shared context, held between acquire and release. Taken in the constructor so a device
+  // that cannot create one fails here, where [createOrNull] falls back, and again on demand after
+  // a trim or detach released it.
+  private val renderScriptLock = Any()
+  private var renderScript: RenderScript? = SharedRenderScript.acquire(platformContext)
+
+  private fun requireRenderScript(): RenderScript = synchronized(renderScriptLock) {
+    renderScript ?: SharedRenderScript.acquire(platformContext).also { renderScript = it }
+  }
+
+  private fun releaseRenderScript() = synchronized(renderScriptLock) {
+    if (renderScript != null) {
+      renderScript = null
+      SharedRenderScript.release()
+    }
+  }
+
+  @Volatile
+  internal var renderScriptContext: RenderScriptContext? = null
+    private set
+
+  // A context replaced on resize, kept until the new context's first Surface buffer arrives.
+  private var retiredRenderScriptContext: RenderScriptContext? = null
+
+  private val drawScope = CanvasDrawScope()
+
+  // Test seam: host tests have no input Surface, so they replace the write to it.
+  internal var writeToSurface: (RenderScriptContext, GraphicsLayer, Density) -> Unit =
+    { rs, layer, density -> rs.inputSurface.drawGraphicsLayer(layer, density, drawScope) }
+
+  // Test seam: host tests cannot run the blur kernel.
+  internal var applyBlur: (RenderScriptContext, Float) -> Unit = { rs, radius -> rs.applyBlur(radius) }
+
+  // Test seam: host tests inject native allocation failures.
+  internal var createRenderScriptContext: (RenderScript, IntSize) -> RenderScriptContext = ::RenderScriptContext
+
+  // Test seam: tests compare each presented scale with the capture scale this draw resolves, which
+  // is the scale the capture was recorded at whenever this draw starts an update.
+  internal var onPresentForTest: ((presented: ScaleFactor, captured: ScaleFactor) -> Unit)? = null
+
+  // Internal so host tests can wait for the update to finish.
+  internal var currentJob: Job? = null
+    private set
+  private var drawSkipped: Boolean = false
+  private var completedCaptureKey: InputCaptureKey? = null
+  private var completedCaptureScale: ScaleFactor? = null
+  private var outputIsLiveCapture = false
+  private val retainedOutputState = BlurRetainedOutputState()
+
+  @Volatile
+  private var trimGeneration = 0
+
+  private var contentLayer: GraphicsLayer? = null
+
+  // Layers kept across draws and updates. [draw] records the capture layer; a job records, re-keys
+  // or releases the padded layer only before its first suspension, while [currentJob] gates new
+  // updates. [invalidateRetainedOutput] keeps them; [releaseRetainedOutput] releases all of them.
+  internal val presentationLayer = RetainedGraphicsLayer()
+  internal val captureLayer = RetainedGraphicsLayer()
+  internal val paddedLayer = RetainedGraphicsLayer()
+  internal val noiseShaders = NoiseShaderCache()
+
+  override fun DrawScope.draw(context: HazeEffectRuntimeDrawScope) {
+    if (blurVisualEffect.alpha == 0f) return
+
+    val density = context.requireDensity()
+    val offset = context.layerOffset
+    var scaleFactor = blurVisualEffect.resolveInputScaleFactor()
+
+    var blurRadiusPx = scaleFactor * with(density) {
+      blurVisualEffect.blurRadius.takeOrElse { 0.dp }.toPx()
+    }
+    if (blurRadiusPx > MAX_BLUR_RADIUS) {
+      // RenderScript has a max blur radius (25px), so to create an equivalent visual effect
+      // we need to increase the scale factor
+      scaleFactor *= (MAX_BLUR_RADIUS / blurRadiusPx)
+      blurRadiusPx = MAX_BLUR_RADIUS
+    }
+
+    HazeLogger.d(TAG) { "drawEffect. blurRadius=${blurRadiusPx}px. scaleFactor=$scaleFactor" }
+    val captureScale = scaledContentScale(context.layerSize, scaleFactor)
+
+    val hasDrawableSourceLayers = context.hasDrawableInput
+    val captureKey = InputCaptureKey(
+      inputSnapshot = context.inputSnapshot,
+      scaleFactor = scaleFactor,
+      layerSize = context.layerSize,
+      layerOffset = offset,
+      blurRadiusPx = blurRadiusPx,
+      backgroundColor = blurVisualEffect.backgroundColor,
+    )
+
+    if (hasDrawableSourceLayers && shouldUpdateLayer(captureKey)) {
+      drawSkipped = false
+
+      createScaledContentLayer(
+        context = context,
+        scaleFactor = scaleFactor,
+        layerSize = context.layerSize,
+        backgroundColor = blurVisualEffect.backgroundColor,
+        // The currentJob gate allows one update at a time, so the one capture layer is re-recorded
+        // only while no job reads it.
+        existingLayer = captureLayer.acquire(graphicsContext),
+        fillCapture = true,
+      )?.let { layer ->
+        layer.clip = blurVisualEffect.shouldClipToNodeBounds()
+        // A zero-radius output draws this capture layer live, so present it at the scale just used.
+        if (outputIsLiveCapture) completedCaptureScale = captureScale
+        if (contentLayer == null || contentLayer!!.isReleased) {
+          contentLayer = graphicsContext.createGraphicsLayer()
+        }
+        val retainedOutputGenerationAtStart = retainedOutputState.beginOutputUpdate()
+
+        currentJob = context.coroutineScope.launch(Dispatchers.Main.immediate) {
+          val outputUpdated = try {
+            updateSurface(
+              content = layer,
+              blurRadius = blurRadiusPx,
+              context = context,
+              density = density,
+              retainedOutputGenerationAtStart = retainedOutputGenerationAtStart,
+            )
+          } finally {
+            retainedOutputState.finishOutputUpdate(retainedOutputGenerationAtStart)
+          }
+
+          if (outputUpdated) {
+            // Publish geometry with its successful output, never with a pending or cancelled capture.
+            completedCaptureKey = captureKey
+            completedCaptureScale = captureScale
+            outputIsLiveCapture = !(blurRadiusPx > 0f)
+          }
+          if (outputUpdated || drawSkipped) {
+            // Present the completed output, or catch up with input changed during the update.
+            context.invalidateDraw()
+          }
+        }
+      } ?: run {
+        // An empty scaled size leaves nothing to capture, so the kept layers would only linger.
+        captureLayer.release()
+        paddedLayer.release()
+      }
+    } else if (hasDrawableSourceLayers) {
+      // Mark this draw as skipped
+      drawSkipped = true
+    } else if (!canDrawRetainedOutput()) {
+      if (retainedOutputState.isPending) {
+        drawSkipped = true
+      }
+      // Nothing to present, so this draw does not use the presentation layer.
+      presentationLayer.release()
+      return
+    }
+
+    val outputScale = completedCaptureScale ?: return
+    onPresentForTest?.invoke(outputScale, captureScale)
+    drawPresentation(context, contentLayer, offset, outputScale)
+  }
+
+  internal fun DrawScope.drawPresentation(
+    context: HazeEffectRuntimeDrawScope,
+    output: GraphicsLayer?,
+    offset: Offset,
+    captureScale: ScaleFactor,
+  ) {
+    val layer = presentationLayer.acquire(graphicsContext)
+    // The layer keeps what the previous draw set, so set every property on every draw.
+    layer.alpha = blurVisualEffect.alpha
+    layer.clip = blurVisualEffect.shouldClipToNodeBounds()
+
+    val progressiveMask = blurVisualEffect.progressiveBrush
+    val userMask = blurVisualEffect.mask
+    // If we have a mask, this needs to be drawn offscreen
+    layer.compositingStrategy = if (progressiveMask != null || userMask != null) {
+      CompositingStrategy.Offscreen
+    } else {
+      CompositingStrategy.Auto
+    }
+
+    layer.record(size = size.toIntSize()) {
+      val expandedSize = context.layerSize
+      val colorEffects = blurVisualEffect.colorEffects
+
+      // The blurred output, then the noise on top...
+      fun DrawScope.drawOutputAndNoise() {
+        drawScaledContent(
+          offset = -offset,
+          captureScale = captureScale,
+          clip = blurVisualEffect.shouldClipToNodeBounds(),
+        ) {
+          output?.let(::drawLayer)
+        }
+
+        val noiseFactor = blurVisualEffect.noiseFactor
+        if (noiseFactor.hasVisibleNoise()) {
+          translate(offset = -offset) {
+            PaintPool.usePaint { paint ->
+              paint.isAntiAlias = true
+              paint.alpha = noiseFactor.coerceIn(0f, 1f)
+              paint.shader = noiseShaders.get(platformContext)
+              paint.blendMode = BlendMode.SrcAtop
+              drawContext.canvas.drawRect(expandedSize.toRect(), paint)
+            }
+          }
+        }
+      }
+
+      // ...then the colour effects, in order. A colour filter filters everything drawn below it, as
+      // the RenderEffect path does, so the stack is drawn again inside a layer carrying the filter
+      // and blend mode.
+      // shortcut: replays the stack per colour filter (2^n draws); record into a retained layer if
+      // styles stack several filters.
+      fun DrawScope.drawStack(count: Int) {
+        if (count == 0) {
+          drawOutputAndNoise()
+          return
+        }
+        drawStack(count - 1)
+        val colorEffect = colorEffects[count - 1]
+        if (colorEffect is ColorFilterHazeColorEffect) {
+          PaintPool.usePaint { paint ->
+            paint.colorFilter = colorEffect.colorFilter
+            paint.blendMode = colorEffect.blendMode
+            val canvas = drawContext.canvas
+            canvas.saveLayer(Rect(-offset, expandedSize), paint)
+            drawStack(count - 1)
+            canvas.restore()
+          }
+        } else {
+          translate(offset = -offset) {
+            drawScrim(
+              colorEffect = colorEffect,
+              offset = offset,
+              expandedSize = expandedSize,
+            )
+          }
+        }
+      }
+      drawStack(colorEffects.size)
+
+      // Progressive intensity first, then the user's mask fades the complete output.
+      if (progressiveMask != null) {
+        HazeLogger.d(TAG) { "Drawing progressive mask, canvas size=$size" }
+        drawRect(brush = progressiveMask, size = size, blendMode = BlendMode.DstIn)
+        // Core draws nothing behind this delegate, so draw the input behind the masked blur.
+        PaintPool.usePaint { paint ->
+          paint.blendMode = BlendMode.DstOver
+          val canvas = drawContext.canvas
+          canvas.saveLayer(Rect(-offset, expandedSize), paint)
+          translate(offset = -offset) { with(context) { this@translate.drawInput() } }
+          canvas.restore()
+        }
+      }
+      if (userMask != null) {
+        HazeLogger.d(TAG) { "Drawing mask, canvas size=$size" }
+        drawRect(brush = userMask, size = size, blendMode = BlendMode.DstIn)
+      }
+    }
+
+    drawLayer(layer)
+  }
+
+  private fun shouldUpdateLayer(captureKey: InputCaptureKey): Boolean = when {
+    // Wait for the in-flight output, then compare its key on the presentation draw.
+    currentJob?.isActive == true -> false
+    // We don't have a layer yet...
+    contentLayer == null || contentLayer!!.isReleased || contentLayer!!.size == IntSize.Zero -> true
+    // A redraw requested by a completed output must not start the same update again.
+    else -> completedCaptureKey != captureKey
+  }
+
+  override fun onTrimMemory(context: HazeEffectLifecycleScope, level: TrimMemoryLevel) {
+    if (level.severity >= TrimMemoryLevel.MODERATE.severity) {
+      currentJob?.cancel()
+      releaseRenderScriptContext()
+      // Drop this node's reference, which destroys the shared context only if no other node holds
+      // it. The next blurred update takes a new one through getRenderScriptContext.
+      releaseRenderScript()
+      // Bump generation so in-flight coroutines know their context is stale
+      trimGeneration++
+      releaseRetainedOutput()
+      // Force the next draw to recreate the layer from scratch
+      drawSkipped = true
+      context.invalidateDraw()
+    }
+  }
+
+  private suspend fun updateSurface(
+    content: GraphicsLayer,
+    blurRadius: Float,
+    context: HazeEffectRuntimeDrawScope,
+    density: Density,
+    retainedOutputGenerationAtStart: Int,
+  ): Boolean {
+    val generationAtStart = trimGeneration
+    var outputUpdated = false
+
+    if (!(blurRadius > 0f)) {
+      // Zero radius is a copy of the capture: no padding, context, Surface write or blur. A context
+      // left by an earlier blurred update is kept, because its Surface's renderer still parents the
+      // capture copied here; a later blurred update, trim, invalidation or detach releases it.
+      paddedLayer.release()
+      if (!isUpdateCurrent(generationAtStart, retainedOutputGenerationAtStart)) return false
+      val outputLayer = contentLayer ?: return false
+      outputLayer.record(
+        density = density,
+        layoutDirection = context.currentValueOf(LocalLayoutDirection),
+        size = content.size,
+      ) {
+        drawLayer(content)
+      }
+      return retainedOutputState.completeOutputUpdate(retainedOutputGenerationAtStart)
+    }
+
+    // Pad the content layer to ensure dimensions are multiples of 4, so the RenderScript
+    // Allocation surface is fully covered with content (no transparent/black edges).
+    val paddedContent = padToMultipleOf4(content, density, context)
+
+    traceAsync("Haze-RenderScriptBlurEffect-updateSurface", 0) {
+      // If a trim happened before we even started, bail out
+      if (!isUpdateCurrent(generationAtStart, retainedOutputGenerationAtStart)) return@traceAsync
+
+      try {
+        val rs = getRenderScriptContext(paddedContent.size)
+
+        // If the retained output was cleared while we were getting the context, bail out
+        if (!isUpdateCurrent(generationAtStart, retainedOutputGenerationAtStart)) {
+          releaseRenderScriptContext()
+          return@traceAsync
+        }
+
+        // The trace lambda is crossinline, so it reports failure rather than returning from this block.
+        val surfaceWritten = traceAsync("Haze-RenderScriptBlurEffect-updateSurface-drawLayerToSurface", 0) {
+          try {
+            try {
+              // Draw the layer (this is async)
+              writeToSurface(rs, paddedContent, density)
+            } catch (e: IllegalStateException) {
+              HazeLogger.d(TAG) { "Surface draw failed, likely destroyed. Releasing context." }
+              releaseRenderScriptContext()
+              return@traceAsync false
+            }
+            // Wait for the layer to be written to the Surface
+            rs.awaitSurfaceWritten()
+            true
+          } finally {
+            // A received buffer means the new Surface's renderer has synced the capture, so the
+            // replaced context can go. Also release it if the write or the wait failed.
+            releaseRetiredRenderScriptContext()
+          }
+        }
+        // Without output, the capture key stays uncommitted and the next draw retries.
+        if (!surfaceWritten) return@traceAsync
+
+        // If the retained output was cleared during surface operations, bail out before using stale data
+        if (!isUpdateCurrent(generationAtStart, retainedOutputGenerationAtStart)) return@traceAsync
+
+        // Now apply the blur on a background thread
+        traceAsync("Haze-RenderScriptBlurEffect-updateSurface-applyBlur", 0) {
+          withContext(Dispatchers.Default) {
+            applyBlur(rs, blurRadius)
+          }
+        }
+
+        trace("Haze-RenderScriptBlurEffect-updateSurface-drawToContentLayer") {
+          if (!isUpdateCurrent(generationAtStart, retainedOutputGenerationAtStart)) return@trace
+
+          trace("Haze-RenderScriptBlurEffect-updateSurface-publishOutput") { rs.publishOutput() }
+
+          // Finally draw the updated bitmap to our drawing graphics layer
+          val output = rs.outputBitmap
+
+          val outputLayer = contentLayer ?: return@trace
+          outputLayer.record(
+            density = density,
+            layoutDirection = context.currentValueOf(LocalLayoutDirection),
+            size = IntSize(output.width, output.height),
+          ) {
+            drawImage(output.asImageBitmap())
+          }
+          outputUpdated = retainedOutputState.completeOutputUpdate(retainedOutputGenerationAtStart)
+        }
+      } catch (e: RSRuntimeException) {
+        // Acquire, allocation, buffer receive or blur failed. Nothing was published, so
+        // the capture key stays uncommitted and the next draw retries with a new context.
+        HazeLogger.d(TAG) { "RenderScript update failed: $e. Releasing context." }
+        releaseRenderScriptContext()
+        return@traceAsync
+      }
+
+      HazeLogger.d(TAG) { "Output updated in layer" }
+    }
+    return outputUpdated
+  }
+
+  private fun isUpdateCurrent(
+    trimGenerationAtStart: Int,
+    retainedOutputGenerationAtStart: Int,
+  ): Boolean {
+    return trimGeneration == trimGenerationAtStart &&
+      retainedOutputState.generation == retainedOutputGenerationAtStart
+  }
+
+  /**
+   * Returns [layer] as-is if both dimensions are already multiples of 4.
+   * Otherwise records [layer] into the retained [paddedLayer], at a size rounded up to the next
+   * multiple of 4, after filling the extra area with [BlurVisualEffect.backgroundColor]. This
+   * ensures the RenderScript Allocation surface has no transparent/black fringe regions for the
+   * blur kernel to sample. The padded layer is keyed by its size and released when none is needed.
+   */
+  private fun padToMultipleOf4(
+    layer: GraphicsLayer,
+    density: Density,
+    context: HazeEffectRuntimeDrawScope,
+  ): GraphicsLayer {
+    val size = layer.size
+    val paddedWidth = ((size.width + 3) / 4) * 4
+    val paddedHeight = ((size.height + 3) / 4) * 4
+
+    if (paddedWidth == size.width && paddedHeight == size.height) {
+      paddedLayer.release()
+      return layer
+    }
+
+    val padded = paddedLayer.acquire(
+      graphicsContext,
+      key = (paddedWidth.toLong() shl 32) or paddedHeight.toLong(),
+    )
+    val bg = blurVisualEffect.backgroundColor
+    padded.record(
+      density = density,
+      layoutDirection = context.currentValueOf(LocalLayoutDirection),
+      size = IntSize(paddedWidth, paddedHeight),
+    ) {
+      // The capture already holds the background, so fill only the strips it leaves uncovered.
+      if (bg.isSpecified) {
+        clipRect(right = layer.size.width.toFloat(), bottom = layer.size.height.toFloat(), clipOp = ClipOp.Difference) {
+          drawRect(bg)
+        }
+      }
+      drawLayer(layer)
+    }
+    return padded
+  }
+
+  internal fun getRenderScriptContext(size: IntSize): RenderScriptContext {
+    val rs = renderScriptContext
+    if (rs != null && rs.size == size) return rs
+
+    // Retire the old context rather than release it: releasing its Surface destroys its renderer,
+    // which wipes the capture just recorded unless another renderer has synced it (API 30).
+    releaseRetiredRenderScriptContext()
+    retiredRenderScriptContext = rs
+    renderScriptContext = null
+    return try {
+      createRenderScriptContext(requireRenderScript(), size)
+    } catch (e: Throwable) {
+      releaseRetiredRenderScriptContext()
+      throw e
+    }.also { renderScriptContext = it }
+  }
+
+  override fun canDrawRetainedOutput(): Boolean {
+    return retainedOutputState.isAvailable &&
+      contentLayer?.isReleased == false &&
+      contentLayer?.size != IntSize.Zero
+  }
+
+  override fun shouldDrawRetainedOutput(): Boolean {
+    return canDrawRetainedOutput() || retainedOutputState.isPending
+  }
+
+  override fun clearRetainedOutput() {
+    releaseRetainedOutput()
+  }
+
+  override fun detach() {
+    releaseRetainedOutput()
+    releaseRenderScript()
+  }
+
+  // Drops the output and what produces it, but keeps the capture, padded and presentation layers
+  // and the noise shaders: none is tied to the old size, and the next draw and update re-record or
+  // re-key them. The context goes too, because a cancelled frame's buffer-available callback can
+  // still signal its channel, which would make the next job blur before its own input arrives.
+  override fun invalidateRetainedOutput() {
+    currentJob?.cancel()
+    currentJob = null
+    retainedOutputState.clear()
+    completedCaptureKey = null
+    completedCaptureScale = null
+    outputIsLiveCapture = false
+    contentLayer?.let(graphicsContext::releaseGraphicsLayer)
+    contentLayer = null
+    releaseRenderScriptContext()
+  }
+
+  private fun releaseRetainedOutput() {
+    invalidateRetainedOutput()
+    captureLayer.release()
+    paddedLayer.release()
+    presentationLayer.release()
+    noiseShaders.clear()
+  }
+
+  private fun releaseRenderScriptContext() {
+    releaseRetiredRenderScriptContext()
+    val rs = renderScriptContext ?: return
+    renderScriptContext = null
+    rs.release()
+  }
+
+  private fun releaseRetiredRenderScriptContext() {
+    val rs = retiredRenderScriptContext ?: return
+    retiredRenderScriptContext = null
+    rs.release()
+  }
+
+  internal companion object {
+    const val TAG = "RenderScriptBlurVisualEffectDelegate"
+
+    // Robolectric 4.17 can create RenderScript, but its Allocation has no input Surface.
+    // Keep host tests on the scrim fallback rather than failing later during the draw.
+    private var isEnabled: Boolean = Build.FINGERPRINT != "robolectric"
+
+    fun createOrNull(
+      effect: BlurVisualEffect,
+      context: HazeEffectRuntimeDrawScope,
+    ): RenderScriptBlurVisualEffectDelegate? {
+      if (isEnabled) {
+        return runCatching {
+          RenderScriptBlurVisualEffectDelegate(
+            blurVisualEffect = effect,
+            graphicsContext = context.requireGraphicsContext(),
+            platformContext = context.requirePlatformContext(),
+          )
+        }
+          .onFailure { isEnabled = false }
+          .getOrNull()
+      }
+      return null
+    }
+  }
+
+  @Poko
+  private class InputCaptureKey(
+    val inputSnapshot: HazeEffectInputSnapshot?,
+    val scaleFactor: Float,
+    val layerSize: Size,
+    val layerOffset: Offset,
+    val blurRadiusPx: Float,
+    val backgroundColor: ComposeColor,
+  )
+}
+
+private const val MAX_BLUR_RADIUS = 25f
+
+private fun Surface.drawGraphicsLayer(
+  layer: GraphicsLayer,
+  density: Density,
+  drawScope: CanvasDrawScope,
+) {
+  withSurfaceCanvas {
+    drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+
+    with(drawScope) {
+      draw(
+        density = density,
+        layoutDirection = layoutDirection,
+        canvas = Canvas(this@withSurfaceCanvas),
+        size = Size(width.toFloat(), height.toFloat()),
+      ) {
+        drawLayer(layer)
+      }
+    }
+  }
+}
+
+private inline fun Surface.withSurfaceCanvas(block: android.graphics.Canvas.() -> Unit) {
+  val canvas = lockHardwareCanvas()
+  try {
+    block(canvas)
+  } finally {
+    unlockCanvasAndPost(canvas)
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/RenderScriptContext.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:Suppress("DEPRECATION")
+
+package dev.chrisbanes.haze.blur
+
+import android.graphics.Bitmap
+import android.renderscript.Allocation
+import android.renderscript.BaseObj
+import android.renderscript.Element
+import android.renderscript.RSRuntimeException
+import android.renderscript.RenderScript
+import android.renderscript.ScriptIntrinsicBlur
+import android.renderscript.Type
+import android.view.Surface
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.createBitmap
+import dev.chrisbanes.haze.HazeLogger
+import java.nio.ByteBuffer
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
+
+internal class RenderScriptContext(
+  val rs: RenderScript,
+  val size: IntSize,
+  // Test seam: called after each native object is created, so host tests can fail construction partway.
+  afterNativeCreate: (BaseObj) -> Unit = {},
+) {
+  private val lock = ReentrantLock()
+  private val type: Type
+  private val blurScript: ScriptIntrinsicBlur
+
+  private val inputAlloc: Allocation
+  val inputSurface: Surface
+    get() = inputAlloc.surface
+
+  private val outputAlloc: Allocation
+
+  /**
+   * The published blur output. Only [publishOutput], on the main thread, writes its pixels.
+   *
+   * HWUI keeps a live reference to a recorded mutable bitmap's pixels and reads them while the UI
+   * thread is blocked on the RenderThread: at each frame sync, or for the whole draw when pinning
+   * fails ([SkiaDisplayList::prepareListAndChildren](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-11.0.0_r1/libs/hwui/pipeline/skia/SkiaDisplayList.cpp#L88-L98)).
+   * A write from any other thread can therefore race a read of a previously recorded frame.
+   */
+  val outputBitmap: Bitmap
+
+  // Written by applyBlur on a background thread, read by publishOutput on the main thread.
+  private val staging: ByteArray
+
+  private val channel = Channel<Unit>(Channel.CONFLATED)
+
+  @Volatile
+  private var isDestroyed = false
+
+  init {
+    val width = size.width
+    val height = size.height
+    val created = mutableListOf<BaseObj>()
+    // Set once the input allocation has a buffer listener, which pins it in a static framework map.
+    var listening: Allocation? = null
+    fun <T : BaseObj> T.track(): T = also {
+      created += it
+      afterNativeCreate(it)
+    }
+
+    try {
+      // Allocation.createTyped does not take ownership of the type, so it is destroyed here.
+      type = Type.Builder(rs, Element.U8_4(rs)).setX(width).setY(height).create().track()
+
+      val flags = Allocation.USAGE_SCRIPT or Allocation.USAGE_IO_INPUT
+
+      inputAlloc = Allocation.createTyped(rs, type, flags).track()
+      inputAlloc.setOnBufferAvailableListener { receiveInputBuffer() }
+      listening = inputAlloc
+
+      outputBitmap = createBitmap(width, height)
+      // Not backed by outputBitmap, so the blur kernel never writes published pixels.
+      outputAlloc = Allocation.createTyped(rs, type, Allocation.USAGE_SCRIPT).track()
+      staging = ByteArray(width * height * 4)
+
+      blurScript = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs)).track()
+      blurScript.setInput(inputAlloc)
+    } catch (e: Throwable) {
+      // A partial construction is never released by its owner, so destroy what it created here.
+      // Clearing a listener also adds the allocation to the static map, so clear only one that was set.
+      runCatching { listening?.setOnBufferAvailableListener(null) }
+        .onFailure { HazeLogger.d(TAG) { "Failed to clear the input buffer listener: $it" } }
+      for (obj in created) {
+        runCatching { obj.destroy() }
+          .onFailure { HazeLogger.d(TAG) { "Failed to destroy $obj: $it" } }
+      }
+      throw e
+    }
+  }
+
+  /**
+   * Receives the input buffer the Surface write produced and signals [awaitSurfaceWritten]. A
+   * native failure closes the channel with it, so the waiting update fails instead of hanging.
+   */
+  internal fun receiveInputBuffer(receive: () -> Unit = inputAlloc::ioReceive) {
+    // Keep the liveness check and native receive atomic with allocation teardown.
+    lock.withLock {
+      if (isDestroyed) return
+      try {
+        receive()
+      } catch (e: RSRuntimeException) {
+        channel.close(e)
+        return
+      }
+      channel.trySendBlocking(Unit)
+    }
+  }
+
+  fun applyBlur(blurRadius: Float) {
+    lock.withLock {
+      require(blurRadius.isFinite() && blurRadius > 0f && blurRadius <= 25f) {
+        "blurRadius needs to be finite, > 0, and <= 25"
+      }
+      if (isDestroyed) return@withLock
+
+      blurScript.setRadius(blurRadius.coerceAtMost(25f))
+      blurScript.forEach(outputAlloc)
+
+      if (!isDestroyed) {
+        outputAlloc.copyTo(staging)
+      }
+    }
+  }
+
+  /**
+   * Copies the latest [applyBlur] result into [outputBitmap]. Call on the main thread, outside a
+   * draw, so the copy cannot overlap a RenderThread read of the bitmap's pixels.
+   */
+  fun publishOutput() {
+    lock.withLock {
+      if (isDestroyed) return@withLock
+      // A fresh wrap each call: copyPixelsFromBuffer advances the buffer's position.
+      outputBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(staging))
+    }
+  }
+
+  suspend fun awaitSurfaceWritten() = channel.receive()
+
+  fun release() {
+    // The static allocation map pins the input allocation, so drop its listener's reference to this
+    // context. Outside lock: the framework calls the listener while holding the map's monitor.
+    runCatching { inputAlloc.setOnBufferAvailableListener(null) }
+      .onFailure { HazeLogger.d(TAG) { "Failed to clear the input buffer listener: $it" } }
+
+    lock.withLock {
+      HazeLogger.d(TAG) { "Release resources" }
+      isDestroyed = true
+
+      // Before destroy(): getSurface() is cached, but its first call needs a live allocation.
+      runCatching { inputAlloc.surface.release() }
+        .onFailure { HazeLogger.d(TAG) { "Failed to release the input surface: $it" } }
+
+      // Destroy each independently, so one failure does not leak the others.
+      for (obj in listOf(blurScript, inputAlloc, outputAlloc, type)) {
+        runCatching { obj.destroy() }
+          .onFailure { HazeLogger.d(TAG) { "Failed to destroy $obj: $it" } }
+      }
+      // Note: rs (RenderScript) is NOT destroyed here — SharedRenderScript owns its lifecycle.
+    }
+  }
+
+  private companion object {
+    const val TAG = "RenderScriptContext"
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/androidMain/kotlin/dev/chrisbanes/haze/blur/SharedRenderScript.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:Suppress("DEPRECATION")
+
+package dev.chrisbanes.haze.blur
+
+import android.content.Context
+import android.renderscript.RenderScript
+
+/**
+ * One [RenderScript] context shared by every RenderScript Blur node.
+ *
+ * Creating a context is expensive and happens on the main thread as a node first draws, so nodes
+ * take a reference and the context lives until the last reference is released. Each node still owns
+ * its own allocations and script.
+ */
+internal object SharedRenderScript {
+  private val lock = Any()
+
+  // Test seam: host tests cannot observe a destroyed RenderScript, so they record the call.
+  internal val defaultDestroy: (RenderScript) -> Unit = { it.destroy() }
+  internal var destroy: (RenderScript) -> Unit = defaultDestroy
+
+  // Test seam: host tests inject a failure to create the context.
+  internal val defaultCreate: (Context) -> RenderScript = { RenderScript.create(it) }
+  internal var create: (Context) -> RenderScript = defaultCreate
+  private var renderScript: RenderScript? = null
+  private var references = 0
+
+  /** Takes a reference, creating the context if no node holds one. Pair with [release]. */
+  fun acquire(context: Context): RenderScript = synchronized(lock) {
+    val rs = renderScript ?: create(context.applicationContext).also { renderScript = it }
+    references++
+    rs
+  }
+
+  /** Drops a reference taken with [acquire], destroying the context when it was the last. */
+  fun release() = synchronized(lock) {
+    check(references > 0) { "No RenderScript reference to release" }
+    if (--references == 0) {
+      val rs = renderScript
+      renderScript = null
+      if (rs != null) runCatching { destroy(rs) }
+    }
+  }
+
+  internal val referenceCountForTest: Int get() = synchronized(lock) { references }
+  internal val currentForTest: RenderScript? get() = synchronized(lock) { renderScript }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurBandMasks.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import dev.chrisbanes.haze.HazeProgressive
+
+/**
+ * The band masks of a layered progressive draw, kept while the gradient's endpoints and step count
+ * are unchanged. A mask depends only on those and its band index, so animating intensity or easing
+ * keeps them. Confined to the draw thread, like the delegate that owns it.
+ */
+internal class BandMasks {
+  private var start: Offset = Offset.Unspecified
+  private var end: Offset = Offset.Unspecified
+  private var steps: Int = -1
+  private var masks: Array<Brush?> = emptyArray()
+
+  /** How many masks this cache has built. */
+  var buildCount: Int = 0
+    private set
+
+  val isEmpty: Boolean get() = steps < 0
+
+  fun maskFor(progressive: HazeProgressive.LinearGradient, steps: Int, index: Int): Brush {
+    if (steps != this.steps || progressive.start != start || progressive.end != end) {
+      this.steps = steps
+      start = progressive.start
+      end = progressive.end
+      masks = arrayOfNulls(steps + 1)
+    }
+    return masks[index] ?: bandMask(progressive, steps, index).also {
+      masks[index] = it
+      buildCount++
+    }
+  }
+
+  fun clear() {
+    steps = -1
+    masks = emptyArray()
+  }
+}
+
+internal fun bandMask(
+  progressive: HazeProgressive.LinearGradient,
+  steps: Int,
+  index: Int,
+): Brush = Brush.linearGradient(
+  (index - 2f) / steps to Color.Transparent,
+  (index - 1f) / steps to Color.Black,
+  (index + 0f) / steps to Color.Black,
+  (index + 1f) / steps to Color.Transparent,
+  start = progressive.start,
+  end = progressive.end,
+)
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurDelegateSelection.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+internal fun canUseRenderEffect(sdkInt: Int, isHardwareAccelerated: Boolean): Boolean {
+  return sdkInt >= 31 && isHardwareAccelerated
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurHelpers.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class, ExperimentalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.translate
+
+/**
+ * Draws a color effect with optional mask.
+ *
+ * A masked effect is drawn with its masks inside a canvas layer, which is composited once against
+ * the real destination with the effect's blend mode and [alpha]. Blending inside the layer would
+ * blend against transparent pixels instead of the content behind the effect.
+ *
+ * Blend modes that change the destination under a transparent source would erase the content
+ * where the mask or [alpha] removes the effect, so a masked or faded effect with one of them takes
+ * its own route towards `(1 − c)·dst + c·blend(src, dst)`, where `c` is the mask coverage times
+ * [alpha]:
+ * - [BlendMode.Src] blends inside the layer, which is composited with [BlendMode.SrcOver].
+ * - [BlendMode.Src], [BlendMode.Modulate] and [BlendMode.SrcIn] are exact only for opaque tints.
+ * - [BlendMode.DstIn] is exact for any tint.
+ * - [BlendMode.Clear], [BlendMode.SrcOut] and [BlendMode.DstAtop] are unsupported: they draw at
+ *   full coverage, ignoring the masks and [alpha].
+ *
+ * @param colorEffect The color effect to draw
+ * @param offset Offset to translate the effect by
+ * @param expandedSize Size for drawing (defaults to canvas size)
+ * @param mask Optional brush mask to apply to the effect
+ * @param progressiveMask Optional progressive alpha mask, multiplied with [mask]
+ * @param alpha The effect alpha, applied once when the effect is composited
+ */
+internal fun DrawScope.drawScrim(colorEffect: HazeColorEffect, offset: Offset = Offset.Zero, expandedSize: Size = this.size, mask: Brush? = null, progressiveMask: Brush? = null, alpha: Float = 1f) {
+  val blendMode = when (colorEffect) {
+    is TintBrushHazeColorEffect -> colorEffect.blendMode
+    is TintColorHazeColorEffect -> colorEffect.blendMode
+    is ColorFilterHazeColorEffect -> colorEffect.blendMode
+  }
+  val masked = mask != null || progressiveMask != null
+  val layered = masked || (blendMode.changesDestinationUnderTransparentSource() && alpha < 1f)
+  if (!layered) return drawUnlayeredTint(colorEffect, blendMode, offset, expandedSize, alpha)
+  when (blendMode) {
+    BlendMode.Clear, BlendMode.SrcOut, BlendMode.DstAtop ->
+      drawUnlayeredTint(colorEffect, blendMode, offset, expandedSize, alpha = 1f)
+    BlendMode.Src -> drawInSaveLayer(offset, BlendMode.SrcOver, alpha) {
+      drawTint(colorEffect, BlendMode.Src)
+      drawMasks(progressiveMask, mask)
+    }
+    // Apply coverage before the White fill, so uncovered pixels modulate the destination by 1.
+    BlendMode.Modulate -> drawInSaveLayer(offset, BlendMode.Modulate, alpha = 1f) {
+      drawTint(colorEffect, BlendMode.SrcOver, alpha)
+      drawMasks(progressiveMask, mask)
+      drawRect(Color.White, blendMode = BlendMode.DstOver)
+    }
+    BlendMode.SrcIn -> drawInSaveLayer(offset, BlendMode.SrcAtop, alpha) {
+      drawTint(colorEffect, BlendMode.SrcOver)
+      drawMasks(progressiveMask, mask)
+    }
+    // The layer holds `1 − srcAlpha` times coverage (masks after the Black fill) and erases that much destination.
+    BlendMode.DstIn -> drawInSaveLayer(offset, BlendMode.DstOut, alpha) {
+      drawRect(Color.Black)
+      drawTint(colorEffect, BlendMode.DstOut)
+      drawMasks(progressiveMask, mask)
+    }
+    else -> drawInSaveLayer(offset, blendMode, alpha) {
+      drawTint(colorEffect, BlendMode.SrcOver)
+      drawMasks(progressiveMask, mask)
+    }
+  }
+}
+
+private fun DrawScope.drawUnlayeredTint(
+  colorEffect: HazeColorEffect,
+  blendMode: BlendMode,
+  offset: Offset,
+  expandedSize: Size,
+  alpha: Float,
+) {
+  if (colorEffect is TintBrushHazeColorEffect) {
+    // Translate rather than offset the rect, so the brush stays node-local like the layered branch.
+    translate(offset) { drawTint(colorEffect, blendMode, alpha) }
+  } else {
+    drawTint(colorEffect, blendMode, alpha, expandedSize)
+  }
+}
+
+private fun DrawScope.drawTint(
+  colorEffect: HazeColorEffect,
+  blendMode: BlendMode,
+  alpha: Float = 1f,
+  size: Size = this.size,
+) {
+  when (colorEffect) {
+    is TintBrushHazeColorEffect ->
+      drawRect(brush = colorEffect.brush, size = size, alpha = alpha, blendMode = blendMode)
+    is TintColorHazeColorEffect ->
+      drawRect(color = colorEffect.color, size = size, alpha = alpha, blendMode = blendMode)
+    is ColorFilterHazeColorEffect -> drawRect(
+      color = Color.White,
+      size = size,
+      alpha = alpha,
+      colorFilter = colorEffect.colorFilter,
+      blendMode = blendMode,
+    )
+  }
+}
+
+/** Draws [block] inside a canvas layer at [offset], composited with [blendMode] and [alpha]. */
+private inline fun DrawScope.drawInSaveLayer(
+  offset: Offset,
+  blendMode: BlendMode,
+  alpha: Float,
+  block: DrawScope.() -> Unit,
+) {
+  translate(offset) {
+    PaintPool.usePaint { paint ->
+      paint.blendMode = blendMode
+      paint.alpha = alpha
+      val canvas = drawContext.canvas
+      canvas.saveLayer(Rect(Offset.Zero, size), paint)
+      block()
+      canvas.restore()
+    }
+  }
+}
+
+/** Whether this mode changes the destination where the source is fully transparent. */
+private fun BlendMode.changesDestinationUnderTransparentSource(): Boolean = when (this) {
+  BlendMode.Clear, BlendMode.Src, BlendMode.SrcIn, BlendMode.DstIn,
+  BlendMode.SrcOut, BlendMode.DstAtop, BlendMode.Modulate,
+  -> true
+  else -> false
+}
+
+private fun DrawScope.drawMasks(first: Brush?, second: Brush?) {
+  if (first != null) drawRect(brush = first, blendMode = BlendMode.DstIn)
+  if (second != null) drawRect(brush = second, blendMode = BlendMode.DstIn)
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurInputScalePolicy.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import dev.chrisbanes.haze.HazePerformanceMode
+import kotlin.math.sqrt
+
+internal const val BLUR_FULL_RESOLUTION_SCALE = 1f
+
+private const val MIN_FIXED_PIXEL_FRACTION = 0.25f
+private const val MAX_FIXED_PIXEL_FRACTION = 1f
+
+/** Resolves the built-in Blur input scale from a normalized quality fraction. */
+@Suppress("DEPRECATION")
+internal fun HazePerformanceMode.resolveBlurInputScale(): Float = when (this) {
+  HazePerformanceMode.Adaptive -> HazePerformanceMode.Default.resolveBlurInputScale()
+  is HazePerformanceMode.Fixed ->
+    sqrt(MIN_FIXED_PIXEL_FRACTION + (MAX_FIXED_PIXEL_FRACTION - MIN_FIXED_PIXEL_FRACTION) * qualityFraction)
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurRenderEffect.kt =====
+
+// Copyright 2023, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradient
+import androidx.compose.ui.graphics.RadialGradient
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.SweepGradient
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastFold
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.PlatformContext
+import dev.chrisbanes.haze.PlatformRenderEffect
+import dev.chrisbanes.haze.RuntimeShaderRenderEffectException
+import dev.chrisbanes.haze.asBrush
+import dev.chrisbanes.haze.blendForeground
+import dev.chrisbanes.haze.createBlendColorFilter
+import dev.chrisbanes.haze.createBlendRenderEffect
+import dev.chrisbanes.haze.createBlurRenderEffect
+import dev.chrisbanes.haze.createColorFilterRenderEffect
+import dev.chrisbanes.haze.createOffsetRenderEffect
+import dev.chrisbanes.haze.createProgressiveBlurRenderEffect
+import dev.chrisbanes.haze.createShaderRenderEffect
+import dev.chrisbanes.haze.isRuntimeShaderRenderEffectSupported
+import dev.chrisbanes.haze.then
+import dev.chrisbanes.haze.toPlatformColorFilter
+
+@RequiresApi(31)
+internal fun createRenderEffect(
+  context: PlatformContext,
+  density: Density,
+  params: RenderEffectParams,
+  combinedNoiseTint: (PlatformContext, PlatformRenderEffect, Float, Color) -> PlatformRenderEffect? =
+    ::createCombinedNoiseTintRenderEffectOrNull,
+): PlatformRenderEffect {
+  val blurRadius = params.blurRadius * params.scale
+  require(blurRadius >= 0.dp) { "blurRadius needs to be equal or greater than 0.dp" }
+  val scale = params.captureScale
+  val size = ceil(Size(params.contentSize.width * scale.scaleX, params.contentSize.height * scale.scaleY))
+  val offset = Offset(params.contentOffset.x * scale.scaleX, params.contentOffset.y * scale.scaleY)
+
+  val blurRadiusPx = params.resolveBlurRadiusPx(density)
+  val progressiveBrush = params.progressive?.asBrush()
+  val progressiveShader = progressiveBrush?.toShader(params.contentSize, scale)
+  val positionedProgressiveShader = if (params.noiseFactor.hasVisibleNoise() || params.colorEffects.isNotEmpty()) {
+    if (offset == Offset.Zero) progressiveShader else progressiveBrush?.toShader(params.contentSize, scale, offset)
+  } else {
+    null
+  }
+
+  val input: PlatformRenderEffect? = if (
+    params.backgroundColor.isSpecified && params.backgroundColor.alpha > 0f
+  ) {
+    Brush.linearGradient(listOf(params.backgroundColor, params.backgroundColor))
+      .toShader(size)
+      ?.let(::createShaderRenderEffect)
+      ?.let { background ->
+        createBlendRenderEffect(
+          blendMode = BlendMode.SrcOver,
+          background = background,
+          foreground = createOffsetRenderEffect(0f, 0f),
+        )
+      }
+  } else {
+    null
+  }
+
+  val blur = if (progressiveShader != null && isRuntimeShaderRenderEffectSupported()) {
+    // If we've been provided with a progressive/gradient blur shader, we need to use
+    // our custom blur via a runtime shader (requires runtime shader support)
+    val crop = progressiveCaptureCrop(params.contentSize, params.contentOffset, scale, params.captureSize)
+    val progressive = createProgressiveBlurRenderEffect(
+      blurRadiusPx = blurRadiusPx,
+      size = crop.size,
+      offset = crop.topLeft,
+      mask = progressiveShader,
+      maskOrigin = offset,
+      // Gate on the requested scale: Quality's capture scale dips below 1 when a fractional layer
+      // rounds down, but Quality must not repeat its edge.
+      repeatEdge = params.scale < 1f,
+    )
+    input?.then(progressive) ?: progressive
+  } else {
+    // Platform-specific blur creation
+    createBlurRenderEffect(
+      radiusX = blurRadiusPx,
+      radiusY = blurRadiusPx,
+      tileMode = params.blurTileMode,
+      input = input,
+    ) ?: input ?: createOffsetRenderEffect(0f, 0f)
+  }
+
+  val combinedNoiseTintEffect = params.combinedNoiseTintColor()?.let { tintColor ->
+    try {
+      combinedNoiseTint(context, blur, params.noiseFactor, tintColor)
+    } catch (failure: RuntimeShaderRenderEffectException) {
+      // The combined pass is an optimisation: the separate noise and tint graph below is equivalent.
+      HazeLogger.d(BlurVisualEffect.TAG) { "Combined noise/tint pass unavailable, composing separately: $failure" }
+      null
+    }
+  }
+
+  val styled = combinedNoiseTintEffect ?: run {
+    val blurWithNoise = if (params.noiseFactor.hasVisibleNoise()) {
+      blur.blendForeground(
+        foreground = createNoiseEffect(
+          context = context,
+          noiseFactor = params.noiseFactor,
+          mask = positionedProgressiveShader,
+        ),
+        blendMode = BlendMode.Softlight,
+        // Only the mask lives in content coordinates. Unmasked noise stays in layer coordinates;
+        // offsetting it would shift it off the expanded layer.
+        offset = Offset.Zero,
+      )
+    } else {
+      blur
+    }
+
+    blurWithNoise.withTints(
+      params.colorEffects,
+      params.contentSize,
+      scale,
+      offset,
+      params.colorEffectsAlphaModulate,
+      positionedProgressiveShader,
+    )
+  }
+
+  val progressiveMasked = styled
+    .withMask(params.progressiveMask, params.contentSize, scale, offset)
+    .let { masked ->
+      if (params.retainInputWhenMasked && params.progressiveMask != null) {
+        createOffsetRenderEffect(0f, 0f).blendForeground(masked, BlendMode.SrcOver)
+      } else {
+        masked
+      }
+    }
+
+  // The user's mask fades the complete output, including any retained input.
+  return progressiveMasked.withMask(params.mask, params.contentSize, scale, offset)
+}
+
+internal fun Float.hasVisibleNoise(): Boolean = this > 0f
+
+internal fun RenderEffectParams.combinedNoiseTintColor(): Color? {
+  if (!noiseFactor.hasVisibleNoise() || progressive != null || mask != null || progressiveMask != null) {
+    return null
+  }
+  val tint = colorEffects.singleOrNull() as? TintColorHazeColorEffect ?: return null
+  if (tint.blendMode != BlendMode.SrcOver) return null
+
+  return tint.resolveColor(colorEffectsAlphaModulate)
+}
+
+internal expect fun createCombinedNoiseTintRenderEffectOrNull(
+  context: PlatformContext,
+  input: PlatformRenderEffect,
+  noiseFactor: Float,
+  tintColor: Color,
+): PlatformRenderEffect?
+
+/**
+ * Creates the platform-specific noise effect.
+ * - On Android: Uses a bitmap texture shader
+ * - On Skiko: Uses a fractal noise shader
+ */
+internal expect fun createNoiseEffect(
+  context: PlatformContext,
+  noiseFactor: Float,
+  mask: Shader?,
+): PlatformRenderEffect
+
+private fun PlatformRenderEffect.withTints(
+  effects: List<HazeColorEffect>,
+  size: Size,
+  scale: ScaleFactor,
+  offset: Offset,
+  alphaModulate: Float = 1f,
+  mask: Shader? = null,
+): PlatformRenderEffect = effects.fastFold(this) { acc, effect ->
+  acc.withColorEffect(effect, size, scale, offset, alphaModulate, mask)
+}
+
+private fun PlatformRenderEffect.withColorEffect(
+  effect: HazeColorEffect,
+  size: Size,
+  scale: ScaleFactor,
+  offset: Offset,
+  alphaModulate: Float = 1f,
+  mask: Shader? = null,
+): PlatformRenderEffect {
+  return when (effect) {
+    is TintBrushHazeColorEffect -> withBrushTint(effect, size, scale, offset, alphaModulate, mask)
+    is TintColorHazeColorEffect -> withColorTint(effect, alphaModulate, mask)
+    is ColorFilterHazeColorEffect -> withColorFilter(effect, alphaModulate, mask)
+  }
+}
+
+/**
+ * Applies a brush-based tint with optional mask.
+ *
+ * Order: brush → alphaModulate → mask → blend
+ */
+private fun PlatformRenderEffect.withBrushTint(
+  effect: TintBrushHazeColorEffect,
+  size: Size,
+  scale: ScaleFactor,
+  offset: Offset,
+  alphaModulate: Float,
+  mask: Shader?,
+): PlatformRenderEffect {
+  val tintBrush = effect.brush.toShader(size, scale, offset) ?: return this
+
+  return applyMaskAndBlend(
+    baseEffect = createShaderRenderEffect(tintBrush).withAlphaModulate(alphaModulate),
+    blendMode = effect.blendMode,
+    mask = mask,
+  )
+}
+
+/**
+ * Applies a color-based tint with optional mask.
+ *
+ * Order: color → alphaModulate → mask → blend
+ */
+private fun PlatformRenderEffect.withColorTint(
+  effect: TintColorHazeColorEffect,
+  alphaModulate: Float,
+  mask: Shader?,
+): PlatformRenderEffect {
+  if (effect.blendMode == BlendMode.Dst) return this
+  val tintColor = effect.resolveColor(alphaModulate) ?: return this
+
+  val tintArgb = tintColor.toArgb()
+  if (mask != null) {
+    val maskedTint = createColorFilterRenderEffect(
+      colorFilter = createBlendColorFilter(tintArgb, BlendMode.SrcIn),
+      input = createShaderRenderEffect(mask),
+    )
+    return blendForeground(
+      foreground = maskedTint,
+      blendMode = effect.blendMode,
+    )
+  }
+  if (effect.blendMode == BlendMode.DstIn && (tintArgb ushr 24) == 255) return this
+  return createColorFilterRenderEffect(
+    colorFilter = createBlendColorFilter(tintArgb, effect.blendMode),
+    input = this,
+  )
+}
+
+internal fun TintColorHazeColorEffect.resolveColor(alphaModulate: Float): Color? {
+  val resolved = when {
+    alphaModulate < 1f -> color.copy(alpha = color.alpha * alphaModulate)
+    else -> color
+  }
+  return resolved.takeIf { it.alpha >= 0.005f }
+}
+
+/**
+ * Applies a color filter effect with optional mask.
+ *
+ * Order: colorFilter → alphaModulate → mask → blend
+ */
+private fun PlatformRenderEffect.withColorFilter(
+  effect: ColorFilterHazeColorEffect,
+  alphaModulate: Float,
+  mask: Shader?,
+): PlatformRenderEffect {
+  val filterEffect = createColorFilterRenderEffect(
+    colorFilter = effect.colorFilter.toPlatformColorFilter(),
+    input = this,
+  ).withAlphaModulate(alphaModulate)
+
+  val maskedFilter = if (mask != null) {
+    createBlendRenderEffect(
+      blendMode = BlendMode.SrcIn,
+      background = createShaderRenderEffect(mask),
+      foreground = filterEffect,
+    )
+  } else {
+    filterEffect
+  }
+
+  return blendForeground(
+    foreground = maskedFilter,
+    blendMode = effect.blendMode,
+  )
+}
+
+/** Scales this effect's alpha by [alphaModulate], adding no node when it is at least 1. */
+private fun PlatformRenderEffect.withAlphaModulate(alphaModulate: Float): PlatformRenderEffect {
+  if (alphaModulate >= 1f) return this
+  return createColorFilterRenderEffect(
+    colorFilter = createBlendColorFilter(
+      color = Color.Black.copy(alpha = alphaModulate).toArgb(),
+      blendMode = BlendMode.DstIn,
+    ),
+    input = this,
+  )
+}
+
+/**
+ * Applies mask and blends with background.
+ */
+private fun PlatformRenderEffect.applyMaskAndBlend(
+  baseEffect: PlatformRenderEffect,
+  blendMode: BlendMode,
+  mask: Shader?,
+): PlatformRenderEffect {
+  val effectWithMask = if (mask != null) {
+    createBlendRenderEffect(
+      blendMode = BlendMode.SrcIn,
+      background = createShaderRenderEffect(mask),
+      foreground = baseEffect,
+    )
+  } else {
+    baseEffect
+  }
+
+  return blendForeground(
+    foreground = effectWithMask,
+    blendMode = blendMode,
+  )
+}
+
+private fun PlatformRenderEffect.withMask(
+  brush: Brush?,
+  size: Size,
+  scale: ScaleFactor,
+  offset: Offset,
+): PlatformRenderEffect {
+  val shader = brush?.toShader(size, scale, offset) ?: return this
+  return blendForeground(
+    foreground = createShaderRenderEffect(shader),
+    blendMode = BlendMode.DstIn,
+    offset = Offset.Zero,
+  )
+}
+
+private fun Brush.toShader(
+  size: Size,
+  scale: ScaleFactor = ScaleFactor(1f, 1f),
+  offset: Offset = Offset.Zero,
+): Shader? = when {
+  this is ShaderBrush -> createScaledShader(size, scale, offset)
+  this is SolidColor -> Brush.linearGradient(listOf(value, value)).toShader(size, scale, offset)
+  else -> null
+}
+
+internal fun Brush.isCustomShaderBrush(): Boolean = this is ShaderBrush &&
+  this !is LinearGradient && this !is RadialGradient && this !is SweepGradient
+
+/** Resolves brush geometry in content coordinates before scaling the generated shader. */
+internal expect fun ShaderBrush.createScaledShader(size: Size, scale: ScaleFactor, offset: Offset): Shader
+
+internal expect fun BlurVisualEffect.constrainInputScaleForBrushes(scale: Float): Float
+
+/** Only retained inputs intersect logical bounds with a finite capture allocation. */
+internal fun progressiveCaptureCrop(contentSize: Size, contentOffset: Offset, scale: ScaleFactor, captureSize: Size): Rect {
+  val origin = Offset(contentOffset.x * scale.scaleX, contentOffset.y * scale.scaleY)
+  val size = Size(contentSize.width * scale.scaleX, contentSize.height * scale.scaleY)
+  if (!captureSize.isSpecified) return Rect(origin, ceil(size))
+  return Rect(
+    left = origin.x.coerceIn(0f, captureSize.width),
+    top = origin.y.coerceIn(0f, captureSize.height),
+    right = ((contentOffset.x + contentSize.width) * scale.scaleX).coerceIn(0f, captureSize.width),
+    bottom = ((contentOffset.y + contentSize.height) * scale.scaleY).coerceIn(0f, captureSize.height),
+  )
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurRenderEffectSlot.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.unit.Dp
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.PlatformRenderEffect
+import dev.chrisbanes.haze.asComposeRenderEffect
+
+/**
+ * A single-entry memo of one call site's last render-effect lookup, so an unchanged draw builds no
+ * [RenderEffectParams] or [RenderEffectCacheKey], does no [BlurVisualEffect.renderEffectCache]
+ * lookup, creates no Compose wrapper and reassigns nothing to a layer.
+ *
+ * [lookup] compares the raw inputs of the last [store]; it never normalizes them as
+ * [renderEffectCacheKey] does, so it can miss for an irrelevant input but cannot return an effect
+ * the cache would not. A miss takes the unchanged cache path, which returns the same platform
+ * effect when the key is equal, so the wrapper and the layer assignment are still reused.
+ *
+ * Confined to the draw thread, like the delegate that owns it.
+ */
+internal open class BlurRenderEffectSlot {
+  private var generation: Int = 0
+  private var densityScale: Float = 0f
+  private var params: RenderEffectParams? = null
+
+  /** The platform effect the latest [lookup] hit or [store] saved. */
+  var platformEffect: PlatformRenderEffect? = null
+    private set
+
+  private var wrappedPlatformEffect: PlatformRenderEffect? = null
+  private var wrappedEffect: RenderEffect? = null
+  private var appliedLayer: GraphicsLayer? = null
+  private var appliedEffect: RenderEffect? = null
+
+  /**
+   * Returns the remembered effect when every input equals the last [store], or null.
+   * [generation] is [BlurVisualEffect.renderEffectGeneration], so a cache clear always misses.
+   */
+  open fun lookup(
+    generation: Int,
+    densityScale: Float,
+    blurRadius: Dp,
+    noiseFactor: Float,
+    scale: Float,
+    captureScale: ScaleFactor,
+    captureSize: Size,
+    colorEffects: List<HazeColorEffect>,
+    colorEffectsAlphaModulate: Float,
+    backgroundColor: Color,
+    contentSize: Size,
+    contentOffset: Offset,
+    mask: Brush?,
+    progressiveMask: Brush?,
+    retainInputWhenMasked: Boolean,
+    progressive: HazeProgressive?,
+    blurTileMode: TileMode,
+  ): PlatformRenderEffect? {
+    val p = params ?: return null
+    val effect = platformEffect ?: return null
+    // NaN never equals itself, so a NaN input always misses and takes the slow path.
+    return effect.takeIf {
+      generation == this.generation &&
+        densityScale == this.densityScale &&
+        blurRadius == p.blurRadius &&
+        noiseFactor == p.noiseFactor &&
+        scale == p.scale &&
+        captureScale == p.captureScale &&
+        captureSize == p.captureSize &&
+        contentSize == p.contentSize &&
+        contentOffset == p.contentOffset &&
+        colorEffectsAlphaModulate == p.colorEffectsAlphaModulate &&
+        backgroundColor == p.backgroundColor &&
+        retainInputWhenMasked == p.retainInputWhenMasked &&
+        blurTileMode == p.blurTileMode &&
+        (colorEffects === p.colorEffects || colorEffects == p.colorEffects) &&
+        (mask === p.mask || mask == p.mask) &&
+        (progressiveMask === p.progressiveMask || progressiveMask == p.progressiveMask) &&
+        (progressive === p.progressive || progressive == p.progressive)
+    }
+  }
+
+  fun store(
+    generation: Int,
+    densityScale: Float,
+    params: RenderEffectParams,
+    effect: PlatformRenderEffect,
+  ) {
+    this.generation = generation
+    this.densityScale = densityScale
+    this.params = params
+    platformEffect = effect
+  }
+
+  /** Wraps [platform] for a layer, reusing the previous wrapper while [platform] is unchanged. */
+  fun composeEffect(platform: PlatformRenderEffect?): RenderEffect? {
+    if (platform == null) return null
+    if (platform !== wrappedPlatformEffect) {
+      wrappedEffect = wrap(platform)
+      wrappedPlatformEffect = platform
+    }
+    return wrappedEffect
+  }
+
+  /**
+   * Gives [layer] the wrapper for [platform], assigning only when [layer] or the wrapper differs
+   * from the last [apply]. Every write to a layer this slot owns must go through here.
+   */
+  fun apply(layer: GraphicsLayer, platform: PlatformRenderEffect?) {
+    val effect = composeEffect(platform)
+    if (layer !== appliedLayer || effect !== appliedEffect) {
+      assign(layer, effect)
+      appliedLayer = layer
+      appliedEffect = effect
+    }
+  }
+
+  /** Drops the remembered effect, its wrapper and the layer, which release their native memory. */
+  fun reset() {
+    params = null
+    platformEffect = null
+    wrappedPlatformEffect = null
+    wrappedEffect = null
+    appliedLayer = null
+    appliedEffect = null
+  }
+
+  protected open fun wrap(platform: PlatformRenderEffect): RenderEffect = platform.asComposeRenderEffect()
+
+  protected open fun assign(layer: GraphicsLayer, effect: RenderEffect?) {
+    layer.renderEffect = effect
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurRenderEffectVisualEffect.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntSize
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.util.lerp
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeEffectInputSnapshot
+import dev.chrisbanes.haze.HazeEffectLifecycleScope
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.HazeProgressive as RootHazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.Poko
+import dev.chrisbanes.haze.RuntimeShaderRenderEffectException
+import dev.chrisbanes.haze.TrimMemoryLevel
+import dev.chrisbanes.haze.createScaledContentLayer
+import dev.chrisbanes.haze.drawScaledContent
+import dev.chrisbanes.haze.scaledContentScale
+import kotlin.math.ceil
+
+@OptIn(ExperimentalHazeApi::class, InternalHazeApi::class)
+internal class RenderEffectBlurVisualEffectDelegate(
+  val blurVisualEffect: BlurVisualEffect,
+) : BlurVisualEffect.Delegate {
+  internal val effectSlot: BlurRenderEffectSlot = blurVisualEffect.renderEffectSlotFactory()
+  private val bands = mutableListOf<Band>()
+  internal val bandMasks = BandMasks()
+  internal val logicalLayer = RetainedGraphicsLayer()
+  internal val logicalSlot = blurVisualEffect.renderEffectSlotFactory()
+  internal var logicalPathActive = false
+
+  /**
+   * Set when a runtime shader could not be built, so draws take the API 31–32 routes, which build
+   * none, until [detach].
+   */
+  internal var runtimeShaderFallback = false
+  internal var scaledContentLayer: GraphicsLayer? = null
+    private set
+  private var lastScaledLayerSize: Size? = null
+  private var graphicsContext: GraphicsContext? = null
+  private var retainedOutputAvailable: Boolean = false
+  private var inputCaptureKey: InputCaptureKey? = null
+
+  override fun DrawScope.draw(context: HazeEffectRuntimeDrawScope) {
+    if (blurVisualEffect.alpha == 0f) return
+
+    // Calculate scaled layer size to detect size changes (needs re-allocation)
+    val scaleFactor = blurVisualEffect.resolveInputScaleFactor()
+    val currentScaledSize = (context.layerSize * scaleFactor).roundToIntSize().let {
+      Size(it.width.toFloat(), it.height.toFloat())
+    }
+    if (blurVisualEffect.progressive != null && currentScaledSize.minDimension > 0f && progressiveCaptureCrop(
+        context.size,
+        context.layerOffset,
+        scaledContentScale(context.layerSize, scaleFactor),
+        currentScaledSize,
+      ).isEmpty
+    ) {
+      clearRetainedOutput()
+      return
+    }
+    val hasDrawableSourceLayers = context.hasDrawableInput
+
+    if (!hasDrawableSourceLayers) {
+      val retainedLayer = scaledContentLayer
+        ?.takeUnless {
+          if (it.isReleased) {
+            inputCaptureKey = null
+            retainedOutputAvailable = false
+            true
+          } else {
+            false
+          }
+        }
+        ?.takeIf { retainedOutputAvailable }
+        ?: return
+
+      if (lastScaledLayerSize != currentScaledSize) {
+        retainedOutputAvailable = false
+        return
+      }
+
+      drawRetainedLayer(retainedLayer, context, scaleFactor)
+      return
+    }
+
+    val currentCaptureKey = InputCaptureKey(
+      inputSnapshot = context.inputSnapshot,
+      scaleFactor = scaleFactor,
+      scaledLayerSize = currentScaledSize,
+      captureScale = scaledContentScale(context.layerSize, scaleFactor),
+      layerOffset = context.layerOffset,
+      backgroundColor = blurVisualEffect.backgroundColor,
+    )
+
+    // A new capture geometry re-records the existing layer at its new size rather than replacing
+    // it. Replacing it showed an effect that samples this one -- a glass panel whose content is
+    // this blur -- an empty input for a frame, and the geometry changes on every frame this effect
+    // moves against a source outside it. The layer is released only by [clearRetainedOutput],
+    // [detach] and memory pressure.
+    if (scaledContentLayer == null || scaledContentLayer!!.isReleased) {
+      graphicsContext = context.requireGraphicsContext()
+      scaledContentLayer = graphicsContext!!.createGraphicsLayer()
+      lastScaledLayerSize = currentScaledSize
+      retainedOutputAvailable = false
+      inputCaptureKey = null
+    } else if (lastScaledLayerSize != currentScaledSize) {
+      lastScaledLayerSize = currentScaledSize
+      retainedOutputAvailable = false
+      inputCaptureKey = null
+    }
+
+    val layer = scaledContentLayer!!
+
+    val resultLayer = if (inputCaptureKey == currentCaptureKey) {
+      layer
+    } else {
+      blurVisualEffect.invalidateRenderEffectOnInputChange()
+      // Returns null when the scaled size is 0 (e.g., window minimized).
+      createScaledContentLayer(
+        context = context,
+        scaleFactor = scaleFactor,
+        layerSize = context.layerSize,
+        backgroundColor = blurVisualEffect.backgroundColor,
+        existingLayer = layer,
+        fillCapture = true,
+      )?.also {
+        inputCaptureKey = currentCaptureKey
+      } ?: return
+    }
+
+    retainedOutputAvailable = true
+    drawRetainedLayer(resultLayer, context, scaleFactor)
+  }
+
+  private fun DrawScope.drawRetainedLayer(
+    layer: GraphicsLayer,
+    context: HazeEffectRuntimeDrawScope,
+    scaleFactor: Float,
+  ) {
+    try {
+      drawRetainedLayerOnce(layer, context, scaleFactor)
+    } catch (failure: RuntimeShaderRenderEffectException) {
+      if (runtimeShaderFallback) throw failure
+      runtimeShaderFallback = true
+      HazeLogger.d(TAG) { "Runtime shader rendering failed; using runtime-shader-free routes until detach: $failure" }
+      effectSlot.reset()
+      // The failure surfaces while resolving an effect, before the layer is drawn, so redrawing
+      // this frame does not draw it twice.
+      drawRetainedLayerOnce(layer, context, scaleFactor)
+    }
+  }
+
+  private fun DrawScope.drawRetainedLayerOnce(
+    layer: GraphicsLayer,
+    context: HazeEffectRuntimeDrawScope,
+    scaleFactor: Float,
+  ) {
+    val clip = blurVisualEffect.shouldClipToNodeBounds()
+    layer.clip = clip
+    if (drawLogicalCustomStyle(this, layer, context, scaleFactor)) return
+    if (logicalPathActive) {
+      logicalPathActive = false
+      logicalLayer.release()
+      logicalSlot.reset()
+      effectSlot.reset()
+    }
+    drawScaledContent(
+      offset = -context.layerOffset,
+      captureScale = scaledContentScale(context.layerSize, scaleFactor),
+      clip = clip,
+    ) {
+      val p = blurVisualEffect.progressive
+      if (p != null) {
+        drawProgressiveEffect(
+          drawScope = this,
+          progressive = p,
+          contentLayer = layer,
+          context = context,
+          inputScale = scaleFactor,
+        )
+      } else {
+        trimBandSlots(0)
+        // Always resolve the current RenderEffect, so changes coming from either the effect itself
+        // or the hosting node (e.g., size, layer offset, input scale) are reflected without relying
+        // on local dirty flags. The slot makes the unchanged case cheap.
+        effectSlot.apply(
+          layer,
+          blurVisualEffect.getOrCreateRenderEffect(
+            context,
+            inputScale = scaleFactor,
+            captureScale = scaledContentScale(context.layerSize, scaleFactor),
+            captureSize = layer.size.toSize(),
+            slot = effectSlot,
+          ),
+        )
+        layer.alpha = blurVisualEffect.alpha
+        drawLayer(layer)
+      }
+    }
+  }
+
+  override val supportsBackdropRenderEffect: Boolean get() = true
+
+  override fun canDrawRetainedOutput(): Boolean {
+    return retainedOutputAvailable && scaledContentLayer?.isReleased == false
+  }
+
+  override fun clearRetainedOutput() {
+    releaseRetainedResources()
+  }
+
+  override fun invalidateRetainedOutput() {
+    // Keeps the layer for the next draw to record into, for the same reason a new capture
+    // geometry does in [draw].
+    retainedOutputAvailable = false
+    inputCaptureKey = null
+  }
+
+  override fun detach() {
+    releaseRetainedResources()
+    runtimeShaderFallback = false
+  }
+
+  override fun onTrimMemory(context: HazeEffectLifecycleScope, level: TrimMemoryLevel) {
+    if (level.severity >= TrimMemoryLevel.MODERATE.severity) {
+      releaseRetainedResources()
+      context.invalidateDraw()
+    }
+  }
+
+  private fun releaseRetainedResources() {
+    scaledContentLayer?.let { layer ->
+      graphicsContext?.releaseGraphicsLayer(layer)
+    }
+    scaledContentLayer = null
+    lastScaledLayerSize = null
+    effectSlot.reset()
+    logicalSlot.reset()
+    logicalLayer.release()
+    logicalPathActive = false
+    trimBandSlots(0)
+    graphicsContext = null
+    retainedOutputAvailable = false
+    inputCaptureKey = null
+  }
+
+  internal val bandSlotCount: Int get() = bands.size
+
+  /** The slot for the [index]th band of a layered progressive draw, in draw order. */
+  internal fun bandSlot(index: Int): BlurRenderEffectSlot = band(index).slot
+
+  /** The retained layer for the [index]th band, recorded again on every layered draw. */
+  internal fun bandLayer(index: Int): RetainedGraphicsLayer = band(index).layer
+
+  private fun band(index: Int): Band {
+    while (bands.size <= index) bands += Band(blurVisualEffect.renderEffectSlotFactory())
+    return bands[index]
+  }
+
+  /** Drops the slots and layers of bands the latest layered draw no longer has, and the masks with the last. */
+  internal fun trimBandSlots(count: Int) {
+    while (bands.size > count) {
+      bands.removeAt(bands.lastIndex).let {
+        it.slot.reset()
+        it.layer.release()
+      }
+    }
+    if (count == 0) bandMasks.clear()
+  }
+
+  private class Band(val slot: BlurRenderEffectSlot) {
+    val layer = RetainedGraphicsLayer()
+  }
+
+  @Poko
+  private class InputCaptureKey(
+    val inputSnapshot: HazeEffectInputSnapshot?,
+    val scaleFactor: Float,
+    val scaledLayerSize: Size,
+    val captureScale: ScaleFactor,
+    val layerOffset: Offset,
+    val backgroundColor: Color,
+  )
+
+  companion object {
+    const val TAG = "RenderEffectBlurVisualEffectDelegate"
+  }
+}
+
+internal expect fun RenderEffectBlurVisualEffectDelegate.drawProgressiveEffect(
+  drawScope: DrawScope,
+  progressive: RootHazeProgressive,
+  contentLayer: GraphicsLayer,
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float,
+)
+
+internal expect fun BlurVisualEffect.invalidateRenderEffectOnInputChange()
+
+internal fun shouldDrawProgressiveWithLayers(
+  progressive: RootHazeProgressive,
+  inputScale: Float,
+): Boolean = progressive is RootHazeProgressive.LinearGradient &&
+  inputScale == BLUR_FULL_RESOLUTION_SCALE
+
+internal fun DrawScope.drawProgressiveWithMultipleLayers(
+  progressive: RootHazeProgressive.LinearGradient,
+  stepHeight: Dp = 64.dp,
+  masks: BandMasks? = null,
+  block: (mask: Brush, intensity: Float) -> Unit,
+) {
+  // Use 64dp per step to balance quality and drawing work.
+  val stepHeightPx = with(drawContext.density) { stepHeight.toPx() }
+  val length = calculateLength(progressive.start, progressive.end, size)
+  // Reject invalid arithmetic before drawing, leaving room for the inclusive final layer.
+  require(length.isFinite() && length >= 0f) { "Gradient length must be finite and nonnegative" }
+  require(stepHeightPx.isFinite() && stepHeightPx > 0f) { "Step height must be finite and positive" }
+  val derivedSteps = ceil(length / stepHeightPx)
+  require(derivedSteps.isFinite() && derivedSteps.toDouble() <= Int.MAX_VALUE.toDouble() - 1) {
+    "Gradient layer count exceeds the supported integer range"
+  }
+  val steps = derivedSteps.toInt().coerceAtLeast(2)
+
+  val seq = when {
+    progressive.endIntensity >= progressive.startIntensity -> 0..steps
+    else -> steps downTo 0
+  }
+
+  for (i in seq) {
+    val fraction = i / steps.toFloat()
+
+    // Overshooting easings, such as EaseInBack, leave 0..1 and would give a negative blur radius.
+    val intensity = lerp(
+      progressive.startIntensity,
+      progressive.endIntensity,
+      progressive.easing.transform(fraction),
+    ).coerceIn(0f, 1f)
+
+    val mask = masks?.maskFor(progressive, steps, i) ?: bandMask(progressive, steps, i)
+
+    block(mask, intensity)
+  }
+}
+
+internal expect fun RenderEffectBlurVisualEffectDelegate.drawLogicalCustomStyle(
+  drawScope: DrawScope,
+  contentLayer: GraphicsLayer,
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float,
+): Boolean
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurVisualEffect.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.collection.LruCache
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.unit.Dp
+import dev.chrisbanes.haze.HazeEffectBackdrop
+import dev.chrisbanes.haze.HazeEffectDrawScope
+import dev.chrisbanes.haze.HazeEffectLayoutScope
+import dev.chrisbanes.haze.HazeEffectLifecycleScope
+import dev.chrisbanes.haze.HazeEffectRenderer
+import dev.chrisbanes.haze.HazeEffectRendererBackdrop
+import dev.chrisbanes.haze.HazeEffectRendererDrawHooks
+import dev.chrisbanes.haze.HazeEffectRendererLifecycle
+import dev.chrisbanes.haze.HazeEffectRendererRetainedOutput
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeSampling
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.LocalHazePerformanceMode
+import dev.chrisbanes.haze.PlatformRenderEffect
+import dev.chrisbanes.haze.TrimMemoryLevel
+import dev.chrisbanes.haze.asBrush
+
+/** Node-owned Blur renderer configured by [BlurConfiguration]. */
+@Stable
+@OptIn(InternalHazeApi::class)
+internal class BlurVisualEffect(
+  private val progressiveBrushFactory: (HazeProgressive) -> Brush = { it.asBrush() },
+  internal val renderEffectSlotFactory: () -> BlurRenderEffectSlot = ::BlurRenderEffectSlot,
+) :
+  HazeEffectRenderer<BlurConfiguration>,
+  HazeEffectRendererBackdrop<BlurConfiguration>,
+  HazeEffectRendererLifecycle<BlurConfiguration>,
+  HazeEffectRendererDrawHooks<BlurConfiguration>,
+  HazeEffectRendererRetainedOutput {
+
+  private var isAttached: Boolean = false
+  private var lifecycleScope: HazeEffectLifecycleScope? = null
+  internal var needsDelegateSelection: Boolean = true
+    private set
+
+  /** Canvas acceleration the Android delegate was last selected for; null until selected. */
+  internal var selectedForHardwareCanvas: Boolean? = null
+  private var needsLayerBoundsInvalidation: Boolean = false
+  internal val renderEffectCache =
+    LruCache<RenderEffectCacheKey, PlatformRenderEffect>(maxSize = 50)
+
+  /** Bumped when [renderEffectCache] is cleared, so a [BlurRenderEffectSlot] cannot outlive a clear. */
+  internal var renderEffectGeneration: Int = 0
+
+  internal val backdropSlot: BlurRenderEffectSlot = renderEffectSlotFactory()
+
+  private var progressiveBrushMemo: Brush? = null
+
+  /** Whether the resolved style changed since the last draw. */
+  internal var styleChanged: Boolean = false
+    private set
+
+  private var resolvedStyle: ResolvedHazeBlurStyle =
+    resolveHazeBlurStyle(HazeBlurStyle, HazeBlurStyle)
+
+  internal var delegate: Delegate = ScrimBlurVisualEffectDelegate(this)
+    set(value) {
+      if (value != field) {
+        HazeLogger.d(TAG) { "delegate changed. Current $field. New: $value" }
+        if (isAttached) {
+          value.attach()
+          field.detach()
+        }
+        field = value
+      }
+    }
+
+  override fun attach(scope: HazeEffectLifecycleScope) {
+    if (!isAttached) {
+      isAttached = true
+      lifecycleScope = scope
+      delegate.attach()
+    }
+  }
+
+  override fun detach() {
+    if (isAttached) {
+      isAttached = false
+      delegate.detach()
+      clearRenderEffectCache()
+      lifecycleScope = null
+    }
+  }
+
+  override fun update(
+    scope: HazeEffectLifecycleScope,
+    style: BlurConfiguration,
+    sampling: HazeSampling,
+  ) {
+    this.style = style.style
+    val resolvedPerformanceMode = style.performanceMode ?: scope.currentValueOf(LocalHazePerformanceMode)
+    if (performanceMode != resolvedPerformanceMode) {
+      performanceMode = resolvedPerformanceMode
+      scope.invalidateDraw()
+    }
+    compositionLocalStyle = scope.currentValueOf(LocalHazeBlurStyle)
+    resolveStyle()
+    if (styleChanged) {
+      needsDelegateSelection = true
+      if (needsLayerBoundsInvalidation) {
+        needsLayerBoundsInvalidation = false
+        scope.invalidateLayerBounds()
+      } else {
+        scope.invalidateDraw()
+      }
+    }
+  }
+
+  override fun HazeEffectRuntimeDrawScope.prepareDraw(style: BlurConfiguration) {
+    with(this as DrawScope) {
+      selectDelegateForDraw(this@prepareDraw)
+    }
+  }
+
+  override fun HazeEffectRuntimeDrawScope.backdropEffect(
+    style: BlurConfiguration,
+  ): HazeEffectBackdrop? {
+    return try {
+      with(this as DrawScope) { selectDelegateForDraw(this@backdropEffect) }
+      if (!delegate.supportsBackdropRenderEffect) return null
+
+      HazeEffectBackdrop(
+        platformEffect = getOrCreateRenderEffect(
+          context = this,
+          inputScale = BLUR_FULL_RESOLUTION_SCALE,
+          backgroundColor = backgroundColor,
+          progressive = progressive,
+          slot = backdropSlot,
+        ),
+        alpha = alpha,
+      )
+    } finally {
+      styleChanged = false
+    }
+  }
+
+  override fun shouldPrepareDraw(style: BlurConfiguration): Boolean {
+    if (alpha != 0f) return true
+    styleChanged = false
+    return false
+  }
+
+  override fun HazeEffectDrawScope.draw(style: BlurConfiguration) {
+    val runtimeScope = this as HazeEffectRuntimeDrawScope
+    try {
+      with(runtimeScope as DrawScope) {
+        selectDelegateForDraw(runtimeScope)
+        with(delegate) { draw(runtimeScope) }
+      }
+    } finally {
+      styleChanged = false
+    }
+  }
+
+  override fun shouldDrawContentBehind(): Boolean {
+    return delegate.drawsContentBehind
+  }
+
+  override fun onTrimMemory(level: TrimMemoryLevel) {
+    lifecycleScope?.let { delegate.onTrimMemory(it, level) }
+    clearRenderEffectCache()
+  }
+
+  override fun canDrawRetainedOutput(): Boolean {
+    return delegate.canDrawRetainedOutput()
+  }
+
+  override fun shouldDrawRetainedOutput(): Boolean {
+    return delegate.shouldDrawRetainedOutput()
+  }
+
+  override fun clearRetainedOutput() {
+    delegate.clearRetainedOutput()
+  }
+
+  override fun invalidateRetainedOutput() {
+    delegate.invalidateRetainedOutput()
+  }
+
+  override fun shouldClipToNodeBounds(): Boolean = blurredEdgeTreatment.isBounded()
+
+  override fun dispose() {
+    detach()
+  }
+
+  private fun DrawScope.selectDelegateForDraw(context: HazeEffectRuntimeDrawScope) {
+    // Android's updateDelegate keeps the delegate unless selection is needed or the canvas changed.
+    delegate = updateDelegate(context, this)
+    needsDelegateSelection = false
+  }
+
+  internal val blurEnabled: Boolean get() = resolvedStyle.blurEnabled
+  internal val blurRadius: Dp get() = resolvedStyle.blurRadius
+  internal val noiseFactor: Float get() = resolvedStyle.noiseFactor
+  internal val mask: Brush? get() = resolvedStyle.mask
+  internal val backgroundColor: Color get() = resolvedStyle.backgroundColor
+  internal val colorEffects: List<HazeColorEffect> get() = resolvedStyle.colorEffects
+  internal val fallbackTint: HazeColorEffect? get() = resolvedStyle.fallbackColorEffect
+  internal val alpha: Float get() = resolvedStyle.alpha
+  internal val progressive: HazeProgressive? get() = resolvedStyle.progressive
+  internal val blurredEdgeTreatment: BlurredEdgeTreatment
+    get() = resolvedStyle.blurredEdgeTreatment
+
+  /** The brush for [progressive], built once per progressive configuration. */
+  internal val progressiveBrush: Brush?
+    get() {
+      val progressive = progressive ?: return null
+      return progressiveBrushMemo ?: progressiveBrushFactory(progressive).also {
+        progressiveBrushMemo = it
+      }
+    }
+
+  internal fun resolveInputScaleFactor(): Float = constrainInputScaleForBrushes(performanceMode.resolveBlurInputScale())
+
+  private var compositionLocalStyle: HazeBlurStyle = HazeBlurStyle
+
+  private var style: HazeBlurStyle = HazeBlurStyle
+
+  internal var performanceMode: HazePerformanceMode = HazePerformanceMode.Default
+    private set(value) {
+      if (field != value) {
+        HazeLogger.d(TAG) { "performanceMode changed. Current: $field. New: $value" }
+        field = value
+      }
+    }
+
+  private fun resolveStyle() {
+    val previous = resolvedStyle
+    val next = resolveHazeBlurStyle(compositionLocalStyle, style)
+    if (previous != next) {
+      resolvedStyle = next
+      onResolvedStyleChanged(previous, next)
+    }
+  }
+
+  override fun shouldPreferClipToInputBounds(): Boolean {
+    return backgroundColor.prefersClipToAreaBounds()
+  }
+
+  override fun HazeEffectLayoutScope.calculateLayerBounds(style: BlurConfiguration): Rect {
+    val blurRadiusPx = blurRadius.toPx()
+    return if (blurRadiusPx >= 1f) modifierBounds.inflate(blurRadiusPx) else modifierBounds
+  }
+
+  private fun onResolvedStyleChanged(
+    old: ResolvedHazeBlurStyle,
+    new: ResolvedHazeBlurStyle,
+  ) {
+    styleChanged = true
+    if (old.progressive != new.progressive) {
+      progressiveBrushMemo = null
+    }
+    if (
+      old.blurRadius != new.blurRadius ||
+      old.backgroundColor.prefersClipToAreaBounds() !=
+      new.backgroundColor.prefersClipToAreaBounds() ||
+      old.blurredEdgeTreatment.isBounded() != new.blurredEdgeTreatment.isBounded()
+    ) {
+      needsLayerBoundsInvalidation = true
+    }
+  }
+
+  internal interface Delegate {
+    fun attach() = Unit
+    fun DrawScope.draw(context: HazeEffectRuntimeDrawScope)
+    fun detach() = Unit
+    fun onTrimMemory(context: HazeEffectLifecycleScope, level: TrimMemoryLevel) = Unit
+
+    /** Whether this delegate draws the content behind the blur itself, rather than the node. */
+    val drawsContentBehind: Boolean get() = false
+
+    /** Whether the backdrop path can use this delegate's RenderEffect. */
+    val supportsBackdropRenderEffect: Boolean get() = false
+
+    fun canDrawRetainedOutput(): Boolean = false
+    fun shouldDrawRetainedOutput(): Boolean = canDrawRetainedOutput()
+    fun clearRetainedOutput() = Unit
+
+    /** See [dev.chrisbanes.haze.HazeEffectRendererRetainedOutput.invalidateRetainedOutput]. */
+    fun invalidateRetainedOutput() = clearRetainedOutput()
+  }
+
+  internal companion object {
+    const val TAG = "BlurVisualEffect"
+  }
+}
+
+private fun Color.prefersClipToAreaBounds(): Boolean {
+  return isSpecified && alpha > 0f && alpha < 0.9f
+}
+
+private fun BlurredEdgeTreatment.isBounded(): Boolean = shape != null
+
+/** Tracks whether an asynchronously generated Blur output is still valid for presentation. */
+internal class BlurRetainedOutputState {
+  var generation: Int = 0
+    private set
+  var isAvailable: Boolean = false
+    private set
+  var isPending: Boolean = false
+    private set
+
+  fun beginOutputUpdate(): Int {
+    isPending = true
+    return generation
+  }
+
+  fun completeOutputUpdate(generationAtStart: Int): Boolean {
+    if (generation != generationAtStart) return false
+    isPending = false
+    isAvailable = true
+    return true
+  }
+
+  fun finishOutputUpdate(generationAtStart: Int) {
+    if (generation == generationAtStart) {
+      isPending = false
+    }
+  }
+
+  fun clear() {
+    generation++
+    isAvailable = false
+    isPending = false
+  }
+}
+
+internal expect fun BlurVisualEffect.updateDelegate(
+  context: HazeEffectRuntimeDrawScope,
+  drawScope: DrawScope,
+): BlurVisualEffect.Delegate
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/BlurVisualEffectUtils.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.HazeLogger
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.PlatformRenderEffect
+import dev.chrisbanes.haze.Poko
+import dev.chrisbanes.haze.trace
+
+/**
+ * Calculates the blur tile mode for a blur visual effect.
+ */
+internal fun BlurVisualEffect.calculateBlurTileMode(): TileMode = when (blurredEdgeTreatment) {
+  androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded -> TileMode.Decal
+  else -> TileMode.Clamp
+}
+
+@OptIn(ExperimentalHazeApi::class)
+internal fun BlurVisualEffect.getOrCreateRenderEffect(
+  context: HazeEffectRuntimeDrawScope,
+  inputScale: Float = resolveInputScaleFactor(),
+  captureScale: ScaleFactor = ScaleFactor(inputScale, inputScale),
+  blurRadius: Dp = this.blurRadius.takeOrElse { 0.dp },
+  noiseFactor: Float = this.noiseFactor,
+  colorEffects: List<HazeColorEffect> = this.colorEffects,
+  colorEffectsAlphaModulate: Float = 1f,
+  backgroundColor: Color = Color.Transparent,
+  contentSize: Size = context.size,
+  contentOffset: Offset = context.layerOffset,
+  captureSize: Size = Size.Unspecified,
+  mask: Brush? = this.mask,
+  progressiveMask: Brush? = null,
+  retainInputWhenMasked: Boolean = false,
+  progressive: HazeProgressive? = null,
+  blurTileMode: TileMode = calculateBlurTileMode(),
+  slot: BlurRenderEffectSlot? = null,
+): PlatformRenderEffect {
+  val densityScale = context.requireDensity().density
+  slot?.lookup(
+    generation = renderEffectGeneration,
+    densityScale = densityScale,
+    blurRadius = blurRadius,
+    noiseFactor = noiseFactor,
+    scale = inputScale,
+    captureScale = captureScale,
+    captureSize = captureSize,
+    colorEffects = colorEffects,
+    colorEffectsAlphaModulate = colorEffectsAlphaModulate,
+    backgroundColor = backgroundColor,
+    contentSize = contentSize,
+    contentOffset = contentOffset,
+    mask = mask,
+    progressiveMask = progressiveMask,
+    retainInputWhenMasked = retainInputWhenMasked,
+    progressive = progressive,
+    blurTileMode = blurTileMode,
+  )?.let { return it }
+
+  return trace("HazeEffectNode-getOrCreateRenderEffect") {
+    val params = RenderEffectParams(
+      blurRadius = blurRadius,
+      noiseFactor = noiseFactor,
+      scale = inputScale,
+      captureScale = captureScale,
+      captureSize = captureSize,
+      colorEffects = colorEffects,
+      colorEffectsAlphaModulate = colorEffectsAlphaModulate,
+      backgroundColor = backgroundColor,
+      contentSize = contentSize,
+      contentOffset = contentOffset,
+      mask = mask,
+      progressiveMask = progressiveMask,
+      retainInputWhenMasked = retainInputWhenMasked,
+      progressive = progressive,
+      blurTileMode = blurTileMode,
+    )
+    getOrCreateRenderEffect(context = context, params = params).also {
+      slot?.store(renderEffectGeneration, densityScale, params, it)
+    }
+  }
+}
+
+internal fun BlurVisualEffect.clearRenderEffectCache() {
+  renderEffectCache.evictAll()
+  // Slots compare the generation, so none can return an effect the cache no longer holds.
+  renderEffectGeneration++
+  backdropSlot.reset()
+}
+
+@Poko
+internal class RenderEffectParams(
+  val blurRadius: Dp,
+  val noiseFactor: Float,
+  val scale: Float,
+  val contentSize: Size,
+  val contentOffset: Offset,
+  val captureScale: ScaleFactor = ScaleFactor(scale, scale),
+  /** The retained allocation, or [Size.Unspecified] for direct/native inputs. */
+  val captureSize: Size = Size.Unspecified,
+  val colorEffects: List<HazeColorEffect> = emptyList(),
+  val colorEffectsAlphaModulate: Float = 1f,
+  val backgroundColor: Color = Color.Transparent,
+  val mask: Brush? = null,
+  /** Alpha-mask approximation of [progressive], applied before [mask]. */
+  val progressiveMask: Brush? = null,
+  /** Composites the [progressiveMask]ed output over its input. */
+  val retainInputWhenMasked: Boolean = false,
+  val progressive: HazeProgressive? = null,
+  val blurTileMode: TileMode,
+)
+
+@Poko
+internal class RenderEffectCacheKey(
+  val blurRadiusPx: Float,
+  val noiseFactor: Float,
+  val scale: Float,
+  val contentSize: Size,
+  val contentOffset: Offset,
+  val captureScale: ScaleFactor,
+  val captureSize: Size,
+  val colorEffects: List<HazeColorEffect>,
+  val colorEffectsAlphaModulate: Float,
+  val backgroundColor: Color,
+  val mask: Brush?,
+  val progressiveMask: Brush?,
+  val retainInputWhenMasked: Boolean,
+  val progressive: HazeProgressive?,
+  val blurTileMode: TileMode,
+)
+
+internal fun RenderEffectParams.resolveBlurRadiusPx(density: Density): Float =
+  with(density) { (blurRadius * scale).toPx() }
+
+internal fun RenderEffectParams.renderEffectCacheKey(density: Density): RenderEffectCacheKey {
+  val hasBrushTint = colorEffects.any { it is TintBrushHazeColorEffect }
+  val hasMask = progressive != null || mask != null || progressiveMask != null
+  val usesContentSize = hasMask || hasBrushTint
+  val usesContentOffset = hasMask || hasBrushTint
+  val usesCaptureScale = progressive != null || mask is ShaderBrush || progressiveMask is ShaderBrush ||
+    colorEffects.any { it is TintBrushHazeColorEffect && it.brush is ShaderBrush }
+
+  return RenderEffectCacheKey(
+    blurRadiusPx = resolveBlurRadiusPx(density),
+    noiseFactor = if (noiseFactor.hasVisibleNoise()) noiseFactor else 0f,
+    scale = scale,
+    contentSize = if (usesContentSize) contentSize else Size.Zero,
+    contentOffset = if (usesContentOffset) contentOffset else Offset.Zero,
+    captureScale = if (usesCaptureScale) captureScale else ScaleFactor(1f, 1f),
+    captureSize = if (progressive != null) captureSize else Size.Unspecified,
+    colorEffects = colorEffects,
+    colorEffectsAlphaModulate = colorEffectsAlphaModulate,
+    backgroundColor = backgroundColor,
+    mask = mask,
+    progressiveMask = progressiveMask,
+    retainInputWhenMasked = retainInputWhenMasked,
+    progressive = progressive,
+    blurTileMode = blurTileMode,
+  )
+}
+
+@OptIn(ExperimentalHazeApi::class)
+private fun BlurVisualEffect.getOrCreateRenderEffect(
+  context: HazeEffectRuntimeDrawScope,
+  params: RenderEffectParams,
+): PlatformRenderEffect {
+  HazeLogger.d(BlurVisualEffect.TAG) { "getOrCreateRenderEffect: $params" }
+  val density = context.requireDensity()
+  val cacheKey = params.renderEffectCacheKey(density)
+  val cached = renderEffectCache[cacheKey]
+  if (cached != null) {
+    HazeLogger.d(BlurVisualEffect.TAG) { "getOrCreateRenderEffect. Returning cached: $params" }
+    return cached
+  }
+
+  HazeLogger.d(BlurVisualEffect.TAG) { "getOrCreateRenderEffect. Creating: $params" }
+  return trace("HazeBlur-createRenderEffect") {
+    createRenderEffect(
+      context = context.requirePlatformContext(),
+      density = density,
+      params = params,
+    )
+  }.also { effect ->
+    renderEffectCache.put(cacheKey, effect)
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/HazeBlur.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.Modifier
+import dev.chrisbanes.haze.HazeEffectFactory
+import dev.chrisbanes.haze.HazeEffectRenderer
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.LocalHazePerformanceMode
+import dev.chrisbanes.haze.Poko
+import dev.chrisbanes.haze.hazeEffect
+
+/**
+ * Applies Blur to an explicit [input].
+ *
+ * [style] is an opaque, shareable sequence of writes. Resolution starts from
+ * [HazeBlurDefaults.style], then applies [LocalHazeBlurStyle], then [style]. Later writes win. Each
+ * modifier node owns its Blur runtime, delegate, retained output, performance-mode configuration,
+ * cache, and lifecycle resources.
+ *
+ * Snapshot state read by a Style block is observed by this node: a change resolves the Style again
+ * and redraws on the next frame without recomposition. Styles created with [HazeBlurStyle] compare
+ * by identity, so `remember` or hoist them. Built-in material presets compare by value.
+ *
+ * @param input Source-backed content or this modifier's own content.
+ * @param style Explicit Blur Style applied after [LocalHazeBlurStyle].
+ * @param performanceMode Rendering-fidelity policy, or `null` to inherit [LocalHazePerformanceMode].
+ * @param expandLayerBounds Whether Blur may expand its capture layer by the resolved radius.
+ */
+@Stable
+public fun Modifier.hazeBlur(
+  input: HazeInput,
+  style: HazeBlurStyle = HazeBlurStyle,
+  performanceMode: HazePerformanceMode? = null,
+  expandLayerBounds: Boolean = true,
+): Modifier = hazeEffect(
+  factory = HazeBlurFactory,
+  input = input,
+  style = BlurConfiguration(style, performanceMode),
+  expandLayerBounds = expandLayerBounds,
+)
+
+@Poko
+internal class BlurConfiguration(
+  val style: HazeBlurStyle,
+  val performanceMode: HazePerformanceMode?,
+)
+
+internal object HazeBlurFactory : HazeEffectFactory<BlurConfiguration> {
+  override fun createRenderer(): HazeEffectRenderer<BlurConfiguration> = BlurVisualEffect()
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/HazeBlurDefaults.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Default values for [hazeBlur].
+ */
+@Suppress("ktlint:standard:property-naming")
+public object HazeBlurDefaults {
+  /**
+   * Default blur radius. Larger values produce a stronger blur effect.
+   */
+  public val blurRadius: Dp = 20.dp
+
+  /**
+   * Noise factor.
+   */
+  public const val noiseFactor: Float = 0.15f
+
+  /**
+   * Default edge treatment used by [hazeBlur].
+   */
+  public val blurredEdgeTreatment: BlurredEdgeTreatment = BlurredEdgeTreatment.Rectangle
+
+  /**
+   * Complete default Blur Style.
+   *
+   * This Style is applied before composition-local and explicit Styles.
+   */
+  public val style: HazeBlurStyle = HazeBlurStyle {
+    blurEnabled(isBlurEnabledByDefault())
+    blurRadius(blurRadius)
+    noiseFactor(noiseFactor)
+    backgroundColor(Color.Transparent)
+    colorEffects(emptyList())
+    fallbackColorEffect(null)
+    alpha(1f)
+    mask(null)
+    progressive(null)
+    blurredEdgeTreatment(blurredEdgeTreatment)
+  }
+
+  /**
+   * Default value for Blur enablement. This function only returns `true` on
+   * platforms where we know blurring works reliably.
+   *
+   * This is not the same as everywhere where it technically works. Some platforms may
+   * still need extra invalidation workarounds for reliable redraws.
+   *
+   * The devices excluded by this function may change in the future.
+   */
+  public fun isBlurEnabledByDefault(): Boolean = platformIsBlurEnabledByDefault()
+}
+
+internal expect fun platformIsBlurEnabledByDefault(): Boolean
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/HazeBlurStyle.kt =====
+
+// Copyright 2024, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.Poko
+
+/**
+ * A [ProvidableCompositionLocal] which provides Blur Style writes inherited by all
+ * [hazeBlur] modifiers in its content.
+ *
+ * Resolution applies [HazeBlurDefaults.style], this Style, and the modifier's explicit Style in
+ * order. Later writes replace earlier writes.
+ */
+public val LocalHazeBlurStyle: ProvidableCompositionLocal<HazeBlurStyle> =
+  compositionLocalOf { HazeBlurStyle }
+
+/**
+ * An opaque, shareable sequence of Blur Style writes.
+ *
+ * The block passed to [HazeBlurStyle] runs each time a [hazeBlur] node resolves its style, into a
+ * fresh node-owned accumulator. It may run on any frame and must not have side effects. Calling
+ * [then] creates a new Style whose writes apply after this one, so the last write to each property
+ * wins.
+ *
+ * A block may read snapshot state, such as an animated value. Each consuming node observes those
+ * reads; when the state changes the node resolves the Style again and redraws on the next frame
+ * without recomposition. Styles created with [HazeBlurStyle] compare by identity, so `remember` or
+ * hoist them. Built-in material presets compare by value. A Style never owns renderer or
+ * platform resources. Lists passed to [HazeBlurStyleScope.colorEffects] are snapshotted each time
+ * the block runs.
+ */
+@Immutable
+public sealed interface HazeBlurStyle {
+  /** Returns a Style that applies [other] after this Style. */
+  public fun then(other: HazeBlurStyle): HazeBlurStyle = combineHazeBlurStyles(this, other)
+
+  /** Returns a Style that runs [block] after this Style. */
+  public fun then(block: HazeBlurStyleScope.() -> Unit): HazeBlurStyle =
+    then(HazeBlurStyle(block))
+
+  /** The empty Blur Style, which performs no writes. */
+  public companion object : HazeBlurStyle
+}
+
+/**
+ * A Style that runs one block. With [inputs] it compares by value, so equal inputs are equal;
+ * without them it compares by identity.
+ */
+@Immutable
+private class LeafHazeBlurStyle(
+  private val inputs: List<Any?>?,
+  private val block: HazeBlurStyleScope.() -> Unit,
+) : HazeBlurStyle {
+  fun replay(scope: HazeBlurStyleScope) {
+    scope.block()
+  }
+
+  override fun equals(other: Any?): Boolean =
+    this === other || (inputs != null && other is LeafHazeBlurStyle && inputs == other.inputs)
+
+  override fun hashCode(): Int = inputs?.hashCode() ?: super.hashCode()
+}
+
+@Immutable
+private class CombinedHazeBlurStyle(
+  val styles: List<HazeBlurStyle>,
+) : HazeBlurStyle {
+  override fun equals(other: Any?): Boolean =
+    this === other || (other is CombinedHazeBlurStyle && styles == other.styles)
+
+  override fun hashCode(): Int = styles.hashCode()
+
+  fun replay(scope: HazeBlurStyleScope) {
+    for (style in styles) {
+      style.replay(scope)
+    }
+  }
+}
+
+/**
+ * Creates a [HazeBlurStyle] which runs [block] whenever a node resolves its style.
+ *
+ * [block] does not run during this call. It may run on any frame, so it must not have side
+ * effects. It may read snapshot state: each consuming node observes those reads and applies a
+ * change on the next frame without recomposition. Styles created here compare by identity, so
+ * `remember` or hoist a Style rather than constructing one in each composition. Invalid values throw
+ * [IllegalArgumentException] when [block] runs.
+ */
+public fun HazeBlurStyle(block: HazeBlurStyleScope.() -> Unit): HazeBlurStyle =
+  LeafHazeBlurStyle(inputs = null, block = block)
+
+/**
+ * Creates a [HazeBlurStyle] which compares by value: two Styles are equal when their [inputs] are
+ * equal. [inputs] must contain every value [block] captures, plus an identifier of the block
+ * itself. Otherwise behaves like [HazeBlurStyle].
+ */
+@InternalHazeApi
+public fun valueBackedHazeBlurStyle(
+  vararg inputs: Any?,
+  block: HazeBlurStyleScope.() -> Unit,
+): HazeBlurStyle = LeafHazeBlurStyle(inputs.toList(), block)
+
+private fun combineHazeBlurStyles(
+  first: HazeBlurStyle,
+  second: HazeBlurStyle,
+): HazeBlurStyle {
+  if (first === HazeBlurStyle) return second
+  if (second === HazeBlurStyle) return first
+  val firstStyles = if (first is CombinedHazeBlurStyle) first.styles else listOf(first)
+  val secondStyles = if (second is CombinedHazeBlurStyle) second.styles else listOf(second)
+  return CombinedHazeBlurStyle(firstStyles + secondStyles)
+}
+
+internal fun HazeBlurStyle.replay(scope: HazeBlurStyleScope) {
+  when (this) {
+    HazeBlurStyle -> Unit
+    is LeafHazeBlurStyle -> replay(scope)
+    is CombinedHazeBlurStyle -> replay(scope)
+  }
+}
+
+/**
+ * Blur-specific property functions available while building a [HazeBlurStyle].
+ *
+ * Property functions validate values when the Style's block runs. Invalid values throw
+ * [IllegalArgumentException], except that [blurRadius], [noiseFactor] and [alpha] are clamped into
+ * their valid ranges, so animation overshoot never throws.
+ */
+public sealed interface HazeBlurStyleScope {
+  /** Enables or disables the blur pass. */
+  public fun blurEnabled(enabled: Boolean)
+
+  /** Sets the blur [radius]. A negative radius, such as animation overshoot, is treated as zero. */
+  public fun blurRadius(radius: Dp)
+
+  /** Sets the noise opacity, coerced to the range `0f..1f`. */
+  public fun noiseFactor(factor: Float)
+
+  /** Sets the background color composited behind the blurred input. */
+  public fun backgroundColor(color: Color)
+
+  /** Replaces the ordered color effects applied to the blurred input. */
+  public fun colorEffects(effects: List<HazeColorEffect>)
+
+  /** Sets the effect used when blur rendering is unavailable. */
+  public fun fallbackColorEffect(effect: HazeColorEffect?)
+
+  /** Sets the overall effect opacity, coerced to the range `0f..1f`. */
+  public fun alpha(alpha: Float)
+
+  /**
+   * Sets the optional alpha [mask] applied to the complete effect.
+   *
+   * When [progressive] is also set, the mask is applied after the progressive intensity, and the
+   * two compose: fully transparent mask regions show no effect.
+   */
+  public fun mask(mask: Brush?)
+
+  /**
+   * Sets the optional progressive effect intensity.
+   *
+   * It can be combined with [mask], which then fades the whole progressive result.
+   */
+  public fun progressive(progressive: HazeProgressive?)
+
+  /** Sets how content outside the input bounds contributes to the blur. */
+  public fun blurredEdgeTreatment(treatment: BlurredEdgeTreatment)
+}
+
+@Poko
+internal class ResolvedHazeBlurStyle(
+  val blurEnabled: Boolean,
+  val blurRadius: Dp,
+  val noiseFactor: Float,
+  val backgroundColor: Color,
+  val colorEffects: List<HazeColorEffect>,
+  val fallbackColorEffect: HazeColorEffect?,
+  val alpha: Float,
+  val mask: Brush?,
+  val progressive: HazeProgressive?,
+  val blurredEdgeTreatment: BlurredEdgeTreatment,
+)
+
+private class HazeBlurStyleAccumulator : HazeBlurStyleScope {
+  private var blurEnabled: Boolean = HazeBlurDefaults.isBlurEnabledByDefault()
+  private var blurRadius: Dp = HazeBlurDefaults.blurRadius
+  private var noiseFactor: Float = HazeBlurDefaults.noiseFactor
+  private var backgroundColor: Color = Color.Transparent
+  private var colorEffects: List<HazeColorEffect> = emptyList()
+  private var fallbackColorEffect: HazeColorEffect? = null
+  private var alpha: Float = 1f
+  private var mask: Brush? = null
+  private var progressive: HazeProgressive? = null
+  private var blurredEdgeTreatment: BlurredEdgeTreatment = HazeBlurDefaults.blurredEdgeTreatment
+
+  override fun blurEnabled(enabled: Boolean) {
+    blurEnabled = enabled
+  }
+
+  override fun blurRadius(radius: Dp) {
+    require(radius.isSpecified) { "blurRadius must be specified" }
+    require(radius.value.isFinite()) { "blurRadius must be finite" }
+    blurRadius = if (radius < 0.dp) 0.dp else radius
+  }
+
+  override fun noiseFactor(factor: Float) {
+    require(!factor.isNaN()) { "noiseFactor must not be NaN" }
+    noiseFactor = factor.coerceIn(0f, 1f)
+  }
+
+  override fun backgroundColor(color: Color) {
+    require(color.isSpecified) { "backgroundColor must be specified" }
+    backgroundColor = color
+  }
+
+  override fun colorEffects(effects: List<HazeColorEffect>) {
+    colorEffects = effects.toList()
+  }
+
+  override fun fallbackColorEffect(effect: HazeColorEffect?) {
+    fallbackColorEffect = effect
+  }
+
+  override fun alpha(alpha: Float) {
+    require(!alpha.isNaN()) { "alpha must not be NaN" }
+    this.alpha = alpha.coerceIn(0f, 1f)
+  }
+
+  override fun mask(mask: Brush?) {
+    this.mask = mask
+  }
+
+  override fun progressive(progressive: HazeProgressive?) {
+    this.progressive = progressive
+  }
+
+  override fun blurredEdgeTreatment(treatment: BlurredEdgeTreatment) {
+    blurredEdgeTreatment = treatment
+  }
+
+  fun snapshot(): ResolvedHazeBlurStyle = ResolvedHazeBlurStyle(
+    blurEnabled = blurEnabled,
+    blurRadius = blurRadius,
+    noiseFactor = noiseFactor,
+    backgroundColor = backgroundColor,
+    colorEffects = colorEffects,
+    fallbackColorEffect = fallbackColorEffect,
+    alpha = alpha,
+    mask = mask,
+    progressive = progressive,
+    blurredEdgeTreatment = blurredEdgeTreatment,
+  )
+}
+
+internal fun resolveHazeBlurStyle(
+  localStyle: HazeBlurStyle,
+  explicitStyle: HazeBlurStyle,
+): ResolvedHazeBlurStyle = HazeBlurStyleAccumulator().also { accumulator ->
+  HazeBlurDefaults.style.replay(accumulator)
+  localStyle.replay(accumulator)
+  explicitStyle.replay(accumulator)
+}.snapshot()
+
+/**
+ * Describes a color effect applied by the haze effect.
+ *
+ * Create effects with [colorFilter] or [tint].
+ *
+ * When Blur draws its scrim fallback with a mask, a progressive effect or an alpha below 1, some
+ * blend modes are limited:
+ * - [BlendMode.Src], [BlendMode.Modulate] and [BlendMode.SrcIn] are exact only for opaque tints.
+ * - [BlendMode.DstIn] is exact for any tint.
+ * - [BlendMode.Clear], [BlendMode.SrcOut] and [BlendMode.DstAtop] are unsupported there, and draw
+ *   at full coverage, ignoring the mask, progressive effect and alpha.
+ */
+@Stable
+public sealed interface HazeColorEffect {
+  /** Factories for [HazeColorEffect] values. */
+  public companion object {
+    /**
+     * Creates a color filter effect.
+     */
+    public fun colorFilter(
+      colorFilter: androidx.compose.ui.graphics.ColorFilter,
+      blendMode: BlendMode = BlendMode.SrcOver,
+    ): HazeColorEffect = ColorFilterHazeColorEffect(colorFilter, blendMode)
+
+    /**
+     * Creates a color-based tint effect.
+     */
+    public fun tint(
+      color: Color,
+      blendMode: BlendMode = BlendMode.SrcOver,
+    ): HazeColorEffect {
+      require(color.isSpecified) { "color must be specified" }
+      return TintColorHazeColorEffect(color, blendMode)
+    }
+
+    /**
+     * Creates a brush-based tint effect.
+     *
+     * A [SolidColor] brush with a specified color creates the same effect as
+     * `tint(color = brush.value, blendMode = blendMode)`.
+     */
+    public fun tint(
+      brush: Brush,
+      blendMode: BlendMode = BlendMode.SrcOver,
+    ): HazeColorEffect = if (brush is SolidColor && brush.value.isSpecified) {
+      TintColorHazeColorEffect(brush.value, blendMode)
+    } else {
+      TintBrushHazeColorEffect(brush, blendMode)
+    }
+  }
+}
+
+@Immutable
+@Poko
+internal class ColorFilterHazeColorEffect(
+  val colorFilter: androidx.compose.ui.graphics.ColorFilter,
+  val blendMode: BlendMode,
+) : HazeColorEffect
+
+@Immutable
+@Poko
+internal class TintColorHazeColorEffect(
+  val color: Color,
+  val blendMode: BlendMode,
+) : HazeColorEffect
+
+@Immutable
+@Poko
+internal class TintBrushHazeColorEffect(
+  val brush: Brush,
+  val blendMode: BlendMode,
+) : HazeColorEffect
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/HazeTintExt.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.takeOrElse
+
+internal fun HazeColorEffect.boostForFallback(blurRadius: Dp): HazeColorEffect = when (this) {
+  is TintColorHazeColorEffect -> {
+    // For color, we can boost the alpha
+    val resolved = blurRadius.takeOrElse { HazeBlurDefaults.blurRadius }
+    val boosted = color.boostAlphaForBlurRadius(resolved)
+    HazeColorEffect.tint(color = boosted, blendMode = blendMode)
+  }
+  else -> this
+}
+
+/**
+ * In this implementation, the only tool we have is translucency.
+ */
+private fun Color.boostAlphaForBlurRadius(blurRadius: Dp): Color {
+  // We treat a blur radius of 72.dp as near 'opaque', and linearly boost using that
+  val factor = 1 + (blurRadius.value / 72)
+  return copy(alpha = (alpha * factor).coerceAtMost(1f))
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/Paint.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.graphics.Paint
+
+private const val MAX_PAINT_POOL_SIZE = 3
+
+internal val PaintPool: ArrayDeque<Paint> = ArrayDeque(MAX_PAINT_POOL_SIZE)
+
+internal expect fun Paint.reset()
+
+internal inline fun <R> ArrayDeque<Paint>.usePaint(block: (Paint) -> R): R {
+  val paint = removeLastOrNull() ?: Paint()
+  return try {
+    block(paint)
+  } finally {
+    paint.reset()
+    if (size < MAX_PAINT_POOL_SIZE) {
+      addLast(paint)
+    }
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/RetainedGraphicsLayer.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+
+/**
+ * Keeps one [GraphicsLayer] across draws, so a delegate re-records it instead of creating a layer
+ * per draw.
+ *
+ * A retained layer keeps whatever state the previous draw set. Callers set every layer property they
+ * use on every draw, and [release] the layer when a draw stops using it and on detach, trim and
+ * retained-output clears. Confined to the draw thread, like the delegate fields beside it.
+ */
+internal class RetainedGraphicsLayer {
+  private var owner: GraphicsContext? = null
+  private var key: Long = 0L
+
+  /** The retained layer, or null when there is none. */
+  var layer: GraphicsLayer? = null
+    private set
+
+  /**
+   * Returns the retained layer, creating one from [graphicsContext] when there is none, when it was
+   * released elsewhere, or when [key] changed (the old layer is released first).
+   */
+  fun acquire(graphicsContext: GraphicsContext, key: Long = 0L): GraphicsLayer {
+    layer?.takeIf { !it.isReleased && this.key == key }?.let { return it }
+    release()
+    return graphicsContext.createGraphicsLayer().also {
+      layer = it
+      owner = graphicsContext
+      this.key = key
+    }
+  }
+
+  /** Releases the retained layer, if any. Safe to call repeatedly. */
+  fun release() {
+    layer?.takeUnless { it.isReleased }?.let { owner?.releaseGraphicsLayer(it) }
+    layer = null
+    owner = null
+    key = 0L
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/ScrimBlurVisualEffectDelegate.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeEffectRuntimeDrawScope
+import dev.chrisbanes.haze.InternalHazeApi
+
+@OptIn(ExperimentalHazeApi::class, InternalHazeApi::class)
+internal class ScrimBlurVisualEffectDelegate(
+  val blurVisualEffect: BlurVisualEffect,
+) : BlurVisualEffect.Delegate {
+  override val drawsContentBehind: Boolean get() = true
+
+  override fun DrawScope.draw(context: HazeEffectRuntimeDrawScope) {
+    val scrimTint = blurVisualEffect.fallbackTint
+      ?: blurVisualEffect.colorEffects.firstOrNull()
+        ?.boostForFallback(blurVisualEffect.blurRadius.takeOrElse { 0.dp })
+      ?: return
+
+    drawScrim(
+      colorEffect = scrimTint,
+      mask = blurVisualEffect.mask,
+      progressiveMask = blurVisualEffect.progressiveBrush,
+      alpha = blurVisualEffect.alpha,
+    )
+  }
+}
+
+
+===== ARCHIVO: haze-blur/src/commonMain/kotlin/dev/chrisbanes/haze/blur/Utils.kt =====
+
+// Copyright 2025, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.chrisbanes.haze.blur
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import kotlin.math.ceil
+import kotlin.math.hypot
+
+internal fun calculateLength(
+  start: Offset,
+  end: Offset,
+  size: Size,
+): Float {
+  // Resolve bounds-relative infinity, retaining the baseline finite-END work estimate.
+  // This estimate controls sampling only; mask brushes keep their authored endpoints.
+  val startX = if (start.x == Float.POSITIVE_INFINITY) size.width else start.x
+  val startY = if (start.y == Float.POSITIVE_INFINITY) size.height else start.y
+  val endX = (if (end.x == Float.POSITIVE_INFINITY) size.width else end.x).coerceAtMost(size.width)
+  val endY = (if (end.y == Float.POSITIVE_INFINITY) size.height else end.y).coerceAtMost(size.height)
+  return hypot(endX - startX, endY - startY)
+}
+
+internal fun ceil(size: Size): Size = Size(width = ceil(size.width), height = ceil(size.height))

@@ -3,12 +3,14 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,14 +39,19 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -57,6 +65,13 @@ import com.example.model.AppIcon
 import com.example.model.LicenseCatalog
 import com.example.model.ThirdPartyNotice
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 
 internal enum class AboutSubPage {
     NONE,
@@ -81,38 +96,28 @@ internal fun MuZicBitLicenseSubscreen(
         LicenseCatalog.loadProprietaryLicenseText(context)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.about_proprietary_license),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("proprietary_license_back_button")
-                ) {
-                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver a Acerca de")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
+    val scrollState = rememberScrollState()
+    val hazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled = scrollState.value > 8
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
+    Box(modifier = modifier.fillMaxSize()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .padding(bottom = 120.dp)
+                .hazeSource(state = hazeState, zIndex = 0f)
+                .verticalScroll(scrollState)
+                .padding(
+                    top = topBarHeightDp + 10.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+                )
         ) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
@@ -158,6 +163,46 @@ internal fun MuZicBitLicenseSubscreen(
                 )
             }
         }
+
+        val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+        TopAppBar(
+            title = {
+                Text(
+                    text = stringResource(R.string.about_proprietary_license),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("proprietary_license_back_button")
+                ) {
+                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver a Acerca de")
+                }
+            },
+            windowInsets = WindowInsets(0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = topBarGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        )
     }
 }
 
@@ -187,36 +232,32 @@ internal fun ThirdPartyLicensesSubscreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.about_third_party_licenses),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("third_party_licenses_back_button")
-                ) {
-                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver a Acerca de")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
+    val listState = rememberLazyListState()
+    val hazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+        }
+    }
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
+    Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = topBarHeightDp + 8.dp,
+                bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxSize()
+                .hazeSource(state = hazeState, zIndex = 0f)
                 .testTag("third_party_licenses_list")
         ) {
             item(key = "header_controls") {
@@ -273,6 +314,46 @@ internal fun ThirdPartyLicensesSubscreen(
                 )
             }
         }
+
+        val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+        TopAppBar(
+            title = {
+                Text(
+                    text = stringResource(R.string.about_third_party_licenses),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("third_party_licenses_back_button")
+                ) {
+                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver a Acerca de")
+                }
+            },
+            windowInsets = WindowInsets(0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = topBarGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        )
     }
 }
 

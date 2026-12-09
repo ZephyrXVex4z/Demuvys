@@ -709,6 +709,7 @@ class ZephyrBackupManager(
         put("onlineLyricsWifiOnly", s.onlineLyricsWifiOnly)
         put("playerStyle", s.playerStyle.key)
         put("cornerStyle", s.cornerStyle.key)
+        put("glassStyle", s.glassStyle.key)
         put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
         put("crossfadeSeconds", s.crossfadeSeconds)
         put("gaplessEnabled", s.gaplessEnabled)
@@ -828,6 +829,7 @@ class ZephyrBackupManager(
             onlineLyricsWifiOnly = obj.optBoolean("onlineLyricsWifiOnly", false),
             playerStyle = PlayerStyle.fromKey(obj.optString("playerStyle", PlayerStyle.MODERN.key)),
             cornerStyle = CornerStyle.fromKey(obj.optString("cornerStyle", CornerStyle.ROUNDED.key)),
+            glassStyle = com.example.model.GlassStyle.fromKey(obj.optString("glassStyle")) ?: com.example.model.GlassStyle.NORMAL,
             visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },
             crossfadeSeconds = obj.optInt("crossfadeSeconds", 0).coerceIn(0, 12),
             gaplessEnabled = obj.optBoolean("gaplessEnabled", true),

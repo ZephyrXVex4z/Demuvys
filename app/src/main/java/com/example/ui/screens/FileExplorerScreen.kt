@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -46,12 +47,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +67,13 @@ import com.example.model.AppIcon
 import com.example.model.ExplorerRecentEntry
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.FileExplorerViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 
 /**
  * Pantalla "Explorador de archivos" 100% offline:
@@ -116,6 +125,13 @@ fun FileExplorerScreen(
         }
     }
 
+    val explorerHazeState = rememberHazeState()
+    val filesListState = rememberLazyListState()
+    val isFilesScrolled by remember {
+        derivedStateOf { filesListState.firstVisibleItemIndex > 0 || filesListState.firstVisibleItemScrollOffset > 8 }
+    }
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = modifier.fillMaxSize()
@@ -124,15 +140,25 @@ fun FileExplorerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 84.dp)
         ) {
-            // Cabecera y acciones rápidas
+            // Cabecera y acciones rápidas con vidrio sutil al hacer scroll
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 6.dp)
+                    .zephyrGlassSurface(
+                        hazeState = explorerHazeState,
+                        surfaceType = ZephyrGlassSurfaceType.BAR,
+                        isActive = isFilesScrolled,
+                        tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                        fallbackColor = MaterialTheme.colorScheme.surface,
+                        borderWidth = if (isFilesScrolled) 0.5.dp else 0.dp,
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 1f,
+                            endIntensity = 0.72f
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -166,6 +192,14 @@ fun FileExplorerScreen(
                     AppVectorIcon(AppIcon.AUDIO_FILE, contentDescription = "Abrir audio externo")
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .hazeSource(state = explorerHazeState, zIndex = 0f)
+                    .padding(horizontal = 12.dp)
+            ) {
 
             // Chips de raíces de almacenamiento + Carpeta SAF + Recientes
             Row(
@@ -416,7 +450,8 @@ fun FileExplorerScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(bottom = 16.dp),
+                        state = filesListState,
+                        contentPadding = PaddingValues(bottom = maxOf(100.dp, bottomOverlayPadding + 24.dp)),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
@@ -448,6 +483,7 @@ fun FileExplorerScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -719,9 +755,10 @@ private fun ExplorerRecentsContent(
                 )
             }
         } else {
+            val bottomClearance = maxOf(100.dp, LocalBottomOverlayPadding.current + 24.dp)
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = bottomClearance),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(recents, key = { it.uri }, contentType = { "explorer_recent_row" }) { entry ->

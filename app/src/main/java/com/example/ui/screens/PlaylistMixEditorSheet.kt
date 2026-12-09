@@ -26,7 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -68,6 +67,10 @@ import com.example.model.Song
 import com.example.model.TransitionPresetKind
 import com.example.ui.components.DjBadgePill
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalRootHazeState
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.ZephyrModalBottomSheet
+import com.example.ui.theme.currentZephyrGlassPolicy
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -113,8 +116,10 @@ fun PlaylistMixEditorSheet(
     }
 
     var editedPair by remember(basePair) { mutableStateOf(basePair) }
+    val useSheetGlass = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.SHEET).isGlassVisualEnabled &&
+        LocalRootHazeState.current != null
 
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = {
             onStopPreview()
             onDismiss()
@@ -123,6 +128,7 @@ fun PlaylistMixEditorSheet(
         dragHandle = null
     ) {
         Scaffold(
+            containerColor = if (useSheetGlass) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
                     title = {
@@ -165,7 +171,9 @@ fun PlaylistMixEditorSheet(
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (useSheetGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                    )
                 )
             }
         ) { innerPadding ->

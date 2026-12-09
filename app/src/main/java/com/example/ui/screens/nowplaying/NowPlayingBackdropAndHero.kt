@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -72,6 +71,14 @@ import com.example.model.PlayerStyle
 import com.example.model.Song
 import com.example.ui.components.SongArtwork
 import com.example.ui.theme.LocalEffectsLevel
+import com.example.vendor.haze.HazeInput
+import com.example.vendor.haze.HazePerformanceMode
+import com.example.vendor.haze.HazeSourceSelection
+import com.example.vendor.haze.HazeState
+import com.example.vendor.haze.blur.HazeBlurStyle
+import com.example.vendor.haze.blur.hazeBlur
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -86,7 +93,8 @@ internal fun NowPlayingBackdrop(
     songUri: String?,
     albumPalette: AlbumThemePalette?,
     albumAccentColor: Color?,
-    animLevel: AnimationLevel
+    animLevel: AnimationLevel,
+    backdropHazeState: HazeState? = null
 ) {
     val context = LocalContext.current
     val baseBg = MaterialTheme.colorScheme.background
@@ -95,6 +103,15 @@ internal fun NowPlayingBackdrop(
     val tertiary = albumPalette?.tertiary ?: MaterialTheme.colorScheme.tertiary
     val opacity = personalization.playerBackgroundOpacity.coerceIn(0.15f, 1.0f)
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (backdropHazeState != null) {
+                    Modifier.hazeSource(state = backdropHazeState, zIndex = 0f)
+                } else Modifier
+            )
+    ) {
     when (personalization.playerBackgroundMode) {
         PlayerBackgroundMode.THEME_DEFAULT -> {
             val themePrimary = MaterialTheme.colorScheme.primary
@@ -144,6 +161,14 @@ internal fun NowPlayingBackdrop(
                         .crossfade(true)
                         .build()
                 }
+                val coverHazeState = rememberHazeState()
+                val coverBlurStyle = remember {
+                    HazeBlurStyle {
+                        blurEnabled(true)
+                        blurRadius(20.dp)
+                        noiseFactor(0.04f)
+                    }
+                }
                 AsyncImage(
                     model = request,
                     contentDescription = null,
@@ -151,7 +176,20 @@ internal fun NowPlayingBackdrop(
                     modifier = Modifier
                         .fillMaxSize()
                         .alpha(opacity * 0.72f)
-                        .blur(26.dp)
+                        .hazeSource(state = coverHazeState, zIndex = 0f)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeBlur(
+                            input = HazeInput.Sources(
+                                state = coverHazeState,
+                                selection = HazeSourceSelection.Behind
+                            ),
+                            style = coverBlurStyle,
+                            performanceMode = HazePerformanceMode.Fixed(0.45f),
+                            expandLayerBounds = true
+                        )
                 )
             }
             val overlayBrush = remember(useHardwareBlur, primary, secondary, baseBg, opacity) {
@@ -270,6 +308,7 @@ internal fun NowPlayingBackdrop(
                 )
             }
         }
+    }
     }
 }
 

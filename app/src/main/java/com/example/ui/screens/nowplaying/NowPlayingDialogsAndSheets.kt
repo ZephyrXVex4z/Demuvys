@@ -20,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +61,7 @@ import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 
@@ -396,7 +396,7 @@ private fun QueueBottomSheet(
     onRemoveItem: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZephyrModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

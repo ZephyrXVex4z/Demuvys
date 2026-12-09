@@ -24,7 +24,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import com.example.lyrics.LyricsImportPreview
 import com.example.model.AppIcon
 import com.example.model.LyricsQualityType
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 
 /**
  * Diálogo de vista previa antes de asociar un archivo de letras importado mediante SAF
@@ -539,7 +539,7 @@ fun LyricsProvidersSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {

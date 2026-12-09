@@ -27,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -50,6 +49,7 @@ import com.example.model.CastDiscoveredDevice
 import com.example.model.CastQueueCompatibilityPrompt
 import com.example.model.CastUiState
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 import com.google.android.gms.cast.framework.CastButtonFactory
 import kotlin.math.roundToInt
 
@@ -259,7 +259,7 @@ fun CastDevicePickerSheet(
         onRefreshDevices()
     }
 
-    ModalBottomSheet(
+    ZephyrModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("cast_picker_sheet")
     ) {

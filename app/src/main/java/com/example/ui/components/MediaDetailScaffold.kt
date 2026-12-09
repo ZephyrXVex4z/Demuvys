@@ -104,11 +104,18 @@ import com.example.model.RatingLookup
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalFontResolver
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.LocalUserSettings
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -515,13 +522,17 @@ fun MediaDetailScaffold(
             )
     ) {
         val isWideViewport = maxWidth >= 560.dp
-        val floatingBottomClearance = if (isWideViewport) 96.dp else 14.dp
-        val listBottomPadding = if (isWideViewport) 172.dp else 104.dp
+        val bottomOverlay = LocalBottomOverlayPadding.current
+        val floatingBottomClearance = maxOf(if (isWideViewport) 96.dp else 14.dp, bottomOverlay + 8.dp)
+        val listBottomPadding = maxOf(if (isWideViewport) 172.dp else 104.dp, bottomOverlay + 24.dp)
+        val detailHazeState = rememberHazeState()
 
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(top = 60.dp, bottom = listBottomPadding),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = detailHazeState, zIndex = 0f)
         ) {
             // 1. Cabecera Hero estilo Metrolist con parallax y resize al hacer scroll
             item(key = "detail_hero_header", contentType = "detail_hero") {
@@ -989,13 +1000,29 @@ fun MediaDetailScaffold(
             }
         }
 
-        // 3. Barra superior translúcida que revela el título al hacer scroll
+        // 3. Barra superior translúcida con vidrio Haze que revela el título al hacer scroll
+        val barGlassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+        val isTopBarScrolled = topBarBgAlpha > 0.05f
+        val topBarGlassActive = isTopBarScrolled && barGlassPolicy.isGlassVisualEnabled
+        val topBarTint = lerp(surfaceBase, animatedTopTint, 0.35f)
         Surface(
-            color = surfaceBase.copy(alpha = topBarBgAlpha),
+            color = if (topBarGlassActive) Color.Transparent else surfaceBase.copy(alpha = topBarBgAlpha),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .height(58.dp)
+                .zephyrGlassSurface(
+                    hazeState = detailHazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = isTopBarScrolled,
+                    tintColor = topBarTint,
+                    fallbackColor = surfaceBase.copy(alpha = topBarBgAlpha),
+                    borderWidth = if (isTopBarScrolled) 0.6.dp else 0.dp,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

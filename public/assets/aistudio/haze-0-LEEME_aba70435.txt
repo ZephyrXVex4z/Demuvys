@@ -1,0 +1,33 @@
+HAZE 2.2.0 - paquete recortado para MuZicBit
+=============================================
+Fuente original: https://github.com/chrisbanes/haze (Apache License 2.0)
+Copyright 2023, Christopher Banes and the Haze project contributors
+
+QUE INCLUYE (solo Android: carpetas commonMain y androidMain)
+  haze-utils/            utilidades internas (requerido)
+  haze/                  nucleo: HazeState, hazeSource, hazeEffect (requerido)
+  haze-blur/             efecto de desenfoque y tinte, textura de ruido (requerido)
+  haze-materials/        estilos listos (HazeMaterials: ultraFina, fina, regular, gruesa)
+  haze-blur-material3/   estilos de desenfoque con colores de Material 3
+  LICENSE                licencia Apache 2.0 (hay que conservarla)
+
+QUE SE QUITO (no hace falta en Android)
+  Pruebas, ejemplos, documentacion, iOS, escritorio, web (skiko, apple, js, wasm),
+  perfiles de rendimiento generados, scripts de compilacion y el modulo haze-glass
+  (efecto de vidrio con refraccion; pesa 16,000 lineas. Si lo quieres, pidelo aparte).
+
+IMPORTANTE (lee esto)
+  - Es codigo Kotlin Multiplatform: usa "expect/actual". En una app solo Android hay que
+    unir cada "expect" con su "actual" y quitar esos modificadores.
+  - Las clases con @Poko (generador de equals/hashCode de un plugin de compilador) deben
+    convertirse a clases normales con equals/hashCode escritos a mano.
+  - Haze 2.2.0 se compilo con Kotlin 2.4.21, Jetpack Compose 1.11 y compileSdk 37.
+    MuZicBit usa Compose 1.7 (BOM 2024.09.00): hay APIs que pueden no existir.
+  - Hay que activar estas opciones del compilador:
+      -opt-in=dev.chrisbanes.haze.ExperimentalHazeApi
+      -opt-in=dev.chrisbanes.haze.InternalHazeApi
+  - La textura de ruido va en haze-blur/src/androidMain/res/drawable-nodpi/haze_noise.webp
+  - Dependencias de Android que usa: compose ui, compose animation-core, androidx.collection,
+    androidx.core, androidx.tracing, androidx.activity y lifecycle-runtime-compose.
+  - Conservar los encabezados de copyright y la licencia, y mencionar Haze en
+    "Licencias de terceros".

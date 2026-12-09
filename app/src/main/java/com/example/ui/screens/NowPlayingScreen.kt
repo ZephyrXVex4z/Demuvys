@@ -57,6 +57,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -120,11 +122,17 @@ import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalFontResolver
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalRootHazeState
 import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.LocalUserSettings
+import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.ZephyrMotion
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeState
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 
 enum class NowPlayingLaunchMode {
@@ -358,6 +366,8 @@ fun NowPlayingScreen(
         }
     } else Modifier
 
+    val npBackdropHazeState = rememberHazeState()
+    CompositionLocalProvider(LocalRootHazeState provides npBackdropHazeState) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -373,7 +383,8 @@ fun NowPlayingScreen(
             songUri = song?.uri,
             albumPalette = albumPalette,
             albumAccentColor = albumAccentColor,
-            animLevel = animLevel
+            animLevel = animLevel,
+            backdropHazeState = npBackdropHazeState
         )
         if (effectivePersonalization.cava.useAsPlayerBackground && song != null) {
             LiveCavaVisualizer(
@@ -384,6 +395,7 @@ fun NowPlayingScreen(
                 backgroundMode = true,
                 modifier = Modifier
                     .fillMaxSize()
+                    .hazeSource(state = npBackdropHazeState, zIndex = 1f)
                     .testTag("cava_background_visualizer")
             )
         }
@@ -975,7 +987,8 @@ fun NowPlayingScreen(
                                 mixedState = mixedState,
                                 onSeekMix = { playerViewModel.seekMixedPosition(it) },
                                 onJumpToPair = { playerViewModel.jumpToMixedPair(it) },
-                                onStopMix = { playerViewModel.stopMixedPlayback() }
+                                onStopMix = { playerViewModel.stopMixedPlayback() },
+                                hazeState = npBackdropHazeState
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                         } else {
@@ -1084,9 +1097,16 @@ fun NowPlayingScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                        color = Color.Transparent,
                         shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zephyrGlassSurface(
+                                hazeState = npBackdropHazeState,
+                                shape = MaterialTheme.shapes.large,
+                                surfaceType = ZephyrGlassSurfaceType.CARD,
+                                fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+                            )
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1345,6 +1365,7 @@ fun NowPlayingScreen(
             }
         )
     }
+    }
 }
 
 @Composable
@@ -1352,7 +1373,8 @@ private fun MixedPlaylistTimelineCard(
     mixedState: MixedPlaybackUiState,
     onSeekMix: (Long) -> Unit,
     onJumpToPair: (Int) -> Unit,
-    onStopMix: () -> Unit
+    onStopMix: () -> Unit,
+    hazeState: HazeState? = LocalRootHazeState.current
 ) {
     val totalMs = mixedState.mixTotalDurationMs.coerceAtLeast(1L)
     val posMs = mixedState.mixPositionMs.coerceIn(0L, totalMs)
@@ -1361,10 +1383,16 @@ private fun MixedPlaylistTimelineCard(
     val trackBg = MaterialTheme.colorScheme.surfaceVariant
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        color = Color.Transparent,
         shape = MaterialTheme.shapes.large,
         modifier = Modifier
             .fillMaxWidth()
+            .zephyrGlassSurface(
+                hazeState = hazeState,
+                shape = MaterialTheme.shapes.large,
+                surfaceType = ZephyrGlassSurfaceType.CARD,
+                fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+            )
             .testTag("mixed_playlist_timeline_card")
     ) {
         Column(

@@ -22,7 +22,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AppIcon
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 import com.example.audio.DspLiveTelemetry
 import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
@@ -60,7 +60,7 @@ fun AudioDiagnosticsSheet(
     onOpenDspSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZephyrModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier

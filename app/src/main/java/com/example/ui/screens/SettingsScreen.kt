@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -40,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumTopAppBar
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,9 +59,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,8 +90,16 @@ import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.ZephyrModalBottomSheet
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -419,6 +431,9 @@ fun SettingsScreen(
             }
 
             val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+            val glassBarPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+            val bottomOverlayPadding = LocalBottomOverlayPadding.current
+            val rootListState = rememberLazyListState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -461,7 +476,11 @@ fun SettingsScreen(
                     windowInsets = WindowInsets(0),
                     colors = TopAppBarDefaults.mediumTopAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                        scrolledContainerColor = if (glassBarPolicy.isGlassVisualEnabled) {
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = glassBarPolicy.tintAlpha)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
                     ),
                     scrollBehavior = scrollBehavior
                 )
@@ -503,11 +522,12 @@ fun SettingsScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = rootListState,
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = 120.dp
+                            bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
@@ -607,7 +627,17 @@ fun SettingsScreen(
                     }
             )
         } else {
-            Column(
+            val detailHazeState = rememberHazeState()
+            val detailScrollState = rememberScrollState()
+            val detailBarPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+            val isDetailScrolled = detailScrollState.value > 8
+            val detailGlassActive = isDetailScrolled && detailBarPolicy.isGlassVisualEnabled
+            val density = LocalDensity.current
+            var detailTopBarHeightPx by remember { mutableIntStateOf(0) }
+            val detailTopBarHeightDp = if (detailTopBarHeightPx > 0) with(density) { detailTopBarHeightPx.toDp() } else 64.dp
+            val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -617,38 +647,18 @@ fun SettingsScreen(
                         }
                     }
             ) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = selectedCategory.title,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = { activeCategoryId = null },
-                            modifier = Modifier.testTag("settings_back_button")
-                        ) {
-                            AppVectorIcon(
-                                icon = AppIcon.ARROW_BACK,
-                                contentDescription = "Volver a Ajustes"
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                )
-
                 Column(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .padding(bottom = 120.dp)
+                        .hazeSource(state = detailHazeState, zIndex = 0f)
+                        .verticalScroll(detailScrollState)
+                        .padding(
+                            top = detailTopBarHeightDp + 8.dp,
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+                        )
                 ) {
                     when (selectedCategory) {
                         SettingsCategory.EXPERIENCE -> ExperienceSettingsSubscreen(
@@ -804,6 +814,46 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = selectedCategory.title,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { activeCategoryId = null },
+                            modifier = Modifier.testTag("settings_back_button")
+                        ) {
+                            AppVectorIcon(
+                                icon = AppIcon.ARROW_BACK,
+                                contentDescription = "Volver a Ajustes"
+                            )
+                        }
+                    },
+                    windowInsets = WindowInsets(0),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (detailGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .onSizeChanged { detailTopBarHeightPx = it.height }
+                        .zephyrGlassSurface(
+                            hazeState = detailHazeState,
+                            surfaceType = ZephyrGlassSurfaceType.BAR,
+                            isActive = isDetailScrolled,
+                            tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                            fallbackColor = MaterialTheme.colorScheme.surface,
+                            progressive = HazeProgressive.verticalGradient(
+                                startIntensity = 1f,
+                                endIntensity = 0.72f
+                            )
+                        )
+                )
             }
         }
     }
@@ -827,7 +877,7 @@ fun SettingsScreen(
     }
 
     if (showDspSheet) {
-        ModalBottomSheet(onDismissRequest = { showDspSheet = false }) {
+        ZephyrModalBottomSheet(onDismissRequest = { showDspSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -847,7 +897,7 @@ fun SettingsScreen(
     }
 
     if (showDevicesSheet) {
-        ModalBottomSheet(onDismissRequest = { showDevicesSheet = false }) {
+        ZephyrModalBottomSheet(onDismissRequest = { showDevicesSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -871,7 +921,7 @@ fun SettingsScreen(
     }
 
     if (showLogsSheet) {
-        ModalBottomSheet(onDismissRequest = { showLogsSheet = false }) {
+        ZephyrModalBottomSheet(onDismissRequest = { showLogsSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1042,6 +1092,8 @@ private fun categorySubtitle(
         append(settings.themeMode.label)
         append(" • ")
         append(settings.typography.allStyle.fontName)
+        append(" • Vidrio: ")
+        append(settings.glassStyle.label)
         if (!settings.typography.useSameForAll) append(" • Zonas")
     }
     SettingsCategory.PLAYER_ANIM -> "${settings.playerStyle.label} • Efectos: ${settings.effectsLevel.label}"

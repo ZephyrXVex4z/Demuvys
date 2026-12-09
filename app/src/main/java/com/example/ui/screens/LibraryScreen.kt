@@ -83,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -108,6 +109,13 @@ import com.example.model.LibraryTab
 import com.example.model.OnlineMatchCandidate
 import com.example.model.OnlineRatingKeyHelper
 import com.example.model.OnlineRatingLookup
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import com.example.model.OnlineRatingSettings
 import com.example.model.OnlineRatingTargetType
 import com.example.model.PlaylistSummary
@@ -303,6 +311,11 @@ fun LibraryScreen(
         }
     }
 
+    val libraryHazeState = rememberHazeState()
+    val headerGlassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val headerGlassActive = headerGlassPolicy.isGlassVisualEnabled && !isDetailOpen
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
     Column(modifier = modifier.fillMaxSize()) {
         // Cabecera compacta estilo Poweramp (oculta cuando hay una pantalla de detalle Metrolist abierta)
         AnimatedVisibility(
@@ -310,7 +323,18 @@ fun LibraryScreen(
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zephyrGlassSurface(
+                        hazeState = libraryHazeState,
+                        surfaceType = ZephyrGlassSurfaceType.BAR,
+                        isActive = headerGlassActive,
+                        tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                        fallbackColor = MaterialTheme.colorScheme.surface,
+                        borderWidth = 0.dp
+                    )
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -595,8 +619,21 @@ fun LibraryScreen(
         ) {
             ScrollableTabRow(
                 selectedTabIndex = safeTabIndex,
+                containerColor = if (headerGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface,
                 edgePadding = 12.dp,
-                divider = {}
+                divider = {},
+                modifier = Modifier.zephyrGlassSurface(
+                    hazeState = libraryHazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = headerGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    borderWidth = 0.5.dp,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.78f
+                    )
+                )
             ) {
                 tabs.forEachIndexed { index, tab ->
                     Tab(
@@ -635,7 +672,12 @@ fun LibraryScreen(
                 onAddFolder = { folderPickerLauncher.launch(null) }
             )
         } else {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .hazeSource(state = libraryHazeState, zIndex = 0f)
+            ) {
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 0,
@@ -655,6 +697,7 @@ fun LibraryScreen(
                             isEmbeddedTab = true,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .padding(bottom = bottomOverlayPadding)
                                 .testTag("embedded_now_playing_tab")
                         )
 
@@ -1436,11 +1479,12 @@ private fun SongsTabContent(
             }
         }
 
+        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (viewMode == ViewMode.LIST) {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(end = 26.dp, bottom = 120.dp),
+                    contentPadding = PaddingValues(end = 26.dp, bottom = bottomClearance),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (hasRecentStrip) {
@@ -1491,7 +1535,7 @@ private fun SongsTabContent(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(gridColumns),
-                    contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 4.dp, bottom = 120.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 4.dp, bottom = bottomClearance),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -1886,11 +1930,12 @@ private fun AlbumsGridOrList(
             buildAlphaIndex(albums.map { it.albumName })
         }
 
+        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(gridColumns.coerceAtLeast(2)),
-                contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 10.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 30.dp, top = 10.dp, bottom = bottomClearance),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
@@ -2048,10 +2093,11 @@ private fun ArtistsList(
             buildAlphaIndex(artists.map { it.artistName })
         }
 
+        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 32.dp, top = 8.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 32.dp, top = 8.dp, bottom = bottomClearance),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -2151,8 +2197,9 @@ private fun SimpleSongsList(
         }
         return
     }
+    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = bottomClearance),
         modifier = Modifier.fillMaxSize()
     ) {
         itemsIndexed(
@@ -2193,8 +2240,9 @@ private fun FoldersTabContent(
     onRemoveFolder: (String) -> Unit,
     onOpenFolderPath: (String) -> Unit
 ) {
+    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -2317,8 +2365,9 @@ private fun PlaylistsTabContent(
 ) {
     var renamingTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
 
+    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {

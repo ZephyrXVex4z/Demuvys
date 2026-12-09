@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,9 +85,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,6 +119,14 @@ import com.example.ui.components.ExposureAlertDialog
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.UpdateConsentDialog
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ProvideZephyrGlassHazeDefaults
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import com.example.worker.AppUpdateWorker
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.screens.DjConsoleScreen
@@ -539,162 +552,20 @@ private fun ZephyrRootApp(
                         val openDrawerAction: () -> Unit = {
                             scope.launch { drawerState.open() }
                         }
+                        val rootHazeState = rememberHazeState()
+                        val navGlassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+                        val layoutDirection = LocalLayoutDirection.current
 
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val isWideScreen = maxWidth >= 600.dp
+                        ProvideZephyrGlassHazeDefaults(hazeState = rootHazeState) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isWideScreen = maxWidth >= 600.dp
 
-                            Scaffold(
-                                contentWindowInsets = WindowInsets.safeDrawing,
-                                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                                bottomBar = {
-                                    if (!isWideScreen) {
-                                        Column(modifier = Modifier.navigationBarsPadding()) {
-                                            MiniPlayerTransitionHost(
-                                                visible = !hideMiniPlayer && playbackMeta.currentSong != null,
-                                                playbackMeta = playbackMeta,
-                                                positionMsFlow = playerViewModel.playbackPositionMs,
-                                                animLevel = animLevel,
-                                                sharedTransitionScope = this@SharedTransitionLayout,
-                                                onOpenNowPlaying = {
-                                                    nowPlayingLaunchMode = NowPlayingLaunchMode.PLAYER
-                                                    nowPlayingLaunchTrigger++
-                                                    showNowPlaying = true
-                                                },
-                                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                                                onNext = { playerViewModel.next() },
-                                                onPrevious = { playerViewModel.previous() },
-                                                castButton = {
-                                                    CastRouteIconButton(
-                                                        castState = castUiState,
-                                                        onClick = { showCastSheetInRoot = true },
-                                                        testTagName = "mini_player_cast_button"
-                                                    )
-                                                }
-                                            )
-                                            AnimatedVisibility(
-                                                visible = !showNowPlaying,
-                                                enter = fadeIn(tween(180)),
-                                                exit = fadeOut(tween(150))
-                                            ) {
-                                                NavigationBar(
-                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                    tonalElevation = 4.dp
-                                                ) {
-                                                    visibleDestinations.forEach { dest ->
-                                                        val selected = dest == currentDest
-                                                        NavigationBarItem(
-                                                            selected = selected,
-                                                            onClick = {
-                                                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                currentDest = dest
-                                                            },
-                                                            colors = NavigationBarItemDefaults.colors(
-                                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                                selectedTextColor = MaterialTheme.colorScheme.onSurface
-                                                            ),
-                                                            icon = {
-                                                                AppVectorIcon(
-                                                                    icon = dest.icon,
-                                                                    contentDescription = dest.label
-                                                                )
-                                                            },
-                                                            label = {
-                                                                Text(
-                                                                    text = dest.label,
-                                                                    maxLines = 1,
-                                                                    softWrap = false,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            },
-                                                            modifier = Modifier.testTag("nav_${dest.route}")
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            ) { innerPadding ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(innerPadding)
-                                ) {
-                                    if (isWideScreen && !showNowPlaying) {
-                                        NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                                            visibleDestinations.forEach { dest ->
-                                                val selected = dest == currentDest
-                                                NavigationRailItem(
-                                                    selected = selected,
-                                                    onClick = {
-                                                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        currentDest = dest
-                                                    },
-                                                    icon = {
-                                                        AppVectorIcon(
-                                                            icon = dest.icon,
-                                                            contentDescription = dest.label
-                                                        )
-                                                    },
-                                                    label = { Text(dest.label) }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxSize()
-                                    ) {
-                                        when (currentDest) {
-                                            RootDestination.LIBRARY -> LibraryScreen(
-                                                libraryViewModel = libraryViewModel,
-                                                playerViewModel = playerViewModel,
-                                                settingsViewModel = settingsViewModel,
-                                                onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
-                                                onActiveTabChanged = { tab ->
-                                                    isEmbeddedNowPlayingTabActive = (tab == LibraryTab.NOW_PLAYING)
-                                                },
-                                                onOpenDrawer = openDrawerAction,
-                                                requestedTab = libraryRequestedTab,
-                                                requestedTabTrigger = libraryTabTrigger,
-                                                onRequestedTabConsumed = { libraryRequestedTab = null }
-                                            )
-                                            RootDestination.EXPLORER -> FileExplorerScreen(
-                                                viewModel = fileExplorerViewModel
-                                            )
-                                            RootDestination.EQUALIZER -> EqualizerScreen(
-                                                equalizerViewModel = equalizerViewModel
-                                            )
-                                            RootDestination.DJ -> DjConsoleScreen(
-                                                djViewModel = djViewModel,
-                                                settingsViewModel = settingsViewModel,
-                                                onOpenDrawer = openDrawerAction
-                                            )
-                                            RootDestination.TERMINAL -> TerminalScreen(
-                                                terminalViewModel = terminalViewModel,
-                                                onAcknowledgeBetaWarning = {
-                                                    settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
-                                                }
-                                            )
-                                            RootDestination.SETTINGS -> SettingsScreen(
-                                                settingsViewModel = settingsViewModel,
-                                                playerViewModel = playerViewModel,
-                                                onOpenDrawer = openDrawerAction,
-                                                onOpenLastFmActivity = { activeLastFmPage = "activity" },
-                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" },
-                                                onOpenDjConsole = { currentDest = RootDestination.DJ }
-                                            )
-                                        }
-
-                                        if (isWideScreen) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .padding(horizontal = 24.dp, vertical = 10.dp)
-                                            ) {
+                                Scaffold(
+                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                                    bottomBar = {
+                                        if (!isWideScreen) {
+                                            Column(modifier = Modifier.navigationBarsPadding()) {
                                                 MiniPlayerTransitionHost(
                                                     visible = !hideMiniPlayer && playbackMeta.currentSong != null,
                                                     playbackMeta = playbackMeta,
@@ -713,15 +584,200 @@ private fun ZephyrRootApp(
                                                         CastRouteIconButton(
                                                             castState = castUiState,
                                                             onClick = { showCastSheetInRoot = true },
-                                                            testTagName = "mini_player_wide_cast_button"
+                                                            testTagName = "mini_player_cast_button"
                                                         )
                                                     }
                                                 )
+                                                AnimatedVisibility(
+                                                    visible = !showNowPlaying,
+                                                    enter = fadeIn(tween(180)),
+                                                    exit = fadeOut(tween(150))
+                                                ) {
+                                                    val navGlassActive = navGlassPolicy.isGlassVisualEnabled
+                                                    NavigationBar(
+                                                        containerColor = if (navGlassActive) {
+                                                            Color.Transparent
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainer
+                                                        },
+                                                        tonalElevation = if (navGlassActive) 0.dp else 4.dp,
+                                                        modifier = Modifier.zephyrGlassSurface(
+                                                            hazeState = rootHazeState,
+                                                            surfaceType = ZephyrGlassSurfaceType.BAR,
+                                                            tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                            fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                            borderWidth = 0.6.dp,
+                                                            progressive = HazeProgressive.verticalGradient(
+                                                                startIntensity = 0.85f,
+                                                                endIntensity = 1f
+                                                            )
+                                                        )
+                                                    ) {
+                                                        visibleDestinations.forEach { dest ->
+                                                            val selected = dest == currentDest
+                                                            NavigationBarItem(
+                                                                selected = selected,
+                                                                onClick = {
+                                                                    if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    currentDest = dest
+                                                                },
+                                                                colors = NavigationBarItemDefaults.colors(
+                                                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                    selectedTextColor = MaterialTheme.colorScheme.onSurface
+                                                                ),
+                                                                icon = {
+                                                                    AppVectorIcon(
+                                                                        icon = dest.icon,
+                                                                        contentDescription = dest.label
+                                                                    )
+                                                                },
+                                                                label = {
+                                                                    Text(
+                                                                        text = dest.label,
+                                                                        maxLines = 1,
+                                                                        softWrap = false,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                },
+                                                                modifier = Modifier.testTag("nav_${dest.route}")
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) { innerPadding ->
+                                    val bottomOverlayPadding = if (isWideScreen) {
+                                        val miniReserve = if (!hideMiniPlayer && playbackMeta.currentSong != null) 96.dp else 0.dp
+                                        maxOf(innerPadding.calculateBottomPadding(), miniReserve)
+                                    } else {
+                                        innerPadding.calculateBottomPadding()
+                                    }
+
+                                    CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayPadding) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(
+                                                    start = innerPadding.calculateStartPadding(layoutDirection),
+                                                    top = innerPadding.calculateTopPadding(),
+                                                    end = innerPadding.calculateEndPadding(layoutDirection),
+                                                    bottom = if (isWideScreen) innerPadding.calculateBottomPadding() else 0.dp
+                                                )
+                                        ) {
+                                            if (isWideScreen && !showNowPlaying) {
+                                                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                                                    visibleDestinations.forEach { dest ->
+                                                        val selected = dest == currentDest
+                                                        NavigationRailItem(
+                                                            selected = selected,
+                                                            onClick = {
+                                                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                currentDest = dest
+                                                            },
+                                                            icon = {
+                                                                AppVectorIcon(
+                                                                    icon = dest.icon,
+                                                                    contentDescription = dest.label
+                                                                )
+                                                            },
+                                                            label = { Text(dest.label) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxSize()
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .hazeSource(state = rootHazeState, zIndex = 0f)
+                                                ) {
+                                                    when (currentDest) {
+                                                        RootDestination.LIBRARY -> LibraryScreen(
+                                                            libraryViewModel = libraryViewModel,
+                                                            playerViewModel = playerViewModel,
+                                                            settingsViewModel = settingsViewModel,
+                                                            onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
+                                                            onActiveTabChanged = { tab ->
+                                                                isEmbeddedNowPlayingTabActive = (tab == LibraryTab.NOW_PLAYING)
+                                                            },
+                                                            onOpenDrawer = openDrawerAction,
+                                                            requestedTab = libraryRequestedTab,
+                                                            requestedTabTrigger = libraryTabTrigger,
+                                                            onRequestedTabConsumed = { libraryRequestedTab = null }
+                                                        )
+                                                        RootDestination.EXPLORER -> FileExplorerScreen(
+                                                            viewModel = fileExplorerViewModel
+                                                        )
+                                                        RootDestination.EQUALIZER -> EqualizerScreen(
+                                                            equalizerViewModel = equalizerViewModel
+                                                        )
+                                                        RootDestination.DJ -> DjConsoleScreen(
+                                                            djViewModel = djViewModel,
+                                                            settingsViewModel = settingsViewModel,
+                                                            onOpenDrawer = openDrawerAction
+                                                        )
+                                                        RootDestination.TERMINAL -> TerminalScreen(
+                                                            terminalViewModel = terminalViewModel,
+                                                            onAcknowledgeBetaWarning = {
+                                                                settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
+                                                            },
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .padding(bottom = if (isWideScreen) 0.dp else bottomOverlayPadding)
+                                                        )
+                                                        RootDestination.SETTINGS -> SettingsScreen(
+                                                            settingsViewModel = settingsViewModel,
+                                                            playerViewModel = playerViewModel,
+                                                            onOpenDrawer = openDrawerAction,
+                                                            onOpenLastFmActivity = { activeLastFmPage = "activity" },
+                                                            onOpenLastFmDiscover = { activeLastFmPage = "discover" },
+                                                            onOpenDjConsole = { currentDest = RootDestination.DJ }
+                                                        )
+                                                    }
+                                                }
+
+                                                if (isWideScreen) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomCenter)
+                                                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                                                    ) {
+                                                        MiniPlayerTransitionHost(
+                                                            visible = !hideMiniPlayer && playbackMeta.currentSong != null,
+                                                            playbackMeta = playbackMeta,
+                                                            positionMsFlow = playerViewModel.playbackPositionMs,
+                                                            animLevel = animLevel,
+                                                            sharedTransitionScope = this@SharedTransitionLayout,
+                                                            onOpenNowPlaying = {
+                                                                nowPlayingLaunchMode = NowPlayingLaunchMode.PLAYER
+                                                                nowPlayingLaunchTrigger++
+                                                                showNowPlaying = true
+                                                            },
+                                                            onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                                            onNext = { playerViewModel.next() },
+                                                            onPrevious = { playerViewModel.previous() },
+                                                            castButton = {
+                                                                CastRouteIconButton(
+                                                                    castState = castUiState,
+                                                                    onClick = { showCastSheetInRoot = true },
+                                                                    testTagName = "mini_player_wide_cast_button"
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
 
                             AnimatedVisibility(
                                 visible = activeLastFmPage != null && !showNowPlaying,
@@ -797,18 +853,19 @@ private fun ZephyrRootApp(
                             )
                         }
 
-                        if (!showNowPlaying) {
-                            castUiState.compatibilityPrompt?.let { prompt ->
-                                CastCompatibilityDialog(
-                                    prompt = prompt,
-                                    onTranscodeBeta = {
-                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
-                                    },
-                                    onSkipIncompatible = {
-                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
-                                    },
-                                    onCancel = { playerViewModel.dismissCastCompatibility() }
-                                )
+                            if (!showNowPlaying) {
+                                castUiState.compatibilityPrompt?.let { prompt ->
+                                    CastCompatibilityDialog(
+                                        prompt = prompt,
+                                        onTranscodeBeta = {
+                                            playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
+                                        },
+                                        onSkipIncompatible = {
+                                            playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
+                                        },
+                                        onCancel = { playerViewModel.dismissCastCompatibility() }
+                                    )
+                                }
                             }
                         }
                     }

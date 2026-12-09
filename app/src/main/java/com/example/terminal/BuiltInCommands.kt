@@ -12,6 +12,7 @@ import com.example.model.DefaultLyricsPresets
 import com.example.model.EffectsLevel
 import com.example.model.EqMode
 import com.example.model.FontStyle
+import com.example.model.GlassStyle
 import com.example.model.LibraryTab
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
@@ -911,11 +912,11 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
-        override val description = "Personaliza el diseño, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
+        override val description = "Personaliza el diseño, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "anim", "effects", "haptics", "player", "visualizer")
+            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "visualizer")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
@@ -925,6 +926,7 @@ object BuiltInCommands {
                 "density" -> listOf("compact", "comfortable", "spacious")
                 "font" -> listOf("default", "geometric", "editorial", "mono")
                 "corners" -> listOf("sharp", "rounded", "pill")
+                "glass" -> listOf("off", "subtle", "normal", "strong")
                 "anim" -> listOf("normal", "reduced", "off")
                 "effects" -> listOf("max", "balanced", "min", "off")
                 "haptics", "visualizer" -> listOf("on", "off")
@@ -1007,6 +1009,12 @@ object BuiltInCommands {
                         ?: return CommandResult("Formas válidas: sharp, rounded, pill.", isError = true)
                     ctx.settingsRepository.setCornerStyle(corners)
                     CommandResult("Forma de esquinas: ${corners.label}.")
+                }
+                "glass" -> {
+                    val style = GlassStyle.fromKey(valStr)
+                        ?: return CommandResult("Estilos válidos para glass: off, subtle, normal, strong.", isError = true)
+                    ctx.settingsRepository.setGlassStyle(style)
+                    CommandResult("Estilo de vidrio: ${style.label}.")
                 }
                 "anim" -> {
                     val level = com.example.model.AnimationLevel.fromKey(valStr)

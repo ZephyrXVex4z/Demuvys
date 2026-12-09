@@ -1,0 +1,888 @@
+
+
+===== ARCHIVO: haze-materials/src/commonMain/kotlin/dev/chrisbanes/haze/blur/materials/CupertinoMaterials.kt =====
+
+// Copyright 2024, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur.materials
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.valueBackedHazeBlurStyle
+
+/**
+ * A class which contains functions to build [dev.chrisbanes.haze.blur.HazeBlurStyle]s which implement 'material' styles similar
+ * to those available on Apple platforms. The values used are taken from the
+ * [iOS 18 Figma](https://www.figma.com/community/file/1385659531316001292) file published by
+ * Apple.
+ *
+ * The primary use case for using these is for when aiming for consistency with native UI
+ * (i.e. for when mixing Compose Multiplatform content alongside SwiftUI content).
+ *
+ * When Blur is disabled, each style falls back to a flat frost colour (its foreground tint over the
+ * container colour) rather than the blur tint.
+ */
+public object CupertinoMaterials {
+
+  /**
+   * A [dev.chrisbanes.haze.blur.HazeBlurStyle] which implements a mostly translucent material.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun ultraThin(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = cupertinoMaterialStyle(containerColor, CupertinoPresets.ultraThin)
+
+  /**
+   * A [dev.chrisbanes.haze.blur.HazeBlurStyle] which implements a translucent material. More opaque than [ultraThin],
+   * more translucent than [regular].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun thin(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = cupertinoMaterialStyle(containerColor, CupertinoPresets.thin)
+
+  /**
+   * A [dev.chrisbanes.haze.blur.HazeBlurStyle] which implements a somewhat opaque material. More opaque than [thin],
+   * more translucent than [thick].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun regular(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = cupertinoMaterialStyle(containerColor, CupertinoPresets.regular)
+
+  /**
+   * A [dev.chrisbanes.haze.blur.HazeBlurStyle] which implements a mostly opaque material. More opaque than [regular].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun thick(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = cupertinoMaterialStyle(containerColor, CupertinoPresets.thick)
+}
+
+internal class CupertinoPreset(
+  val name: String,
+  val lightBackgroundColor: Color,
+  val lightForegroundColor: Color,
+  val darkBackgroundColor: Color,
+  val darkForegroundColor: Color,
+)
+
+internal object CupertinoPresets {
+  val ultraThin = CupertinoPreset(
+    name = "ultraThin",
+    lightBackgroundColor = Color(0xFF0D0D0D),
+    lightForegroundColor = Color(color = 0xBFBFBF, alpha = 0.44f),
+    darkBackgroundColor = Color(0xFF9C9C9C),
+    darkForegroundColor = Color(color = 0x252525, alpha = 0.55f),
+  )
+
+  val thin = CupertinoPreset(
+    name = "thin",
+    lightBackgroundColor = Color(0xFF333333),
+    lightForegroundColor = Color(color = 0xA6A6A6, alpha = 0.7f),
+    darkBackgroundColor = Color(0xFF9C9C9C),
+    darkForegroundColor = Color(color = 0x252525, alpha = 0.7f),
+  )
+
+  val regular = CupertinoPreset(
+    name = "regular",
+    lightBackgroundColor = Color(0xFF383838),
+    lightForegroundColor = Color(color = 0xB3B3B3, alpha = 0.82f),
+    darkBackgroundColor = Color(0xFF8C8C8C),
+    darkForegroundColor = Color(color = 0x252525, alpha = 0.82f),
+  )
+
+  val thick = CupertinoPreset(
+    name = "thick",
+    lightBackgroundColor = Color(0xFF5C5C5C),
+    lightForegroundColor = Color(color = 0x999999, alpha = 0.97f),
+    darkBackgroundColor = Color(0xFF7C7C7C),
+    darkForegroundColor = Color(color = 0x252525, alpha = 0.9f),
+  )
+
+  val all: List<CupertinoPreset> = listOf(ultraThin, thin, regular, thick)
+}
+
+internal fun cupertinoMaterialStyle(
+  containerColor: Color,
+  preset: CupertinoPreset,
+  isDark: Boolean = containerColor.luminance() < 0.5f,
+): HazeBlurStyle {
+  val lightBackgroundColor = preset.lightBackgroundColor
+  val lightForegroundColor = preset.lightForegroundColor
+  val darkBackgroundColor = preset.darkBackgroundColor
+  val darkForegroundColor = preset.darkForegroundColor
+  val (backgroundColor, colorEffects) = cupertinoMaterialValues(
+    containerColor = containerColor,
+    isDark = isDark,
+    lightBackgroundColor = lightBackgroundColor,
+    lightForegroundColor = lightForegroundColor,
+    darkBackgroundColor = darkBackgroundColor,
+    darkForegroundColor = darkForegroundColor,
+  )
+  val fallbackColorEffect = cupertinoFallbackColorEffect(
+    containerColor = containerColor,
+    isDark = isDark,
+    lightForegroundColor = lightForegroundColor,
+    darkForegroundColor = darkForegroundColor,
+  )
+  return valueBackedHazeBlurStyle(
+    "CupertinoMaterials",
+    containerColor,
+    isDark,
+    lightBackgroundColor,
+    lightForegroundColor,
+    darkBackgroundColor,
+    darkForegroundColor,
+  ) {
+    blurRadius(24.dp)
+    backgroundColor(backgroundColor)
+    colorEffects(colorEffects)
+    fallbackColorEffect(fallbackColorEffect)
+  }
+}
+
+internal fun cupertinoMaterialValues(
+  containerColor: Color,
+  isDark: Boolean,
+  lightBackgroundColor: Color,
+  lightForegroundColor: Color,
+  darkBackgroundColor: Color,
+  darkForegroundColor: Color,
+): Pair<Color, List<HazeColorEffect>> = containerColor to listOf(
+  HazeColorEffect.tint(
+    color = if (isDark) darkBackgroundColor else lightBackgroundColor,
+    blendMode = if (isDark) BlendMode.Overlay else BlendMode.ColorDodge,
+  ),
+  HazeColorEffect.tint(
+    color = if (isDark) darkForegroundColor else lightForegroundColor,
+  ),
+)
+
+/**
+ * The flat scrim drawn when Blur is off: the foreground tint composited over [containerColor].
+ * The first entry of the style's colour effects is a blend-mode tint meant for blurred pixels
+ * and would not cover the content if used as a scrim.
+ */
+internal fun cupertinoFallbackColorEffect(
+  containerColor: Color,
+  isDark: Boolean,
+  lightForegroundColor: Color,
+  darkForegroundColor: Color,
+): HazeColorEffect = HazeColorEffect.tint(
+  (if (isDark) darkForegroundColor else lightForegroundColor).compositeOver(containerColor),
+)
+
+internal fun Color(color: Int, alpha: Float): Color {
+  return Color(color).copy(alpha = alpha)
+}
+
+
+===== ARCHIVO: haze-materials/src/commonMain/kotlin/dev/chrisbanes/haze/blur/materials/FluentMaterials.kt =====
+
+// Copyright 2024, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur.materials
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.valueBackedHazeBlurStyle
+
+/**
+ * A class which contains functions to build [HazeBlurStyle]s which implement 'material' styles similar
+ * to those available on Windows platforms. The values used are taken from the
+ * [WinUI 3 Figma](https://www.figma.com/community/file/1159947337437047524) file published by
+ * Microsoft.
+ *
+ * The primary use case for using these is for when aiming for consistency with native UI
+ * (i.e. for when mixing Compose Multiplatform content alongside WinUI content).
+ */
+public object FluentMaterials {
+
+  /**
+   * A [HazeBlurStyle] which implements a mostly translucent material.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun thinAcrylic(
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeAcrylicMaterial(
+    containerColor = if (isDark) {
+      Color(0xFF545454)
+    } else {
+      Color(0xFFD3D3D3)
+    },
+    fallbackColor = if (isDark) {
+      Color(0x545454, 0.64f)
+    } else {
+      Color(0xD3D3D3, 0.6f)
+    },
+    isDark = isDark,
+    lightTintOpacity = 0f,
+    lightLuminosityOpacity = 0.44f,
+    darkTintOpacity = 0f,
+    darkLuminosityOpacity = 0.64f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent material used for the most translucent layer with accent color.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun accentAcrylicBase(
+    accentColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeAcrylicMaterial(
+    containerColor = accentColor,
+    isDark = isDark,
+    lightTintOpacity = 0.8f,
+    lightLuminosityOpacity = 0.8f,
+    darkTintOpacity = 0.8f,
+    darkLuminosityOpacity = 0.8f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent material used for the popup container background with accent color.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun accentAcrylicDefault(
+    accentColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeAcrylicMaterial(
+    containerColor = accentColor,
+    isDark = isDark,
+    lightTintOpacity = 0.8f,
+    lightLuminosityOpacity = 0.9f,
+    darkTintOpacity = 0.8f,
+    darkLuminosityOpacity = 0.8f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent material used for the most translucent layer.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun acrylicBase(
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = acrylicBaseStyle(isDark)
+
+  internal fun acrylicBaseStyle(
+    isDark: Boolean,
+  ): HazeBlurStyle {
+    val (containerColor, fallbackColor) = acrylicBaseColors(isDark)
+    return hazeAcrylicMaterialStyle(
+      containerColor = containerColor,
+      fallbackColor = fallbackColor,
+      isDark = isDark,
+      lightTintOpacity = 0f,
+      lightLuminosityOpacity = 0.9f,
+      darkTintOpacity = 0.5f,
+      darkLuminosityOpacity = 0.96f,
+    )
+  }
+
+  internal fun acrylicBaseColors(isDark: Boolean): Pair<Color, Color> = if (isDark) {
+    Color(0xFF202020) to Color(0xFF1C1C1C)
+  } else {
+    Color(0xFFF3F3F3) to Color(0xFFEEEEEE)
+  }
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent material used for the popup container background.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun acrylicDefault(
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeAcrylicMaterial(
+    containerColor = if (isDark) {
+      Color(0xFF2C2C2C)
+    } else {
+      Color(0xFFFCFCFC)
+    },
+    fallbackColor = if (isDark) {
+      Color(0xFF2C2C2C)
+    } else {
+      Color(0xFFF9F9F9)
+    },
+    isDark = isDark,
+    lightTintOpacity = 0f,
+    lightLuminosityOpacity = 0.85f,
+    darkTintOpacity = 0.15f,
+    darkLuminosityOpacity = 0.96f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent application background material.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun mica(
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeMicaMaterial(
+    containerColor = if (isDark) {
+      Color(0xFF202020)
+    } else {
+      Color(0xFFF3F3F3)
+    },
+    isDark = isDark,
+    lightTintOpacity = 0.5f,
+    lightLuminosityOpacity = 1f,
+    darkTintOpacity = 0.8f,
+    darkLuminosityOpacity = 1f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent application background material used for the tab experience.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun micaAlt(
+    isDark: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+  ): HazeBlurStyle = hazeMicaMaterial(
+    containerColor = if (isDark) {
+      Color(0xFF0A0A0A)
+    } else {
+      Color(0xFFDADADA)
+    },
+    isDark = isDark,
+    lightTintOpacity = 0.5f,
+    lightLuminosityOpacity = 1f,
+    darkTintOpacity = 0.0f,
+    darkLuminosityOpacity = 1f,
+  )
+
+  private fun hazeMaterial(
+    containerColor: Color,
+    isDark: Boolean,
+    fallbackColor: Color,
+    blurRadius: Dp,
+    noiseFactor: Float,
+    lightTintOpacity: Float,
+    lightLuminosityOpacity: Float,
+    darkTintOpacity: Float,
+    darkLuminosityOpacity: Float,
+  ): HazeBlurStyle = hazeMaterialStyle(
+    containerColor = containerColor,
+    fallbackColor = fallbackColor,
+    isDark = isDark,
+    blurRadius = blurRadius,
+    noiseFactor = noiseFactor,
+    lightTintOpacity = lightTintOpacity,
+    lightLuminosityOpacity = lightLuminosityOpacity,
+    darkTintOpacity = darkTintOpacity,
+    darkLuminosityOpacity = darkLuminosityOpacity,
+  )
+
+  private fun hazeMaterialStyle(
+    containerColor: Color,
+    isDark: Boolean,
+    fallbackColor: Color,
+    blurRadius: Dp,
+    noiseFactor: Float,
+    lightTintOpacity: Float,
+    lightLuminosityOpacity: Float,
+    darkTintOpacity: Float,
+    darkLuminosityOpacity: Float,
+  ): HazeBlurStyle = valueBackedHazeBlurStyle(
+    "FluentMaterials",
+    containerColor,
+    isDark,
+    fallbackColor,
+    blurRadius,
+    noiseFactor,
+    lightTintOpacity,
+    lightLuminosityOpacity,
+    darkTintOpacity,
+    darkLuminosityOpacity,
+  ) {
+    blurRadius(blurRadius)
+    noiseFactor(noiseFactor)
+    backgroundColor(containerColor)
+    colorEffects(
+      listOf(
+        HazeColorEffect.tint(
+          color = containerColor.copy(
+            alpha = if (isDark) darkTintOpacity else lightTintOpacity,
+          ),
+          blendMode = BlendMode.Color,
+        ),
+        HazeColorEffect.tint(
+          color = containerColor.copy(
+            alpha = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity,
+          ),
+          blendMode = BlendMode.Luminosity,
+        ),
+      ),
+    )
+    fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
+  }
+
+  private fun hazeAcrylicMaterial(
+    containerColor: Color,
+    fallbackColor: Color = containerColor,
+    isDark: Boolean,
+    lightTintOpacity: Float,
+    lightLuminosityOpacity: Float,
+    darkTintOpacity: Float,
+    darkLuminosityOpacity: Float,
+  ): HazeBlurStyle = hazeAcrylicMaterialStyle(
+    containerColor = containerColor,
+    fallbackColor = fallbackColor,
+    isDark = isDark,
+    lightTintOpacity = lightTintOpacity,
+    lightLuminosityOpacity = lightLuminosityOpacity,
+    darkTintOpacity = darkTintOpacity,
+    darkLuminosityOpacity = darkLuminosityOpacity,
+  )
+
+  private fun hazeAcrylicMaterialStyle(
+    containerColor: Color,
+    fallbackColor: Color,
+    isDark: Boolean,
+    lightTintOpacity: Float,
+    lightLuminosityOpacity: Float,
+    darkTintOpacity: Float,
+    darkLuminosityOpacity: Float,
+  ): HazeBlurStyle = hazeMaterialStyle(
+    containerColor = containerColor,
+    fallbackColor = fallbackColor,
+    isDark = isDark,
+    lightTintOpacity = lightTintOpacity,
+    lightLuminosityOpacity = lightLuminosityOpacity,
+    darkTintOpacity = darkTintOpacity,
+    darkLuminosityOpacity = darkLuminosityOpacity,
+    blurRadius = 60.dp,
+    noiseFactor = 0.02f,
+  )
+
+  private fun hazeMicaMaterial(
+    containerColor: Color,
+    fallbackColor: Color = containerColor,
+    isDark: Boolean,
+    lightTintOpacity: Float,
+    lightLuminosityOpacity: Float,
+    darkTintOpacity: Float,
+    darkLuminosityOpacity: Float,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    fallbackColor = fallbackColor,
+    isDark = isDark,
+    lightTintOpacity = lightTintOpacity,
+    lightLuminosityOpacity = lightLuminosityOpacity,
+    darkTintOpacity = darkTintOpacity,
+    darkLuminosityOpacity = darkLuminosityOpacity,
+    blurRadius = 240.dp,
+    noiseFactor = 0f,
+  )
+}
+
+
+===== ARCHIVO: haze-materials/src/commonMain/kotlin/dev/chrisbanes/haze/blur/materials/HazeMaterials.kt =====
+
+// Copyright 2024, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur.materials
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.materials.HazeMaterials.regular
+import dev.chrisbanes.haze.blur.materials.HazeMaterials.thick
+import dev.chrisbanes.haze.blur.materials.HazeMaterials.thin
+import dev.chrisbanes.haze.blur.materials.HazeMaterials.ultraThick
+import dev.chrisbanes.haze.blur.materials.HazeMaterials.ultraThin
+import dev.chrisbanes.haze.blur.valueBackedHazeBlurStyle
+
+/**
+ * A class which contains functions to build [HazeBlurStyle]s which implement 'material-like' styles.
+ * It is inspired by the material APIs available in SwiftUI, but it makes no attempt to provide
+ * the exact effects provided in iOS.
+ */
+public object HazeMaterials {
+
+  /**
+   * A [HazeBlurStyle] which implements a mostly translucent material.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun ultraThin(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    lightAlpha = 0.35f,
+    darkAlpha = 0.55f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a translucent material. More opaque than [ultraThin],
+   * more translucent than [regular].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun thin(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    lightAlpha = 0.6f,
+    darkAlpha = 0.65f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a somewhat opaque material. More opaque than [thin],
+   * more translucent than [thick].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun regular(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    lightAlpha = 0.73f,
+    darkAlpha = 0.8f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a mostly opaque material. More opaque than [regular],
+   * more translucent than [ultraThick].
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun thick(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    lightAlpha = 0.83f,
+    darkAlpha = 0.9f,
+  )
+
+  /**
+   * A [HazeBlurStyle] which implements a nearly opaque material.
+   */
+  @Composable
+  @ReadOnlyComposable
+  public fun ultraThick(
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+  ): HazeBlurStyle = hazeMaterial(
+    containerColor = containerColor,
+    lightAlpha = 0.92f,
+    darkAlpha = 0.97f,
+  )
+
+  private fun hazeMaterial(
+    containerColor: Color,
+    lightAlpha: Float,
+    darkAlpha: Float,
+  ): HazeBlurStyle = valueBackedHazeBlurStyle("HazeMaterials", containerColor, lightAlpha, darkAlpha) {
+    blurRadius(24.dp)
+    backgroundColor(containerColor)
+    colorEffects(
+      listOf(
+        HazeColorEffect.tint(
+          containerColor.copy(
+            alpha = if (containerColor.luminance() >= 0.5) lightAlpha else darkAlpha,
+          ),
+        ),
+      ),
+    )
+  }
+}
+
+
+===== ARCHIVO: haze-blur-material3/src/commonMain/kotlin/dev/chrisbanes/haze/blur/material3/BlurMaterial3.kt =====
+
+// Copyright 2026, Christopher Banes and the Haze project contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(InternalHazeApi::class)
+
+package dev.chrisbanes.haze.blur.material3
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import dev.chrisbanes.haze.InternalHazeApi
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeBlurStyleScope
+import dev.chrisbanes.haze.blur.valueBackedHazeBlurStyle
+
+/**
+ * Creates a Blur Style with a Material 3 surface background.
+ *
+ * The default [containerColor] comes from the current [MaterialTheme]. The returned Style is
+ * reused while that color is unchanged.
+ */
+@Composable
+public fun HazeBlurStyle.Companion.Material3(
+  containerColor: Color = MaterialTheme.colorScheme.surface,
+): HazeBlurStyle = remember(containerColor) {
+  HazeBlurStyle { backgroundColor(containerColor) }
+}
+
+/**
+ * Creates a Blur Style with a Material 3 surface background and additional Style writes.
+ *
+ * The default [containerColor] comes from the current [MaterialTheme]. The supplied color is
+ * recorded before [block], so the block can override it without changing unrelated inherited
+ * Style writes.
+ *
+ * The returned Style compares by value: two Styles are equal when they have the same
+ * [containerColor] and the same [block] instance. It is therefore equal across recompositions only
+ * while the caller's [block] is the same instance. Strong skipping memoizes a lambda created in a
+ * composable, so the Style stays equal unless a captured value changes. A lambda recreated on every
+ * composition yields an unequal Style; `remember` the Style or hoist the lambda in that case.
+ */
+@Composable
+@ReadOnlyComposable
+public fun HazeBlurStyle.Companion.Material3(
+  containerColor: Color = MaterialTheme.colorScheme.surface,
+  block: HazeBlurStyleScope.() -> Unit,
+): HazeBlurStyle = valueBackedHazeBlurStyle("Material3", containerColor, block) {
+  backgroundColor(containerColor)
+  block()
+}
+
+
+===== ARCHIVO: LICENSE (Apache 2.0, Copyright 2023 Christopher Banes y colaboradores de Haze) =====
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.

@@ -57,6 +57,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,7 +78,14 @@ import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LocalCapabilities
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.EqualizerViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlin.math.roundToInt
 
 private enum class EqTabSection(val key: String, val label: String) {
@@ -145,50 +154,29 @@ fun EqualizerScreen(
         if (uri != null) equalizerViewModel.importPresetFromUri(uri)
     }
 
+    val scrollState = rememberScrollState()
+    val eqHazeState = rememberHazeState()
+    val isEqScrolled = scrollState.value > 8
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerHeightDp = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else 76.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .padding(bottom = 120.dp)
-        ) {
-            // Cabecera + interruptor maestro
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (canDsp) "Ecualizador DSP" else "Ecualizador",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    if (canTechInfo) {
-                        AudioQualityBadge(
-                            text = buildString {
-                                append("32-bit Float • ${eqState.presetName}")
-                                activeDevice?.let { append(" • ${it.deviceType.label}") }
-                            },
-                            isHiRes = eqState.enabled
-                        )
-                    } else {
-                        Text(
-                            text = "Preset: ${eqState.presetName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Switch(
-                    checked = eqState.enabled,
-                    onCheckedChange = { equalizerViewModel.setEnabled(it) },
-                    modifier = Modifier.testTag("eq_master_switch")
+                .hazeSource(state = eqHazeState, zIndex = 0f)
+                .verticalScroll(scrollState)
+                .padding(
+                    top = headerHeightDp + 8.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
                 )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
+        ) {
+            Spacer(modifier = Modifier.height(2.dp))
 
             if (canDsp) {
                 // Navegación interna: EQ Paramétrico | DSP 32-bit | Dispositivos
@@ -625,9 +613,56 @@ fun EqualizerScreen(
             } // fin rama EQ
         }
 
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .onSizeChanged { headerHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = eqHazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = isEqScrolled && barPolicy.isGlassVisualEnabled,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.background,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (canDsp) "Ecualizador DSP" else "Ecualizador",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Preset: ${eqState.presetName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (canTechInfo) {
+                AudioQualityBadge(
+                    text = if (eqLiveDiag.processorActive) "32-bit Float" else "Bypass",
+                    isHiRes = eqLiveDiag.processorActive
+                )
+            }
+            Switch(
+                checked = eqState.enabled,
+                onCheckedChange = { equalizerViewModel.setEnabled(it) },
+                modifier = Modifier.testTag("eq_master_switch")
+            )
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = maxOf(96.dp, bottomOverlayPadding + 12.dp))
         )
     }
 

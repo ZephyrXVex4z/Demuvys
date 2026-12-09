@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,11 +59,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.icons.IconPackData
 import com.example.data.repository.BulkLyricsProgress
 import com.example.experience.CapabilitySnapshot
@@ -72,6 +80,7 @@ import com.example.model.CornerStyle
 import com.example.model.CoverSize
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
+import com.example.model.GlassStyle
 import com.example.model.LibraryTab
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
@@ -90,9 +99,16 @@ import com.example.ui.components.TypographySettingsSection
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
+import com.example.ui.theme.LocalGlassStyle
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
 import com.example.ui.theme.parseHexColorOrDefault
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -112,7 +128,7 @@ internal enum class SettingsCategory(
     APPEARANCE(
         id = "appearance",
         title = "Temas y apariencia",
-        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack",
+        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque",
         icon = AppIcon.PALETTE
     ),
     PLAYER_ANIM(
@@ -265,25 +281,59 @@ internal fun AppearanceSettingsSubscreen(
     val fontDownloadState by settingsViewModel.fontDownloadState.collectAsStateWithLifecycle()
     val fontFeedback by settingsViewModel.fontFeedback.collectAsStateWithLifecycle()
 
-    // Vista previa en vivo de Tema, Tipografía, Esquinas y Acento
+    // Vista previa en vivo de Tema, Vidrio, Tipografía, Esquinas y Acento
+    val previewHazeState = rememberHazeState()
+    val effectsLevel = LocalEffectsLevel.current
+    val effectiveGlassStyle = if (canFullCustom) settings.glassStyle else GlassStyle.SUBTLE
     SettingsSectionCard(title = "Vista previa en vivo") {
         val cornerRadius = settings.cornerStyle.cardRadiusDp.dp
-        val previewBrush = Brush.horizontalGradient(
+        val previewBrush = Brush.linearGradient(
             listOf(
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.tertiaryContainer,
+                MaterialTheme.colorScheme.secondaryContainer
             )
         )
-        Surface(
-            shape = RoundedCornerShape(cornerRadius),
-            tonalElevation = 3.dp,
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(cornerRadius))
+                .testTag("glass_live_preview_card")
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .hazeSource(state = previewHazeState, zIndex = 0f)
+                    .background(previewBrush)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .offset(x = 12.dp, y = (-12).dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .align(Alignment.BottomEnd)
+                        .offset(x = (-18).dp, y = 10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.60f))
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .background(previewBrush)
-                    .padding(14.dp)
+                    .fillMaxWidth()
+                    .padding(10.dp)
+                    .zephyrGlassSurface(
+                        hazeState = previewHazeState,
+                        shape = RoundedCornerShape(cornerRadius),
+                        surfaceType = ZephyrGlassSurfaceType.CARD,
+                        glassStyleOverride = effectiveGlassStyle
+                    )
+                    .padding(12.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -320,13 +370,47 @@ internal fun AppearanceSettingsSubscreen(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                 ) {
                     Text(
-                        text = settings.cornerStyle.label,
+                        text = "${stringResource(R.string.appearance_glass_preview_chip)}: ${effectiveGlassStyle.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
+        }
+    }
+
+    SettingsSectionCard(title = stringResource(R.string.appearance_glass_style_title)) {
+        Text(
+            text = stringResource(R.string.appearance_glass_style_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = settings.glassStyle == style,
+                    onClick = { settingsViewModel.setGlassStyle(style) },
+                    label = { Text(style.label) },
+                    modifier = Modifier.testTag("glass_style_${style.key}")
+                )
+            }
+        }
+        Text(
+            text = settings.glassStyle.description,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        if (effectsLevel == EffectsLevel.OFF || effectsLevel == EffectsLevel.MIN) {
+            Text(
+                text = if (effectsLevel == EffectsLevel.OFF) {
+                    "Efectos en OFF: el desenfoque y vidrio están desactivados para máximo rendimiento."
+                } else {
+                    "Efectos en Mínimo: se usa translucidez ligera sin desenfoque de GPU."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 
@@ -994,8 +1078,33 @@ internal fun LyricsProvidersSubscreen(
     modifier: Modifier = Modifier
 ) {
     val providers by settingsViewModel.lyricsProvidersUiState.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
+    val hazeState = rememberHazeState()
+    val glassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled = scrollState.value > 8
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
 
-    Column(modifier = modifier) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState, zIndex = 0f)
+                .verticalScroll(scrollState)
+                .padding(top = topBarHeightDp + 8.dp, start = 16.dp, end = 16.dp, bottom = 120.dp)
+        ) {
+            LyricsProvidersContent(
+                providers = providers,
+                onlineSearchEnabled = settings.onlineLyricsSearchEnabled,
+                onToggleOnlineSearch = { settingsViewModel.setOnlineLyricsSearchEnabled(it) },
+                onToggleProviderEnabled = { id, enabled -> settingsViewModel.setLyricsProviderEnabled(id, enabled) },
+                onMovePriority = { id, delta -> settingsViewModel.moveLyricsProviderPriority(id, delta) }
+            )
+        }
+
+        val topBarGlassActive = isScrolled && glassPolicy.isGlassVisualEnabled
         TopAppBar(
             title = {
                 Text(
@@ -1016,25 +1125,24 @@ internal fun LyricsProvidersSubscreen(
                     )
                 }
             },
+            windowInsets = WindowInsets(0),
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+            ),
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .padding(bottom = 120.dp)
-        ) {
-            LyricsProvidersContent(
-                providers = providers,
-                onlineSearchEnabled = settings.onlineLyricsSearchEnabled,
-                onToggleOnlineSearch = { settingsViewModel.setOnlineLyricsSearchEnabled(it) },
-                onToggleProviderEnabled = { id, enabled -> settingsViewModel.setLyricsProviderEnabled(id, enabled) },
-                onMovePriority = { id, delta -> settingsViewModel.moveLyricsProviderPriority(id, delta) }
-            )
-        }
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = isScrolled,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        )
     }
 }

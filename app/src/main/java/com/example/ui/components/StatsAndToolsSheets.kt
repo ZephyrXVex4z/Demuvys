@@ -35,7 +35,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -73,6 +72,7 @@ import com.example.model.SmartRule
 import com.example.model.SmartSortBy
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.ZephyrModalBottomSheet
 import com.example.ui.viewmodel.LibraryViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -129,7 +129,7 @@ fun StatsAndHistorySheet(
     var selectedSection by remember { mutableIntStateOf(0) }
     val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZephyrModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -560,7 +560,7 @@ fun LibraryToolsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZephyrModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier

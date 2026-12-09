@@ -306,6 +306,15 @@ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
             licenseName = "Android SDK / Google APIs Terms",
             copyrightOwner = "Google LLC",
             licenseText = GOOGLE_SDK_TERMS_TEXT
+        ),
+        ThirdPartyNotice(
+            id = "haze_blur",
+            name = "Haze (Port reducido para Android)",
+            version = "2.2.0",
+            category = "Desenfoque y vidrio (Glassmorphism)",
+            licenseName = "Apache License 2.0",
+            copyrightOwner = "Christopher Banes y colaboradores",
+            licenseText = APACHE_2_FULL_TEXT
         )
     )
 

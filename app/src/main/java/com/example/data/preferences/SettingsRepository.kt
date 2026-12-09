@@ -39,6 +39,7 @@ import com.example.model.EqState
 import com.example.model.ExplorerRecentEntry
 import com.example.model.ExposureStatsState
 import com.example.model.FontStyle
+import com.example.model.GlassStyle
 import com.example.model.HearingProtectionCodec
 import com.example.model.HearingProtectionSettings
 import com.example.model.IconCustomizationSettings
@@ -122,6 +123,7 @@ class SettingsRepository(private val context: Context) {
         val ONLINE_LYRICS_WIFI_ONLY = booleanPreferencesKey("online_lyrics_wifi_only")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
+        val GLASS_STYLE = stringPreferencesKey("glass_style")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val GAPLESS_ENABLED = booleanPreferencesKey("gapless_enabled")
@@ -410,6 +412,7 @@ class SettingsRepository(private val context: Context) {
             onlineLyricsWifiOnly = prefs[Keys.ONLINE_LYRICS_WIFI_ONLY] ?: false,
             playerStyle = PlayerStyle.fromKey(prefs[Keys.PLAYER_STYLE] ?: PlayerStyle.MODERN.key),
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
+            glassStyle = GlassStyle.fromKey(prefs[Keys.GLASS_STYLE]) ?: GlassStyle.NORMAL,
             visibleTabs = parsedTabs,
             crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
             gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
@@ -609,6 +612,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCornerStyle(style: CornerStyle) {
         context.zephyrDataStore.edit { it[Keys.CORNER_STYLE] = style.key }
+    }
+
+    suspend fun setGlassStyle(style: GlassStyle) {
+        context.zephyrDataStore.edit { it[Keys.GLASS_STYLE] = style.key }
     }
 
     suspend fun setVisibleTabs(tabs: List<LibraryTab>) {
@@ -1071,6 +1078,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ONLINE_LYRICS_WIFI_ONLY] = s.onlineLyricsWifiOnly
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
+            prefs[Keys.GLASS_STYLE] = s.glassStyle.key
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }
             prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
             prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled

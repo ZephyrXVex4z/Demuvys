@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,14 +37,19 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,9 +58,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppIcon
 import com.example.model.LastFmPeriod
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.ZephyrGlassSurfaceType
+import com.example.ui.theme.currentZephyrGlassPolicy
+import com.example.ui.theme.zephyrGlassSurface
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.vendor.haze.HazeProgressive
+import com.example.vendor.haze.hazeSource
+import com.example.vendor.haze.rememberHazeState
 import java.net.URLEncoder
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -84,34 +97,32 @@ fun LastFmActivityScreen(
         settingsViewModel.loadLastFmActivity(selectedPeriod, forceRefresh = true)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Tu actividad Last.fm", fontWeight = FontWeight.Bold) },
-            navigationIcon = {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_activity_back")) {
-                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = { settingsViewModel.loadLastFmActivity(selectedPeriod, forceRefresh = true) },
-                    modifier = Modifier.testTag("lastfm_activity_refresh")
-                ) {
-                    AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar actividad")
-                }
-            },
-            windowInsets = WindowInsets(0),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-        )
-
-        if (activityState.loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    val listState = rememberLazyListState()
+    val hazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
         }
+    }
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
+    Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = topBarHeightDp + 12.dp,
+                bottom = maxOf(104.dp, bottomOverlayPadding + 24.dp)
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState, zIndex = 0f)
         ) {
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -280,6 +291,49 @@ fun LastFmActivityScreen(
                 }
             }
         }
+
+        val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = topBarGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        ) {
+            TopAppBar(
+                title = { Text("Tu actividad Last.fm", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_activity_back")) {
+                        AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { settingsViewModel.loadLastFmActivity(selectedPeriod, forceRefresh = true) },
+                        modifier = Modifier.testTag("lastfm_activity_refresh")
+                    ) {
+                        AppVectorIcon(AppIcon.REFRESH, contentDescription = "Actualizar actividad")
+                    }
+                },
+                windowInsets = WindowInsets(0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+                )
+            )
+            if (activityState.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
 }
 
@@ -321,26 +375,32 @@ fun LastFmDiscoverScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Descubrir similares", fontWeight = FontWeight.Bold) },
-            navigationIcon = {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_discover_back")) {
-                    AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
-                }
-            },
-            windowInsets = WindowInsets(0),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-        )
-
-        if (discoverState.loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    val listState = rememberLazyListState()
+    val hazeState = rememberHazeState()
+    val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
         }
+    }
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
+    Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = topBarHeightDp + 12.dp,
+                bottom = maxOf(104.dp, bottomOverlayPadding + 24.dp)
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState, zIndex = 0f)
         ) {
             item {
                 Card(
@@ -539,6 +599,41 @@ fun LastFmDiscoverScreen(
                         }
                     }
                 }
+            }
+        }
+
+        val topBarGlassActive = isScrolled && barPolicy.isGlassVisualEnabled
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+                .zephyrGlassSurface(
+                    hazeState = hazeState,
+                    surfaceType = ZephyrGlassSurfaceType.BAR,
+                    isActive = topBarGlassActive,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer,
+                    fallbackColor = MaterialTheme.colorScheme.surface,
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0.72f
+                    )
+                )
+        ) {
+            TopAppBar(
+                title = { Text("Descubrir similares", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("lastfm_discover_back")) {
+                        AppVectorIcon(AppIcon.ARROW_BACK, contentDescription = "Volver")
+                    }
+                },
+                windowInsets = WindowInsets(0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (topBarGlassActive) Color.Transparent else MaterialTheme.colorScheme.surface
+                )
+            )
+            if (discoverState.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
     }

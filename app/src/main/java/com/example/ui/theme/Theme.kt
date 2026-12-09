@@ -34,6 +34,7 @@ import com.example.model.AppThemeMode
 import com.example.model.CornerStyle
 import com.example.model.EffectsLevel
 import com.example.model.FontStyle
+import com.example.model.GlassStyle
 import com.example.model.IconCustomizationSettings
 import com.example.model.PerformanceMode
 import com.example.model.UserSettings
@@ -167,12 +168,15 @@ fun ZephyrTheme(
     val effectiveFontScale = (baseSystemScale * globalScaleFactor).coerceIn(0.65f, 2.20f)
     val scaledDensity = Density(density = currentDensity.density, fontScale = effectiveFontScale)
 
+    val effectiveGlassStyle = if (fullCustomization) settings.glassStyle else GlassStyle.SUBTLE
+
     CompositionLocalProvider(
         LocalUserSettings provides settings,
         LocalCapabilities provides (capabilities ?: CapabilitySnapshot()),
         LocalAnimationLevel provides effectiveAnimLevel,
         LocalEffectsLevel provides effectiveEffectsLevel,
         LocalHapticsEnabled provides effectiveHaptics,
+        LocalGlassStyle provides effectiveGlassStyle,
         LocalIconSettings provides effectiveIconSettings,
         LocalIconPack provides effectiveIconPack,
         LocalTypographyConfig provides settings.typography,

@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -83,9 +84,13 @@ import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalRootHazeState
 import com.example.ui.theme.LocalUserSettings
+import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.ZephyrMotion
+import com.example.ui.theme.currentZephyrGlassPolicy
 import com.example.ui.theme.shimmerBrush
+import com.example.ui.theme.zephyrGlassSurface
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -825,18 +830,37 @@ fun PersistentMiniPlayer(
         label = "mini_play_morph"
     )
 
+    val rootHazeState = LocalRootHazeState.current
+    val glassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
+    val useGlass = glassPolicy.isGlassVisualEnabled && rootHazeState != null
+    val miniShape = MaterialTheme.shapes.extraLarge
+    val fallbackContainer = MaterialTheme.colorScheme.surfaceContainerHigh
+
     Surface(
-        tonalElevation = 8.dp,
-        shadowElevation = 8.dp,
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = if (useGlass) 0.dp else 8.dp,
+        shadowElevation = if (useGlass) 0.dp else 8.dp,
+        shape = miniShape,
+        color = if (useGlass) Color.Transparent else fallbackContainer,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
-            .border(
-                width = 0.8.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                shape = MaterialTheme.shapes.extraLarge
+            .then(
+                if (useGlass) {
+                    Modifier.zephyrGlassSurface(
+                        hazeState = rootHazeState,
+                        shape = miniShape,
+                        surfaceType = ZephyrGlassSurfaceType.BAR,
+                        tintColor = fallbackContainer,
+                        fallbackColor = fallbackContainer,
+                        borderWidth = 0.8.dp
+                    )
+                } else {
+                    Modifier.border(
+                        width = 0.8.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                        shape = miniShape
+                    )
+                }
             )
             .testTag("mini_player")
             .clickable(onClick = onOpenNowPlaying)
