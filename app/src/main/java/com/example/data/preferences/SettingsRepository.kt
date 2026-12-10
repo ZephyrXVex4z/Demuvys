@@ -77,6 +77,7 @@ import com.example.model.RatingSettings
 import com.example.model.RatingSettingsCodec
 import com.example.model.RepeatMode
 import com.example.model.ReplayGainMode
+import com.example.model.ThinkingOrbsMode
 import com.example.model.TypographySettingsCodec
 import com.example.model.TypographySystemSettings
 import com.example.model.UiDensity
@@ -125,6 +126,7 @@ class SettingsRepository(private val context: Context) {
         val PLAYER_STYLE = stringPreferencesKey("player_style")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val THINKING_ORBS_MODE = stringPreferencesKey("thinking_orbs_mode")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val GAPLESS_ENABLED = booleanPreferencesKey("gapless_enabled")
@@ -415,6 +417,7 @@ class SettingsRepository(private val context: Context) {
             playerStyle = PlayerStyle.fromKey(prefs[Keys.PLAYER_STYLE] ?: PlayerStyle.MODERN.key),
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
             glassStyle = GlassStyle.fromKey(prefs[Keys.GLASS_STYLE]) ?: GlassStyle.NORMAL,
+            thinkingOrbsMode = ThinkingOrbsMode.fromKey(prefs[Keys.THINKING_ORBS_MODE]) ?: ThinkingOrbsMode.NORMAL,
             visibleTabs = parsedTabs,
             crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
             gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
@@ -525,6 +528,12 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowBottomNavBar(show: Boolean) {
         context.zephyrDataStore.edit { it[Keys.SHOW_BOTTOM_NAV_BAR] = show }
+    }
+
+    suspend fun setThinkingOrbsMode(mode: ThinkingOrbsMode) {
+        withContext(Dispatchers.IO) {
+            context.zephyrDataStore.edit { it[Keys.THINKING_ORBS_MODE] = mode.key }
+        }
     }
 
     suspend fun setViewMode(mode: ViewMode) {
@@ -1086,6 +1095,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PLAYER_STYLE] = s.playerStyle.key
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
             prefs[Keys.GLASS_STYLE] = s.glassStyle.key
+            prefs[Keys.THINKING_ORBS_MODE] = s.thinkingOrbsMode.key
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }
             prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
             prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled

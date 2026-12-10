@@ -42,8 +42,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
@@ -75,8 +77,10 @@ import com.example.model.Song
 import com.example.model.UserSettings
 import com.example.ui.components.CapabilityDeveloperInspectorCard
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.OrbState
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.SupportedFormatsInfoDialog
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -530,9 +534,10 @@ internal fun LibrarySettingsSubscreen(
                 .testTag("settings_reset_non_playable_button")
         ) {
             if (isResettingPlayability) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp)
+                ThinkingOrb(
+                    state = OrbState.SHAPING,
+                    size = 18.dp,
+                    active = true
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Re-evaluando canciones...")
@@ -1086,7 +1091,18 @@ internal fun BetaLabSettingsSubscreen(
                         )
                     }
                     if (isAnalyzingLufs) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ThinkingOrb(
+                                state = OrbState.SOLVING,
+                                size = 24.dp,
+                                active = true
+                            )
+                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                        }
                     }
                     offlineLufsReport?.let { rep ->
                         Surface(
@@ -1310,6 +1326,8 @@ internal fun BetaLabSettingsSubscreen(
         settingsViewModel = settingsViewModel
     )
 
+    ThinkingOrbsLabGallerySection()
+
     if (canDevTools) {
         CapabilityDeveloperInspectorCard(
             capabilities = capabilities,
@@ -1334,6 +1352,126 @@ internal fun BetaLabSettingsSubscreen(
                 Text("Abrir visor de logs en tiempo real")
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ThinkingOrbsLabGallerySection() {
+    var selectedState by remember { mutableStateOf(OrbState.WORKING) }
+    var orbSizeDp by remember { mutableFloatStateOf(36f) }
+    var speedMultiplier by remember { mutableFloatStateOf(1f) }
+    var useDeterminate by remember { mutableStateOf(false) }
+    var determinateProgress by remember { mutableFloatStateOf(0.65f) }
+    var audioLevel by remember { mutableFloatStateOf(0.55f) }
+    var useCustomColor by remember { mutableStateOf(false) }
+    var testTimeout by remember { mutableStateOf(false) }
+
+    SettingsSectionCard(
+        title = "Galería Thinking Orbs (Zephyr Lab)",
+        modifier = Modifier.testTag("lab_thinking_orbs_gallery")
+    ) {
+        Text(
+            text = "Previsualiza los 9 estados animados sobre el reloj compartido con drawWithCache.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+        ) {
+            ThinkingOrb(
+                state = selectedState,
+                size = orbSizeDp.dp,
+                progress = if (useDeterminate) determinateProgress else null,
+                label = selectedState.displayName,
+                active = true,
+                audioLevel = audioLevel,
+                speedMultiplier = speedMultiplier,
+                colorOverride = if (useCustomColor) Color(0xFF00E5FF) else null,
+                maxIndeterminateMs = if (testTimeout) 1500L else 0L,
+                onRetry = if (testTimeout) {
+                    { testTimeout = false }
+                } else null,
+                modifier = Modifier.testTag("lab_thinking_orb_stage")
+            )
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OrbState.entries.forEach { state ->
+                FilterChip(
+                    selected = selectedState == state,
+                    onClick = { selectedState = state },
+                    label = { Text(state.displayName) },
+                    modifier = Modifier.testTag("lab_orb_state_${state.key}")
+                )
+            }
+        }
+
+        Text("Tamaño: ${orbSizeDp.roundToInt()} dp", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(20, 28, 40, 52).forEach { dpVal ->
+                FilterChip(
+                    selected = orbSizeDp.roundToInt() == dpVal,
+                    onClick = { orbSizeDp = dpVal.toFloat() },
+                    label = { Text("${dpVal} dp") }
+                )
+            }
+        }
+
+        Text(
+            text = "Velocidad: ${String.format(Locale.US, "%.2fx", speedMultiplier)}",
+            style = MaterialTheme.typography.labelMedium
+        )
+        Slider(
+            value = speedMultiplier,
+            onValueChange = { speedMultiplier = it.coerceIn(0.4f, 2.2f) },
+            valueRange = 0.4f..2.2f
+        )
+
+        if (selectedState == OrbState.LISTENING) {
+            Text(
+                text = "Nivel de audio simulado: ${(audioLevel * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium
+            )
+            Slider(
+                value = audioLevel,
+                onValueChange = { audioLevel = it.coerceIn(0f, 1f) },
+                valueRange = 0f..1f
+            )
+        }
+
+        SettingSwitchRow(
+            title = "Progreso determinado (anillo)",
+            subtitle = "Muestra el anillo de porcentaje sobre el estado seleccionado",
+            checked = useDeterminate,
+            onCheckedChange = { useDeterminate = it }
+        )
+        if (useDeterminate) {
+            Slider(
+                value = determinateProgress,
+                onValueChange = { determinateProgress = it.coerceIn(0f, 1f) },
+                valueRange = 0f..1f
+            )
+        }
+
+        SettingSwitchRow(
+            title = "Color de acento personalizado",
+            subtitle = "Aplica colorOverride cian sobre la paleta Material 3",
+            checked = useCustomColor,
+            onCheckedChange = { useCustomColor = it }
+        )
+
+        SettingSwitchRow(
+            title = "Probar timeout + Reintentar (1.5 s)",
+            subtitle = "Simula bloqueo indeterminado hasta mostrar botón de reintento",
+            checked = testTimeout,
+            onCheckedChange = { testTimeout = it }
+        )
     }
 }
 
@@ -1820,9 +1958,10 @@ internal fun AboutSettingsSubscreenContent(
                     .testTag("about_check_updates_now_button")
             ) {
                 if (appUpdateUiState.isChecking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
+                    ThinkingOrb(
+                        state = OrbState.CONNECTING,
+                        size = 18.dp,
+                        active = true
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Buscando...")

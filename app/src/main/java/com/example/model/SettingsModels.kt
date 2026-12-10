@@ -115,6 +115,21 @@ enum class GlassStyle(val key: String, val label: String, val description: Strin
     }
 }
 
+enum class ThinkingOrbsMode(val key: String, val label: String) {
+    NORMAL("normal", "Normal"),
+    REDUCED("reduced", "Reducido"),
+    OFF("off", "Desactivado");
+
+    companion object {
+        fun fromKey(key: String?): ThinkingOrbsMode? = when (key?.trim()?.lowercase()) {
+            "normal", "on", "full", "default" -> NORMAL
+            "reduced", "reducido", "low", "bajo" -> REDUCED
+            "off", "none", "desactivado" -> OFF
+            else -> null
+        }
+    }
+}
+
 enum class PlayerStyle(val key: String, val label: String) {
     MODERN("modern", "Moderno"),
     VINYL("vinyl", "Vinilo giratorio"),
@@ -812,6 +827,7 @@ data class UserSettings(
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val glassStyle: GlassStyle = GlassStyle.NORMAL,
+    val thinkingOrbsMode: ThinkingOrbsMode = ThinkingOrbsMode.NORMAL,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),
     val crossfadeSeconds: Int = 0,
     val gaplessEnabled: Boolean = true,

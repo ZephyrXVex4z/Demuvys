@@ -52,6 +52,8 @@ import com.example.model.LastFmScrobbleSource
 import com.example.model.LastFmServerPreset
 import com.example.model.ONLINE_RATINGS_ATTRIBUTION_NOTICE
 import com.example.model.UserSettings
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.text.SimpleDateFormat
@@ -373,7 +375,18 @@ internal fun LastFmSettingsSubscreen(
             )
         }
         if (isSyncing) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ThinkingOrb(
+                    state = OrbState.CONNECTING,
+                    size = 22.dp,
+                    active = true
+                )
+                LinearProgressIndicator(modifier = Modifier.weight(1f))
+            }
         }
         Button(
             onClick = { settingsViewModel.syncLastFmQueueNow() },
@@ -715,10 +728,22 @@ internal fun LastFmSettingsSubscreen(
 
         if (onlineRefreshProgress.isRunning) {
             Spacer(modifier = Modifier.height(4.dp))
-            LinearProgressIndicator(
-                progress = { onlineRefreshProgress.progressFraction },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                ThinkingOrb(
+                    state = OrbState.CONNECTING,
+                    size = 22.dp,
+                    progress = onlineRefreshProgress.progressFraction,
+                    active = true
+                )
+                LinearProgressIndicator(
+                    progress = { onlineRefreshProgress.progressFraction },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Text(
                 text = onlineRefreshProgress.message.ifBlank {
                     "Actualizando ${onlineRefreshProgress.processed}/${onlineRefreshProgress.total}..."

@@ -83,10 +83,11 @@ fun CastRouteIconButton(
         if (castState.connectionStatus == CastConnectionStatus.CONNECTING ||
             castState.connectionStatus == CastConnectionStatus.RECONNECTING
         ) {
-            CircularProgressIndicator(
-                strokeWidth = 2.dp,
-                color = activeTint,
-                modifier = Modifier.size(20.dp)
+            ThinkingOrb(
+                state = OrbState.CONNECTING,
+                size = 22.dp,
+                colorOverride = activeTint,
+                active = true
             )
         } else {
             AppVectorIcon(
@@ -189,12 +190,24 @@ fun CastStatusAndDspNoticeBanner(
                     }
                 }
             } else if (castState.isTranscoding) {
-                Text(
-                    text = castState.transcodeProgressLabel ?: "Transcodificando audio para Cast (BETA)...",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.WORKING,
+                        size = 22.dp,
+                        active = true
+                    )
+                    Text(
+                        text = castState.transcodeProgressLabel ?: "Transcodificando audio para Cast (BETA)...",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
                 Row(
@@ -396,7 +409,11 @@ fun CastDevicePickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(vertical = 8.dp)
                 ) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    ThinkingOrb(
+                        state = OrbState.SEARCHING,
+                        size = 22.dp,
+                        active = true
+                    )
                     Text(
                         text = "Buscando dispositivos en la red Wi-Fi...",
                         style = MaterialTheme.typography.bodySmall,

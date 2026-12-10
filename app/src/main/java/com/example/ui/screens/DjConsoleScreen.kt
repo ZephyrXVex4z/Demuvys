@@ -83,6 +83,8 @@ import com.example.model.Song
 import com.example.ui.components.BetaFeatureWarningDialog
 import com.example.ui.components.DjBadgePill
 import com.example.ui.components.DjBeatGridWaveform
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.components.DjCrossfaderBar
 import com.example.ui.components.DjRotaryKnob
 import com.example.ui.components.DjTurntablePlatter
@@ -789,7 +791,18 @@ private fun DeckConsolePanel(
             }
 
             if (deck.isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.SOLVING,
+                        size = 22.dp,
+                        active = true
+                    )
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                }
                 deck.loadMessage?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = accentColor)
                 }

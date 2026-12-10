@@ -80,11 +80,13 @@ import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
 import com.example.ui.components.OnlineRatingsSectionCard
+import com.example.ui.components.OrbState
 import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SquareImageCropDialog
 import com.example.ui.components.StabilityBadge
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.components.buildDetailStatsLine
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.LibraryViewModel
@@ -736,10 +738,23 @@ private fun PlaylistMixedControlsCard(
 
             if (autoMixProgress != null) {
                 val (cur, total) = autoMixProgress
-                LinearProgressIndicator(
-                    progress = { (cur.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+                val frac = (cur.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.COMPOSING,
+                        size = 22.dp,
+                        progress = frac,
+                        active = true
+                    )
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Text(
                     text = autoMixStatusText ?: "Analizando pistas ($cur/$total)...",
                     style = MaterialTheme.typography.labelSmall,
@@ -763,10 +778,23 @@ private fun PlaylistMixedControlsCard(
                         Text("Cancelar")
                     }
                 }
-                LinearProgressIndicator(
-                    progress = { mixRenderState.progress.coerceIn(0f, 1f) },
+                val renderFrac = mixRenderState.progress.coerceIn(0f, 1f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.WORKING,
+                        size = 22.dp,
+                        progress = renderFrac,
+                        active = true
+                    )
+                    LinearProgressIndicator(
+                        progress = { renderFrac },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             } else if (!mixRenderState.completedPathOrUri.isNullOrBlank()) {
                 Text(
                     text = "Mezcla exportada: ${mixRenderState.completedPathOrUri}",

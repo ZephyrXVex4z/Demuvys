@@ -68,6 +68,8 @@ import com.example.data.explorer.ExplorerRootKind
 import com.example.model.AppIcon
 import com.example.model.ExplorerRecentEntry
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -442,7 +444,14 @@ fun FileExplorerScreen(
                 )
             } else if (uiState.isLoading) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    ThinkingOrb(
+                        state = OrbState.SHAPING,
+                        size = 40.dp,
+                        label = "Cargando archivos...",
+                        active = true,
+                        maxIndeterminateMs = 15_000L,
+                        onRetry = { viewModel.refreshCurrentDirectory() }
+                    )
                 }
             } else if (uiState.errorMessage != null) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

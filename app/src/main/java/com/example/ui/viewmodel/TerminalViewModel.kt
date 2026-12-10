@@ -14,6 +14,7 @@ import com.example.model.CustomTerminalCommandDef
 import com.example.model.ZephyrMacro
 import com.example.terminal.CommandResult
 import com.example.terminal.ExperimentalTerminalCommands
+import com.example.terminal.OrbPreviewRequest
 import com.example.terminal.SensitiveOpNotice
 import com.example.terminal.TerminalEngine
 import com.example.terminal.TerminalLine
@@ -70,6 +71,7 @@ class TerminalViewModel(
 
     val lines: StateFlow<List<TerminalLine>> = terminalEngine.lines
     val history: StateFlow<List<String>> = terminalEngine.history
+    val orbPreview: StateFlow<OrbPreviewRequest?> = terminalEngine.orbPreview
     val liveLogs: StateFlow<List<ZephyrLogEntry>> = logManager.liveLogs
     val persistedErrorLogs: StateFlow<List<ZephyrLogEntry>> = logManager.persistedErrorLogs
 
@@ -471,5 +473,9 @@ class TerminalViewModel(
 
     fun clearStatusFeedback() {
         _statusFeedback.value = null
+    }
+
+    fun dismissOrbPreview() {
+        terminalEngine.setOrbPreview(null)
     }
 }

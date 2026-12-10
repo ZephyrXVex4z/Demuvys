@@ -48,6 +48,7 @@ import com.example.model.AudioDiagnosticsReport
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CastSettingsCodec
+import com.example.model.ThinkingOrbsMode
 import com.example.model.CastStreamingQuality
 import com.example.model.CastTranscodeFormat
 import com.example.model.CastUiState
@@ -436,6 +437,7 @@ class SettingsViewModel(
     fun setPlayerStyle(style: PlayerStyle) = viewModelScope.launch { settingsRepository.setPlayerStyle(style) }
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
     fun setGlassStyle(style: GlassStyle) = viewModelScope.launch { settingsRepository.setGlassStyle(style) }
+    fun setThinkingOrbsMode(mode: ThinkingOrbsMode) = viewModelScope.launch { settingsRepository.setThinkingOrbsMode(mode) }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
     fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {
         val safe = seconds.coerceIn(0, 12)

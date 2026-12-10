@@ -29,6 +29,7 @@ import com.example.logging.ZephyrLogManager
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.ZephyrMacro
 import com.example.performance.ZephyrPerformanceMonitor
+import com.example.ui.components.OrbState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,12 @@ data class TerminalLine(
     val id: Long,
     val text: String,
     val type: TerminalOutputType
+)
+
+data class OrbPreviewRequest(
+    val state: OrbState,
+    val label: String = "Vista previa: ${state.displayName}",
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 data class CommandResult(
@@ -97,7 +104,8 @@ data class CommandExecutionContext(
     val performanceMonitor: ZephyrPerformanceMonitor? = null,
     val hearingProtectionManager: HearingProtectionManager? = null,
     val appUpdateRepository: AppUpdateRepository? = null,
-    val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null
+    val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
+    val orbPreviewSetter: ((OrbState?) -> Unit)? = null
 )
 
 /**
@@ -241,6 +249,13 @@ class TerminalEngine(
     private val _history = MutableStateFlow<List<String>>(emptyList())
     val history: StateFlow<List<String>> = _history.asStateFlow()
 
+    private val _orbPreview = MutableStateFlow<OrbPreviewRequest?>(null)
+    val orbPreview: StateFlow<OrbPreviewRequest?> = _orbPreview.asStateFlow()
+
+    fun setOrbPreview(state: OrbState?) {
+        _orbPreview.value = state?.let { OrbPreviewRequest(state = it) }
+    }
+
     private val context: CommandExecutionContext by lazy {
         CommandExecutionContext(
             settingsRepository = settingsRepository,
@@ -274,7 +289,8 @@ class TerminalEngine(
             performanceMonitor = performanceMonitor,
             hearingProtectionManager = hearingProtectionManager,
             appUpdateRepository = appUpdateRepository,
-            mixedPlaylistPlaybackController = mixedPlaylistPlaybackController
+            mixedPlaylistPlaybackController = mixedPlaylistPlaybackController,
+            orbPreviewSetter = { state -> setOrbPreview(state) }
         )
     }
 

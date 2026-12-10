@@ -114,11 +114,10 @@ fun OnlineRatingsSectionCard(
                     )
                 }
                 if (isLoading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .padding(2.dp)
+                    ThinkingOrb(
+                        state = OrbState.CONNECTING,
+                        size = 22.dp,
+                        active = true
                     )
                 } else {
                     IconButton(
@@ -503,7 +502,11 @@ fun ManualOnlineMatchDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        ThinkingOrb(
+                            state = OrbState.SEARCHING,
+                            size = 20.dp,
+                            active = true
+                        )
                         Text("Buscando coincidencias...", style = MaterialTheme.typography.bodySmall)
                     }
                 }

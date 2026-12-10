@@ -38,4 +38,11 @@
     <string name="appearance_bottom_nav_desc">Navega con el menú lateral (deslizando desde el borde izquierdo o botón de menú) o reactiva la barra inferior.</string>
     <string name="appearance_bottom_nav_hidden">Oculta (por defecto)</string>
     <string name="appearance_bottom_nav_visible">Visible</string>
+    <string name="appearance_thinking_orbs_title">Orbes animados</string>
+    <string name="appearance_thinking_orbs_desc">Indicadores Thinking Orbs de actividad, búsqueda y procesamiento optimizados para 60 fps.</string>
+    <string name="thinking_orbs_mode_normal">Normal</string>
+    <string name="thinking_orbs_mode_reduced">Reducido</string>
+    <string name="thinking_orbs_mode_off">Desactivado</string>
+    <string name="thinking_orbs_timeout">Tiempo agotado</string>
+    <string name="thinking_orbs_retry">Reintentar</string>
 </resources>

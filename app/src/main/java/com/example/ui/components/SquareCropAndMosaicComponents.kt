@@ -437,7 +437,12 @@ fun SquareImageCropDialog(
                                 .aspectRatio(1f),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator()
+                            ThinkingOrb(
+                                state = OrbState.SHAPING,
+                                size = 40.dp,
+                                label = "Cargando imagen...",
+                                active = true
+                            )
                         }
                     }
                     else -> {

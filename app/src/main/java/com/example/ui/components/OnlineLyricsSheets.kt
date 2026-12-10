@@ -203,7 +203,18 @@ fun OnlineLyricsSearchSheet(
             }
 
             if (isSearching) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.SEARCHING,
+                        size = 24.dp,
+                        active = true
+                    )
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                }
             }
 
             if (!errorMessage.isNullOrBlank()) {
@@ -565,7 +576,18 @@ fun SavedLyricsManagerSheet(
                     }
 
                     if (isBatchImportingLyrics) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ThinkingOrb(
+                                state = OrbState.SHAPING,
+                                size = 24.dp,
+                                active = true
+                            )
+                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                        }
                     }
 
                     if (bulkProgress.isRunning || bulkProgress.finished) {
@@ -573,10 +595,22 @@ fun SavedLyricsManagerSheet(
                             (bulkProgress.processed.toFloat() / bulkProgress.total.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                         if (bulkProgress.isRunning) {
-                            LinearProgressIndicator(
-                                progress = { frac },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()
-                            )
+                            ) {
+                                ThinkingOrb(
+                                    state = OrbState.SHAPING,
+                                    size = 24.dp,
+                                    progress = frac,
+                                    active = true
+                                )
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                         if (bulkProgress.statusMessage.isNotBlank()) {
                             Text(

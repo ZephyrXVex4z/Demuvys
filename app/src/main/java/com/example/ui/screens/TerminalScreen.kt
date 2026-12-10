@@ -60,6 +60,7 @@ import com.example.ui.components.MacrosAndCustomCommandsPanel
 import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SensitiveOperationPermissionDialog
 import com.example.ui.components.StabilityBadge
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.components.ZxScriptEditorPanel
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -131,6 +132,7 @@ fun TerminalScreen(
     val configSnapshots by terminalViewModel.configSnapshots.collectAsStateWithLifecycle()
     val pendingSensitiveAction by terminalViewModel.pendingSensitiveAction.collectAsStateWithLifecycle()
     val statusFeedback by terminalViewModel.statusFeedback.collectAsStateWithLifecycle()
+    val orbPreview by terminalViewModel.orbPreview.collectAsStateWithLifecycle()
 
     val availableTabs = remember(canScripts, canMacros, canLogs) {
         buildList {
@@ -302,6 +304,52 @@ fun TerminalScreen(
                     )
                     TextButton(onClick = { terminalViewModel.clearStatusFeedback() }) {
                         Text("OK")
+                    }
+                }
+            }
+        }
+
+        orbPreview?.let { preview ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("terminal_orb_preview_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    ThinkingOrb(
+                        state = preview.state,
+                        size = 34.dp,
+                        active = true,
+                        modifier = Modifier.testTag("terminal_orb_preview_indicator")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = preview.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = "${preview.state.a11yDescription} (orb preview clear para cerrar)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    IconButton(
+                        onClick = { terminalViewModel.dismissOrbPreview() },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("terminal_orb_preview_close")
+                    ) {
+                        AppVectorIcon(AppIcon.CLOSE, contentDescription = "Cerrar vista previa del orbe")
                     }
                 }
             }

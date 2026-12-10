@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppIcon
 import com.example.model.LastFmPeriod
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -331,7 +333,20 @@ fun LastFmActivityScreen(
                 )
             )
             if (activityState.loading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.CONNECTING,
+                        size = 22.dp,
+                        active = true
+                    )
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -633,7 +648,21 @@ fun LastFmDiscoverScreen(
                 )
             )
             if (discoverState.loading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    ThinkingOrb(
+                        state = OrbState.COMPOSING,
+                        size = 22.dp,
+                        label = "Buscando artistas y pistas similares...",
+                        active = true
+                    )
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                }
             }
         }
     }

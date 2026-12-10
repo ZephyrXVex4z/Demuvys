@@ -22,10 +22,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import com.example.model.AnimationLevel
 import com.example.model.EffectsLevel
+import com.example.model.ThinkingOrbsMode
 
 val LocalAnimationLevel = staticCompositionLocalOf { AnimationLevel.NORMAL }
 val LocalEffectsLevel = staticCompositionLocalOf { EffectsLevel.MAX }
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
+val LocalThinkingOrbsMode = staticCompositionLocalOf { ThinkingOrbsMode.NORMAL }
 
 /**
  * Ajusta automáticamente el nivel de efectos en dispositivos con poca RAM para conservar 60 fps.

@@ -130,7 +130,11 @@ fun LastFmInfoCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    ThinkingOrb(
+                        state = OrbState.CONNECTING,
+                        size = 20.dp,
+                        active = true
+                    )
                     Text(
                         text = "Cargando información de Last.fm...",
                         style = MaterialTheme.typography.bodySmall,

@@ -86,6 +86,7 @@ import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.Song
 import com.example.model.SongSwipeAction
+import com.example.model.ThinkingOrbsMode
 import com.example.model.UiDensity
 import com.example.model.UserSettings
 import com.example.model.ViewMode
@@ -95,6 +96,8 @@ import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.IconCustomizationSection
 import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.components.LyricsProvidersContent
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.components.TypographySettingsSection
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -128,7 +131,7 @@ internal enum class SettingsCategory(
     APPEARANCE(
         id = "appearance",
         title = "Temas y apariencia",
-        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque barra navegacion inferior menu lateral",
+        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque barra navegacion inferior menu lateral orbes animados thinking orbs",
         icon = AppIcon.PALETTE
     ),
     PLAYER_ANIM(
@@ -170,7 +173,7 @@ internal enum class SettingsCategory(
     BETA_LAB(
         id = "beta_lab",
         title = "BETA / Experimental",
-        keywords = "lab lufs bs1770 convolver ir wav visualizador plugins beta logs errores snapshots",
+        keywords = "lab lufs bs1770 convolver ir wav visualizador plugins beta logs errores snapshots thinking orbs galeria",
         icon = AppIcon.SCIENCE
     ),
     SERVICES(
@@ -433,6 +436,45 @@ internal fun AppearanceSettingsSubscreen(
                 label = { Text(stringResource(R.string.appearance_bottom_nav_visible)) },
                 modifier = Modifier.testTag("bottom_bar_visible_chip")
             )
+        }
+    }
+
+    SettingsSectionCard(title = stringResource(R.string.appearance_thinking_orbs_title)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ThinkingOrb(
+                state = OrbState.COMPOSING,
+                size = 30.dp,
+                active = false,
+                modifier = Modifier.testTag("appearance_thinking_orbs_preview")
+            )
+            Text(
+                text = stringResource(R.string.appearance_thinking_orbs_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThinkingOrbsMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.thinkingOrbsMode == mode,
+                    onClick = { settingsViewModel.setThinkingOrbsMode(mode) },
+                    label = {
+                        Text(
+                            when (mode) {
+                                ThinkingOrbsMode.NORMAL -> stringResource(R.string.thinking_orbs_mode_normal)
+                                ThinkingOrbsMode.REDUCED -> stringResource(R.string.thinking_orbs_mode_reduced)
+                                ThinkingOrbsMode.OFF -> stringResource(R.string.thinking_orbs_mode_off)
+                            }
+                        )
+                    },
+                    modifier = Modifier.testTag("thinking_orbs_mode_${mode.key}")
+                )
+            }
         }
     }
 

@@ -73,6 +73,8 @@ import com.example.model.AppIcon
 import com.example.model.MixTransitionEffect
 import com.example.model.Song
 import com.example.ui.components.DjBadgePill
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.ui.components.StabilityBadge
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
@@ -273,7 +275,18 @@ fun DjMixBuilderSheet(
                         }
 
                         if (!autoDjStatus.isNullOrBlank()) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ThinkingOrb(
+                                    state = OrbState.COMPOSING,
+                                    size = 22.dp,
+                                    active = true
+                                )
+                                LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            }
                             Text(
                                 text = autoDjStatus.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
@@ -363,10 +376,22 @@ fun DjMixBuilderSheet(
                         }
 
                         if (renderState.isRendering || renderState.progress > 0f) {
-                            LinearProgressIndicator(
-                                progress = { renderState.progress.coerceIn(0f, 1f) },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()
-                            )
+                            ) {
+                                ThinkingOrb(
+                                    state = OrbState.WORKING,
+                                    size = 24.dp,
+                                    progress = renderState.progress.coerceIn(0f, 1f),
+                                    active = renderState.isRendering
+                                )
+                                LinearProgressIndicator(
+                                    progress = { renderState.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                         renderState.completedPathOrUri?.let { path ->
                             Text(

@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -254,10 +255,22 @@ fun AppUpdateAvailableDialog(
                             when {
                                 downloadState.isDownloading -> {
                                     val pct = (downloadState.progressFraction * 100f).toInt().coerceIn(0, 100)
-                                    LinearProgressIndicator(
-                                        progress = { downloadState.progressFraction },
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.fillMaxWidth()
-                                    )
+                                    ) {
+                                        ThinkingOrb(
+                                            state = OrbState.WORKING,
+                                            size = 24.dp,
+                                            progress = if (downloadState.isVerifying) null else downloadState.progressFraction,
+                                            active = true
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { downloadState.progressFraction },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                     Text(
                                         text = if (downloadState.isVerifying) {
                                             "Verificando integridad SHA-256..."

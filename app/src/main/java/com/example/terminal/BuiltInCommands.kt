@@ -27,8 +27,10 @@ import com.example.model.LyricsWordEffect
 import com.example.model.OnlineLyricsMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
+import com.example.model.ThinkingOrbsMode
 import com.example.model.UiDensity
 import com.example.model.ViewMode
+import com.example.ui.components.OrbState
 import kotlinx.coroutines.flow.first
 
 /**
@@ -72,6 +74,7 @@ object BuiltInCommands {
         registry.register(CastTerminalCommand())
         registry.register(SafeVolumeTerminalCommand())
         registry.register(UpdateTerminalCommand())
+        registry.register(OrbCommand())
         TransitionTerminalCommands.registerAll(registry)
     }
 
@@ -85,7 +88,7 @@ object BuiltInCommands {
                 "about", "license", "update", "transition", "mix", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "perf", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
-                "eq", "lyrics", "ui", "tabs", "crossfade", "script", "scan"
+                "eq", "lyrics", "ui", "orb", "tabs", "crossfade", "script", "scan"
             )
 
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
@@ -1053,6 +1056,61 @@ object BuiltInCommands {
                     CommandResult("Barra de navegación inferior ${if (on) "visible" else "oculta (por defecto)"}.")
                 }
                 else -> CommandResult("Opción UI desconocida '$sub'.", isError = true)
+            }
+        }
+    }
+
+    private class OrbCommand : TerminalCommand {
+        override val name = "orb"
+        override val syntax = "orb <mode <normal|reduced|off> | preview <estado|clear> | status>"
+        override val description = "Configura el modo de Thinking Orbs o previsualiza cualquier estado animado en pantalla."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf("mode", "preview", "status").filter { it.startsWith(args[0].lowercase()) }
+            2 -> when (args[0].lowercase()) {
+                "mode" -> listOf("normal", "reduced", "off").filter { it.startsWith(args[1].lowercase()) }
+                "preview" -> (OrbState.entries.map { it.key } + "clear")
+                    .filter { it.startsWith(args[1].lowercase()) }
+                else -> emptyList()
+            }
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val sub = args.firstOrNull()?.lowercase() ?: "status"
+            return when (sub) {
+                "status" -> {
+                    val mode = ctx.settingsRepository.getCurrentSettings().thinkingOrbsMode
+                    val states = OrbState.entries.joinToString(", ") { it.key }
+                    CommandResult("Orbes animados: ${mode.label} (${mode.key}). Estados: $states")
+                }
+                "mode" -> {
+                    val raw = args.getOrNull(1)
+                        ?: return CommandResult("Uso: orb mode <normal|reduced|off>", isError = true)
+                    val mode = ThinkingOrbsMode.fromKey(raw)
+                        ?: return CommandResult("Modo inválido '$raw'. Usa: normal, reduced u off.", isError = true)
+                    ctx.settingsRepository.setThinkingOrbsMode(mode)
+                    CommandResult("Orbes animados cambiados a: ${mode.label} (${mode.key}).")
+                }
+                "preview" -> {
+                    val raw = args.getOrNull(1)?.lowercase()
+                        ?: return CommandResult(
+                            "Uso: orb preview <${OrbState.entries.joinToString("|") { it.key }}|clear>",
+                            isError = true
+                        )
+                    if (raw == "clear" || raw == "off" || raw == "none" || raw == "limpiar") {
+                        ctx.orbPreviewSetter?.invoke(null)
+                        return CommandResult("Vista previa de Thinking Orb cerrada.")
+                    }
+                    val state = OrbState.fromKey(raw)
+                        ?: return CommandResult(
+                            "Estado desconocido '$raw'. Válidos: ${OrbState.entries.joinToString(", ") { it.key }}.",
+                            isError = true
+                        )
+                    ctx.orbPreviewSetter?.invoke(state)
+                    CommandResult("Mostrando Thinking Orb '${state.displayName}' (${state.key}).")
+                }
+                else -> CommandResult("Uso: $syntax", isError = true)
             }
         }
     }

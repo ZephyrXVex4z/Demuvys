@@ -103,6 +103,8 @@ import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.CollectionCommunitySort
+import com.example.ui.components.OrbState
+import com.example.ui.components.ThinkingOrb
 import com.example.model.CommunityRatingFilter
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab
@@ -353,12 +355,31 @@ fun LibraryScreen(
                     }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "MuZicBit",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                val showIdleBreathing = !playbackState.isPlaying &&
+                    !scanState.isScanning &&
+                    searchQuery.isBlank() &&
+                    !isDetailOpen &&
+                    !selectionMode &&
+                    activeTab != LibraryTab.NOW_PLAYING
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "MuZicBit",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    if (showIdleBreathing) {
+                        ThinkingOrb(
+                            state = OrbState.BREATHING,
+                            size = 16.dp,
+                            active = true,
+                            modifier = Modifier.testTag("library_idle_breathing_orb")
+                        )
+                    }
+                }
                 Text(
                     text = if (canTechInfo) "$songCount pistas • Hi-Res" else "$songCount pistas locales",
                     style = MaterialTheme.typography.labelSmall,
@@ -564,7 +585,18 @@ fun LibraryScreen(
                 value = searchQuery,
                 onValueChange = { libraryViewModel.setSearchQuery(it) },
                 placeholder = { Text("Buscar canción, artista o álbum...") },
-                leadingIcon = { AppVectorIcon(AppIcon.SEARCH, null) },
+                leadingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        ThinkingOrb(
+                            state = OrbState.SEARCHING,
+                            size = 20.dp,
+                            active = true,
+                            modifier = Modifier.testTag("library_search_orb")
+                        )
+                    } else {
+                        AppVectorIcon(AppIcon.SEARCH, null)
+                    }
+                },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { libraryViewModel.setSearchQuery("") }) {
@@ -590,9 +622,15 @@ fun LibraryScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    ThinkingOrb(
+                        state = OrbState.SHAPING,
+                        size = 22.dp,
+                        active = true,
+                        modifier = Modifier.testTag("library_scan_orb")
+                    )
                     Text(
                         text = "Escaneando: ${scanState.currentFolder}",
                         style = MaterialTheme.typography.labelMedium,

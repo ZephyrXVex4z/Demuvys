@@ -37,8 +37,10 @@ import com.example.model.FontStyle
 import com.example.model.GlassStyle
 import com.example.model.IconCustomizationSettings
 import com.example.model.PerformanceMode
+import com.example.model.ThinkingOrbsMode
 import com.example.model.UserSettings
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.ProvideThinkingOrbClock
 import com.example.ui.icons.LocalIconPack
 import com.example.ui.icons.LocalIconSettings
 
@@ -169,6 +171,10 @@ fun ZephyrTheme(
     val scaledDensity = Density(density = currentDensity.density, fontScale = effectiveFontScale)
 
     val effectiveGlassStyle = if (fullCustomization) settings.glassStyle else GlassStyle.SUBTLE
+    val effectiveOrbsMode = settings.thinkingOrbsMode
+    val forceCap30Fps = settings.zephyrLab.performanceMode == PerformanceMode.LOW ||
+        effectiveEffectsLevel == EffectsLevel.BALANCED ||
+        effectiveAnimLevel == AnimationLevel.REDUCED
 
     CompositionLocalProvider(
         LocalUserSettings provides settings,
@@ -176,6 +182,7 @@ fun ZephyrTheme(
         LocalAnimationLevel provides effectiveAnimLevel,
         LocalEffectsLevel provides effectiveEffectsLevel,
         LocalHapticsEnabled provides effectiveHaptics,
+        LocalThinkingOrbsMode provides effectiveOrbsMode,
         LocalGlassStyle provides effectiveGlassStyle,
         LocalIconSettings provides effectiveIconSettings,
         LocalIconPack provides effectiveIconPack,
@@ -183,16 +190,18 @@ fun ZephyrTheme(
         LocalFontResolver provides ZephyrFontResolver,
         LocalDensity provides scaledDensity
     ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = buildZephyrTypography(
-                fontStyle = effectiveFontStyle,
-                typography = settings.typography,
-                advancedZonesEnabled = typographyAdvanced
-            ),
-            shapes = shapes,
-            content = content
-        )
+        ProvideThinkingOrbClock(capTo30Fps = forceCap30Fps) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = buildZephyrTypography(
+                    fontStyle = effectiveFontStyle,
+                    typography = settings.typography,
+                    advancedZonesEnabled = typographyAdvanced
+                ),
+                shapes = shapes,
+                content = content
+            )
+        }
     }
 }
 

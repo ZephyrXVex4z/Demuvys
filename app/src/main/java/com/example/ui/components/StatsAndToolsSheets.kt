@@ -580,7 +580,13 @@ fun LibraryToolsSheet(
                     enabled = !isAnalyzing
                 ) {
                     if (isAnalyzing) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        ThinkingOrb(
+                            state = OrbState.SOLVING,
+                            size = 18.dp,
+                            active = true,
+                            maxIndeterminateMs = 30_000L,
+                            onRetry = { libraryViewModel.runHealthCheck() }
+                        )
                     } else {
                         AppVectorIcon(AppIcon.REFRESH, null, size = 18.dp)
                     }
