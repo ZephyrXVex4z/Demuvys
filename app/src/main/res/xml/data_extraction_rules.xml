@@ -6,8 +6,16 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="muzicbit_lastfm_secure_prefs.xml"/>
+        <exclude domain="sharedpref" path="muzicbit_ai_secure_prefs.xml"/>
+        <exclude domain="file" path="ai/catalog.json"/>
+        <exclude domain="file" path="ai/catalog.json.tmp"/>
+        <exclude domain="file" path="ai/chat_history.json"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="muzicbit_lastfm_secure_prefs.xml"/>
+        <exclude domain="sharedpref" path="muzicbit_ai_secure_prefs.xml"/>
+        <exclude domain="file" path="ai/catalog.json"/>
+        <exclude domain="file" path="ai/catalog.json.tmp"/>
+        <exclude domain="file" path="ai/chat_history.json"/>
     </device-transfer>
 </data-extraction-rules>

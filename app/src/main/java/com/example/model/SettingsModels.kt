@@ -858,6 +858,7 @@ data class UserSettings(
     val hearingProtection: HearingProtectionSettings = HearingProtectionSettings(),
     val appUpdate: AppUpdateSettings = AppUpdateSettings(),
     val transition: TransitionSettings = TransitionSettings(),
+    val aiAssistant: AiAssistantSettings = AiAssistantSettings(),
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false
 ) {

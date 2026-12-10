@@ -1,6 +1,7 @@
 package com.example.terminal
 
 import android.content.Context
+import com.example.ai.AiAssistantRepository
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.HearingProtectionManager
 import com.example.audio.PlaybackController
@@ -34,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -105,7 +107,8 @@ data class CommandExecutionContext(
     val hearingProtectionManager: HearingProtectionManager? = null,
     val appUpdateRepository: AppUpdateRepository? = null,
     val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
-    val orbPreviewSetter: ((OrbState?) -> Unit)? = null
+    val orbPreviewSetter: ((OrbState?) -> Unit)? = null,
+    val aiAssistantRepository: AiAssistantRepository? = null
 )
 
 /**
@@ -232,7 +235,8 @@ class TerminalEngine(
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
     private val hearingProtectionManager: HearingProtectionManager? = null,
     private val appUpdateRepository: AppUpdateRepository? = null,
-    private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null
+    private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
+    private val aiAssistantRepository: AiAssistantRepository? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -251,6 +255,8 @@ class TerminalEngine(
 
     private val _orbPreview = MutableStateFlow<OrbPreviewRequest?>(null)
     val orbPreview: StateFlow<OrbPreviewRequest?> = _orbPreview.asStateFlow()
+
+    val aiKeyDialogRequests: SharedFlow<Unit>? = aiAssistantRepository?.terminalKeyDialogRequests
 
     fun setOrbPreview(state: OrbState?) {
         _orbPreview.value = state?.let { OrbPreviewRequest(state = it) }
@@ -290,7 +296,8 @@ class TerminalEngine(
             hearingProtectionManager = hearingProtectionManager,
             appUpdateRepository = appUpdateRepository,
             mixedPlaylistPlaybackController = mixedPlaylistPlaybackController,
-            orbPreviewSetter = { state -> setOrbPreview(state) }
+            orbPreviewSetter = { state -> setOrbPreview(state) },
+            aiAssistantRepository = aiAssistantRepository
         )
     }
 
@@ -421,15 +428,24 @@ class TerminalEngine(
         }
 
         syncCustomCommandsNow()
-        appendLine("> $clean", TerminalOutputType.COMMAND)
-        _history.update { (it + clean).takeLast(50) }
-        logManager?.d(LogCategory.TERMINAL, "Shell", "Comando: $clean")
+        val sanitizedForLog = sanitizeSensitiveCommandForDisplay(clean)
+        appendLine("> $sanitizedForLog", TerminalOutputType.COMMAND)
+        _history.update { (it + sanitizedForLog).takeLast(50) }
+        logManager?.d(LogCategory.TERMINAL, "Shell", "Comando: $sanitizedForLog")
+
+        if (isInlineSecretAiKeySet(clean)) {
+            aiAssistantRepository?.requestTerminalSecureKeyDialog()
+            val errMsg =
+                "Por seguridad las claves API no se escriben ni guardan en la línea de comandos. Usa 'ai key set' o el diálogo seguro."
+            appendLine(errMsg, TerminalOutputType.ERROR)
+            return CommandResult(errMsg, isError = true)
+        }
 
         if (saveSnapshotIfSensitive) {
             val sensitive = inspectSensitiveForCommand(clean)
             if (sensitive.isNotEmpty()) {
                 backupManager.saveConfigSnapshot(
-                    reason = "Antes de comando sensible: ${clean.take(40)}",
+                    reason = "Antes de comando sensible: ${sanitizedForLog.take(40)}",
                     capabilityManager = capabilityManager
                 )
             }
@@ -604,5 +620,18 @@ class TerminalEngine(
 
     private fun appendLine(text: String, type: TerminalOutputType) {
         _lines.update { (it + TerminalLine(++lineCounter, text, type)).takeLast(250) }
+    }
+
+    private fun isInlineSecretAiKeySet(cleanCommand: String): Boolean {
+        val tokens = cleanCommand.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return tokens.size >= 4 &&
+            tokens[0].equals("ai", ignoreCase = true) &&
+            tokens[1].equals("key", ignoreCase = true) &&
+            tokens[2].equals("set", ignoreCase = true)
+    }
+
+    private fun sanitizeSensitiveCommandForDisplay(cleanCommand: String): String {
+        if (!isInlineSecretAiKeySet(cleanCommand)) return cleanCommand
+        return "ai key set [PROTEGIDO: clave omitida]"
     }
 }

@@ -2,6 +2,9 @@ package com.example.di
 
 import android.content.Intent
 import android.net.Uri
+import com.example.ai.AiAssistantRepository
+import com.example.ai.AiCatalogBuilder
+import com.example.ai.AiCatalogStore
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.HearingProtectionManager
 import com.example.audio.PlaybackController
@@ -16,6 +19,7 @@ import com.example.data.explorer.FileExplorerRepository
 import com.example.data.icons.IconPackManager
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
+import com.example.data.remote.AiAssistantClient
 import com.example.data.remote.AppUpdateClient
 import com.example.data.remote.DiscogsApiClient
 import com.example.data.remote.FontsourceApiClient
@@ -31,6 +35,7 @@ import com.example.data.repository.OnlineRatingsRepository
 import com.example.data.scanner.AudioTagEditor
 import com.example.data.scanner.LibraryScanner
 import com.example.data.scanner.LibraryToolsAnalyzer
+import com.example.data.security.AiCredentialStore
 import com.example.data.security.DiscogsCredentialStore
 import com.example.data.security.LastFmCredentialStore
 import java.io.File
@@ -46,6 +51,7 @@ import com.example.performance.ZephyrPerformanceMonitor
 import com.example.terminal.BuiltInCommands
 import com.example.terminal.CommandRegistry
 import com.example.terminal.TerminalEngine
+import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.DjViewModel
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.ui.viewmodel.FileExplorerViewModel
@@ -166,6 +172,13 @@ val appModule = module {
     single { MixRenderCoordinator(get()) }
     single { MixedPlaylistPlaybackController(androidContext(), get(), get(), get(), get()) }
 
+    // Asistente IA conversacional (BETA • BYOK sin claves integradas)
+    single { AiCredentialStore(androidContext()) }
+    single { AiCatalogBuilder(get()) }
+    single { AiCatalogStore(androidContext(), get(), get()) }
+    single { AiAssistantClient() }
+    single { AiAssistantRepository(androidContext(), get(), get(), get(), get(), get(), get()) }
+
     single {
         CommandRegistry().also { registry ->
             BuiltInCommands.registerAll(registry)
@@ -201,6 +214,7 @@ val appModule = module {
             hearingProtectionManager = get(),
             appUpdateRepository = get(),
             mixedPlaylistPlaybackController = get(),
+            aiAssistantRepository = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -216,7 +230,8 @@ val appModule = module {
     viewModel { FileExplorerViewModel(get(), get()) }
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
-    viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { AiAssistantViewModel(get(), get(), get()) }
 }

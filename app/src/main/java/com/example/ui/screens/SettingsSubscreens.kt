@@ -178,8 +178,8 @@ internal enum class SettingsCategory(
     ),
     SERVICES(
         id = "services",
-        title = "Servicios → Last.fm",
-        keywords = "servicios lastfm last.fm librefm scrobble actividad bio descubrir api key",
+        title = "Servicios (IA y Last.fm)",
+        keywords = "servicios asistente ia deepseek gemini openai byok api key lastfm last.fm librefm scrobble actividad bio descubrir",
         icon = AppIcon.CLOUD_SYNC
     ),
     BACKUP_DATA(

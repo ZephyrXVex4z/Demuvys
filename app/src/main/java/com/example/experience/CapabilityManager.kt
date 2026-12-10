@@ -596,6 +596,16 @@ class CapabilityManager(
                     enabledByDefault = false
                 ),
                 CapabilityDescriptor(
+                    id = CapabilityIds.AI_ASSISTANT,
+                    title = "Asistente IA conversacional (BETA)",
+                    description = "Asistente musical con tu propia clave API (DeepSeek, Gemini u OpenAI compatible) para consultar y reproducir tu biblioteca.",
+                    minimumMode = ExperienceMode.ADVANCED,
+                    stability = FeatureStability.BETA,
+                    warningMessage = com.example.model.AI_BETA_WARNING_MESSAGE,
+                    canBeDisabledIndividually = true,
+                    enabledByDefault = true
+                ),
+                CapabilityDescriptor(
                     id = CapabilityIds.DEVELOPER_TOOLS,
                     title = "Herramientas de desarrollo e inspector",
                     description = "Control individual de plugins beta, puntos de restauración de configuración e inspector.",

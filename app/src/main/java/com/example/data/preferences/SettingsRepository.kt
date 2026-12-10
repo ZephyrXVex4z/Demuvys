@@ -16,6 +16,10 @@ import com.example.model.AccentMode
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSettings
 import com.example.model.AdaptiveEqSpeed
+import com.example.model.AiAssistantSettings
+import com.example.model.AiAssistantSettingsCodec
+import com.example.model.AiUsageStats
+import com.example.model.AiUsageStatsCodec
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateSettings
@@ -262,6 +266,8 @@ class SettingsRepository(private val context: Context) {
         val EXPOSURE_STATS_JSON = stringPreferencesKey("hearing_exposure_stats_json")
         val APP_UPDATE_JSON = stringPreferencesKey("app_update_json")
         val TRANSITION_JSON = stringPreferencesKey("transition_settings_json")
+        val AI_ASSISTANT_SETTINGS_JSON = stringPreferencesKey("ai_assistant_settings_json")
+        val AI_USAGE_JSON = stringPreferencesKey("ai_usage_json")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -448,9 +454,14 @@ class SettingsRepository(private val context: Context) {
             hearingProtection = HearingProtectionCodec.decodeSettings(prefs[Keys.HEARING_PROTECTION_JSON]),
             appUpdate = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON]),
             transition = com.example.model.TransitionSettingsCodec.decode(prefs[Keys.TRANSITION_JSON]),
+            aiAssistant = AiAssistantSettingsCodec.decode(prefs[Keys.AI_ASSISTANT_SETTINGS_JSON]),
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
+    }
+
+    val aiUsageFlow: Flow<AiUsageStats> = context.zephyrDataStore.data.map { prefs ->
+        AiUsageStatsCodec.decode(prefs[Keys.AI_USAGE_JSON])
     }
 
     val exposureStatsFlow: Flow<ExposureStatsState> = context.zephyrDataStore.data.map { prefs ->
@@ -1122,6 +1133,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HEARING_PROTECTION_JSON] = HearingProtectionCodec.encodeSettings(s.hearingProtection).toString()
             prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(s.appUpdate).toString()
             prefs[Keys.TRANSITION_JSON] = com.example.model.TransitionSettingsCodec.encode(s.transition)
+            prefs[Keys.AI_ASSISTANT_SETTINGS_JSON] = AiAssistantSettingsCodec.encode(s.aiAssistant).toString()
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
@@ -1531,5 +1543,27 @@ class SettingsRepository(private val context: Context) {
             current += LyricsProviderPref(id = cleanId, enabled = defaultEnabled, priority = clamped)
         }
         setLyricsProviderPrefs(current)
+    }
+
+    // ==========================================
+    // Asistente IA (BETA - BYOK)
+    // ==========================================
+
+    suspend fun getCurrentAiUsage(): AiUsageStats =
+        aiUsageFlow.first().normalizedForNow()
+
+    suspend fun saveAiUsage(stats: AiUsageStats) {
+        val normalized = stats.normalizedForNow()
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.AI_USAGE_JSON] = AiUsageStatsCodec.encode(normalized)
+        }
+    }
+
+    suspend fun updateAiAssistantSettings(transform: (AiAssistantSettings) -> AiAssistantSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = AiAssistantSettingsCodec.decode(prefs[Keys.AI_ASSISTANT_SETTINGS_JSON])
+            val next = transform(current).normalized()
+            prefs[Keys.AI_ASSISTANT_SETTINGS_JSON] = AiAssistantSettingsCodec.encode(next).toString()
+        }
     }
 }

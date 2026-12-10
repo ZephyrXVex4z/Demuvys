@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -151,6 +152,15 @@ fun TerminalScreen(
     }
 
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showAiKeyDialog by remember { mutableStateOf(false) }
+    var aiKeyInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(terminalViewModel.aiKeyDialogRequests) {
+        terminalViewModel.aiKeyDialogRequests?.collect {
+            aiKeyInput = ""
+            showAiKeyDialog = true
+        }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(lines.size, activeTab) {
@@ -572,6 +582,57 @@ fun TerminalScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showHistorySheet = false }) { Text("Cerrar") }
+            }
+        )
+    }
+
+    if (showAiKeyDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                aiKeyInput = ""
+                showAiKeyDialog = false
+            },
+            title = { Text("Clave API del Asistente IA") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Tu clave se cifra con AndroidKeyStore AES-256-GCM y nunca se guarda en el historial de la terminal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = aiKeyInput,
+                        onValueChange = { aiKeyInput = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("terminal_ai_key_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        terminalViewModel.saveAiApiKeyFromDialog(aiKeyInput)
+                        aiKeyInput = ""
+                        showAiKeyDialog = false
+                    },
+                    modifier = Modifier.testTag("terminal_ai_key_save")
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        aiKeyInput = ""
+                        showAiKeyDialog = false
+                    }
+                ) {
+                    Text("Cancelar")
+                }
             }
         )
     }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiAssistantRepository
 import com.example.audio.AudioDeviceMonitor
 import com.example.audio.DspLiveTelemetry
 import com.example.audio.HearingProtectionManager
@@ -40,6 +41,12 @@ import com.example.experience.ExperienceSwitchResult
 import com.example.logging.ZephyrLogEntry
 import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
+import com.example.model.AiAssistantSettings
+import com.example.model.AiCatalogStatus
+import com.example.model.AiCredentialStatus
+import com.example.model.AiPricingConfig
+import com.example.model.AiProviderTestResult
+import com.example.model.AiUsageStats
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateManifest
@@ -149,7 +156,8 @@ class SettingsViewModel(
     private val castManager: ZephyrCastManager? = null,
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
     private val hearingProtectionManager: HearingProtectionManager? = null,
-    private val appUpdateRepository: AppUpdateRepository? = null
+    private val appUpdateRepository: AppUpdateRepository? = null,
+    private val aiAssistantRepository: AiAssistantRepository? = null
 ) : ViewModel() {
 
     val performanceSnapshot: StateFlow<PerformanceTelemetrySnapshot> =
@@ -163,6 +171,27 @@ class SettingsViewModel(
 
     val appUpdateUiState: StateFlow<AppUpdateUiState> =
         appUpdateRepository?.uiState ?: MutableStateFlow(AppUpdateUiState()).asStateFlow()
+
+    val aiCredentialStatus: StateFlow<AiCredentialStatus> =
+        aiAssistantRepository?.credentialStatus ?: MutableStateFlow(AiCredentialStatus()).asStateFlow()
+
+    val aiCatalogStatus: StateFlow<AiCatalogStatus> =
+        aiAssistantRepository?.catalogStatus ?: MutableStateFlow(AiCatalogStatus()).asStateFlow()
+
+    val aiUsageStats: StateFlow<AiUsageStats> =
+        aiAssistantRepository?.usageStats ?: MutableStateFlow(AiUsageStats()).asStateFlow()
+
+    val aiIsTestingConnection: StateFlow<Boolean> =
+        aiAssistantRepository?.isTestingConnection ?: MutableStateFlow(false).asStateFlow()
+
+    val aiLastTestResult: StateFlow<AiProviderTestResult?> =
+        aiAssistantRepository?.lastTestResult ?: MutableStateFlow<AiProviderTestResult?>(null).asStateFlow()
+
+    private val _aiFeedback = MutableStateFlow<String?>(null)
+    val aiFeedback: StateFlow<String?> = _aiFeedback.asStateFlow()
+
+    private val _aiPromptPreview = MutableStateFlow<String?>(null)
+    val aiPromptPreview: StateFlow<String?> = _aiPromptPreview.asStateFlow()
 
     private val _experienceSwitchResult = MutableStateFlow<ExperienceSwitchResult?>(null)
     val experienceSwitchResult: StateFlow<ExperienceSwitchResult?> = _experienceSwitchResult.asStateFlow()
@@ -1908,4 +1937,91 @@ class SettingsViewModel(
 
     fun buildUnknownSourcesSettingsIntent(): Intent? =
         appUpdateRepository?.buildUnknownSourcesSettingsIntent()
+
+    // ==========================================
+    // Asistente IA conversacional (BETA • BYOK)
+    // ==========================================
+
+    fun updateAiAssistantSettings(transform: (AiAssistantSettings) -> AiAssistantSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateAiAssistantSettings(transform)
+        }
+    }
+
+    fun updateAiPricing(pricing: AiPricingConfig) {
+        updateAiAssistantSettings { current ->
+            when (current.providerType) {
+                com.example.model.AiProviderType.DEEPSEEK -> current.copy(deepSeekPricing = pricing)
+                com.example.model.AiProviderType.GEMINI -> current.copy(geminiPricing = pricing)
+                com.example.model.AiProviderType.CUSTOM -> current.copy(customPricing = pricing)
+            }
+        }
+        _aiFeedback.value = "Tarifas estimadas actualizadas."
+    }
+
+    fun saveAiApiKey(rawKey: String): Boolean {
+        val repo = aiAssistantRepository ?: return false
+        val ok = repo.saveApiKey(rawKey)
+        _aiFeedback.value = if (ok) {
+            "Clave API guardada de forma cifrada en este dispositivo."
+        } else {
+            "Introduce una clave API válida."
+        }
+        return ok
+    }
+
+    fun clearAiApiKey() {
+        aiAssistantRepository?.clearApiKey()
+        _aiFeedback.value = "Clave API eliminada del almacén cifrado."
+    }
+
+    fun testAiConnection() {
+        val repo = aiAssistantRepository ?: return
+        viewModelScope.launch {
+            val res = repo.testConnection()
+            _aiFeedback.value = res.message
+        }
+    }
+
+    fun rebuildAiCatalogNow() {
+        val repo = aiAssistantRepository ?: return
+        viewModelScope.launch {
+            val st = repo.rebuildCatalogNow()
+            _aiFeedback.value = st.errorMessage
+                ?: "Catálogo actualizado: ${st.counts.songs} canciones, ${st.counts.albums} álbumes, ${st.counts.artists} artistas."
+        }
+    }
+
+    fun exportAiCatalogToUri(uri: Uri) {
+        val repo = aiAssistantRepository ?: return
+        viewModelScope.launch {
+            repo.exportCatalogToUri(uri)
+                .onSuccess { bytes ->
+                    _aiFeedback.value = "Catálogo exportado sin rutas ni URIs ($bytes bytes)."
+                }
+                .onFailure { err ->
+                    _aiFeedback.value = err.message ?: "No se pudo exportar el catálogo."
+                }
+        }
+    }
+
+    fun loadAiPromptPreview() {
+        val repo = aiAssistantRepository ?: return
+        viewModelScope.launch {
+            _aiPromptPreview.value = repo.buildPromptInspectionPreview().formatInspectionPreview()
+        }
+    }
+
+    fun dismissAiPromptPreview() {
+        _aiPromptPreview.value = null
+    }
+
+    fun clearAiChatHistory() {
+        aiAssistantRepository?.clearChatHistory()
+        _aiFeedback.value = "Historial de chat eliminado."
+    }
+
+    fun clearAiFeedback() {
+        _aiFeedback.value = null
+    }
 }

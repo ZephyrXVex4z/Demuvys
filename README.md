@@ -4,7 +4,7 @@
 **© 2026 Zephyr. Todos los derechos reservados.**  
 Licencia: **Software propietario, todos los derechos reservados** (distribución exclusiva desde el sitio web oficial).
 
-MuZicBit es un reproductor de música local **100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm)** (sin telemetría, cookies ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
+MuZicBit es un reproductor de música local **100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm y asistente IA)** (sin telemetría, cookies ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
 
 ---
 
@@ -87,6 +87,12 @@ MuZicBit es un reproductor de música local **100% offline salvo funciones opcio
    - **Notificación semanal opcional (desactivada por defecto)**: mediante `WorkManager`; solo solicita `POST_NOTIFICATIONS` si la activas expresamente.
    - **Instalación dentro de la app (solo modo Avanzado)**: descarga verificada contra `sizeBytes` y `sha256` en almacenamiento privado (`FileProvider`), borrando inmediatamente cualquier archivo si falla la integridad o tras completar la actualización.
    - **Terminal**: `update check on|off|now|status|url <dirección>`.
+
+9. **Asistente IA conversacional (BETA — tu propia API key)**
+   - **Cero claves incluidas y compuerta doble**: la app no incluye API keys en código, `BuildConfig`, `.env` ni secretos. Requiere activar el asistente, habilitar el acceso de red, aceptar el aviso de privacidad e introducir tu propia clave BYOK cifrada localmente con `AndroidKeyStore` AES-256-GCM (`muzicbit_ai_secure_prefs`), excluida de Auto Backup, backups `.zbk`, logs y terminal.
+   - **Proveedores configurables**: **DeepSeek** (`deepseek-v4-flash`, por defecto), **Gemini** (`gemini-3.5-flash-lite`) y endpoint **Personalizado (OpenAI compatible)** exclusivamente por HTTPS, con asistente de configuración guiado y botón **"Probar conexión"**.
+   - **Privacidad, caché y control de gasto**: índice local atómico `filesDir/ai/catalog.json` sin rutas ni URIs, inspector **"Ver exactamente lo que se enviará"**, límite diario de mensajes (`50`) y tope mensual en USD (`5.0`) con tarifas editables por 1M tokens.
+   - **Acciones locales y ThinkOrbs**: reproduce, encola, mezcla, crea playlists bajo confirmación explícita y permite deshacer (`"Deshacer"`) o detener (`"Detener"`); terminal `ai status|on|off|ask <texto>|key set|key clear|test|provider|model|context|clear|usage|catalog|orb`.
 
 ---
 

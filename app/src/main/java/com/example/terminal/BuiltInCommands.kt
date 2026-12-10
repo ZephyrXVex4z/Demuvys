@@ -76,6 +76,7 @@ object BuiltInCommands {
         registry.register(UpdateTerminalCommand())
         registry.register(OrbCommand())
         TransitionTerminalCommands.registerAll(registry)
+        AiTerminalCommand.register(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -85,7 +86,7 @@ object BuiltInCommands {
 
         override fun autocomplete(args: List<String>): List<String> =
             listOf(
-                "about", "license", "update", "transition", "mix", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
+                "ai", "about", "license", "update", "transition", "mix", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "perf", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
                 "eq", "lyrics", "ui", "orb", "tabs", "crossfade", "script", "scan"

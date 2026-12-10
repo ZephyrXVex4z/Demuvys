@@ -19,11 +19,14 @@ import com.example.terminal.SensitiveOpNotice
 import com.example.terminal.TerminalEngine
 import com.example.terminal.TerminalLine
 import com.example.terminal.ZxSandboxReport
+import com.example.ai.AiAssistantRepository
 import com.example.terminal.ZxScriptInterpreter
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -66,12 +69,14 @@ class TerminalViewModel(
     private val settingsRepository: SettingsRepository,
     private val capabilityManager: CapabilityManager,
     private val logManager: ZephyrLogManager,
-    private val backupManager: ZephyrBackupManager
+    private val backupManager: ZephyrBackupManager,
+    private val aiAssistantRepository: AiAssistantRepository? = null
 ) : ViewModel() {
 
     val lines: StateFlow<List<TerminalLine>> = terminalEngine.lines
     val history: StateFlow<List<String>> = terminalEngine.history
     val orbPreview: StateFlow<OrbPreviewRequest?> = terminalEngine.orbPreview
+    val aiKeyDialogRequests: SharedFlow<Unit>? = terminalEngine.aiKeyDialogRequests
     val liveLogs: StateFlow<List<ZephyrLogEntry>> = logManager.liveLogs
     val persistedErrorLogs: StateFlow<List<ZephyrLogEntry>> = logManager.persistedErrorLogs
 
@@ -477,5 +482,16 @@ class TerminalViewModel(
 
     fun dismissOrbPreview() {
         terminalEngine.setOrbPreview(null)
+    }
+
+    fun saveAiApiKeyFromDialog(rawKey: String): Boolean {
+        val repo = aiAssistantRepository ?: return false
+        val saved = repo.saveApiKey(rawKey)
+        _statusFeedback.value = if (saved) {
+            "Clave API guardada de forma cifrada."
+        } else {
+            "Introduce una clave API válida."
+        }
+        return saved
     }
 }

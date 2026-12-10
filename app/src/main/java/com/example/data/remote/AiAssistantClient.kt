@@ -1,0 +1,444 @@
+// Copyright © 2026 Zephyr. Todos los derechos reservados.
+package com.example.data.remote
+
+import com.example.ai.AiPromptPayload
+import com.example.model.AiAssistantSettings
+import com.example.model.AiEndpointValidator
+import com.example.model.AiProviderTestResult
+import com.example.model.AiProviderType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import kotlin.coroutines.coroutineContext
+
+data class AiProviderCompletion(
+    val rawText: String,
+    val uncachedInputTokens: Int = 0,
+    val cachedInputTokens: Int = 0,
+    val outputTokens: Int = 0
+)
+
+sealed interface AiClientResult {
+    data class Success(val completion: AiProviderCompletion) : AiClientResult
+    data class Failure(
+        val userMessage: String,
+        val httpCode: Int = 0,
+        val retryable: Boolean = false
+    ) : AiClientResult
+}
+
+interface AiProvider {
+    val type: AiProviderType
+    suspend fun complete(
+        settings: AiAssistantSettings,
+        apiKey: String,
+        payload: AiPromptPayload
+    ): AiClientResult
+
+    suspend fun testConnection(
+        settings: AiAssistantSettings,
+        apiKey: String
+    ): AiProviderTestResult
+}
+
+/**
+ * Cliente HTTP sin dependencias nuevas (HttpURLConnection + org.json) para DeepSeek, Gemini y endpoints OpenAI-compatibles.
+ * - Timeout de conexión y lectura de 30s.
+ * - Sin cookies, sin caché HTTP y sin redirecciones automáticas.
+ * - Reintento único con backoff en errores 429 / 5xx; cancelable vía Job.
+ * - Nunca registra claves API ni prompts en logs.
+ */
+class AiAssistantClient : AiProvider {
+
+    override val type: AiProviderType = AiProviderType.DEEPSEEK
+
+    override suspend fun complete(
+        settings: AiAssistantSettings,
+        apiKey: String,
+        payload: AiPromptPayload
+    ): AiClientResult = completeWithProvider(settings, apiKey, payload)
+
+    override suspend fun testConnection(
+        settings: AiAssistantSettings,
+        apiKey: String
+    ): AiProviderTestResult = withContext(Dispatchers.IO) {
+        val endpoint = settings.resolvedHttpsEndpoint()
+            ?: return@withContext AiProviderTestResult(
+                success = false,
+                message = "La URL del proveedor o el identificador del modelo no es válido (solo HTTPS)."
+            )
+        val model = settings.activeModel()
+        if (model.isBlank()) {
+            return@withContext AiProviderTestResult(
+                success = false,
+                message = "Especifica el nombre del modelo antes de probar la conexión."
+            )
+        }
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext AiProviderTestResult(
+                success = false,
+                message = "No hay ninguna clave API guardada."
+            )
+        }
+
+        val testBody = when (settings.providerType) {
+            AiProviderType.GEMINI -> buildGeminiRequestBody(
+                systemPrompt = "Devuelve JSON.",
+                turns = emptyList(),
+                userPrompt = "{\"ok\":true}",
+                temperature = 0.0,
+                maxTokens = 1,
+                extraRequestJson = ""
+            )
+            AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> buildOpenAiRequestBody(
+                model = model,
+                systemPrompt = "Devuelve JSON válido.",
+                turns = emptyList(),
+                userPrompt = "Responde OK en JSON.",
+                temperature = 0.0,
+                maxTokens = 1,
+                extraRequestJson = ""
+            )
+        }
+
+        when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, testBody)) {
+            is HttpCallOutcome.Success -> AiProviderTestResult(
+                success = true,
+                httpCode = res.code,
+                message = "Conexión correcta con ${settings.providerType.displayName} (modelo $model)."
+            )
+            is HttpCallOutcome.HttpError -> AiProviderTestResult(
+                success = false,
+                httpCode = res.code,
+                message = mapHttpErrorToSpanish(res.code, res.body, settings.providerType)
+            )
+            is HttpCallOutcome.NetworkError -> AiProviderTestResult(
+                success = false,
+                httpCode = 0,
+                message = res.message
+            )
+        }
+    }
+
+    suspend fun completeWithProvider(
+        settings: AiAssistantSettings,
+        apiKey: String,
+        payload: AiPromptPayload
+    ): AiClientResult = withContext(Dispatchers.IO) {
+        val endpoint = settings.resolvedHttpsEndpoint()
+            ?: return@withContext AiClientResult.Failure("Endpoint HTTPS o modelo inválido.")
+        val model = settings.activeModel()
+        if (model.isBlank()) {
+            return@withContext AiClientResult.Failure("Falta el identificador del modelo.")
+        }
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext AiClientResult.Failure("Falta tu clave API.")
+        }
+
+        val requestBody = when (settings.providerType) {
+            AiProviderType.GEMINI -> buildGeminiRequestBody(
+                systemPrompt = payload.systemPrompt,
+                turns = payload.turns.dropLast(1),
+                userPrompt = payload.turns.lastOrNull()?.content.orEmpty(),
+                temperature = 0.3,
+                maxTokens = settings.maxResponseTokens,
+                extraRequestJson = settings.extraRequestJson
+            )
+            AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> buildOpenAiRequestBody(
+                model = model,
+                systemPrompt = payload.systemPrompt,
+                turns = payload.turns.dropLast(1).map { it.isUser to it.content },
+                userPrompt = payload.turns.lastOrNull()?.content.orEmpty(),
+                temperature = 0.3,
+                maxTokens = settings.maxResponseTokens,
+                extraRequestJson = settings.extraRequestJson
+            )
+        }
+
+        var attempt = 0
+        while (true) {
+            when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody)) {
+                is HttpCallOutcome.Success -> {
+                    val completion = parseProviderResponse(settings.providerType, res.body)
+                    return@withContext if (completion != null) {
+                        AiClientResult.Success(completion)
+                    } else {
+                        AiClientResult.Failure("El proveedor respondió con un formato inesperado.", httpCode = res.code)
+                    }
+                }
+                is HttpCallOutcome.HttpError -> {
+                    val shouldRetry = attempt == 0 && (res.code == 429 || res.code in 500..599)
+                    if (shouldRetry) {
+                        attempt++
+                        delay(900L)
+                        continue
+                    }
+                    return@withContext AiClientResult.Failure(
+                        userMessage = mapHttpErrorToSpanish(res.code, res.body, settings.providerType),
+                        httpCode = res.code,
+                        retryable = res.code == 429 || res.code >= 500
+                    )
+                }
+                is HttpCallOutcome.NetworkError -> {
+                    if (attempt == 0 && res.isTimeout) {
+                        attempt++
+                        delay(700L)
+                        continue
+                    }
+                    return@withContext AiClientResult.Failure(
+                        userMessage = res.message,
+                        httpCode = 0,
+                        retryable = true
+                    )
+                }
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        AiClientResult.Failure("Error inesperado de red.")
+    }
+
+    private sealed interface HttpCallOutcome {
+        data class Success(val code: Int, val body: String) : HttpCallOutcome
+        data class HttpError(val code: Int, val body: String) : HttpCallOutcome
+        data class NetworkError(val message: String, val isTimeout: Boolean = false) : HttpCallOutcome
+    }
+
+    private suspend fun executeHttpOnce(
+        providerType: AiProviderType,
+        endpointUrl: String,
+        apiKey: String,
+        jsonBody: JSONObject
+    ): HttpCallOutcome {
+        val validatedUrl = AiEndpointValidator.normalizeHttpsEndpoint(endpointUrl)
+            ?: return HttpCallOutcome.NetworkError("URL no válida: solo se permite HTTPS.")
+
+        val conn = (URL(validatedUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            useCaches = false
+            instanceFollowRedirects = false
+            doInput = true
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Cache-Control", "no-cache")
+            when (providerType) {
+                AiProviderType.GEMINI -> setRequestProperty("x-goog-api-key", apiKey)
+                AiProviderType.DEEPSEEK, AiProviderType.CUSTOM ->
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+        }
+
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
+            runCatching { conn.disconnect() }
+        }
+
+        return try {
+            val payloadBytes = jsonBody.toString().toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { out ->
+                out.write(payloadBytes)
+                out.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+                HttpCallOutcome.Success(code, body)
+            } else {
+                HttpCallOutcome.HttpError(code, body)
+            }
+        } catch (_: SocketTimeoutException) {
+            HttpCallOutcome.NetworkError("Tiempo de espera agotado al contactar al proveedor.", isTimeout = true)
+        } catch (_: UnknownHostException) {
+            HttpCallOutcome.NetworkError("Sin conexión a Internet o DNS no disponible.")
+        } catch (e: IOException) {
+            HttpCallOutcome.NetworkError(e.message ?: "Error de red al conectar con el proveedor.")
+        } finally {
+            cancelHandle?.dispose()
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    companion object {
+        private const val TIMEOUT_MS = 30_000
+
+        fun buildOpenAiRequestBody(
+            model: String,
+            systemPrompt: String,
+            turns: List<Pair<Boolean, String>>,
+            userPrompt: String,
+            temperature: Double,
+            maxTokens: Int,
+            extraRequestJson: String
+        ): JSONObject {
+            val messages = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                turns.forEach { (isUser, content) ->
+                    put(JSONObject().apply {
+                        put("role", if (isUser) "user" else "assistant")
+                        put("content", content)
+                    })
+                }
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", userPrompt)
+                })
+            }
+
+            return JSONObject().apply {
+                put("model", model)
+                put("messages", messages)
+                put("response_format", JSONObject().put("type", "json_object"))
+                put("stream", false)
+                put("temperature", temperature)
+                put("max_tokens", maxTokens.coerceIn(1, 4096))
+                mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("stream", "messages", "model"))
+            }
+        }
+
+        fun buildGeminiRequestBody(
+            systemPrompt: String,
+            turns: List<com.example.ai.AiConversationTurn>,
+            userPrompt: String,
+            temperature: Double,
+            maxTokens: Int,
+            extraRequestJson: String
+        ): JSONObject {
+            val contents = JSONArray().apply {
+                turns.forEach { t ->
+                    put(JSONObject().apply {
+                        put("role", if (t.isUser) "user" else "model")
+                        put("parts", JSONArray().put(JSONObject().put("text", t.content)))
+                    })
+                }
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                })
+            }
+
+            return JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                )
+                put("contents", contents)
+                put("generationConfig", JSONObject().apply {
+                    put("responseMimeType", "application/json")
+                    put("temperature", temperature)
+                    put("maxOutputTokens", maxTokens.coerceIn(1, 4096))
+                })
+                mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("contents", "systemInstruction"))
+            }
+        }
+
+        private fun mergeExtraJsonSafely(
+            target: JSONObject,
+            rawExtra: String,
+            blockedKeys: Set<String>
+        ) {
+            val trimmed = rawExtra.trim()
+            if (trimmed.isEmpty()) return
+            val extraObj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return
+            val keys = extraObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k !in blockedKeys) {
+                    target.put(k, extraObj.get(k))
+                }
+            }
+        }
+
+        fun parseProviderResponse(
+            providerType: AiProviderType,
+            rawResponseBody: String
+        ): AiProviderCompletion? {
+            val root = runCatching { JSONObject(rawResponseBody) }.getOrNull() ?: return null
+            return when (providerType) {
+                AiProviderType.GEMINI -> {
+                    val candidates = root.optJSONArray("candidates") ?: return null
+                    val first = candidates.optJSONObject(0) ?: return null
+                    val content = first.optJSONObject("content") ?: return null
+                    val parts = content.optJSONArray("parts") ?: return null
+                    val text = buildString {
+                        for (i in 0 until parts.length()) {
+                            val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                            if (partText.isNotEmpty()) append(partText)
+                        }
+                    }
+                    val usage = root.optJSONObject("usageMetadata")
+                    val totalPrompt = usage?.optInt("promptTokenCount", 0) ?: 0
+                    val cached = usage?.optInt("cachedContentTokenCount", 0) ?: 0
+                    val output = usage?.optInt("candidatesTokenCount", 0) ?: 0
+                    AiProviderCompletion(
+                        rawText = text,
+                        uncachedInputTokens = (totalPrompt - cached).coerceAtLeast(0),
+                        cachedInputTokens = cached.coerceAtLeast(0),
+                        outputTokens = output.coerceAtLeast(0)
+                    )
+                }
+                AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> {
+                    val choices = root.optJSONArray("choices") ?: return null
+                    val first = choices.optJSONObject(0) ?: return null
+                    val msg = first.optJSONObject("message") ?: return null
+                    val text = msg.optString("content").orEmpty()
+                    val usage = root.optJSONObject("usage")
+                    val promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0
+                    val cachedDetails = usage?.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0) ?: 0
+                    val deepSeekHit = usage?.optInt("prompt_cache_hit_tokens", 0) ?: 0
+                    val cached = maxOf(cachedDetails, deepSeekHit).coerceAtLeast(0)
+                    val deepSeekMiss = usage?.optInt("prompt_cache_miss_tokens", -1) ?: -1
+                    val uncached = if (deepSeekMiss >= 0) {
+                        deepSeekMiss
+                    } else {
+                        (promptTokens - cached).coerceAtLeast(0)
+                    }
+                    val completionTokens = usage?.optInt("completion_tokens", 0) ?: 0
+                    AiProviderCompletion(
+                        rawText = text,
+                        uncachedInputTokens = uncached,
+                        cachedInputTokens = cached,
+                        outputTokens = completionTokens.coerceAtLeast(0)
+                    )
+                }
+            }
+        }
+
+        fun mapHttpErrorToSpanish(
+            code: Int,
+            errorBody: String,
+            providerType: AiProviderType
+        ): String {
+            val lowerBody = errorBody.lowercase()
+            return when (code) {
+                401, 403 -> "Clave API inválida o rechazada por ${providerType.displayName} (HTTP $code)."
+                402 -> "Sin saldo o facturación inactiva en tu cuenta de ${providerType.displayName} (HTTP 402)."
+                429 -> "Límite de peticiones o cuota alcanzado en ${providerType.displayName} (HTTP 429)."
+                400 -> when {
+                    "balance" in lowerBody || "billing" in lowerBody || "credit" in lowerBody ->
+                        "Tu cuenta de ${providerType.displayName} requiere saldo o facturación activa."
+                    "api key" in lowerBody || "api_key" in lowerBody || "invalid" in lowerBody ->
+                        "Revisa el modelo o tu clave API en ${providerType.displayName} (HTTP 400)."
+                    else -> "Solicitud rechazada por ${providerType.displayName} (HTTP 400)."
+                }
+                404 -> "Modelo o endpoint no encontrado (HTTP 404). Verifica el nombre del modelo."
+                in 500..599 -> "Error temporal del servidor de ${providerType.displayName} (HTTP $code)."
+                else -> "Error HTTP $code al comunicar con ${providerType.displayName}."
+            }
+        }
+    }
+}

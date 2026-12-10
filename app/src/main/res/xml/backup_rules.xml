@@ -7,4 +7,8 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="muzicbit_lastfm_secure_prefs.xml"/>
+    <exclude domain="sharedpref" path="muzicbit_ai_secure_prefs.xml"/>
+    <exclude domain="file" path="ai/catalog.json"/>
+    <exclude domain="file" path="ai/catalog.json.tmp"/>
+    <exclude domain="file" path="ai/chat_history.json"/>
 </full-backup-content>

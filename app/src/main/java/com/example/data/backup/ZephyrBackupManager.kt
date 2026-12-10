@@ -741,6 +741,7 @@ class ZephyrBackupManager(
         put("hearingProtection", com.example.model.HearingProtectionCodec.encodeSettings(s.hearingProtection, stripPinForBackup = true))
         put("appUpdate", com.example.model.AppUpdateSettingsCodec.encode(s.appUpdate, includeCachedResponse = false))
         put("transition", JSONObject(com.example.model.TransitionSettingsCodec.encode(s.transition)))
+        put("aiAssistant", com.example.model.AiAssistantSettingsCodec.encode(s.aiAssistant))
         put("showLicenseOnFirstLaunch", s.showLicenseOnFirstLaunch)
         put("hasAcceptedLicense", s.hasAcceptedLicense)
     }
@@ -799,6 +800,9 @@ class ZephyrBackupManager(
         val transitionSettings = obj.optJSONObject("transition")?.let {
             com.example.model.TransitionSettingsCodec.decode(it.toString())
         } ?: com.example.model.TransitionSettings()
+        val aiAssistantSettings = obj.optJSONObject("aiAssistant")?.let {
+            com.example.model.AiAssistantSettingsCodec.decode(it.toString())
+        } ?: com.example.model.AiAssistantSettings()
 
         val legacyAnim = obj.optBoolean("animationsEnabled", true)
         val animLevel = obj.optString("animationLevel", "")
@@ -864,6 +868,7 @@ class ZephyrBackupManager(
             hearingProtection = hearingProtection,
             appUpdate = appUpdate,
             transition = transitionSettings,
+            aiAssistant = aiAssistantSettings,
             showLicenseOnFirstLaunch = obj.optBoolean("showLicenseOnFirstLaunch", false),
             hasAcceptedLicense = obj.optBoolean("hasAcceptedLicense", false)
         )

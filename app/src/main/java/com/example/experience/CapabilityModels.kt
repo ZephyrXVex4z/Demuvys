@@ -94,6 +94,7 @@ object CapabilityIds {
     const val RATINGS_ONLINE = "ratings_online"
     const val SAFE_VOLUME_ADVANCED = "safe_volume_advanced"
     const val MIXED_PLAYLISTS_CUSTOM = "mixed_playlists_custom"
+    const val AI_ASSISTANT = "ai_assistant"
 
     // Experimental y en BETA (Avanzado + terminal, scripts, macros, logs y Lab)
     const val TERMINAL_SHELL = "terminal_shell"

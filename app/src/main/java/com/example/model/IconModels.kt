@@ -843,6 +843,13 @@ enum class AppIcon(
         label = "Cast conectado",
         outlinePath = "M3,7 V5 A2,2 0 0,1 5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H14 M3,18 A3,3 0 0,1 6,21 M3,14 A7,7 0 0,1 10,21 M3,10 A11,11 0 0,1 14,21 M7,7 H17 V14 H12.5",
         filledPath = "M3,7 V5 A2,2 0 0,1 5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H14 M3,18 A3,3 0 0,1 6,21 M3,14 A7,7 0 0,1 10,21 M3,10 A11,11 0 0,1 14,21 M6,6.5 H18 V15.5 H12.5 Z"
+    ),
+    ASSISTANT(
+        key = "assistant",
+        label = "Asistente IA",
+        outlinePath = "M12,3 L14.4,9.6 L21,12 L14.4,14.4 L12,21 L9.6,14.4 L3,12 L9.6,9.6 Z",
+        filledPath = "M12,3 L14.4,9.6 L21,12 L14.4,14.4 L12,21 L9.6,14.4 L3,12 L9.6,9.6 Z",
+        accentPath = "M18.5,3.5 L19.2,5.3 L21,6 L19.2,6.7 L18.5,8.5 L17.8,6.7 L16,6 L17.8,5.3 Z"
     );
 
     companion object {
@@ -869,6 +876,7 @@ enum class AppIcon(
                 "dark_mode", "sleep" -> BEDTIME
                 "chromecast", "cast_audio" -> CAST
                 "cast_on", "chromecast_connected" -> CAST_CONNECTED
+                "ai", "sparkle", "sparkles" -> ASSISTANT
                 else -> null
             }
         }

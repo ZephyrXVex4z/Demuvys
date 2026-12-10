@@ -1838,6 +1838,13 @@ internal fun AboutSettingsSubscreenContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("about_hearing_protection_notice")
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Asistente IA (BETA): " + com.example.model.AI_BETA_WARNING_MESSAGE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("about_ai_privacy_notice")
+                )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

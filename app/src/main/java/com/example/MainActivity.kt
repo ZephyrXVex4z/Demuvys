@@ -101,6 +101,7 @@ import com.example.data.scanner.PlaybackFailureNotice
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceMode
+import com.example.experience.FeatureStability
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
@@ -118,6 +119,7 @@ import com.example.ui.components.CastRouteIconButton
 import com.example.ui.components.ExposureAlertDialog
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.StabilityBadge
 import com.example.ui.components.UpdateConsentDialog
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ProvideZephyrGlassHazeDefaults
@@ -144,6 +146,7 @@ import com.example.ui.screens.TerminalScreen
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.ZephyrTheme
+import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.DjViewModel
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.ui.viewmodel.FileExplorerViewModel
@@ -215,6 +218,7 @@ internal enum class RootDestination(
     LIBRARY("library", "Biblioteca", AppIcon.LIBRARY_MUSIC),
     EXPLORER("explorer", "Archivos", AppIcon.FOLDER_OPEN, CapabilityIds.FILE_EXPLORER),
     EQUALIZER("equalizer", "EQ", AppIcon.EQUALIZER),
+    ASSISTANT("assistant", "Asistente", AppIcon.ASSISTANT, CapabilityIds.AI_ASSISTANT),
     DJ("dj", "DJ", AppIcon.DJ, CapabilityIds.LAB_DJ_MODE),
     TERMINAL("terminal", "Terminal", AppIcon.TERMINAL, CapabilityIds.TERMINAL_SHELL),
     SETTINGS("settings", "Ajustes", AppIcon.SETTINGS)
@@ -233,6 +237,7 @@ private fun ZephyrRootApp(
     val equalizerViewModel: EqualizerViewModel = koinViewModel()
     val terminalViewModel: TerminalViewModel = koinViewModel()
     val djViewModel: DjViewModel = koinViewModel()
+    val aiAssistantViewModel: AiAssistantViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
@@ -254,6 +259,8 @@ private fun ZephyrRootApp(
     var libraryTabTrigger by rememberSaveable { mutableIntStateOf(0) }
     var activeLibraryTab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
     var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsRequestedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsRequestedCategoryTrigger by rememberSaveable { mutableIntStateOf(0) }
     var showCastSheetInRoot by rememberSaveable { mutableStateOf(false) }
     var showRootCapOverrideDialog by remember { mutableStateOf(false) }
     var rootCapOverrideError by remember { mutableStateOf<String?>(null) }
@@ -722,6 +729,15 @@ private fun ZephyrRootApp(
                                                             equalizerViewModel = equalizerViewModel,
                                                             onOpenDrawer = openDrawerAction
                                                         )
+                                                        RootDestination.ASSISTANT -> com.example.ui.screens.AiAssistantScreen(
+                                                            viewModel = aiAssistantViewModel,
+                                                            onOpenDrawer = openDrawerAction,
+                                                            onOpenSettings = {
+                                                                settingsRequestedCategoryId = "services"
+                                                                settingsRequestedCategoryTrigger++
+                                                                currentDest = RootDestination.SETTINGS
+                                                            }
+                                                        )
                                                         RootDestination.DJ -> DjConsoleScreen(
                                                             djViewModel = djViewModel,
                                                             settingsViewModel = settingsViewModel,
@@ -741,7 +757,10 @@ private fun ZephyrRootApp(
                                                             onOpenDrawer = openDrawerAction,
                                                             onOpenLastFmActivity = { activeLastFmPage = "activity" },
                                                             onOpenLastFmDiscover = { activeLastFmPage = "discover" },
-                                                            onOpenDjConsole = { currentDest = RootDestination.DJ }
+                                                            onOpenDjConsole = { currentDest = RootDestination.DJ },
+                                                            initialCategoryId = settingsRequestedCategoryId,
+                                                            initialCategoryTrigger = settingsRequestedCategoryTrigger,
+                                                            onInitialCategoryConsumed = { settingsRequestedCategoryId = null }
                                                         )
                                                     }
                                                 }
@@ -1380,6 +1399,19 @@ internal fun ZephyrNavigationDrawerSheet(
                     modifier = Modifier
                         .padding(horizontal = 12.dp, vertical = 2.dp)
                         .testTag("drawer_explorer")
+                )
+            }
+
+            if (capabilities.isEnabled(CapabilityIds.AI_ASSISTANT)) {
+                NavigationDrawerItem(
+                    label = { Text("Asistente") },
+                    selected = inRootContent && currentDest == RootDestination.ASSISTANT,
+                    onClick = { onSelectDestination(RootDestination.ASSISTANT) },
+                    icon = { AppVectorIcon(AppIcon.ASSISTANT, contentDescription = null) },
+                    badge = { StabilityBadge(FeatureStability.BETA) },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .testTag("drawer_assistant")
                 )
             }
 

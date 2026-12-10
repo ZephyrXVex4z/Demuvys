@@ -116,7 +116,10 @@ fun SettingsScreen(
     onOpenDrawer: (() -> Unit)? = null,
     onOpenLastFmActivity: (() -> Unit)? = null,
     onOpenLastFmDiscover: (() -> Unit)? = null,
-    onOpenDjConsole: (() -> Unit)? = null
+    onOpenDjConsole: (() -> Unit)? = null,
+    initialCategoryId: String? = null,
+    initialCategoryTrigger: Int = 0,
+    onInitialCategoryConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val caps = LocalCapabilities.current
@@ -138,6 +141,7 @@ fun SettingsScreen(
     val canLogs = caps.isEnabled(CapabilityIds.LOGS_VIEWER)
     val canDevTools = caps.isEnabled(CapabilityIds.DEVELOPER_TOOLS)
     val canLastFm = caps.isEnabled(CapabilityIds.LASTFM_SERVICES)
+    val canAiAssistant = caps.isEnabled(CapabilityIds.AI_ASSISTANT)
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
@@ -196,7 +200,7 @@ fun SettingsScreen(
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
     val availableCategories = remember(
-        caps.mode, canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm,
+        caps.mode, canFullCustom, canTerminal, canLab, canDevTools, canLogs, canLastFm, canAiAssistant,
         canCast, castUiState.isPlayServicesAvailable
     ) {
         SettingsCategory.entries.filter { cat ->
@@ -206,10 +210,22 @@ fun SettingsScreen(
                 SettingsCategory.TERMINAL -> canTerminal
                 SettingsCategory.BETA_LAB -> caps.mode.includes(com.example.experience.ExperienceMode.EXPERIMENTAL) ||
                     canLab || canDevTools || canLogs
-                SettingsCategory.SERVICES -> canLastFm
+                SettingsCategory.SERVICES -> canLastFm || canAiAssistant
                 else -> true
             }
         }
+    }
+
+    LaunchedEffect(initialCategoryId, initialCategoryTrigger, availableCategories) {
+        val target = initialCategoryId ?: return@LaunchedEffect
+        if (availableCategories.any { it.id == target }) {
+            activeCategoryId = target
+            showHiddenSongsPage = false
+            showLyricsProvidersPage = false
+            showHearingProtectionPage = false
+            aboutSubPage = AboutSubPage.NONE
+        }
+        onInitialCategoryConsumed()
     }
 
     val activeCategory = remember(activeCategoryId, availableCategories) {
@@ -784,12 +800,22 @@ fun SettingsScreen(
                             onOpenDjConsole = onOpenDjConsole
                         )
 
-                        SettingsCategory.SERVICES -> LastFmSettingsSubscreen(
-                            settings = settings,
-                            settingsViewModel = settingsViewModel,
-                            onOpenActivity = onOpenLastFmActivity,
-                            onOpenDiscover = onOpenLastFmDiscover
-                        )
+                        SettingsCategory.SERVICES -> {
+                            if (canAiAssistant) {
+                                AiAssistantSettingsSubscreen(
+                                    settings = settings,
+                                    settingsViewModel = settingsViewModel
+                                )
+                            }
+                            if (canLastFm) {
+                                LastFmSettingsSubscreen(
+                                    settings = settings,
+                                    settingsViewModel = settingsViewModel,
+                                    onOpenActivity = onOpenLastFmActivity,
+                                    onOpenDiscover = onOpenLastFmDiscover
+                                )
+                            }
+                        }
 
                         SettingsCategory.BACKUP_DATA -> BackupAndDataSettingsSubscreen(
                             canBackup = canBackup,
@@ -1111,10 +1137,15 @@ private fun categorySubtitle(
     }
     SettingsCategory.TERMINAL -> "Inicio: ${settings.startupScriptName} • ${settings.terminalAliases.size} alias"
     SettingsCategory.BETA_LAB -> "Zephyr Lab (LUFS, Convolver IR), plugins y logs"
-    SettingsCategory.SERVICES -> when {
-        !settings.lastFm.enabled -> "Last.fm desactivado • Cola offline: ${lastFmQueue.totalPending}"
-        lastFmCred.isConnected -> "Conectado como ${lastFmCred.connectedUsername} • Cola: ${lastFmQueue.totalPending}"
-        else -> "Last.fm activo (sin sesión) • Red ${if (settings.lastFm.networkEnabled) "ON" else "OFF"}"
+    SettingsCategory.SERVICES -> buildString {
+        append("Asistente IA: ")
+        append(if (settings.aiAssistant.isNetworkOperational) "ON (${settings.aiAssistant.providerType.displayName})" else "OFF")
+        append(" • Last.fm: ")
+        when {
+            !settings.lastFm.enabled -> append("OFF")
+            lastFmCred.isConnected -> append("${lastFmCred.connectedUsername} (cola ${lastFmQueue.totalPending})")
+            else -> append("Activo (red ${if (settings.lastFm.networkEnabled) "ON" else "OFF"})")
+        }
     }
     SettingsCategory.BACKUP_DATA -> "JSON offline • $scrobbleCount scrobbles registrados"
     SettingsCategory.ABOUT -> {

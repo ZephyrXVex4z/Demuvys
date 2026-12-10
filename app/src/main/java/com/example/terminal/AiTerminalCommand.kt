@@ -1,0 +1,290 @@
+// Copyright © 2026 Zephyr. Todos los derechos reservados.
+package com.example.terminal
+
+import com.example.experience.CapabilityIds
+import com.example.experience.ExperienceMode
+import com.example.model.AiCatalogDetailMode
+import com.example.model.AiProviderType
+import com.example.model.AiUsageStats
+import java.util.Locale
+
+/**
+ * Comandos modulares de Terminal para el Asistente IA (BETA - BYOK):
+ * - ai status
+ * - ai on | off
+ * - ai ask <texto>
+ * - ai key set | clear
+ * - ai test
+ * - ai provider deepseek | gemini | custom [https_url]
+ * - ai model <id>
+ * - ai context [compact|songs]
+ * - ai clear
+ * - ai usage
+ * - ai catalog rebuild | status | export
+ * - ai orb on | off
+ */
+object AiTerminalCommand {
+
+    fun register(registry: CommandRegistry) {
+        registry.register(AiCommand())
+    }
+
+    private class AiCommand : TerminalCommand {
+        override val name = "ai"
+        override val syntax =
+            "ai <status|on|off|ask <texto>|key set|key clear|test|provider <deepseek|gemini|custom>|model <id>|context [compact|songs]|clear|usage|catalog <rebuild|status|export>|orb <on|off>>"
+        override val description =
+            "Controla el Asistente IA conversacional (BETA) con tu propia clave API sin guardar secretos en el historial."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf(
+                "status", "on", "off", "ask", "key", "test", "provider",
+                "model", "context", "clear", "usage", "catalog", "orb"
+            ).filter { it.startsWith(args[0].lowercase()) }
+            2 -> when (args[0].lowercase()) {
+                "key" -> listOf("set", "clear").filter { it.startsWith(args[1].lowercase()) }
+                "provider" -> listOf("deepseek", "gemini", "custom").filter { it.startsWith(args[1].lowercase()) }
+                "context" -> listOf("compact", "songs").filter { it.startsWith(args[1].lowercase()) }
+                "catalog" -> listOf("rebuild", "status", "export").filter { it.startsWith(args[1].lowercase()) }
+                "orb" -> listOf("on", "off").filter { it.startsWith(args[1].lowercase()) }
+                else -> emptyList()
+            }
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val snap = ctx.capabilityManager?.getCurrentSnapshot()
+            if (snap != null) {
+                if (!snap.mode.includes(ExperienceMode.ADVANCED)) {
+                    return CommandResult(
+                        "Los comandos 'ai' requieren modo Avanzado o Experimental.",
+                        isError = true
+                    )
+                }
+                if (!snap.isEnabled(CapabilityIds.AI_ASSISTANT)) {
+                    return CommandResult(
+                        "La capacidad Asistente IA está desactivada en Plugins y capacidades.",
+                        isError = true
+                    )
+                }
+            }
+
+            val repo = ctx.aiAssistantRepository
+                ?: return CommandResult("Módulo AiAssistantRepository no disponible en este contexto.", isError = true)
+
+            val sub = args.firstOrNull()?.lowercase() ?: "status"
+            return when (sub) {
+                "status" -> {
+                    val s = repo.getCurrentSettings()
+                    val cred = repo.credentialStatus.value
+                    val cat = repo.catalogStatus.value
+                    val usage = ctx.settingsRepository.getCurrentAiUsage().normalizedForNow()
+                    CommandResult(
+                        buildString {
+                            appendLine("=== Asistente IA (BETA • BYOK) ===")
+                            appendLine("Asistente: ${if (s.enabled) "ON" else "OFF"} | Red: ${if (s.networkEnabled) "ON" else "OFF"} | Consentimiento: ${if (s.consentAccepted) "Aceptado" else "Pendiente"}")
+                            appendLine("Proveedor: ${s.providerType.displayName} | Modelo: ${s.activeModel().ifBlank { "(sin definir)" }}")
+                            appendLine("Endpoint HTTPS: ${s.resolvedHttpsEndpoint() ?: "(sin definir)"}")
+                            appendLine("Clave API: ${cred.maskedLabel} (${cred.encryptionMethod})")
+                            appendLine("Contexto: ${s.catalogDetailMode.label} (límite ${s.maxContextTokensEstimate} tokens) | Estadísticas escucha: ${if (s.shareListeningStats) "Sí" else "No"}")
+                            appendLine("Orbe ThinkingOrb: ${if (s.orbEnabled) "ON" else "OFF"}")
+                            appendLine("Catálogo local: ${cat.counts.songs} canciones, ${cat.counts.albums} álbumes, ${cat.counts.artists} artistas (${if (cat.ready) "listo" else "sin construir"})")
+                            val usdFormatted = String.format(Locale.US, "%.4f", usage.monthlyEstimatedUsd)
+                            append("Uso: hoy ${usage.dailyMessages}/${s.dailyMessageLimit} msgs | mes ${usage.monthlyMessages} msgs • ~\$$usdFormatted / \$${String.format(Locale.US, "%.2f", s.monthlyBudgetUsd)} USD")
+                        }
+                    )
+                }
+
+                "on" -> {
+                    repo.updateSettings { it.copy(enabled = true, networkEnabled = true, consentAccepted = true) }
+                    CommandResult("Asistente IA activado (enabled=ON, networkEnabled=ON, consentimiento registrado).")
+                }
+
+                "off" -> {
+                    repo.updateSettings { it.copy(enabled = false, networkEnabled = false) }
+                    CommandResult("Asistente IA y su acceso de red desactivados (OFF).")
+                }
+
+                "ask" -> {
+                    val prompt = args.drop(1).joinToString(" ").trim()
+                    if (prompt.isBlank()) {
+                        return CommandResult("Uso: ai ask <texto>", isError = true)
+                    }
+                    val reply = repo.askFromTerminal(prompt)
+                    val extra = buildString {
+                        appendLine(reply.text)
+                        reply.executionReceipt?.let { appendLine("▶ ${it.summary}") }
+                        if (reply.enBiblioteca.isNotEmpty()) {
+                            appendLine("En biblioteca:")
+                            reply.enBiblioteca.take(8).forEach {
+                                val albumSuffix = if (it.album.isNotBlank()) " — ${it.album}" else ""
+                                appendLine("  • ${it.titulo.ifBlank { it.album }} — ${it.artista}$albumSuffix")
+                            }
+                        }
+                        if (reply.externos.isNotEmpty()) {
+                            appendLine("Externos (no están en tu biblioteca):")
+                            reply.externos.take(5).forEach {
+                                appendLine("  • ${it.artista} (${it.motivo})")
+                            }
+                        }
+                        reply.tokenSummary?.let { append(it) }
+                    }.trimEnd()
+                    CommandResult(extra, isError = reply.isError)
+                }
+
+                "key" -> {
+                    val keyAction = args.getOrNull(1)?.lowercase()
+                    when (keyAction) {
+                        "set" -> {
+                            if (args.size > 2) {
+                                CommandResult(
+                                    "Por seguridad NO escribas la clave en la línea de comandos. Usa 'ai key set' sin argumentos para abrir el diálogo oculto.",
+                                    isError = true
+                                )
+                            } else {
+                                repo.requestTerminalSecureKeyDialog()
+                                CommandResult("Abriendo diálogo seguro (entrada oculta) para guardar tu clave API…")
+                            }
+                        }
+                        "clear" -> {
+                            repo.clearApiKey()
+                            CommandResult("Clave API eliminada del almacén cifrado.")
+                        }
+                        else -> CommandResult("Uso: ai key <set|clear>", isError = true)
+                    }
+                }
+
+                "test" -> {
+                    val res = repo.testConnection()
+                    val codeNote = if (res.httpCode > 0) " (HTTP ${res.httpCode})" else ""
+                    CommandResult(
+                        "${res.message}$codeNote",
+                        isError = !res.success
+                    )
+                }
+
+                "provider" -> {
+                    val targetRaw = args.getOrNull(1)?.lowercase()
+                        ?: return CommandResult("Uso: ai provider <deepseek|gemini|custom> [https_url]", isError = true)
+                    val target = when (targetRaw) {
+                        "deepseek" -> AiProviderType.DEEPSEEK
+                        "gemini" -> AiProviderType.GEMINI
+                        "custom" -> AiProviderType.CUSTOM
+                        else -> return CommandResult("Proveedor inválido '$targetRaw'. Usa deepseek, gemini o custom.", isError = true)
+                    }
+                    val customUrlArg = args.getOrNull(2)?.trim().orEmpty()
+                    if (target == AiProviderType.CUSTOM && customUrlArg.isNotBlank() &&
+                        !customUrlArg.startsWith("https://", ignoreCase = true)
+                    ) {
+                        return CommandResult("El endpoint personalizado debe usar HTTPS obligatorio.", isError = true)
+                    }
+                    repo.updateSettings { current ->
+                        current.copy(
+                            providerType = target,
+                            customBaseUrl = if (target == AiProviderType.CUSTOM && customUrlArg.isNotBlank()) {
+                                customUrlArg
+                            } else {
+                                current.customBaseUrl
+                            }
+                        )
+                    }
+                    CommandResult("Proveedor cambiado a ${target.displayName}.")
+                }
+
+                "model" -> {
+                    val modelId = args.drop(1).joinToString(" ").trim()
+                    if (modelId.isBlank()) {
+                        return CommandResult("Uso: ai model <id>", isError = true)
+                    }
+                    repo.updateSettings { current ->
+                        when (current.providerType) {
+                            AiProviderType.DEEPSEEK -> current.copy(deepSeekModel = modelId)
+                            AiProviderType.GEMINI -> current.copy(geminiModel = modelId)
+                            AiProviderType.CUSTOM -> current.copy(customModel = modelId)
+                        }
+                    }
+                    CommandResult("Modelo actualizado a '$modelId'.")
+                }
+
+                "context" -> {
+                    val modeArg = args.getOrNull(1)?.lowercase()
+                    if (modeArg != null) {
+                        val mode = when (modeArg) {
+                            "compact", "compacto" -> AiCatalogDetailMode.COMPACT
+                            "songs", "canciones", "with_songs" -> AiCatalogDetailMode.WITH_SONGS
+                            else -> return CommandResult("Modo inválido '$modeArg'. Usa compact o songs.", isError = true)
+                        }
+                        repo.updateSettings { it.copy(catalogDetailMode = mode) }
+                    }
+                    val preview = repo.buildPromptInspectionPreview()
+                    CommandResult(preview.formatInspectionPreview())
+                }
+
+                "clear" -> {
+                    repo.clearChatHistory()
+                    CommandResult("Historial de chat del Asistente IA borrado.")
+                }
+
+                "usage" -> {
+                    val s = repo.getCurrentSettings()
+                    val u: AiUsageStats = ctx.settingsRepository.getCurrentAiUsage().normalizedForNow()
+                    CommandResult(
+                        buildString {
+                            appendLine("=== Uso y presupuesto del Asistente IA ===")
+                            appendLine("Día (${u.dayKey}): ${u.dailyMessages}/${s.dailyMessageLimit} mensajes")
+                            appendLine("Mes (${u.monthKey}): ${u.monthlyMessages} mensajes | Total histórico: ${u.totalMessagesAllTime}")
+                            appendLine("Tokens mes: in no-caché ${u.monthlyUncachedInputTokens} | in caché ${u.monthlyCachedInputTokens} | out ${u.monthlyOutputTokens}")
+                            appendLine("Última llamada: ~\$${String.format(Locale.US, "%.5f", u.lastCallEstimatedUsd)} USD")
+                            append("Gasto mensual estimado: ~\$${String.format(Locale.US, "%.4f", u.monthlyEstimatedUsd)} USD / Tope \$${String.format(Locale.US, "%.2f", s.monthlyBudgetUsd)} USD")
+                        }
+                    )
+                }
+
+                "catalog" -> {
+                    when (args.getOrNull(1)?.lowercase() ?: "status") {
+                        "rebuild" -> {
+                            val st = repo.rebuildCatalogNow()
+                            CommandResult(
+                                "Catálogo reconstruido: ${st.counts.songs} canciones, ${st.counts.albums} álbumes, ${st.counts.artists} artistas."
+                            )
+                        }
+                        "status" -> {
+                            val st = repo.catalogStatus.value
+                            CommandResult(
+                                "Catálogo AI: ${if (st.ready) "Disponible" else "Sin construir"} | Canciones: ${st.counts.songs} | Álbumes: ${st.counts.albums} | Artistas: ${st.counts.artists} | Tamaño: ${st.fileSizeBytes} bytes"
+                            )
+                        }
+                        "export" -> {
+                            val res = repo.exportCatalogToInternalFile()
+                            res.fold(
+                                onSuccess = { f ->
+                                    CommandResult("Catálogo exportado sin rutas ni URIs en: ${f.absolutePath}")
+                                },
+                                onFailure = { err ->
+                                    CommandResult(err.message ?: "Error al exportar catálogo.", isError = true)
+                                }
+                            )
+                        }
+                        else -> CommandResult("Uso: ai catalog <rebuild|status|export>", isError = true)
+                    }
+                }
+
+                "orb" -> {
+                    when (args.getOrNull(1)?.lowercase()) {
+                        "on" -> {
+                            repo.updateSettings { it.copy(orbEnabled = true) }
+                            CommandResult("Orbe animado del Asistente IA activado (ON).")
+                        }
+                        "off" -> {
+                            repo.updateSettings { it.copy(orbEnabled = false) }
+                            CommandResult("Orbe animado del Asistente IA desactivado (OFF).")
+                        }
+                        else -> CommandResult("Uso: ai orb <on|off>", isError = true)
+                    }
+                }
+
+                else -> CommandResult("Subcomando desconocido '$sub'. Uso: $syntax", isError = true)
+            }
+        }
+    }
+}
