@@ -696,6 +696,7 @@ class ZephyrBackupManager(
         put("coverSize", s.coverSize.key)
         put("detailCoverStyle", s.detailCoverStyle.key)
         put("showQualityBadges", s.showQualityBadges)
+        put("showBottomNavBar", s.showBottomNavBar)
         put("viewMode", s.viewMode.key)
         put("gridColumns", s.gridColumns)
         put("uiDensity", s.uiDensity.key)
@@ -815,6 +816,7 @@ class ZephyrBackupManager(
             coverSize = CoverSize.fromKey(obj.optString("coverSize", CoverSize.MEDIUM.key)),
             detailCoverStyle = DetailCoverStyle.fromKey(obj.optString("detailCoverStyle", DetailCoverStyle.LARGE.key)),
             showQualityBadges = obj.optBoolean("showQualityBadges", true),
+            showBottomNavBar = obj.optBoolean("showBottomNavBar", false),
             viewMode = ViewMode.fromKey(obj.optString("viewMode", ViewMode.LIST.key)),
             gridColumns = obj.optInt("gridColumns", 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(obj.optString("uiDensity", UiDensity.COMFORTABLE.key)),

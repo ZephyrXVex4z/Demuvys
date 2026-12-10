@@ -912,11 +912,11 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off>>"
-        override val description = "Personaliza el diseño, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off> | bottombar <on|off>>"
+        override val description = "Personaliza el diseño, barra inferior, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "visualizer")
+            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "visualizer", "bottombar")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
@@ -929,7 +929,7 @@ object BuiltInCommands {
                 "glass" -> listOf("off", "subtle", "normal", "strong")
                 "anim" -> listOf("normal", "reduced", "off")
                 "effects" -> listOf("max", "balanced", "min", "off")
-                "haptics", "visualizer" -> listOf("on", "off")
+                "haptics", "visualizer", "bottombar" -> listOf("on", "off")
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 else -> emptyList()
             }
@@ -1046,6 +1046,11 @@ object BuiltInCommands {
                     val on = parseOnOff(valStr) ?: return CommandResult("Usa 'on' o 'off'.", isError = true)
                     ctx.settingsRepository.setShowVisualizer(on)
                     CommandResult("Visualizador ${if (on) "activado" else "desactivado"}.")
+                }
+                "bottombar" -> {
+                    val on = parseOnOff(valStr) ?: return CommandResult("Usa 'on' o 'off'.", isError = true)
+                    ctx.settingsRepository.setShowBottomNavBar(on)
+                    CommandResult("Barra de navegación inferior ${if (on) "visible" else "oculta (por defecto)"}.")
                 }
                 else -> CommandResult("Opción UI desconocida '$sub'.", isError = true)
             }

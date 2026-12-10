@@ -929,7 +929,7 @@ fun HearingProtectionSubscreen(
                     top = topBarHeightDp + 8.dp,
                     start = 16.dp,
                     end = 16.dp,
-                    bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+                    bottom = bottomOverlayPadding + 16.dp
                 )
         ) {
             HearingProtectionDisclaimerBanner()

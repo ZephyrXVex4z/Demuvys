@@ -206,7 +206,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class RootDestination(
+internal enum class RootDestination(
     val route: String,
     val label: String,
     val icon: AppIcon,
@@ -252,7 +252,7 @@ private fun ZephyrRootApp(
     var nowPlayingLaunchTrigger by rememberSaveable { mutableIntStateOf(0) }
     var libraryRequestedTab by rememberSaveable { mutableStateOf<LibraryTab?>(null) }
     var libraryTabTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var isEmbeddedNowPlayingTabActive by rememberSaveable { mutableStateOf(false) }
+    var activeLibraryTab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
     var activeLastFmPage by rememberSaveable { mutableStateOf<String?>(null) }
     var showCastSheetInRoot by rememberSaveable { mutableStateOf(false) }
     var showRootCapOverrideDialog by remember { mutableStateOf(false) }
@@ -265,6 +265,7 @@ private fun ZephyrRootApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    val isEmbeddedNowPlayingTabActive = activeLibraryTab == LibraryTab.NOW_PLAYING
     val hideMiniPlayer = showNowPlaying ||
         (currentDest == RootDestination.LIBRARY && isEmbeddedNowPlayingTabActive)
 
@@ -497,22 +498,16 @@ private fun ZephyrRootApp(
             }
 
             else -> {
-                PredictiveBackHandler(enabled = drawerState.isOpen && !showNowPlaying) { progress ->
-                    try {
-                        progress.collect { }
-                        drawerState.close()
-                    } catch (e: CancellationException) {
-                        throw e
-                    }
-                }
-
                 ModalNavigationDrawer(
                     drawerState = drawerState,
-                    gesturesEnabled = !showNowPlaying,
+                    gesturesEnabled = !showNowPlaying && activeLastFmPage == null,
                     drawerContent = {
                         ZephyrNavigationDrawerSheet(
                             playbackMeta = playbackMeta,
                             currentDest = currentDest,
+                            activeLibraryTab = activeLibraryTab,
+                            activeLastFmPage = activeLastFmPage,
+                            showNowPlaying = showNowPlaying,
                             capabilities = resolvedCaps,
                             showLastFmLinks = resolvedCaps.isEnabled(CapabilityIds.LASTFM_SERVICES) && settings.lastFm.enabled,
                             onSelectDestination = { dest ->
@@ -520,6 +515,12 @@ private fun ZephyrRootApp(
                                 activeLastFmPage = null
                                 showNowPlaying = false
                                 currentDest = dest
+                                if (dest == RootDestination.LIBRARY &&
+                                    (activeLibraryTab == LibraryTab.PLAYLISTS || activeLibraryTab == LibraryTab.NOW_PLAYING)
+                                ) {
+                                    libraryRequestedTab = LibraryTab.SONGS
+                                    libraryTabTrigger++
+                                }
                             },
                             onOpenPlaylists = {
                                 scope.launch { drawerState.close() }
@@ -589,7 +590,7 @@ private fun ZephyrRootApp(
                                                     }
                                                 )
                                                 AnimatedVisibility(
-                                                    visible = !showNowPlaying,
+                                                    visible = settings.showBottomNavBar && !showNowPlaying,
                                                     enter = fadeIn(tween(180)),
                                                     exit = fadeOut(tween(150))
                                                 ) {
@@ -706,7 +707,7 @@ private fun ZephyrRootApp(
                                                             settingsViewModel = settingsViewModel,
                                                             onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
                                                             onActiveTabChanged = { tab ->
-                                                                isEmbeddedNowPlayingTabActive = (tab == LibraryTab.NOW_PLAYING)
+                                                                activeLibraryTab = tab
                                                             },
                                                             onOpenDrawer = openDrawerAction,
                                                             requestedTab = libraryRequestedTab,
@@ -714,10 +715,12 @@ private fun ZephyrRootApp(
                                                             onRequestedTabConsumed = { libraryRequestedTab = null }
                                                         )
                                                         RootDestination.EXPLORER -> FileExplorerScreen(
-                                                            viewModel = fileExplorerViewModel
+                                                            viewModel = fileExplorerViewModel,
+                                                            onOpenDrawer = openDrawerAction
                                                         )
                                                         RootDestination.EQUALIZER -> EqualizerScreen(
-                                                            equalizerViewModel = equalizerViewModel
+                                                            equalizerViewModel = equalizerViewModel,
+                                                            onOpenDrawer = openDrawerAction
                                                         )
                                                         RootDestination.DJ -> DjConsoleScreen(
                                                             djViewModel = djViewModel,
@@ -729,9 +732,8 @@ private fun ZephyrRootApp(
                                                             onAcknowledgeBetaWarning = {
                                                                 settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
                                                             },
-                                                            modifier = Modifier
-                                                                .fillMaxSize()
-                                                                .padding(bottom = if (isWideScreen) 0.dp else bottomOverlayPadding)
+                                                            onOpenDrawer = openDrawerAction,
+                                                            modifier = Modifier.fillMaxSize()
                                                         )
                                                         RootDestination.SETTINGS -> SettingsScreen(
                                                             settingsViewModel = settingsViewModel,
@@ -838,6 +840,7 @@ private fun ZephyrRootApp(
                                     )
                                 }
                             }
+                            }
                         }
 
                         if (showCastSheetInRoot && !showNowPlaying) {
@@ -853,19 +856,28 @@ private fun ZephyrRootApp(
                             )
                         }
 
-                            if (!showNowPlaying) {
-                                castUiState.compatibilityPrompt?.let { prompt ->
-                                    CastCompatibilityDialog(
-                                        prompt = prompt,
-                                        onTranscodeBeta = {
-                                            playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
-                                        },
-                                        onSkipIncompatible = {
-                                            playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
-                                        },
-                                        onCancel = { playerViewModel.dismissCastCompatibility() }
-                                    )
-                                }
+                        if (!showNowPlaying) {
+                            castUiState.compatibilityPrompt?.let { prompt ->
+                                CastCompatibilityDialog(
+                                    prompt = prompt,
+                                    onTranscodeBeta = {
+                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = true, skipIncompatible = false)
+                                    },
+                                    onSkipIncompatible = {
+                                        playerViewModel.resolveCastCompatibility(transcodeWithBeta = false, skipIncompatible = true)
+                                    },
+                                    onCancel = { playerViewModel.dismissCastCompatibility() }
+                                )
+                            }
+                        }
+
+                        // Registrado al final del contenido para que Atrás cierre primero el cajón incluso sobre subpantallas.
+                        PredictiveBackHandler(enabled = drawerState.isOpen && !showNowPlaying) { progress ->
+                            try {
+                                progress.collect { }
+                                drawerState.close()
+                            } catch (e: CancellationException) {
+                                throw e
                             }
                         }
                     }
@@ -1214,9 +1226,12 @@ private fun MiniPlayerTransitionHost(
 }
 
 @Composable
-private fun ZephyrNavigationDrawerSheet(
+internal fun ZephyrNavigationDrawerSheet(
     playbackMeta: PlaybackUiState,
     currentDest: RootDestination,
+    activeLibraryTab: LibraryTab,
+    activeLastFmPage: String?,
+    showNowPlaying: Boolean,
     capabilities: CapabilitySnapshot,
     showLastFmLinks: Boolean,
     onSelectDestination: (RootDestination) -> Unit,
@@ -1226,6 +1241,17 @@ private fun ZephyrNavigationDrawerSheet(
     onOpenLastFmDiscover: () -> Unit
 ) {
     val currentSong = playbackMeta.currentSong
+    val inRootContent = !showNowPlaying && activeLastFmPage == null
+    val isLibrarySelected = inRootContent &&
+        currentDest == RootDestination.LIBRARY &&
+        activeLibraryTab != LibraryTab.PLAYLISTS &&
+        activeLibraryTab != LibraryTab.NOW_PLAYING
+    val isPlaylistsSelected = inRootContent &&
+        currentDest == RootDestination.LIBRARY &&
+        activeLibraryTab == LibraryTab.PLAYLISTS
+    val isNowPlayingSelected = showNowPlaying ||
+        (activeLastFmPage == null && currentDest == RootDestination.LIBRARY && activeLibraryTab == LibraryTab.NOW_PLAYING)
+
     ModalDrawerSheet(
         modifier = Modifier
             .width(300.dp)
@@ -1292,12 +1318,21 @@ private fun ZephyrNavigationDrawerSheet(
 
             NavigationDrawerItem(
                 label = { Text("Biblioteca") },
-                selected = currentDest == RootDestination.LIBRARY,
+                selected = isLibrarySelected,
                 onClick = { onSelectDestination(RootDestination.LIBRARY) },
                 icon = { AppVectorIcon(AppIcon.LIBRARY_MUSIC, contentDescription = null) },
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 2.dp)
                     .testTag("drawer_library")
+            )
+            NavigationDrawerItem(
+                label = { Text("Reproduciendo ahora") },
+                selected = isNowPlayingSelected,
+                onClick = { onOpenNowPlaying(NowPlayingLaunchMode.PLAYER) },
+                icon = { AppVectorIcon(AppIcon.PLAY_CIRCLE, contentDescription = null) },
+                modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .testTag("drawer_now_playing")
             )
             NavigationDrawerItem(
                 label = { Text("Cola (${playbackMeta.queue.size})") },
@@ -1310,7 +1345,7 @@ private fun ZephyrNavigationDrawerSheet(
             )
             NavigationDrawerItem(
                 label = { Text("Playlists") },
-                selected = false,
+                selected = isPlaylistsSelected,
                 onClick = onOpenPlaylists,
                 icon = { AppVectorIcon(AppIcon.PLAYLIST_PLAY, contentDescription = null) },
                 modifier = Modifier
@@ -1319,7 +1354,7 @@ private fun ZephyrNavigationDrawerSheet(
             )
             NavigationDrawerItem(
                 label = { Text("Ecualizador") },
-                selected = currentDest == RootDestination.EQUALIZER,
+                selected = inRootContent && currentDest == RootDestination.EQUALIZER,
                 onClick = { onSelectDestination(RootDestination.EQUALIZER) },
                 icon = { AppVectorIcon(AppIcon.EQUALIZER, contentDescription = null) },
                 modifier = Modifier
@@ -1339,7 +1374,7 @@ private fun ZephyrNavigationDrawerSheet(
             if (capabilities.isEnabled(CapabilityIds.FILE_EXPLORER)) {
                 NavigationDrawerItem(
                     label = { Text("Archivos") },
-                    selected = currentDest == RootDestination.EXPLORER,
+                    selected = inRootContent && currentDest == RootDestination.EXPLORER,
                     onClick = { onSelectDestination(RootDestination.EXPLORER) },
                     icon = { AppVectorIcon(AppIcon.FOLDER_OPEN, contentDescription = null) },
                     modifier = Modifier
@@ -1351,7 +1386,7 @@ private fun ZephyrNavigationDrawerSheet(
             if (capabilities.isEnabled(CapabilityIds.LAB_DJ_MODE)) {
                 NavigationDrawerItem(
                     label = { Text("Consola DJ (BETA)") },
-                    selected = currentDest == RootDestination.DJ,
+                    selected = inRootContent && currentDest == RootDestination.DJ,
                     onClick = { onSelectDestination(RootDestination.DJ) },
                     icon = { AppVectorIcon(AppIcon.DJ, contentDescription = null) },
                     modifier = Modifier
@@ -1363,7 +1398,7 @@ private fun ZephyrNavigationDrawerSheet(
             if (capabilities.isEnabled(CapabilityIds.TERMINAL_SHELL)) {
                 NavigationDrawerItem(
                     label = { Text("Terminal") },
-                    selected = currentDest == RootDestination.TERMINAL,
+                    selected = inRootContent && currentDest == RootDestination.TERMINAL,
                     onClick = { onSelectDestination(RootDestination.TERMINAL) },
                     icon = { AppVectorIcon(AppIcon.TERMINAL, contentDescription = null) },
                     modifier = Modifier
@@ -1375,7 +1410,7 @@ private fun ZephyrNavigationDrawerSheet(
             if (showLastFmLinks) {
                 NavigationDrawerItem(
                     label = { Text("Tu actividad Last.fm") },
-                    selected = false,
+                    selected = !showNowPlaying && activeLastFmPage == "activity",
                     onClick = onOpenLastFmActivity,
                     icon = { AppVectorIcon(AppIcon.BAR_CHART, contentDescription = null) },
                     modifier = Modifier
@@ -1384,7 +1419,7 @@ private fun ZephyrNavigationDrawerSheet(
                 )
                 NavigationDrawerItem(
                     label = { Text("Descubrir similares") },
-                    selected = false,
+                    selected = !showNowPlaying && activeLastFmPage == "discover",
                     onClick = onOpenLastFmDiscover,
                     icon = { AppVectorIcon(AppIcon.EXPLORE, contentDescription = null) },
                     modifier = Modifier
@@ -1397,7 +1432,7 @@ private fun ZephyrNavigationDrawerSheet(
 
             NavigationDrawerItem(
                 label = { Text("Ajustes") },
-                selected = currentDest == RootDestination.SETTINGS,
+                selected = inRootContent && currentDest == RootDestination.SETTINGS,
                 onClick = { onSelectDestination(RootDestination.SETTINGS) },
                 icon = { AppVectorIcon(AppIcon.SETTINGS, contentDescription = null) },
                 modifier = Modifier

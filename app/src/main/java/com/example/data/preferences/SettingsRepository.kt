@@ -110,6 +110,7 @@ class SettingsRepository(private val context: Context) {
         val COVER_SIZE = stringPreferencesKey("cover_size")
         val DETAIL_COVER_STYLE = stringPreferencesKey("detail_cover_style")
         val SHOW_QUALITY_BADGES = booleanPreferencesKey("show_quality_badges")
+        val SHOW_BOTTOM_NAV_BAR = booleanPreferencesKey("show_bottom_nav_bar")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -399,6 +400,7 @@ class SettingsRepository(private val context: Context) {
             coverSize = CoverSize.fromKey(prefs[Keys.COVER_SIZE] ?: CoverSize.MEDIUM.key),
             detailCoverStyle = DetailCoverStyle.fromKey(prefs[Keys.DETAIL_COVER_STYLE] ?: DetailCoverStyle.LARGE.key),
             showQualityBadges = prefs[Keys.SHOW_QUALITY_BADGES] ?: true,
+            showBottomNavBar = prefs[Keys.SHOW_BOTTOM_NAV_BAR] ?: false,
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
@@ -519,6 +521,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowQualityBadges(show: Boolean) {
         context.zephyrDataStore.edit { it[Keys.SHOW_QUALITY_BADGES] = show }
+    }
+
+    suspend fun setShowBottomNavBar(show: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.SHOW_BOTTOM_NAV_BAR] = show }
     }
 
     suspend fun setViewMode(mode: ViewMode) {
@@ -1065,6 +1071,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.COVER_SIZE] = s.coverSize.key
             prefs[Keys.DETAIL_COVER_STYLE] = s.detailCoverStyle.key
             prefs[Keys.SHOW_QUALITY_BADGES] = s.showQualityBadges
+            prefs[Keys.SHOW_BOTTOM_NAV_BAR] = s.showBottomNavBar
             prefs[Keys.VIEW_MODE] = s.viewMode.key
             prefs[Keys.GRID_COLUMNS] = s.gridColumns.coerceIn(2, 4)
             prefs[Keys.UI_DENSITY] = s.uiDensity.key

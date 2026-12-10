@@ -797,6 +797,7 @@ data class UserSettings(
     val coverSize: CoverSize = CoverSize.MEDIUM,
     val detailCoverStyle: DetailCoverStyle = DetailCoverStyle.LARGE,
     val showQualityBadges: Boolean = true,
+    val showBottomNavBar: Boolean = false,
     val viewMode: ViewMode = ViewMode.LIST,
     val gridColumns: Int = 2,
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,

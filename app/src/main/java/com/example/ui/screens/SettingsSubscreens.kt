@@ -128,7 +128,7 @@ internal enum class SettingsCategory(
     APPEARANCE(
         id = "appearance",
         title = "Temas y apariencia",
-        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque",
+        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque barra navegacion inferior menu lateral",
         icon = AppIcon.PALETTE
     ),
     PLAYER_ANIM(
@@ -410,6 +410,28 @@ internal fun AppearanceSettingsSubscreen(
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    SettingsSectionCard(title = stringResource(R.string.appearance_bottom_nav_title)) {
+        Text(
+            text = stringResource(R.string.appearance_bottom_nav_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !settings.showBottomNavBar,
+                onClick = { settingsViewModel.setShowBottomNavBar(false) },
+                label = { Text(stringResource(R.string.appearance_bottom_nav_hidden)) },
+                modifier = Modifier.testTag("bottom_bar_hidden_chip")
+            )
+            FilterChip(
+                selected = settings.showBottomNavBar,
+                onClick = { settingsViewModel.setShowBottomNavBar(true) },
+                label = { Text(stringResource(R.string.appearance_bottom_nav_visible)) },
+                modifier = Modifier.testTag("bottom_bar_visible_chip")
             )
         }
     }

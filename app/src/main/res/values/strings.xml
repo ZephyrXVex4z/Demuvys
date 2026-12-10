@@ -34,4 +34,8 @@
     <string name="appearance_glass_style_title">Estilo de vidrio</string>
     <string name="appearance_glass_style_desc">Desenfoque translúcido en mini reproductor, barras y hojas emergentes</string>
     <string name="appearance_glass_preview_chip">Vidrio</string>
+    <string name="appearance_bottom_nav_title">Barra de navegación inferior</string>
+    <string name="appearance_bottom_nav_desc">Navega con el menú lateral (deslizando desde el borde izquierdo o botón de menú) o reactiva la barra inferior.</string>
+    <string name="appearance_bottom_nav_hidden">Oculta (por defecto)</string>
+    <string name="appearance_bottom_nav_visible">Visible</string>
 </resources>

@@ -1479,7 +1479,7 @@ private fun SongsTabContent(
             }
         }
 
-        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+        val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (viewMode == ViewMode.LIST) {
                 LazyColumn(
@@ -1750,7 +1750,7 @@ private fun SongsTabContent(
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp, bottom = 72.dp)
+                    .padding(end = 4.dp, bottom = LocalBottomOverlayPadding.current + 8.dp)
             )
         }
     }
@@ -1930,7 +1930,7 @@ private fun AlbumsGridOrList(
             buildAlphaIndex(albums.map { it.albumName })
         }
 
-        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+        val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
                 state = gridState,
@@ -2049,7 +2049,7 @@ private fun AlbumsGridOrList(
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp, bottom = 72.dp)
+                    .padding(end = 4.dp, bottom = LocalBottomOverlayPadding.current + 8.dp)
             )
         }
     }
@@ -2093,7 +2093,7 @@ private fun ArtistsList(
             buildAlphaIndex(artists.map { it.artistName })
         }
 
-        val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+        val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
@@ -2159,7 +2159,7 @@ private fun ArtistsList(
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp, bottom = 72.dp)
+                    .padding(end = 4.dp, bottom = LocalBottomOverlayPadding.current + 8.dp)
             )
         }
     }
@@ -2197,7 +2197,7 @@ private fun SimpleSongsList(
         }
         return
     }
-    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+    val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
         contentPadding = PaddingValues(bottom = bottomClearance),
         modifier = Modifier.fillMaxSize()
@@ -2240,7 +2240,7 @@ private fun FoldersTabContent(
     onRemoveFolder: (String) -> Unit,
     onOpenFolderPath: (String) -> Unit
 ) {
-    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+    val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2365,7 +2365,7 @@ private fun PlaylistsTabContent(
 ) {
     var renamingTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
 
-    val bottomClearance = maxOf(120.dp, LocalBottomOverlayPadding.current + 24.dp)
+    val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),

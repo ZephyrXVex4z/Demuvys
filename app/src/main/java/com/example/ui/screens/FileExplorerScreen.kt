@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -84,6 +86,7 @@ import com.example.vendor.haze.rememberHazeState
 @Composable
 fun FileExplorerScreen(
     viewModel: FileExplorerViewModel,
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -133,7 +136,13 @@ fun FileExplorerScreen(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = bottomOverlayPadding)
+            )
+        },
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->
         Column(
@@ -158,8 +167,24 @@ fun FileExplorerScreen(
                             endIntensity = 0.72f
                         )
                     )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(
+                        start = if (onOpenDrawer != null) 4.dp else 12.dp,
+                        end = 12.dp,
+                        top = 6.dp,
+                        bottom = 6.dp
+                    )
             ) {
+                if (onOpenDrawer != null) {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("explorer_open_drawer_button")
+                    ) {
+                        AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú lateral")
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Explorador",
@@ -451,7 +476,7 @@ fun FileExplorerScreen(
                 } else {
                     LazyColumn(
                         state = filesListState,
-                        contentPadding = PaddingValues(bottom = maxOf(100.dp, bottomOverlayPadding + 24.dp)),
+                        contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
@@ -755,7 +780,7 @@ private fun ExplorerRecentsContent(
                 )
             }
         } else {
-            val bottomClearance = maxOf(100.dp, LocalBottomOverlayPadding.current + 24.dp)
+            val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = bottomClearance),

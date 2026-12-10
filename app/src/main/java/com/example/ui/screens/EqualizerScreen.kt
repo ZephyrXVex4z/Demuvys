@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,6 +103,7 @@ private enum class EqTabSection(val key: String, val label: String) {
 @Composable
 fun EqualizerScreen(
     equalizerViewModel: EqualizerViewModel,
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val caps = LocalCapabilities.current
@@ -173,7 +175,7 @@ fun EqualizerScreen(
                     top = headerHeightDp + 8.dp,
                     start = 16.dp,
                     end = 16.dp,
-                    bottom = maxOf(120.dp, bottomOverlayPadding + 24.dp)
+                    bottom = bottomOverlayPadding + 16.dp
                 )
         ) {
             Spacer(modifier = Modifier.height(2.dp))
@@ -631,8 +633,23 @@ fun EqualizerScreen(
                         endIntensity = 0.72f
                     )
                 )
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(
+                    start = if (onOpenDrawer != null) 6.dp else 16.dp,
+                    end = 16.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                )
         ) {
+            if (onOpenDrawer != null) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("equalizer_open_drawer_button")
+                ) {
+                    AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú lateral")
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (canDsp) "Ecualizador DSP" else "Ecualizador",
@@ -662,7 +679,7 @@ fun EqualizerScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = maxOf(96.dp, bottomOverlayPadding + 12.dp))
+                .padding(bottom = bottomOverlayPadding + 12.dp)
         )
     }
 

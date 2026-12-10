@@ -26,12 +26,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ import com.example.ui.components.StabilityBadge
 import com.example.ui.components.ZxScriptEditorPanel
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.LocalFontResolver
 import com.example.ui.theme.LocalTypographyConfig
 import com.example.ui.theme.TerminalBg
@@ -87,6 +90,7 @@ private enum class ExperimentalWorkspaceTab(val label: String) {
 fun TerminalScreen(
     terminalViewModel: TerminalViewModel,
     onAcknowledgeBetaWarning: () -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val caps = LocalCapabilities.current
@@ -153,17 +157,33 @@ fun TerminalScreen(
         }
     }
 
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .padding(bottom = 96.dp)
+            .padding(
+                start = 12.dp,
+                top = 10.dp,
+                end = 12.dp,
+                bottom = bottomOverlayPadding + 8.dp
+            )
     ) {
         // Cabecera
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
+            if (onOpenDrawer != null) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("terminal_open_drawer_button")
+                ) {
+                    AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú lateral")
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+            }
             AppVectorIcon(
                 AppIcon.TERMINAL,
                 contentDescription = null,

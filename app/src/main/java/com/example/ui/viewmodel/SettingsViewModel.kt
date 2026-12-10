@@ -423,6 +423,7 @@ class SettingsViewModel(
     fun setCoverSize(size: CoverSize) = viewModelScope.launch { settingsRepository.setCoverSize(size) }
     fun setDetailCoverStyle(style: DetailCoverStyle) = viewModelScope.launch { settingsRepository.setDetailCoverStyle(style) }
     fun setShowQualityBadges(show: Boolean) = viewModelScope.launch { settingsRepository.setShowQualityBadges(show) }
+    fun setShowBottomNavBar(show: Boolean) = viewModelScope.launch { settingsRepository.setShowBottomNavBar(show) }
     fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsRepository.setViewMode(mode) }
     fun setGridColumns(cols: Int) = viewModelScope.launch { settingsRepository.setGridColumns(cols) }
     fun setUiDensity(density: UiDensity) = viewModelScope.launch { settingsRepository.setUiDensity(density) }
