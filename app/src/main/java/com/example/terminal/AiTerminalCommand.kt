@@ -22,6 +22,7 @@ import java.util.Locale
  * - ai usage
  * - ai catalog rebuild | status | export
  * - ai orb on | off
+ * - ai log [clear]
  */
 object AiTerminalCommand {
 
@@ -32,14 +33,14 @@ object AiTerminalCommand {
     private class AiCommand : TerminalCommand {
         override val name = "ai"
         override val syntax =
-            "ai <status|on|off|ask <texto>|key set|key clear|test|provider <deepseek|gemini|custom>|model <id>|context [compact|songs]|clear|usage|catalog <rebuild|status|export>|orb <on|off>>"
+            "ai <status|on|off|ask <texto>|key set|key clear|test|provider <deepseek|gemini|custom>|model <id>|context [compact|songs]|clear|usage|catalog <rebuild|status|export>|orb <on|off>|log [clear]>"
         override val description =
             "Controla el Asistente IA conversacional (BETA) con tu propia clave API sin guardar secretos en el historial."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "status", "on", "off", "ask", "key", "test", "provider",
-                "model", "context", "clear", "usage", "catalog", "orb"
+                "model", "context", "clear", "usage", "catalog", "orb", "log"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "key" -> listOf("set", "clear").filter { it.startsWith(args[1].lowercase()) }
@@ -47,6 +48,7 @@ object AiTerminalCommand {
                 "context" -> listOf("compact", "songs").filter { it.startsWith(args[1].lowercase()) }
                 "catalog" -> listOf("rebuild", "status", "export").filter { it.startsWith(args[1].lowercase()) }
                 "orb" -> listOf("on", "off").filter { it.startsWith(args[1].lowercase()) }
+                "log" -> listOf("clear").filter { it.startsWith(args[1].lowercase()) }
                 else -> emptyList()
             }
             else -> emptyList()
@@ -280,6 +282,29 @@ object AiTerminalCommand {
                             CommandResult("Orbe animado del Asistente IA desactivado (OFF).")
                         }
                         else -> CommandResult("Uso: ai orb <on|off>", isError = true)
+                    }
+                }
+
+                "log" -> {
+                    when (args.getOrNull(1)?.lowercase()) {
+                        "clear" -> {
+                            repo.clearDiagnosticLogs()
+                            CommandResult("Log interno del Asistente IA limpiado.")
+                        }
+                        null -> {
+                            val entries = repo.getDiagnosticLogs()
+                            if (entries.isEmpty()) {
+                                CommandResult("Log interno del Asistente IA vacío (sin incidencias recientes).")
+                            } else {
+                                CommandResult(
+                                    buildString {
+                                        appendLine("=== Log interno Asistente IA (${entries.size} entradas, sin claves) ===")
+                                        entries.forEach { appendLine(it) }
+                                    }.trimEnd()
+                                )
+                            }
+                        }
+                        else -> CommandResult("Uso: ai log [clear]", isError = true)
                     }
                 }
 

@@ -495,6 +495,21 @@ internal fun AiAssistantSettingsSubscreen(
             },
             valueRange = 2000f..64_000f
         )
+
+        Text(
+            text = "Tope de tokens de salida (max_tokens): ${ai.maxResponseTokens}",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium
+        )
+        Slider(
+            value = ai.maxResponseTokens.toFloat(),
+            onValueChange = { value ->
+                settingsViewModel.updateAiAssistantSettings {
+                    it.copy(maxResponseTokens = ((value / 100f).roundToInt() * 100).coerceIn(200, 4000))
+                }
+            },
+            valueRange = 200f..4000f
+        )
     }
 
     SettingsSectionCard(title = "Control de consumo, límites y tarifas") {

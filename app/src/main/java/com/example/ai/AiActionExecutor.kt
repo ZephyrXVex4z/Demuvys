@@ -5,7 +5,6 @@ import com.example.audio.PlaybackController
 import com.example.data.repository.LibraryRepository
 import com.example.model.AiAction
 import com.example.model.AiCatalogAlbum
-import com.example.model.AiCatalogArtist
 import com.example.model.AiCatalogIndex
 import com.example.model.AiCatalogSong
 import com.example.model.AiDisambiguationCandidate
@@ -15,6 +14,8 @@ import com.example.model.AiPendingPlaylistConfirmation
 import com.example.model.AiPlaylistItemSpec
 import com.example.model.AiQueueSnapshot
 import com.example.model.Song
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface AiActionExecutionResult {
     data class Executed(
@@ -37,9 +38,9 @@ sealed interface AiActionExecutionResult {
 
 /**
  * Ejecuta acciones validadas por lista blanca sobre Room (`LibraryRepository`) y `PlaybackController`:
- * - Resuelve IDs exactos primero y luego usa `LibraryFuzzyMatcher`.
- * - Nunca adivina en empates (`Ambiguous` -> botones para elegir).
- * - Nunca inventa pistas (`NotFound` -> mensaje explícito).
+ * - Room y búsqueda difusa corren en Dispatchers.IO / Default.
+ * - TODAS las llamadas a `PlaybackController` / `MediaController` se ejecutan en `Dispatchers.Main.immediate`.
+ * - Nunca adivina en empates (`Ambiguous` -> botones para elegir) ni inventa pistas (`NotFound`).
  * - Nunca crea playlists automáticamente sin confirmación previa.
  */
 class AiActionExecutor(
@@ -59,7 +60,7 @@ class AiActionExecutor(
             is AiAction.PlayNext -> executePlayNext(action, catalog)
             is AiAction.ToggleShuffle -> executeToggleShuffle(action)
             AiAction.Pause -> {
-                playbackController.pause()
+                onMain { playbackController.pause() }
                 AiActionExecutionResult.Executed(
                     receipt = AiExecutionReceipt(
                         summary = "Reproducción pausada.",
@@ -68,7 +69,7 @@ class AiActionExecutor(
                 )
             }
             AiAction.Resume -> {
-                playbackController.play()
+                onMain { playbackController.play() }
                 AiActionExecutionResult.Executed(
                     receipt = AiExecutionReceipt(
                         summary = "Reproducción reanudada.",
@@ -78,7 +79,7 @@ class AiActionExecutor(
                 )
             }
             AiAction.Next -> {
-                playbackController.next()
+                onMain { playbackController.next() }
                 AiActionExecutionResult.Executed(
                     receipt = AiExecutionReceipt(
                         summary = "Saltando a la siguiente canción.",
@@ -88,7 +89,7 @@ class AiActionExecutor(
                 )
             }
             AiAction.Previous -> {
-                playbackController.previous()
+                onMain { playbackController.previous() }
                 AiActionExecutionResult.Executed(
                     receipt = AiExecutionReceipt(
                         summary = "Volviendo a la canción anterior.",
@@ -101,48 +102,62 @@ class AiActionExecutor(
         }
     }
 
-    suspend fun confirmCreatePlaylist(confirmation: AiPendingPlaylistConfirmation): Result<String> {
-        if (confirmation.songIds.isEmpty()) {
-            return Result.failure(IllegalStateException("No hay canciones válidas para crear la playlist."))
+    suspend fun confirmCreatePlaylist(confirmation: AiPendingPlaylistConfirmation): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (confirmation.songIds.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException("No hay canciones válidas para crear la playlist.")
+                )
+            }
+            val cleanName = confirmation.playlistName.trim().ifBlank { "Playlist Asistente" }
+            val playlistId = libraryRepository.createPlaylist(
+                name = cleanName,
+                description = "Creada con Asistente IA de MuZicBit"
+            )
+            val limitedIds = confirmation.songIds.distinct().take(AiAction.MAX_ACTION_ITEMS)
+            libraryRepository.reorderPlaylistSongs(playlistId, limitedIds)
+            Result.success("Playlist \"$cleanName\" creada con ${limitedIds.size} canciones.")
         }
-        val cleanName = confirmation.playlistName.trim().ifBlank { "Playlist Asistente" }
-        val playlistId = libraryRepository.createPlaylist(
-            name = cleanName,
-            description = "Creada con Asistente IA de MuZicBit"
-        )
-        val limitedIds = confirmation.songIds.distinct().take(AiAction.MAX_ACTION_ITEMS)
-        libraryRepository.reorderPlaylistSongs(playlistId, limitedIds)
-        return Result.success("Playlist \"$cleanName\" creada con ${limitedIds.size} canciones.")
+
+    suspend fun undoQueueChange(snapshot: AiQueueSnapshot) {
+        onMain {
+            if (snapshot.songs.isEmpty()) {
+                playbackController.pause()
+                playbackController.clearQueue()
+                return@onMain
+            }
+            val safeIdx = snapshot.currentIndex.coerceIn(0, snapshot.songs.lastIndex)
+            playbackController.playQueue(snapshot.songs, safeIdx)
+            playbackController.setShuffle(snapshot.shuffleEnabled)
+            if (!snapshot.wasPlaying) {
+                playbackController.pause()
+            }
+        }
     }
 
-    fun undoQueueChange(snapshot: AiQueueSnapshot) {
-        if (snapshot.songs.isEmpty()) {
-            playbackController.pause()
-            playbackController.clearQueue()
-            return
-        }
-        val safeIdx = snapshot.currentIndex.coerceIn(0, snapshot.songs.lastIndex)
-        playbackController.playQueue(snapshot.songs, safeIdx)
-        playbackController.setShuffle(snapshot.shuffleEnabled)
-        if (!snapshot.wasPlaying) {
-            playbackController.pause()
-        }
+    suspend fun stopPlayback() {
+        onMain { playbackController.pause() }
     }
 
-    fun stopPlayback() {
-        playbackController.pause()
-    }
+    private suspend inline fun <T> onMain(crossinline block: () -> T): T =
+        withContext(Dispatchers.Main.immediate) { block() }
 
     private suspend fun executePlayAlbum(
         action: AiAction.PlayAlbum,
         catalog: AiCatalogIndex
     ): AiActionExecutionResult {
-        val match = LibraryFuzzyMatcher.matchAlbum(
-            catalog = catalog,
-            albumQuery = action.album,
-            artistQuery = action.artist,
-            albumId = action.albumId
-        )
+        val verifiedAlbumId = action.albumId?.takeIf { id ->
+            val alb = catalog.albumsById[id] ?: return@takeIf false
+            action.album.isBlank() || LibraryFuzzyMatcher.similarityScore(action.album, alb.name) >= 0.45
+        }
+        val match = withContext(Dispatchers.Default) {
+            LibraryFuzzyMatcher.matchAlbum(
+                catalog = catalog,
+                albumQuery = action.album,
+                artistQuery = action.artist,
+                albumId = verifiedAlbumId
+            )
+        }
         return when (match) {
             is FuzzyMatchResult.Found -> {
                 val album = match.item
@@ -151,8 +166,10 @@ class AiActionExecutor(
                     AiActionExecutionResult.Failed("No encontré pistas accesibles para el álbum \"${album.name}\".")
                 } else {
                     val before = captureSnapshot()
-                    playbackController.setShuffle(false)
-                    playbackController.playQueue(songs, 0)
+                    onMain {
+                        playbackController.setShuffle(false)
+                        playbackController.playQueue(songs, 0)
+                    }
                     AiActionExecutionResult.Executed(
                         receipt = AiExecutionReceipt(
                             summary = "Reproduciendo álbum \"${album.name}\" (${songs.size} pistas).",
@@ -196,26 +213,38 @@ class AiActionExecutor(
         action: AiAction.PlayArtist,
         catalog: AiCatalogIndex
     ): AiActionExecutionResult {
-        val match = LibraryFuzzyMatcher.matchArtist(
-            catalog = catalog,
-            artistQuery = action.artist,
-            artistId = action.artistId
-        )
+        val verifiedArtistId = action.artistId?.takeIf { id ->
+            val art = catalog.artistsById[id] ?: return@takeIf false
+            action.artist.isBlank() || LibraryFuzzyMatcher.similarityScore(action.artist, art.name) >= 0.45
+        }
+        val match = withContext(Dispatchers.Default) {
+            LibraryFuzzyMatcher.matchArtist(
+                catalog = catalog,
+                artistQuery = action.artist,
+                artistId = verifiedArtistId
+            )
+        }
         return when (match) {
             is FuzzyMatchResult.Found -> {
                 val artist = match.item
-                val songIds = catalog.songs
-                    .filter { it.artistId == artist.id }
-                    .sortedWith(compareBy<AiCatalogSong>({ it.albumId }, { it.disc }, { it.track }, { it.id }))
-                    .map { it.id }
-                val songs = libraryRepository.getSongsByIds(songIds)
+                val songIds = withContext(Dispatchers.Default) {
+                    catalog.songs
+                        .filter { it.artistId == artist.id }
+                        .sortedWith(compareBy<AiCatalogSong>({ it.albumId }, { it.disc }, { it.track }, { it.id }))
+                        .map { it.id }
+                }
+                val songs = withContext(Dispatchers.IO) {
+                    libraryRepository.getSongsByIds(songIds)
+                }
                 if (songs.isEmpty()) {
                     AiActionExecutionResult.Failed("No encontré canciones reproducibles de \"${artist.name}\".")
                 } else {
                     val before = captureSnapshot()
                     val startIdx = if (action.shuffleMode && songs.size > 1) songs.indices.random() else 0
-                    playbackController.setShuffle(action.shuffleMode)
-                    playbackController.playQueue(songs, startIdx)
+                    onMain {
+                        playbackController.setShuffle(action.shuffleMode)
+                        playbackController.playQueue(songs, startIdx)
+                    }
                     val modeLabel = if (action.shuffleMode) "en aleatorio" else "en orden"
                     AiActionExecutionResult.Executed(
                         receipt = AiExecutionReceipt(
@@ -259,18 +288,27 @@ class AiActionExecutor(
         action: AiAction.PlaySong,
         catalog: AiCatalogIndex
     ): AiActionExecutionResult {
-        val match = LibraryFuzzyMatcher.matchSong(
-            catalog = catalog,
-            titleQuery = action.title,
-            artistQuery = action.artist,
-            songId = action.songId
-        )
+        val verifiedSongId = action.songId?.takeIf { id ->
+            val s = catalog.songsById[id] ?: return@takeIf false
+            action.title.isBlank() || LibraryFuzzyMatcher.similarityScore(action.title, s.title) >= 0.45
+        }
+        val match = withContext(Dispatchers.Default) {
+            LibraryFuzzyMatcher.matchSong(
+                catalog = catalog,
+                titleQuery = action.title,
+                artistQuery = action.artist,
+                songId = verifiedSongId
+            )
+        }
         return when (match) {
             is FuzzyMatchResult.Found -> {
-                val song = libraryRepository.getSongsByIds(listOf(match.item.id)).firstOrNull()
-                    ?: return AiActionExecutionResult.Failed("La canción \"${match.item.title}\" ya no está disponible en la base de datos.")
+                val song = withContext(Dispatchers.IO) {
+                    libraryRepository.getSongsByIds(listOf(match.item.id)).firstOrNull()
+                } ?: return AiActionExecutionResult.Failed(
+                    "La canción \"${match.item.title}\" ya no está disponible en la base de datos."
+                )
                 val before = captureSnapshot()
-                playbackController.playQueue(listOf(song), 0)
+                onMain { playbackController.playQueue(listOf(song), 0) }
                 AiActionExecutionResult.Executed(
                     receipt = AiExecutionReceipt(
                         summary = "Reproduciendo \"${song.title}\" — ${song.artist}.",
@@ -323,10 +361,12 @@ class AiActionExecutor(
             return AiActionExecutionResult.Failed("No encontré $missingTxt en tu biblioteca.")
         }
         val before = captureSnapshot()
-        if (action.replace || before.songs.isEmpty()) {
-            playbackController.playQueue(resolution.songs, 0)
-        } else {
-            resolution.songs.forEach { playbackController.addToQueue(it) }
+        onMain {
+            if (action.replace || before.songs.isEmpty()) {
+                playbackController.playQueue(resolution.songs, 0)
+            } else {
+                resolution.songs.forEach { playbackController.addToQueue(it) }
+            }
         }
         val queueTitle = action.name.ifBlank { "cola generada" }
         val partialNote = if (resolution.missingLabels.isNotEmpty()) {
@@ -355,10 +395,12 @@ class AiActionExecutor(
             return AiActionExecutionResult.Failed("No encontré esas canciones en tu biblioteca para añadirlas a la cola.")
         }
         val before = captureSnapshot()
-        if (before.songs.isEmpty()) {
-            playbackController.playQueue(resolution.songs, 0)
-        } else {
-            resolution.songs.forEach { playbackController.addToQueue(it) }
+        onMain {
+            if (before.songs.isEmpty()) {
+                playbackController.playQueue(resolution.songs, 0)
+            } else {
+                resolution.songs.forEach { playbackController.addToQueue(it) }
+            }
         }
         return AiActionExecutionResult.Executed(
             receipt = AiExecutionReceipt(
@@ -383,10 +425,12 @@ class AiActionExecutor(
             return AiActionExecutionResult.Failed("No encontré esas canciones en tu biblioteca.")
         }
         val before = captureSnapshot()
-        if (before.songs.isEmpty()) {
-            playbackController.playQueue(resolution.songs, 0)
-        } else {
-            resolution.songs.asReversed().forEach { playbackController.playNextInQueue(it) }
+        onMain {
+            if (before.songs.isEmpty()) {
+                playbackController.playQueue(resolution.songs, 0)
+            } else {
+                resolution.songs.asReversed().forEach { playbackController.playNextInQueue(it) }
+            }
         }
         return AiActionExecutionResult.Executed(
             receipt = AiExecutionReceipt(
@@ -399,10 +443,10 @@ class AiActionExecutor(
         )
     }
 
-    private fun executeToggleShuffle(action: AiAction.ToggleShuffle): AiActionExecutionResult {
+    private suspend fun executeToggleShuffle(action: AiAction.ToggleShuffle): AiActionExecutionResult {
         val before = captureSnapshot()
         val nextValue = action.value ?: !before.shuffleEnabled
-        playbackController.setShuffle(nextValue)
+        onMain { playbackController.setShuffle(nextValue) }
         return AiActionExecutionResult.Executed(
             receipt = AiExecutionReceipt(
                 summary = if (nextValue) "Modo aleatorio activado." else "Modo aleatorio desactivado.",
@@ -433,12 +477,13 @@ class AiActionExecutor(
         )
     }
 
-    private suspend fun loadOrderedAlbumSongs(album: AiCatalogAlbum): List<Song> {
-        val fetched = libraryRepository.getSongsByIds(album.songIds)
-        return fetched.sortedWith(
-            compareBy<Song>({ it.discNumber.coerceAtLeast(1) }, { it.trackNumber.coerceAtLeast(0) }, { it.title })
-        )
-    }
+    private suspend fun loadOrderedAlbumSongs(album: AiCatalogAlbum): List<Song> =
+        withContext(Dispatchers.IO) {
+            libraryRepository.getSongsByIds(album.songIds)
+                .sortedWith(
+                    compareBy<Song>({ it.discNumber.coerceAtLeast(1) }, { it.trackNumber.coerceAtLeast(0) }, { it.title })
+                )
+        }
 
     private data class ItemResolution(
         val songs: List<Song>,
@@ -453,28 +498,31 @@ class AiActionExecutor(
         val capped = items.take(AiAction.MAX_ACTION_ITEMS)
         if (capped.isEmpty()) return ItemResolution(emptyList(), emptyList())
 
-        val resolvedIds = LinkedHashSet<Long>()
-        val missing = mutableListOf<String>()
+        val (resolvedIds, missing, ambiguous) = withContext(Dispatchers.Default) {
+            val ids = LinkedHashSet<Long>()
+            val missed = mutableListOf<String>()
+            var ambPrompt: AiDisambiguationPrompt? = null
 
-        for (spec in capped) {
-            if (resolvedIds.size >= AiAction.MAX_ACTION_ITEMS) break
-            // 1. Coincidencia directa por songId
-            if (spec.songId != null && catalog.songsById.containsKey(spec.songId)) {
-                resolvedIds.add(spec.songId)
-                continue
-            }
-            // 2. Si solo especificó álbum (sin título de canción), expande el álbum completo
-            if (spec.title.isBlank() && spec.album.isNotBlank()) {
-                when (val albMatch = LibraryFuzzyMatcher.matchAlbum(catalog, spec.album, spec.artist)) {
-                    is FuzzyMatchResult.Found -> albMatch.item.songIds.forEach { id ->
-                        if (resolvedIds.size < AiAction.MAX_ACTION_ITEMS) resolvedIds.add(id)
-                    }
-                    is FuzzyMatchResult.Ambiguous -> {
-                        if (capped.size == 1) {
-                            return ItemResolution(
-                                songs = emptyList(),
-                                missingLabels = emptyList(),
-                                ambiguousPrompt = AiDisambiguationPrompt(
+            for (spec in capped) {
+                if (ids.size >= AiAction.MAX_ACTION_ITEMS) break
+                // 1. Coincidencia directa por songId verificada
+                val validDirectId = spec.songId?.takeIf { id ->
+                    val s = catalog.songsById[id] ?: return@takeIf false
+                    spec.title.isBlank() || LibraryFuzzyMatcher.similarityScore(spec.title, s.title) >= 0.45
+                }
+                if (validDirectId != null) {
+                    ids.add(validDirectId)
+                    continue
+                }
+                // 2. Si solo especificó álbum (sin título de canción), expande el álbum completo
+                if (spec.title.isBlank() && spec.album.isNotBlank()) {
+                    when (val albMatch = LibraryFuzzyMatcher.matchAlbum(catalog, spec.album, spec.artist)) {
+                        is FuzzyMatchResult.Found -> albMatch.item.songIds.forEach { id ->
+                            if (ids.size < AiAction.MAX_ACTION_ITEMS) ids.add(id)
+                        }
+                        is FuzzyMatchResult.Ambiguous -> {
+                            if (capped.size == 1) {
+                                ambPrompt = AiDisambiguationPrompt(
                                     promptText = "Varios álbumes coinciden con \"${spec.album}\". ¿Cuál eliges?",
                                     candidates = albMatch.candidates.map { alb ->
                                         val artName = catalog.artistsById[alb.artistId]?.name ?: alb.albumArtist
@@ -490,27 +538,24 @@ class AiActionExecutor(
                                         )
                                     }
                                 )
-                            )
+                                break
+                            }
+                            albMatch.candidates.firstOrNull()?.songIds?.forEach { id ->
+                                if (ids.size < AiAction.MAX_ACTION_ITEMS) ids.add(id)
+                            }
                         }
-                        albMatch.candidates.firstOrNull()?.songIds?.forEach { id ->
-                            if (resolvedIds.size < AiAction.MAX_ACTION_ITEMS) resolvedIds.add(id)
-                        }
+                        is FuzzyMatchResult.NotFound -> missed += spec.label()
                     }
-                    is FuzzyMatchResult.NotFound -> missing += spec.label()
+                    continue
                 }
-                continue
-            }
 
-            // 3. Coincidencia por canción (+ artista/álbum opcionales)
-            if (spec.title.isNotBlank()) {
-                when (val songMatch = LibraryFuzzyMatcher.matchSong(catalog, spec.title, spec.artist, spec.album, spec.songId)) {
-                    is FuzzyMatchResult.Found -> resolvedIds.add(songMatch.item.id)
-                    is FuzzyMatchResult.Ambiguous -> {
-                        if (capped.size == 1) {
-                            return ItemResolution(
-                                songs = emptyList(),
-                                missingLabels = emptyList(),
-                                ambiguousPrompt = AiDisambiguationPrompt(
+                // 3. Coincidencia por canción (+ artista/álbum opcionales)
+                if (spec.title.isNotBlank()) {
+                    when (val songMatch = LibraryFuzzyMatcher.matchSong(catalog, spec.title, spec.artist, spec.album, validDirectId)) {
+                        is FuzzyMatchResult.Found -> ids.add(songMatch.item.id)
+                        is FuzzyMatchResult.Ambiguous -> {
+                            if (capped.size == 1) {
+                                ambPrompt = AiDisambiguationPrompt(
                                     promptText = "Varias canciones coinciden con \"${spec.title}\". ¿Cuál quieres?",
                                     candidates = songMatch.candidates.map { s ->
                                         val artName = catalog.artistsById[s.artistId]?.name.orEmpty()
@@ -522,32 +567,42 @@ class AiActionExecutor(
                                         )
                                     }
                                 )
-                            )
-                        }
-                        songMatch.candidates.firstOrNull()?.let { resolvedIds.add(it.id) }
-                    }
-                    is FuzzyMatchResult.NotFound -> missing += spec.label()
-                }
-                continue
-            }
-
-            // 4. Si solo especificó artista
-            if (spec.artist.isNotBlank()) {
-                when (val artMatch = LibraryFuzzyMatcher.matchArtist(catalog, spec.artist)) {
-                    is FuzzyMatchResult.Found -> {
-                        catalog.songs
-                            .filter { it.artistId == artMatch.item.id }
-                            .take(25)
-                            .forEach { s ->
-                                if (resolvedIds.size < AiAction.MAX_ACTION_ITEMS) resolvedIds.add(s.id)
+                                break
                             }
+                            songMatch.candidates.firstOrNull()?.let { ids.add(it.id) }
+                        }
+                        is FuzzyMatchResult.NotFound -> missed += spec.label()
                     }
-                    else -> missing += spec.label()
+                    continue
+                }
+
+                // 4. Si solo especificó artista
+                if (spec.artist.isNotBlank()) {
+                    when (val artMatch = LibraryFuzzyMatcher.matchArtist(catalog, spec.artist)) {
+                        is FuzzyMatchResult.Found -> {
+                            catalog.songs
+                                .filter { it.artistId == artMatch.item.id }
+                                .take(25)
+                                .forEach { s ->
+                                    if (ids.size < AiAction.MAX_ACTION_ITEMS) ids.add(s.id)
+                                }
+                        }
+                        else -> missed += spec.label()
+                    }
                 }
             }
+            Triple(ids, missed, ambPrompt)
         }
 
-        val songs = if (resolvedIds.isEmpty()) emptyList() else libraryRepository.getSongsByIds(resolvedIds)
+        if (ambiguous != null) {
+            return ItemResolution(emptyList(), emptyList(), ambiguous)
+        }
+
+        val songs = if (resolvedIds.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) { libraryRepository.getSongsByIds(resolvedIds) }
+        }
         return ItemResolution(songs = songs, missingLabels = missing)
     }
 

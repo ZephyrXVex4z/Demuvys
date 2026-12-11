@@ -72,6 +72,10 @@ class AiAssistantViewModel(
         aiAssistantRepository.sendUserMessage(clean)
     }
 
+    fun retryMessage(errorMessageId: String) {
+        aiAssistantRepository.retryMessage(errorMessageId)
+    }
+
     fun cancelActiveRequest() {
         aiAssistantRepository.cancelActiveRequest()
     }

@@ -2,6 +2,7 @@
 package com.example.data.remote
 
 import com.example.ai.AiPromptPayload
+import com.example.ai.AiResponseParser
 import com.example.model.AiAssistantSettings
 import com.example.model.AiEndpointValidator
 import com.example.model.AiProviderTestResult
@@ -17,13 +18,16 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 data class AiProviderCompletion(
     val rawText: String,
     val uncachedInputTokens: Int = 0,
     val cachedInputTokens: Int = 0,
-    val outputTokens: Int = 0
+    val outputTokens: Int = 0,
+    val finishReason: String = "",
+    val retriedForTruncationOrEmpty: Boolean = false
 )
 
 sealed interface AiClientResult {
@@ -31,7 +35,8 @@ sealed interface AiClientResult {
     data class Failure(
         val userMessage: String,
         val httpCode: Int = 0,
-        val retryable: Boolean = false
+        val retryable: Boolean = false,
+        val diagnosticDetail: String = ""
     ) : AiClientResult
 }
 
@@ -51,10 +56,12 @@ interface AiProvider {
 
 /**
  * Cliente HTTP sin dependencias nuevas (HttpURLConnection + org.json) para DeepSeek, Gemini y endpoints OpenAI-compatibles.
- * - Timeout de conexión y lectura de 30s.
- * - Sin cookies, sin caché HTTP y sin redirecciones automáticas.
- * - Reintento único con backoff en errores 429 / 5xx; cancelable vía Job.
- * - Nunca registra claves API ni prompts en logs.
+ * - En DeepSeek envía `"thinking": {"type": "disabled"}` al nivel raíz junto con `"model"` y `"messages"`.
+ * - En Gemini desactiva el presupuesto de thinking (`thinkingBudget = 0`) si el modelo lo permite (fallback automático si HTTP 400 lo rechaza).
+ * - Lee `finish_reason` / `finishReason`; si es `"length"` / `"MAX_TOKENS"` o el contenido llega vacío, reintenta UNA vez
+ *   con el doble de `max_tokens` e instrucción corta.
+ * - Ignora siempre `reasoning_content` y partes `thought=true`.
+ * - Nunca registra claves API ni prompts completos en logs.
  */
 class AiAssistantClient : AiProvider {
 
@@ -96,8 +103,9 @@ class AiAssistantClient : AiProvider {
                 turns = emptyList(),
                 userPrompt = "{\"ok\":true}",
                 temperature = 0.0,
-                maxTokens = 1,
-                extraRequestJson = ""
+                maxTokens = 16,
+                extraRequestJson = "",
+                disableThinking = true
             )
             AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> buildOpenAiRequestBody(
                 model = model,
@@ -105,8 +113,9 @@ class AiAssistantClient : AiProvider {
                 turns = emptyList(),
                 userPrompt = "Responde OK en JSON.",
                 temperature = 0.0,
-                maxTokens = 1,
-                extraRequestJson = ""
+                maxTokens = 16,
+                extraRequestJson = "",
+                disableThinking = settings.providerType == AiProviderType.DEEPSEEK
             )
         }
 
@@ -116,11 +125,44 @@ class AiAssistantClient : AiProvider {
                 httpCode = res.code,
                 message = "Conexión correcta con ${settings.providerType.displayName} (modelo $model)."
             )
-            is HttpCallOutcome.HttpError -> AiProviderTestResult(
-                success = false,
-                httpCode = res.code,
-                message = mapHttpErrorToSpanish(res.code, res.body, settings.providerType)
-            )
+            is HttpCallOutcome.HttpError -> {
+                if (settings.providerType == AiProviderType.GEMINI &&
+                    res.code == 400 &&
+                    mentionsThinkingConfigError(res.body)
+                ) {
+                    val fallbackBody = buildGeminiRequestBody(
+                        systemPrompt = "Devuelve JSON.",
+                        turns = emptyList(),
+                        userPrompt = "{\"ok\":true}",
+                        temperature = 0.0,
+                        maxTokens = 16,
+                        extraRequestJson = "",
+                        disableThinking = false
+                    )
+                    when (val retryRes = executeHttpOnce(settings.providerType, endpoint, cleanKey, fallbackBody)) {
+                        is HttpCallOutcome.Success -> return@withContext AiProviderTestResult(
+                            success = true,
+                            httpCode = retryRes.code,
+                            message = "Conexión correcta con ${settings.providerType.displayName} (modelo $model)."
+                        )
+                        is HttpCallOutcome.HttpError -> return@withContext AiProviderTestResult(
+                            success = false,
+                            httpCode = retryRes.code,
+                            message = mapHttpErrorToSpanish(retryRes.code, retryRes.body, settings.providerType)
+                        )
+                        is HttpCallOutcome.NetworkError -> return@withContext AiProviderTestResult(
+                            success = false,
+                            httpCode = 0,
+                            message = retryRes.message
+                        )
+                    }
+                }
+                AiProviderTestResult(
+                    success = false,
+                    httpCode = res.code,
+                    message = mapHttpErrorToSpanish(res.code, res.body, settings.providerType)
+                )
+            }
             is HttpCallOutcome.NetworkError -> AiProviderTestResult(
                 success = false,
                 httpCode = 0,
@@ -135,76 +177,188 @@ class AiAssistantClient : AiProvider {
         payload: AiPromptPayload
     ): AiClientResult = withContext(Dispatchers.IO) {
         val endpoint = settings.resolvedHttpsEndpoint()
-            ?: return@withContext AiClientResult.Failure("Endpoint HTTPS o modelo inválido.")
+            ?: return@withContext AiClientResult.Failure(
+                userMessage = "Endpoint HTTPS o modelo inválido.",
+                diagnosticDetail = "invalid_endpoint_or_model"
+            )
         val model = settings.activeModel()
         if (model.isBlank()) {
-            return@withContext AiClientResult.Failure("Falta el identificador del modelo.")
+            return@withContext AiClientResult.Failure(
+                userMessage = "Falta el identificador del modelo.",
+                diagnosticDetail = "missing_model"
+            )
         }
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) {
-            return@withContext AiClientResult.Failure("Falta tu clave API.")
-        }
-
-        val requestBody = when (settings.providerType) {
-            AiProviderType.GEMINI -> buildGeminiRequestBody(
-                systemPrompt = payload.systemPrompt,
-                turns = payload.turns.dropLast(1),
-                userPrompt = payload.turns.lastOrNull()?.content.orEmpty(),
-                temperature = 0.3,
-                maxTokens = settings.maxResponseTokens,
-                extraRequestJson = settings.extraRequestJson
-            )
-            AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> buildOpenAiRequestBody(
-                model = model,
-                systemPrompt = payload.systemPrompt,
-                turns = payload.turns.dropLast(1).map { it.isUser to it.content },
-                userPrompt = payload.turns.lastOrNull()?.content.orEmpty(),
-                temperature = 0.3,
-                maxTokens = settings.maxResponseTokens,
-                extraRequestJson = settings.extraRequestJson
+            return@withContext AiClientResult.Failure(
+                userMessage = "Falta tu clave API.",
+                diagnosticDetail = "missing_api_key"
             )
         }
 
-        var attempt = 0
-        while (true) {
-            when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody)) {
-                is HttpCallOutcome.Success -> {
-                    val completion = parseProviderResponse(settings.providerType, res.body)
-                    return@withContext if (completion != null) {
-                        AiClientResult.Success(completion)
-                    } else {
-                        AiClientResult.Failure("El proveedor respondió con un formato inesperado.", httpCode = res.code)
+        val initialMaxTokens = settings.maxResponseTokens.coerceIn(150, 4096)
+        val firstPrompt = payload.turns.lastOrNull()?.content.orEmpty()
+        var geminiThinkingFlag = true
+
+        suspend fun runSingleCompletionPass(
+            userPromptText: String,
+            maxTokensLimit: Int
+        ): HttpPassOutcome {
+            var transientAttempt = 0
+            while (true) {
+                val requestBody = buildProviderPayload(
+                    settings = settings,
+                    model = model,
+                    payload = payload,
+                    userPromptText = userPromptText,
+                    maxTokensLimit = maxTokensLimit,
+                    geminiDisableThinking = geminiThinkingFlag
+                )
+                when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody)) {
+                    is HttpCallOutcome.Success -> {
+                        val completion = parseProviderResponse(settings.providerType, res.body)
+                        return if (completion != null) {
+                            HttpPassOutcome.Parsed(res.code, completion)
+                        } else {
+                            HttpPassOutcome.Failure(
+                                AiClientResult.Failure(
+                                    userMessage = "El proveedor respondió con un formato inesperado.",
+                                    httpCode = res.code,
+                                    retryable = true,
+                                    diagnosticDetail = "unexpected_response_envelope http=${res.code} bodyLen=${res.body.length}"
+                                )
+                            )
+                        }
                     }
-                }
-                is HttpCallOutcome.HttpError -> {
-                    val shouldRetry = attempt == 0 && (res.code == 429 || res.code in 500..599)
-                    if (shouldRetry) {
-                        attempt++
-                        delay(900L)
-                        continue
+                    is HttpCallOutcome.HttpError -> {
+                        if (settings.providerType == AiProviderType.GEMINI &&
+                            geminiThinkingFlag &&
+                            res.code == 400 &&
+                            mentionsThinkingConfigError(res.body)
+                        ) {
+                            geminiThinkingFlag = false
+                            continue
+                        }
+                        val shouldRetry = transientAttempt == 0 && (res.code == 429 || res.code in 500..599)
+                        if (shouldRetry) {
+                            transientAttempt++
+                            delay(900L)
+                            continue
+                        }
+                        return HttpPassOutcome.Failure(
+                            AiClientResult.Failure(
+                                userMessage = mapHttpErrorToSpanish(res.code, res.body, settings.providerType),
+                                httpCode = res.code,
+                                retryable = res.code == 429 || res.code >= 500,
+                                diagnosticDetail = "http_error code=${res.code} provider=${settings.providerType.key}"
+                            )
+                        )
                     }
-                    return@withContext AiClientResult.Failure(
-                        userMessage = mapHttpErrorToSpanish(res.code, res.body, settings.providerType),
-                        httpCode = res.code,
-                        retryable = res.code == 429 || res.code >= 500
-                    )
-                }
-                is HttpCallOutcome.NetworkError -> {
-                    if (attempt == 0 && res.isTimeout) {
-                        attempt++
-                        delay(700L)
-                        continue
+                    is HttpCallOutcome.NetworkError -> {
+                        if (transientAttempt == 0 && res.isTimeout) {
+                            transientAttempt++
+                            delay(700L)
+                            continue
+                        }
+                        return HttpPassOutcome.Failure(
+                            AiClientResult.Failure(
+                                userMessage = res.message,
+                                httpCode = 0,
+                                retryable = true,
+                                diagnosticDetail = "network_error timeout=${res.isTimeout} msg=${res.message.take(80)}"
+                            )
+                        )
                     }
-                    return@withContext AiClientResult.Failure(
-                        userMessage = res.message,
-                        httpCode = 0,
-                        retryable = true
-                    )
                 }
             }
         }
-        @Suppress("UNREACHABLE_CODE")
-        AiClientResult.Failure("Error inesperado de red.")
+
+        val firstPass = runSingleCompletionPass(firstPrompt, initialMaxTokens)
+        val firstCompletion = when (firstPass) {
+            is HttpPassOutcome.Failure -> return@withContext firstPass.failure
+            is HttpPassOutcome.Parsed -> firstPass.completion
+        }
+
+        val firstEmpty = firstCompletion.rawText.isBlank()
+        val firstTruncated = isTruncatedFinishReason(firstCompletion.finishReason)
+        val firstValidCompleteJson = AiResponseParser.isCompleteValidJson(firstCompletion.rawText)
+
+        if (!firstEmpty && (!firstTruncated || firstValidCompleteJson)) {
+            return@withContext AiClientResult.Success(firstCompletion)
+        }
+
+        // Reintento ÚNICO con el doble de max_tokens e instrucción breve cuando content llega vacío o finish_reason = length
+        val doubledTokens = (initialMaxTokens * 2).coerceIn(300, 8192)
+        val shorterPrompt = "$firstPrompt\n\n[Nota: responde más corto. Devuelve un objeto JSON válido completo con máximo 2 frases en 'mensaje'.]"
+
+        val retryPass = runSingleCompletionPass(shorterPrompt, doubledTokens)
+        val secondCompletion = when (retryPass) {
+            is HttpPassOutcome.Failure -> return@withContext retryPass.failure
+            is HttpPassOutcome.Parsed -> retryPass.completion
+        }
+
+        val combinedCompletion = secondCompletion.copy(
+            uncachedInputTokens = firstCompletion.uncachedInputTokens + secondCompletion.uncachedInputTokens,
+            cachedInputTokens = firstCompletion.cachedInputTokens + secondCompletion.cachedInputTokens,
+            outputTokens = firstCompletion.outputTokens + secondCompletion.outputTokens,
+            retriedForTruncationOrEmpty = true
+        )
+
+        if (combinedCompletion.rawText.isBlank()) {
+            return@withContext AiClientResult.Failure(
+                userMessage = "La respuesta se cortó; intenta de nuevo",
+                httpCode = 200,
+                retryable = true,
+                diagnosticDetail = "empty_after_retry firstFinish=${firstCompletion.finishReason} secondFinish=${secondCompletion.finishReason} outTokens=${combinedCompletion.outputTokens}"
+            )
+        }
+
+        if (isTruncatedFinishReason(secondCompletion.finishReason) &&
+            !AiResponseParser.isCompleteValidJson(secondCompletion.rawText)
+        ) {
+            return@withContext AiClientResult.Failure(
+                userMessage = "La respuesta se cortó; intenta de nuevo",
+                httpCode = 200,
+                retryable = true,
+                diagnosticDetail = "truncated_after_retry finishReason=${secondCompletion.finishReason} outTokens=${secondCompletion.outputTokens}"
+            )
+        }
+
+        AiClientResult.Success(combinedCompletion)
+    }
+
+    private fun buildProviderPayload(
+        settings: AiAssistantSettings,
+        model: String,
+        payload: AiPromptPayload,
+        userPromptText: String,
+        maxTokensLimit: Int,
+        geminiDisableThinking: Boolean
+    ): JSONObject = when (settings.providerType) {
+        AiProviderType.GEMINI -> buildGeminiRequestBody(
+            systemPrompt = payload.systemPrompt,
+            turns = payload.turns.dropLast(1),
+            userPrompt = userPromptText,
+            temperature = 0.3,
+            maxTokens = maxTokensLimit,
+            extraRequestJson = settings.extraRequestJson,
+            disableThinking = geminiDisableThinking
+        )
+        AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> buildOpenAiRequestBody(
+            model = model,
+            systemPrompt = payload.systemPrompt,
+            turns = payload.turns.dropLast(1).map { it.isUser to it.content },
+            userPrompt = userPromptText,
+            temperature = 0.3,
+            maxTokens = maxTokensLimit,
+            extraRequestJson = settings.extraRequestJson,
+            disableThinking = settings.providerType == AiProviderType.DEEPSEEK
+        )
+    }
+
+    private sealed interface HttpPassOutcome {
+        data class Parsed(val httpCode: Int, val completion: AiProviderCompletion) : HttpPassOutcome
+        data class Failure(val failure: AiClientResult.Failure) : HttpPassOutcome
     }
 
     private sealed interface HttpCallOutcome {
@@ -273,6 +427,16 @@ class AiAssistantClient : AiProvider {
     companion object {
         private const val TIMEOUT_MS = 30_000
 
+        fun isTruncatedFinishReason(rawFinishReason: String): Boolean {
+            val clean = rawFinishReason.trim().lowercase(Locale.ROOT)
+            return clean == "length" || clean == "max_tokens" || clean == "max_output_tokens"
+        }
+
+        private fun mentionsThinkingConfigError(errorBody: String): Boolean {
+            val lower = errorBody.lowercase(Locale.ROOT)
+            return "thinking" in lower || "thinkingconfig" in lower || "thinking_budget" in lower
+        }
+
         fun buildOpenAiRequestBody(
             model: String,
             systemPrompt: String,
@@ -280,7 +444,8 @@ class AiAssistantClient : AiProvider {
             userPrompt: String,
             temperature: Double,
             maxTokens: Int,
-            extraRequestJson: String
+            extraRequestJson: String,
+            disableThinking: Boolean = false
         ): JSONObject {
             val messages = JSONArray().apply {
                 put(JSONObject().apply {
@@ -302,10 +467,13 @@ class AiAssistantClient : AiProvider {
             return JSONObject().apply {
                 put("model", model)
                 put("messages", messages)
+                if (disableThinking) {
+                    put("thinking", JSONObject().put("type", "disabled"))
+                }
                 put("response_format", JSONObject().put("type", "json_object"))
                 put("stream", false)
                 put("temperature", temperature)
-                put("max_tokens", maxTokens.coerceIn(1, 4096))
+                put("max_tokens", maxTokens.coerceIn(1, 8192))
                 mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("stream", "messages", "model"))
             }
         }
@@ -316,7 +484,8 @@ class AiAssistantClient : AiProvider {
             userPrompt: String,
             temperature: Double,
             maxTokens: Int,
-            extraRequestJson: String
+            extraRequestJson: String,
+            disableThinking: Boolean = true
         ): JSONObject {
             val contents = JSONArray().apply {
                 turns.forEach { t ->
@@ -340,7 +509,10 @@ class AiAssistantClient : AiProvider {
                 put("generationConfig", JSONObject().apply {
                     put("responseMimeType", "application/json")
                     put("temperature", temperature)
-                    put("maxOutputTokens", maxTokens.coerceIn(1, 4096))
+                    put("maxOutputTokens", maxTokens.coerceIn(1, 8192))
+                    if (disableThinking) {
+                        put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    }
                 })
                 mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("contents", "systemInstruction"))
             }
@@ -372,11 +544,14 @@ class AiAssistantClient : AiProvider {
                 AiProviderType.GEMINI -> {
                     val candidates = root.optJSONArray("candidates") ?: return null
                     val first = candidates.optJSONObject(0) ?: return null
+                    val finishReason = if (first.isNull("finishReason")) "" else first.optString("finishReason", "")
                     val content = first.optJSONObject("content") ?: return null
                     val parts = content.optJSONArray("parts") ?: return null
                     val text = buildString {
                         for (i in 0 until parts.length()) {
-                            val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                            val partObj = parts.optJSONObject(i) ?: continue
+                            if (partObj.optBoolean("thought", false)) continue
+                            val partText = if (partObj.isNull("text")) "" else partObj.optString("text", "")
                             if (partText.isNotEmpty()) append(partText)
                         }
                     }
@@ -388,14 +563,17 @@ class AiAssistantClient : AiProvider {
                         rawText = text,
                         uncachedInputTokens = (totalPrompt - cached).coerceAtLeast(0),
                         cachedInputTokens = cached.coerceAtLeast(0),
-                        outputTokens = output.coerceAtLeast(0)
+                        outputTokens = output.coerceAtLeast(0),
+                        finishReason = finishReason
                     )
                 }
                 AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> {
                     val choices = root.optJSONArray("choices") ?: return null
                     val first = choices.optJSONObject(0) ?: return null
+                    val finishReason = if (first.isNull("finish_reason")) "" else first.optString("finish_reason", "")
                     val msg = first.optJSONObject("message") ?: return null
-                    val text = msg.optString("content").orEmpty()
+                    // Ignoramos reasoning_content por diseño y protegemos contra content == JSONObject.NULL
+                    val text = if (!msg.has("content") || msg.isNull("content")) "" else msg.optString("content", "")
                     val usage = root.optJSONObject("usage")
                     val promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0
                     val cachedDetails = usage?.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0) ?: 0
@@ -412,7 +590,8 @@ class AiAssistantClient : AiProvider {
                         rawText = text,
                         uncachedInputTokens = uncached,
                         cachedInputTokens = cached,
-                        outputTokens = completionTokens.coerceAtLeast(0)
+                        outputTokens = completionTokens.coerceAtLeast(0),
+                        finishReason = finishReason
                     )
                 }
             }

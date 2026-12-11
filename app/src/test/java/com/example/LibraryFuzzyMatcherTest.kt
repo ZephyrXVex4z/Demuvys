@@ -4,15 +4,25 @@ package com.example
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AiActionExecutionResult
+import com.example.ai.AiActionExecutor
+import com.example.ai.AiAssistantRepository
 import com.example.ai.AiCatalogBuilder
 import com.example.ai.AiListeningStatsContext
+import com.example.ai.AiLocalRetrieval
 import com.example.ai.AiPromptContextBuilder
 import com.example.ai.AiResponseParser
 import com.example.ai.FuzzyMatchResult
 import com.example.ai.LibraryFuzzyMatcher
+import com.example.audio.PlaybackController
 import com.example.data.db.SongDao
+import com.example.data.db.SongEntity
+import com.example.data.remote.AiAssistantClient
+import com.example.data.repository.LibraryRepository
 import com.example.data.security.AiCredentialStore
 import com.example.di.appModule
+import com.example.experience.CapabilityManager
+import com.example.experience.ExperienceMode
 import com.example.model.AiAction
 import com.example.model.AiAssistantSettings
 import com.example.model.AiCatalogAlbum
@@ -22,8 +32,10 @@ import com.example.model.AiCatalogDetailMode
 import com.example.model.AiCatalogGenre
 import com.example.model.AiCatalogIndex
 import com.example.model.AiCatalogSong
+import com.example.model.AiChatHistoryCodec
 import com.example.model.AiChatMessage
 import com.example.model.AiChatRole
+import com.example.model.AiPendingPlaylistConfirmation
 import com.example.model.AiPricingConfig
 import com.example.model.AiProviderType
 import com.example.model.AiUsageStats
@@ -31,7 +43,10 @@ import com.example.model.RatingLookup
 import com.example.model.Song
 import com.example.model.TopArtistStat
 import com.example.terminal.TerminalEngine
+import android.os.Looper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,9 +60,12 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CompletableFuture
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
@@ -68,8 +86,44 @@ class LibraryFuzzyMatcherTest {
         return GlobalContext.getOrNull() ?: startKoin {
             allowOverride(true)
             androidContext(context)
-            modules(appModule)
+            modules(
+                appModule,
+                module {
+                    single {
+                        PlaybackController(
+                            context = androidContext(),
+                            equalizerProcessor = get(),
+                            settingsRepository = get(),
+                            libraryRepository = get(),
+                            dspCoordinator = get(),
+                            audioDeviceMonitor = get(),
+                            logManager = get(),
+                            lastFmRepository = get(),
+                            castManager = get(),
+                            hearingProtectionManager = get(),
+                            autoConnectToService = false
+                        )
+                    }
+                }
+            )
         }.koin
+    }
+
+    private fun <T> runOnIoPumpingMainLooper(block: suspend () -> T): T {
+        val future = CompletableFuture.supplyAsync {
+            runBlocking(Dispatchers.IO) { block() }
+        }
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        val deadlineMs = System.currentTimeMillis() + 15_000L
+        while (!future.isDone) {
+            mainShadow.idle()
+            if (System.currentTimeMillis() > deadlineMs) {
+                future.cancel(true)
+                throw AssertionError("Timed out pumping main looper for IO->Main coroutine")
+            }
+            Thread.sleep(10)
+        }
+        return future.get()
     }
 
     private fun testSong(
@@ -469,5 +523,227 @@ class LibraryFuzzyMatcherTest {
 
         credentialStore.clearApiKey()
         assertFalse(credentialStore.hasApiKey())
+    }
+
+    @Test
+    fun `deepseek disables thinking by default uses deepseek-flash and 1000 max tokens and ignores reasoning content`() {
+        assertEquals("deepseek-flash", AiProviderType.DEEPSEEK.defaultModel)
+        assertEquals(1000, AiAssistantSettings().maxResponseTokens)
+
+        val body = AiAssistantClient.buildOpenAiRequestBody(
+            model = AiProviderType.DEEPSEEK.defaultModel,
+            systemPrompt = "sys",
+            turns = emptyList(),
+            userPrompt = "hola",
+            temperature = 0.3,
+            maxTokens = 1000,
+            extraRequestJson = "",
+            disableThinking = true
+        )
+        assertEquals("deepseek-flash", body.getString("model"))
+        assertEquals(1000, body.getInt("max_tokens"))
+        assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
+        assertEquals("json_object", body.getJSONObject("response_format").getString("type"))
+
+        val geminiBody = AiAssistantClient.buildGeminiRequestBody(
+            systemPrompt = "sys",
+            turns = emptyList(),
+            userPrompt = "hola",
+            temperature = 0.3,
+            maxTokens = 1000,
+            extraRequestJson = "",
+            disableThinking = true
+        )
+        assertEquals(
+            0,
+            geminiBody.getJSONObject("generationConfig")
+                .getJSONObject("thinkingConfig")
+                .getInt("thinkingBudget")
+        )
+
+        val deepSeekCutResponse = """
+            {
+              "choices": [{
+                "finish_reason": "length",
+                "message": {
+                  "role": "assistant",
+                  "reasoning_content": "pensamiento interno oculto",
+                  "content": null
+                }
+              }],
+              "usage": {"prompt_tokens": 500, "completion_tokens": 700}
+            }
+        """.trimIndent()
+        val parsedNullContent = AiAssistantClient.parseProviderResponse(AiProviderType.DEEPSEEK, deepSeekCutResponse)
+        assertNotNull(parsedNullContent)
+        assertEquals("", parsedNullContent!!.rawText)
+        assertEquals("length", parsedNullContent.finishReason)
+        assertEquals(700, parsedNullContent.outputTokens)
+    }
+
+    @Test
+    fun `response parser recovers truncated mensaje without showing raw json and handles empty or broken json`() {
+        val validJson = AiResponseParser.parse(
+            """{"mensaje":"Poniendo TURR4ZO ahora.","accion":{"tipo":"play_song","titulo":"TURR4ZO","artista":"Trueno"}}"""
+        )
+        assertTrue(validJson.wasValidJson)
+        assertFalse(validJson.parseError)
+        assertTrue(validJson.accion is AiAction.PlaySong)
+
+        val fenced = AiResponseParser.parse(
+            "```json\n{\"mensaje\":\"Listo.\",\"accion\":{\"tipo\":\"pause\"}}\n```"
+        )
+        assertTrue(fenced.wasValidJson)
+        assertEquals(AiAction.Pause, fenced.accion)
+
+        // JSON cortado a mitad de string -> recupera "mensaje" y descarta el resto sin mostrar JSON crudo
+        val truncatedMidString = """{"mensaje":"Poniendo PUMAS de Trueno ahora mis"""
+        val recovered = AiResponseParser.parse(truncatedMidString)
+        assertFalse(recovered.wasValidJson)
+        assertTrue(recovered.recoveredFromTruncation)
+        assertNull(recovered.accion)
+        assertEquals("Poniendo PUMAS de Trueno ahora mis", recovered.mensaje)
+        assertFalse(recovered.mensaje.contains("{"))
+
+        // JSON roto antes de existir "mensaje" -> error explícito, jamás texto bruto JSON
+        val brokenJson = """{"accion":{"tipo":"play_song","titulo":"TURR4ZO"""
+        val broken = AiResponseParser.parse(brokenJson)
+        assertTrue(broken.parseError)
+        assertNull(broken.accion)
+        assertFalse(broken.mensaje.contains("{"))
+        assertFalse(broken.mensaje.contains("\"accion\""))
+
+        // Respuesta vacía -> error explícito
+        val empty = AiResponseParser.parse("   ")
+        assertTrue(empty.parseError)
+        assertNull(empty.accion)
+
+        // JSON balanceado sin "mensaje" ni acciones -> jamás devuelve JSON crudo
+        val emptyObject = AiResponseParser.parse("{}")
+        assertTrue(emptyObject.wasValidJson)
+        assertFalse(emptyObject.mensaje.contains("{"))
+    }
+
+    @Test
+    fun `local retrieval finds PUMAS TURR4ZO and BIEN O MAL in variable block while keeping system prefix stable and executing on main thread`() {
+        val koin = startTestKoin()
+        val songDao = koin.get<SongDao>()
+        val libraryRepository = koin.get<LibraryRepository>()
+        val playbackController = koin.get<PlaybackController>()
+
+        val truenoSongs = listOf(
+            testSong(201L, "PUMAS", "Trueno", "BIEN O MAL", year = 2022, genre = "Hip-Hop", playCount = 30),
+            testSong(202L, "TURR4ZO", "Trueno", "ATREV1DO", year = 2020, genre = "Hip-Hop", playCount = 25),
+            testSong(203L, "TIERRA ZANTA", "Trueno", "BIEN O MAL", year = 2022, genre = "Hip-Hop", playCount = 18)
+        )
+        val typedCatalog = runBlocking {
+            songDao.insertSongsIgnore(truenoSongs.map { SongEntity.fromDomain(it) })
+            AiCatalogBuilder(songDao).buildIndexInMemory(truenoSongs)
+        }
+        val typedPumas = runBlocking {
+            AiLocalRetrieval.findLocalMatches(
+                userMessage = "reproduce PUMAS de Trueno",
+                catalog = typedCatalog,
+                libraryRepository = libraryRepository
+            )
+        }
+        val typedTurrazo = runBlocking {
+            AiLocalRetrieval.findLocalMatches(
+                userMessage = "reproduce TURR4ZO",
+                catalog = typedCatalog,
+                libraryRepository = libraryRepository
+            )
+        }
+        val typedAlbum = runBlocking {
+            AiLocalRetrieval.findLocalMatches(
+                userMessage = "reproduce el álbum BIEN O MAL de Trueno",
+                catalog = typedCatalog,
+                libraryRepository = libraryRepository
+            )
+        }
+
+        assertTrue(typedPumas.any { it.songId == 201L && it.title == "PUMAS" })
+        assertTrue(typedTurrazo.any { it.songId == 202L && it.title == "TURR4ZO" })
+        assertTrue(typedAlbum.any { it.album == "BIEN O MAL" })
+
+        val settings = AiAssistantSettings(enabled = true, networkEnabled = true, consentAccepted = true)
+        val payload1 = AiPromptContextBuilder.buildPayload(
+            catalog = typedCatalog,
+            settings = settings,
+            userMessage = "reproduce PUMAS de Trueno",
+            history = emptyList(),
+            localMatches = typedPumas
+        )
+        val payload2 = AiPromptContextBuilder.buildPayload(
+            catalog = typedCatalog,
+            settings = settings,
+            userMessage = "reproduce TURR4ZO",
+            history = emptyList(),
+            localMatches = typedTurrazo
+        )
+
+        // Prefijo estático idéntico entre turnos distintos; coincidencias solo en bloque variable
+        assertEquals(payload1.systemPrompt, payload2.systemPrompt)
+        assertFalse(payload1.systemPrompt.contains("Coincidencias locales (id|"))
+        assertFalse(payload1.systemPrompt.contains("201|PUMAS"))
+        assertTrue(payload1.systemPrompt.contains("máximo 2 frases"))
+        assertTrue(payload1.systemPrompt.contains("NUNCA pidas IDs al usuario"))
+        assertTrue(payload1.turns.last().content.contains("<COINCIDENCIAS_LOCALES>"))
+        assertTrue(payload1.turns.last().content.contains("201|PUMAS|Trueno|BIEN O MAL"))
+
+        // Ejecución desde Dispatchers.IO sin excepción de hilo equivocado de MediaController
+        val executor = AiActionExecutor(libraryRepository, playbackController)
+        val resSong = runOnIoPumpingMainLooper {
+            executor.execute(
+                AiAction.PlaySong(songId = null, title = "TURR4ZO", artist = ""),
+                typedCatalog
+            )
+        }
+        assertTrue(resSong is AiActionExecutionResult.Executed)
+        assertTrue((resSong as AiActionExecutionResult.Executed).receipt.summary.contains("TURR4ZO"))
+
+        val resAlbum = runOnIoPumpingMainLooper {
+            executor.execute(
+                AiAction.PlayAlbum(albumId = null, album = "BIEN O MAL", artist = "Trueno"),
+                typedCatalog
+            )
+        }
+        assertTrue(resAlbum is AiActionExecutionResult.Executed)
+        assertTrue((resAlbum as AiActionExecutionResult.Executed).receipt.summary.contains("BIEN O MAL"))
+    }
+
+    @Test
+    fun `pending playlist persists in history supports llama la playlist X rename and ai log works without secrets`() = runBlocking {
+        val koin = startTestKoin()
+        val terminalEngine = koin.get<TerminalEngine>()
+        val aiRepo = koin.get<AiAssistantRepository>()
+
+        assertEquals("Gym", AiAssistantRepository.extractPendingPlaylistRenameTarget("llama la playlist Gym"))
+        assertEquals("Noche Chill", AiAssistantRepository.extractPendingPlaylistRenameTarget("Ponle de nombre \"Noche Chill\""))
+
+        val msgWithPending = AiChatMessage(
+            id = "m_pending",
+            role = AiChatRole.ASSISTANT,
+            text = "He preparado esta playlist.",
+            pendingPlaylist = AiPendingPlaylistConfirmation(
+                playlistName = "Playlist Asistente",
+                songIds = listOf(201L, 202L),
+                previewLabels = listOf("PUMAS — Trueno", "TURR4ZO — Trueno")
+            ),
+            proposedActionSummary = "Acción propuesta pendiente: crear playlist \"Playlist Asistente\" (2 canciones)."
+        )
+        val encoded = AiChatHistoryCodec.encode(listOf(msgWithPending))
+        val decoded = AiChatHistoryCodec.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertNotNull(decoded.first().pendingPlaylist)
+        assertEquals("Playlist Asistente", decoded.first().pendingPlaylist?.playlistName)
+        assertEquals(listOf(201L, 202L), decoded.first().pendingPlaylist?.songIds)
+
+        val capabilityManager = koin.get<CapabilityManager>()
+        capabilityManager.completeInitialSelection(ExperienceMode.ADVANCED)
+
+        val logRes = terminalEngine.executeCommand("ai log")
+        assertFalse("ai log failed: ${logRes.message}", logRes.isError)
+        assertNotNull(aiRepo.getDiagnosticLogs())
     }
 }

@@ -11,7 +11,6 @@ import com.example.data.repository.LibraryRepository
 import com.example.data.security.AiCredentialStore
 import com.example.model.AiAction
 import com.example.model.AiAssistantSettings
-import com.example.model.AiCatalogDetailMode
 import com.example.model.AiCatalogStatus
 import com.example.model.AiChatHistoryCodec
 import com.example.model.AiChatMessage
@@ -22,7 +21,6 @@ import com.example.model.AiExecutionReceipt
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiPendingPlaylistConfirmation
 import com.example.model.AiProviderTestResult
-import com.example.model.AiProviderType
 import com.example.model.AiQueueSnapshot
 import com.example.model.AiUsageStats
 import com.example.ui.components.OrbState
@@ -45,14 +43,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 /**
  * Orquestador central del Asistente IA (BETA):
  * - Compuerta doble: requiere `enabled && networkEnabled && consentAccepted` + clave BYOK cifrada.
- * - Controla ThinkingOrb compartido (`CONNECTING`, `COMPOSING`, `SEARCHING`, `SHAPING`, `RESPONDING`, `SOLVING`).
- * - Controla límites diarios, presupuesto mensual USD, caché del catálogo local y deshacer acciones.
+ * - Retrieval local previo (`AiLocalRetrieval`) antes de llamar al proveedor.
+ * - Reintento limpio (`retryMessage`) + log técnico interno (`getDiagnosticLogs`, visible con `ai log`) sin claves ni prompts completos.
+ * - Todas las llamadas al reproductor pasan a `Dispatchers.Main.immediate` vía `AiActionExecutor`.
  */
 class AiAssistantRepository(
     private val context: Context,
@@ -95,6 +96,9 @@ class AiAssistantRepository(
     private val _statusFeedback = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val statusFeedback: SharedFlow<String> = _statusFeedback.asSharedFlow()
 
+    private val diagnosticLock = Any()
+    private val diagnosticLogs = ArrayDeque<String>(MAX_DIAG_LOGS)
+
     private var activeQueryJob: Job? = null
     private var lastUndoSnapshot: AiQueueSnapshot? = null
     private var settleOrbJob: Job? = null
@@ -112,6 +116,27 @@ class AiAssistantRepository(
         _terminalKeyDialogRequests.tryEmit(Unit)
     }
 
+    fun getDiagnosticLogs(): List<String> = synchronized(diagnosticLock) {
+        diagnosticLogs.toList()
+    }
+
+    fun clearDiagnosticLogs() {
+        synchronized(diagnosticLock) {
+            diagnosticLogs.clear()
+        }
+    }
+
+    private fun logDiagnostic(category: String, summary: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val sanitized = summary.replace(Regex("[\r\n]+"), " ").trim().take(200)
+        synchronized(diagnosticLock) {
+            if (diagnosticLogs.size >= MAX_DIAG_LOGS) {
+                diagnosticLogs.removeFirst()
+            }
+            diagnosticLogs.addLast("[$stamp] $category: $sanitized")
+        }
+    }
+
     suspend fun getCurrentSettings(): AiAssistantSettings =
         settingsRepository.getCurrentSettings().aiAssistant
 
@@ -123,6 +148,7 @@ class AiAssistantRepository(
         val ok = credentialStore.saveApiKey(rawKey)
         if (ok) {
             _lastTestResult.value = null
+            logDiagnostic("CREDENTIAL", "Clave actualizada (••••${credentialStore.getKeyLast4()}).")
         }
         return ok
     }
@@ -130,6 +156,7 @@ class AiAssistantRepository(
     fun clearApiKey() {
         credentialStore.clearApiKey()
         _lastTestResult.value = null
+        logDiagnostic("CREDENTIAL", "Clave eliminada.")
     }
 
     suspend fun testConnection(): AiProviderTestResult {
@@ -144,6 +171,10 @@ class AiAssistantRepository(
                     .also { _lastTestResult.value = it }
             val res = client.testConnection(settings, key)
             _lastTestResult.value = res
+            logDiagnostic(
+                "TEST_CONN",
+                "provider=${settings.providerType.key} model=${settings.activeModel()} ok=${res.success} http=${res.httpCode}"
+            )
             if (res.success) {
                 updateSettings { it.copy(wizardCompleted = true) }
             }
@@ -165,13 +196,15 @@ class AiAssistantRepository(
     suspend fun buildPromptInspectionPreview(sampleQuestion: String = "¿Qué música me recomiendas ahora?"): AiPromptPayload {
         val settings = getCurrentSettings()
         val catalog = catalogStore.ensureLoadedOrBuild()
+        val localMatches = AiLocalRetrieval.findLocalMatches(sampleQuestion, catalog, libraryRepository)
         val statsCtx = if (settings.shareListeningStats) loadListeningStatsContext() else null
         return AiPromptContextBuilder.buildPayload(
             catalog = catalog,
             settings = settings,
             userMessage = sampleQuestion,
             history = _messages.value,
-            listeningStats = statsCtx
+            listeningStats = statsCtx,
+            localMatches = localMatches
         )
     }
 
@@ -193,6 +226,24 @@ class AiAssistantRepository(
             }
 
             val result = executeQueryInternal(cleanText)
+            appendAndPersistMessage(result)
+        }
+    }
+
+    fun retryMessage(errorMessageId: String) {
+        val targetMsg = _messages.value.find { it.id == errorMessageId } ?: return
+        val retryPrompt = targetMsg.retryPromptText?.trim()?.takeIf { it.isNotEmpty() } ?: return
+
+        activeQueryJob?.cancel()
+        settleOrbJob?.cancel()
+
+        logDiagnostic("RETRY", "Reintento manual de consulta (${retryPrompt.split(' ').size} palabras)")
+
+        activeQueryJob = scope.launch {
+            _messages.update { list -> list.filterNot { it.id == errorMessageId } }
+            persistChatHistory()
+
+            val result = executeQueryInternal(retryPrompt)
             appendAndPersistMessage(result)
         }
     }
@@ -233,31 +284,41 @@ class AiAssistantRepository(
             val catalog = catalogStore.ensureLoadedOrBuild()
             _orbState.value = OrbState.SHAPING
             _orbLabel.value = "Aplicando selección..."
-            when (val res = actionExecutor.execute(candidate.targetAction, catalog)) {
-                is AiActionExecutionResult.Executed -> {
-                    lastUndoSnapshot = res.snapshotBefore
-                    _messages.update { list ->
-                        list.map { msg ->
-                            if (msg.id == messageId) {
-                                msg.copy(
-                                    disambiguation = null,
-                                    executionReceipt = res.receipt
-                                )
-                            } else msg
+            runCatching {
+                actionExecutor.execute(candidate.targetAction, catalog)
+            }.onSuccess { res ->
+                when (res) {
+                    is AiActionExecutionResult.Executed -> {
+                        lastUndoSnapshot = res.snapshotBefore
+                        _messages.update { list ->
+                            list.map { msg ->
+                                if (msg.id == messageId) {
+                                    msg.copy(
+                                        disambiguation = null,
+                                        executionReceipt = res.receipt
+                                    )
+                                } else msg
+                            }
                         }
+                        persistChatHistory()
+                        triggerRespondingSettle()
                     }
-                    persistChatHistory()
-                    triggerRespondingSettle()
+                    is AiActionExecutionResult.Failed -> {
+                        logDiagnostic("DISAMBIG_FAIL", res.message)
+                        _statusFeedback.tryEmit(res.message)
+                        _orbState.value = null
+                        _orbLabel.value = null
+                    }
+                    else -> {
+                        _orbState.value = null
+                        _orbLabel.value = null
+                    }
                 }
-                is AiActionExecutionResult.Failed -> {
-                    _statusFeedback.tryEmit(res.message)
-                    _orbState.value = null
-                    _orbLabel.value = null
-                }
-                else -> {
-                    _orbState.value = null
-                    _orbLabel.value = null
-                }
+            }.onFailure { err ->
+                logDiagnostic("DISAMBIG_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
+                _statusFeedback.tryEmit(err.message ?: "Error al aplicar la selección.")
+                _orbState.value = null
+                _orbLabel.value = null
             }
         }
     }
@@ -273,6 +334,7 @@ class AiAssistantRepository(
                             if (m.id == messageId) {
                                 m.copy(
                                     pendingPlaylist = pending.copy(confirmed = true),
+                                    proposedActionSummary = null,
                                     executionReceipt = AiExecutionReceipt(
                                         summary = msg,
                                         actionType = AiAction.TYPE_CREATE_PLAYLIST
@@ -282,9 +344,11 @@ class AiAssistantRepository(
                         }
                     }
                     persistChatHistory()
+                    logDiagnostic("PLAYLIST_CREATED", "${pending.songIds.size} pistas")
                     _statusFeedback.tryEmit(msg)
                 }
                 .onFailure { err ->
+                    logDiagnostic("PLAYLIST_FAIL", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
                     _statusFeedback.tryEmit(err.message ?: "No se pudo crear la playlist.")
                 }
         }
@@ -294,7 +358,10 @@ class AiAssistantRepository(
         _messages.update { list ->
             list.map { m ->
                 if (m.id == messageId && m.pendingPlaylist != null) {
-                    m.copy(pendingPlaylist = m.pendingPlaylist.copy(dismissed = true))
+                    m.copy(
+                        pendingPlaylist = m.pendingPlaylist.copy(dismissed = true),
+                        proposedActionSummary = null
+                    )
                 } else m
             }
         }
@@ -304,21 +371,31 @@ class AiAssistantRepository(
     fun undoLastAction(messageId: String) {
         val snap = lastUndoSnapshot ?: return
         lastUndoSnapshot = null
-        actionExecutor.undoQueueChange(snap)
-        _messages.update { list ->
-            list.map { m ->
-                if (m.id == messageId && m.executionReceipt != null) {
-                    m.copy(executionReceipt = m.executionReceipt.copy(undone = true, canUndo = false))
-                } else m
+        scope.launch {
+            runCatching { actionExecutor.undoQueueChange(snap) }
+                .onFailure { err ->
+                    logDiagnostic("UNDO_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
+                }
+            _messages.update { list ->
+                list.map { m ->
+                    if (m.id == messageId && m.executionReceipt != null) {
+                        m.copy(executionReceipt = m.executionReceipt.copy(undone = true, canUndo = false))
+                    } else m
+                }
             }
+            _statusFeedback.tryEmit("Cola anterior restaurada.")
+            persistChatHistory()
         }
-        _statusFeedback.tryEmit("Cola anterior restaurada.")
-        scope.launch { persistChatHistory() }
     }
 
     fun stopPlaybackNow() {
-        actionExecutor.stopPlayback()
-        _statusFeedback.tryEmit("Reproducción detenida.")
+        scope.launch {
+            runCatching { actionExecutor.stopPlayback() }
+                .onFailure { err ->
+                    logDiagnostic("STOP_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
+                }
+            _statusFeedback.tryEmit("Reproducción detenida.")
+        }
     }
 
     fun playRecommendation(rec: AiInLibraryRecommendation) {
@@ -341,36 +418,55 @@ class AiAssistantRepository(
                         shuffleMode = true
                     )
             }
-            when (val res = actionExecutor.execute(action, catalog)) {
-                is AiActionExecutionResult.Executed -> {
-                    lastUndoSnapshot = res.snapshotBefore
-                    _statusFeedback.tryEmit(res.receipt.summary)
+            runCatching { actionExecutor.execute(action, catalog) }
+                .onSuccess { res ->
+                    when (res) {
+                        is AiActionExecutionResult.Executed -> {
+                            lastUndoSnapshot = res.snapshotBefore
+                            _statusFeedback.tryEmit(res.receipt.summary)
+                        }
+                        is AiActionExecutionResult.Failed -> {
+                            logDiagnostic("REC_FAIL", res.message)
+                            _statusFeedback.tryEmit(res.message)
+                        }
+                        is AiActionExecutionResult.NeedsDisambiguation -> {
+                            appendAndPersistMessage(
+                                AiChatMessage(
+                                    id = UUID.randomUUID().toString(),
+                                    role = AiChatRole.ASSISTANT,
+                                    text = res.prompt.promptText,
+                                    disambiguation = res.prompt
+                                )
+                            )
+                        }
+                        else -> Unit
+                    }
                 }
-                is AiActionExecutionResult.Failed -> _statusFeedback.tryEmit(res.message)
-                is AiActionExecutionResult.NeedsDisambiguation -> {
-                    appendAndPersistMessage(
-                        AiChatMessage(
-                            id = UUID.randomUUID().toString(),
-                            role = AiChatRole.ASSISTANT,
-                            text = res.prompt.promptText,
-                            disambiguation = res.prompt
-                        )
-                    )
+                .onFailure { err ->
+                    logDiagnostic("REC_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
+                    _statusFeedback.tryEmit(err.message ?: "No se pudo reproducir la recomendación.")
                 }
-                else -> Unit
-            }
         }
     }
 
-    private suspend fun executeQueryInternal(query: String): AiChatMessage {
+    internal suspend fun executeQueryInternal(query: String): AiChatMessage {
+        // Si el usuario pide renombrar la playlist recién propuesta ("llama la playlist X"),
+        // actualizamos la propuesta pendiente desde el historial sin gastar tokens ni perder las canciones.
+        val renameMatch = tryApplyPendingPlaylistRename(query)
+        if (renameMatch != null) {
+            return renameMatch
+        }
+
         val settings = getCurrentSettings()
         if (!settings.enabled || !settings.networkEnabled) {
+            logDiagnostic("GATE_BLOCKED", "enabled=${settings.enabled} network=${settings.networkEnabled}")
             return errorReply(
                 text = "El Asistente IA está desactivado o el permiso de red está apagado. Activa ambos interruptores en Ajustes → Servicios.",
                 retryText = query
             )
         }
         if (!settings.consentAccepted) {
+            logDiagnostic("GATE_BLOCKED", "consentAccepted=false")
             return errorReply(
                 text = "Acepta primero el aviso de privacidad y clave propia para usar el Asistente IA.",
                 retryText = query
@@ -378,38 +474,53 @@ class AiAssistantRepository(
         }
 
         val host = settings.resolvedHost()
-            ?: return errorReply("Configura una URL HTTPS válida y un modelo en Ajustes.", retryText = query)
+            ?: run {
+                logDiagnostic("CONFIG_ERROR", "invalid_host provider=${settings.providerType.key}")
+                return errorReply("Configura una URL HTTPS válida y un modelo en Ajustes.", retryText = query)
+            }
         val apiKey = credentialStore.getApiKeyForProviderHost(host)
-            ?: return errorReply("Falta tu clave API. Configúrala antes de enviar mensajes.", retryText = query)
+            ?: run {
+                logDiagnostic("CONFIG_ERROR", "missing_key host=$host")
+                return errorReply("Falta tu clave API. Configúrala antes de enviar mensajes.", retryText = query)
+            }
 
         val currentUsage = settingsRepository.getCurrentAiUsage().normalizedForNow()
         if (currentUsage.dailyMessages >= settings.dailyMessageLimit) {
+            logDiagnostic("LIMIT_REACHED", "daily=${currentUsage.dailyMessages}/${settings.dailyMessageLimit}")
             return errorReply(
                 "Alcanzaste tu límite diario de ${settings.dailyMessageLimit} mensajes para controlar el consumo.",
-                retryText = query
+                retryText = null
             )
         }
         if (settings.monthlyBudgetUsd > 0.0 && currentUsage.monthlyEstimatedUsd >= settings.monthlyBudgetUsd) {
+            logDiagnostic("BUDGET_REACHED", "monthlyUsd=${currentUsage.monthlyEstimatedUsd}/${settings.monthlyBudgetUsd}")
             val formatted = String.format(Locale.US, "%.2f", settings.monthlyBudgetUsd)
             return errorReply(
                 "Alcanzaste tu presupuesto mensual configurado (\$$formatted USD estimados).",
-                retryText = query
+                retryText = null
             )
         }
 
         _isBusy.value = true
         return try {
             _orbState.value = OrbState.CONNECTING
-            _orbLabel.value = "Preparando catálogo y conexión..."
+            _orbLabel.value = "Buscando en tu catálogo local..."
 
             val catalog = catalogStore.ensureLoadedOrBuild()
+            val localMatches = AiLocalRetrieval.findLocalMatches(query, catalog, libraryRepository)
+            logDiagnostic("LOCAL_RETRIEVAL", "matches=${localMatches.size} catalogSongs=${catalog.counts.songs}")
+
             val statsCtx = if (settings.shareListeningStats) loadListeningStatsContext() else null
+            val cleanHistory = _messages.value.filterNot { it.isError }.dropLastWhile {
+                it.role == AiChatRole.USER && it.text == query
+            }
             val payload = AiPromptContextBuilder.buildPayload(
                 catalog = catalog,
                 settings = settings,
                 userMessage = query,
-                history = _messages.value.dropLast(1),
-                listeningStats = statsCtx
+                history = cleanHistory,
+                listeningStats = statsCtx,
+                localMatches = localMatches
             )
 
             _orbState.value = OrbState.COMPOSING
@@ -419,7 +530,11 @@ class AiAssistantRepository(
                 is AiClientResult.Failure -> {
                     _orbState.value = null
                     _orbLabel.value = null
-                    errorReply(clientResult.userMessage, retryText = if (clientResult.retryable) query else null)
+                    logDiagnostic(
+                        "CLIENT_FAILURE",
+                        "http=${clientResult.httpCode} ${clientResult.diagnosticDetail.ifBlank { clientResult.userMessage }}"
+                    )
+                    errorReply(clientResult.userMessage, retryText = query)
                 }
                 is AiClientResult.Success -> {
                     val completion = clientResult.completion
@@ -433,6 +548,22 @@ class AiAssistantRepository(
                     settingsRepository.saveAiUsage(updatedUsage)
 
                     val parsed = AiResponseParser.parse(completion.rawText)
+                    if (parsed.parseError) {
+                        logDiagnostic(
+                            "JSON_PARSE_ERROR",
+                            "finishReason=${completion.finishReason} outTokens=${completion.outputTokens} chars=${completion.rawText.length}"
+                        )
+                        _orbState.value = null
+                        _orbLabel.value = null
+                        return errorReply(parsed.mensaje, retryText = query)
+                    }
+                    if (parsed.recoveredFromTruncation) {
+                        logDiagnostic(
+                            "JSON_TRUNCATED_RECOVERED",
+                            "finishReason=${completion.finishReason} outTokens=${completion.outputTokens} retried=${completion.retriedForTruncationOrEmpty}"
+                        )
+                    }
+
                     val totalInput = completion.uncachedInputTokens + completion.cachedInputTokens
                     val costFormatted = String.format(Locale.US, "%.5f", updatedUsage.lastCallEstimatedUsd)
                     val tokenInfo = buildString {
@@ -449,6 +580,7 @@ class AiAssistantRepository(
                     var receipt: AiExecutionReceipt? = null
                     var disambiguation: com.example.model.AiDisambiguationPrompt? = null
                     var pendingPlaylist: AiPendingPlaylistConfirmation? = null
+                    var proposedActionSummary: String? = null
                     var extraNote = ""
 
                     if (action != null) {
@@ -466,19 +598,25 @@ class AiAssistantRepository(
                             is AiActionExecutionResult.Executed -> {
                                 receipt = execRes.receipt
                                 lastUndoSnapshot = execRes.snapshotBefore
+                                logDiagnostic("ACTION_EXECUTED", "type=${action.typeKey}")
                             }
                             is AiActionExecutionResult.NeedsDisambiguation -> {
                                 disambiguation = execRes.prompt
+                                logDiagnostic("ACTION_AMBIGUOUS", "type=${action.typeKey} count=${execRes.prompt.candidates.size}")
                             }
                             is AiActionExecutionResult.NeedsPlaylistConfirmation -> {
                                 pendingPlaylist = execRes.confirmation
+                                proposedActionSummary = "Acción propuesta pendiente: crear playlist \"${execRes.confirmation.playlistName}\" (${execRes.confirmation.songIds.size} canciones)."
+                                logDiagnostic("PLAYLIST_PROPOSED", "songs=${execRes.confirmation.songIds.size}")
                             }
                             is AiActionExecutionResult.Failed -> {
                                 extraNote = "\n\n${execRes.message}"
+                                logDiagnostic("ACTION_FAILED", "type=${action.typeKey} msg=${execRes.message}")
                             }
                         }
                     } else if (!parsed.rejectedActionReason.isNullOrBlank()) {
                         extraNote = "\n\n${parsed.rejectedActionReason}"
+                        logDiagnostic("ACTION_REJECTED", parsed.rejectedActionReason)
                     }
 
                     triggerRespondingSettle()
@@ -491,7 +629,9 @@ class AiAssistantRepository(
                         executionReceipt = receipt,
                         disambiguation = disambiguation,
                         pendingPlaylist = pendingPlaylist,
-                        tokenSummary = tokenInfo
+                        proposedActionSummary = proposedActionSummary,
+                        tokenSummary = tokenInfo,
+                        retryPromptText = if (parsed.recoveredFromTruncation) query else null
                     )
                 }
             }
@@ -502,10 +642,46 @@ class AiAssistantRepository(
         } catch (e: Exception) {
             _orbState.value = null
             _orbLabel.value = null
+            val errSummary = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
+            val category = if (e.message?.contains("wrong thread", ignoreCase = true) == true) {
+                "THREAD_ERROR"
+            } else {
+                "EXECUTION_ERROR"
+            }
+            logDiagnostic(category, errSummary)
             errorReply(e.message ?: "Error al procesar la consulta.", retryText = query)
         } finally {
             _isBusy.value = false
         }
+    }
+
+    private suspend fun tryApplyPendingPlaylistRename(rawQuery: String): AiChatMessage? {
+        val newName = extractPendingPlaylistRenameTarget(rawQuery) ?: return null
+        val targetMsg = _messages.value.asReversed().firstOrNull { msg ->
+            msg.pendingPlaylist != null && !msg.pendingPlaylist.confirmed && !msg.pendingPlaylist.dismissed
+        } ?: return null
+
+        val previousPending = targetMsg.pendingPlaylist ?: return null
+        val updatedPending = previousPending.copy(playlistName = newName)
+
+        _messages.update { list ->
+            list.map { m ->
+                if (m.id == targetMsg.id) {
+                    m.copy(pendingPlaylist = previousPending.copy(dismissed = true), proposedActionSummary = null)
+                } else m
+            }
+        }
+        persistChatHistory()
+        logDiagnostic("PLAYLIST_RENAMED", "songs=${updatedPending.songIds.size} newNameLen=${newName.length}")
+        triggerRespondingSettle()
+
+        return AiChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = AiChatRole.ASSISTANT,
+            text = "He puesto el nombre \"$newName\" a la playlist propuesta. Pulsa «Crear playlist» para guardarla.",
+            pendingPlaylist = updatedPending,
+            proposedActionSummary = "Acción propuesta pendiente: crear playlist \"$newName\" (${updatedPending.songIds.size} canciones)."
+        )
     }
 
     private fun triggerRespondingSettle() {
@@ -567,6 +743,31 @@ class AiAssistantRepository(
                 tmp.copyTo(file, overwrite = true)
                 tmp.delete()
             }
+        }
+    }
+
+    companion object {
+        private const val MAX_DIAG_LOGS = 60
+
+        private val RENAME_PLAYLIST_PATTERNS = listOf(
+            Regex("""^(?:ll[aá]ma(?:la|le)?|nombr[aá](?:la)?)\s+(?:a\s+)?(?:la\s+)?(?:playlist|lista)?\s*(?:como\s+)?["“]?(.+?)["”]?$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:ponle|pon|cambia(?:\s+el\s+nombre)?|renombra(?:\s+la\s+(?:playlist|lista))?)\s+(?:de\s+nombre\s+)?(?:a\s+|como\s+)?(?:la\s+)?(?:playlist|lista)?\s*(?:a\s+)?["“]?(.+?)["”]?$""", RegexOption.IGNORE_CASE)
+        )
+
+        internal fun extractPendingPlaylistRenameTarget(rawQuery: String): String? {
+            val clean = rawQuery.trim().trimEnd('.', '!', '?').trim()
+            if (clean.isEmpty()) return null
+            for (pattern in RENAME_PLAYLIST_PATTERNS) {
+                val m = pattern.matchEntire(clean) ?: continue
+                val candidate = m.groupValues.getOrNull(1)
+                    ?.trim()
+                    ?.trim('"', '\'', '“', '”', '«', '»')
+                    ?.trim()
+                if (!candidate.isNullOrBlank() && candidate.length <= 80) {
+                    return candidate
+                }
+            }
+            return null
         }
     }
 }

@@ -38,7 +38,7 @@ enum class AiProviderType(
         key = "deepseek",
         displayName = "DeepSeek",
         defaultEndpointUrl = "https://api.deepseek.com/chat/completions",
-        defaultModel = "deepseek-v4-flash",
+        defaultModel = "deepseek-flash",
         keyHelpUrl = "https://platform.deepseek.com/",
         hostHint = "api.deepseek.com",
         setupSteps = listOf(
@@ -168,7 +168,7 @@ data class AiAssistantSettings(
     val maxContextArtists: Int = 300,
     val maxContextAlbums: Int = 400,
     val maxContextTokensEstimate: Int = 18_000,
-    val maxResponseTokens: Int = 700,
+    val maxResponseTokens: Int = 1000,
     val dailyMessageLimit: Int = 50,
     val monthlyBudgetUsd: Double = 5.0,
     val extraRequestJson: String = "",
@@ -218,7 +218,7 @@ data class AiAssistantSettings(
         maxContextArtists = maxContextArtists.coerceIn(20, 1000),
         maxContextAlbums = maxContextAlbums.coerceIn(20, 1500),
         maxContextTokensEstimate = maxContextTokensEstimate.coerceIn(1500, 64_000),
-        maxResponseTokens = maxResponseTokens.coerceIn(150, 2000),
+        maxResponseTokens = maxResponseTokens.coerceIn(150, 4096),
         dailyMessageLimit = dailyMessageLimit.coerceIn(1, 500),
         monthlyBudgetUsd = monthlyBudgetUsd.coerceIn(0.0, 500.0),
         extraRequestJson = extraRequestJson.trim(),
@@ -318,7 +318,7 @@ object AiAssistantSettingsCodec {
             maxContextArtists = obj.optInt("maxContextArtists", 300),
             maxContextAlbums = obj.optInt("maxContextAlbums", 400),
             maxContextTokensEstimate = obj.optInt("maxContextTokensEstimate", 18_000),
-            maxResponseTokens = obj.optInt("maxResponseTokens", 700),
+            maxResponseTokens = obj.optInt("maxResponseTokens", 1000),
             dailyMessageLimit = obj.optInt("dailyMessageLimit", 50),
             monthlyBudgetUsd = obj.optDouble("monthlyBudgetUsd", 5.0),
             extraRequestJson = obj.optString("extraRequestJson", ""),
@@ -715,7 +715,9 @@ data class AiAssistantParsedResponse(
     val enBiblioteca: List<AiInLibraryRecommendation> = emptyList(),
     val externos: List<AiExternalRecommendation> = emptyList(),
     val wasValidJson: Boolean = true,
-    val rejectedActionReason: String? = null
+    val rejectedActionReason: String? = null,
+    val recoveredFromTruncation: Boolean = false,
+    val parseError: Boolean = false
 )
 
 @Immutable
@@ -776,6 +778,7 @@ data class AiChatMessage(
     val executionReceipt: AiExecutionReceipt? = null,
     val disambiguation: AiDisambiguationPrompt? = null,
     val pendingPlaylist: AiPendingPlaylistConfirmation? = null,
+    val proposedActionSummary: String? = null,
     val tokenSummary: String? = null,
     val isError: Boolean = false,
     val retryPromptText: String? = null
@@ -821,6 +824,19 @@ object AiChatHistoryCodec {
                         put("actionType", r.actionType)
                         put("undone", r.undone)
                     })
+                }
+                msg.pendingPlaylist?.let { p ->
+                    put("pendingPlaylist", JSONObject().apply {
+                        put("playlistName", p.playlistName)
+                        put("songIds", JSONArray().apply { p.songIds.forEach { put(it) } })
+                        put("previewLabels", JSONArray().apply { p.previewLabels.forEach { put(it) } })
+                        put("missingLabels", JSONArray().apply { p.missingLabels.forEach { put(it) } })
+                        put("confirmed", p.confirmed)
+                        put("dismissed", p.dismissed)
+                    })
+                }
+                if (!msg.proposedActionSummary.isNullOrBlank()) {
+                    put("proposedActionSummary", msg.proposedActionSummary)
                 }
             })
         }
@@ -875,6 +891,44 @@ object AiChatHistoryCodec {
                             undone = it.optBoolean("undone", false)
                         )
                     }
+                    val pendingPlaylistObj = obj.optJSONObject("pendingPlaylist")
+                    val pendingPlaylist = pendingPlaylistObj?.let { p ->
+                        val idsArr = p.optJSONArray("songIds")
+                        val ids = buildList {
+                            if (idsArr != null) {
+                                for (k in 0 until idsArr.length()) {
+                                    val v = idsArr.optLong(k, -1L)
+                                    if (v > 0L) add(v)
+                                }
+                            }
+                        }
+                        val labelsArr = p.optJSONArray("previewLabels")
+                        val labels = buildList {
+                            if (labelsArr != null) {
+                                for (k in 0 until labelsArr.length()) {
+                                    val s = labelsArr.optString(k)
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        }
+                        val missingArr = p.optJSONArray("missingLabels")
+                        val missing = buildList {
+                            if (missingArr != null) {
+                                for (k in 0 until missingArr.length()) {
+                                    val s = missingArr.optString(k)
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        }
+                        AiPendingPlaylistConfirmation(
+                            playlistName = p.optString("playlistName", "Playlist Asistente"),
+                            songIds = ids,
+                            previewLabels = labels,
+                            missingLabels = missing,
+                            confirmed = p.optBoolean("confirmed", false),
+                            dismissed = p.optBoolean("dismissed", false)
+                        )
+                    }
                     add(
                         AiChatMessage(
                             id = obj.optString("id").ifBlank { "msg_${i}_${obj.optLong("timestampMs")}" },
@@ -884,6 +938,8 @@ object AiChatHistoryCodec {
                             enBiblioteca = inLib,
                             externos = ext,
                             executionReceipt = receipt,
+                            pendingPlaylist = pendingPlaylist,
+                            proposedActionSummary = obj.optString("proposedActionSummary").takeIf { it.isNotBlank() },
                             tokenSummary = obj.optString("tokenSummary").takeIf { it.isNotBlank() },
                             isError = obj.optBoolean("isError", false),
                             retryPromptText = obj.optString("retryPromptText").takeIf { it.isNotBlank() }

@@ -358,7 +358,8 @@ fun AiAssistantScreen(
                             onConfirmPlaylist = { viewModel.confirmPendingPlaylist(msg.id) },
                             onDismissPlaylist = { viewModel.dismissPendingPlaylist(msg.id) },
                             onPlayRecommendation = { rec -> viewModel.playRecommendation(rec) },
-                            onRetry = { prompt -> viewModel.sendMessage(prompt) }
+                            isBusy = isBusy,
+                            onRetry = { viewModel.retryMessage(msg.id) }
                         )
                     }
                 }
@@ -763,7 +764,8 @@ private fun AiChatMessageBubble(
     onConfirmPlaylist: () -> Unit,
     onDismissPlaylist: () -> Unit,
     onPlayRecommendation: (com.example.model.AiInLibraryRecommendation) -> Unit,
-    onRetry: (String) -> Unit
+    isBusy: Boolean = false,
+    onRetry: () -> Unit
 ) {
     val isUser = msg.role == AiChatRole.USER
     val containerColor = when {
@@ -958,9 +960,10 @@ private fun AiChatMessageBubble(
                     )
                 }
 
-                msg.retryPromptText?.let { retryText ->
+                if (!msg.retryPromptText.isNullOrBlank()) {
                     OutlinedButton(
-                        onClick = { onRetry(retryText) },
+                        onClick = onRetry,
+                        enabled = !isBusy,
                         modifier = Modifier.testTag("assistant_retry_button")
                     ) {
                         Text("Reintentar")
