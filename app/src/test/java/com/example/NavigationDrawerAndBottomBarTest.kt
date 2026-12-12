@@ -294,7 +294,19 @@ class NavigationDrawerAndBottomBarTest {
         val koin = startAppKoin()
         val settingsRepo: SettingsRepository = koin.get()
         val settingsViewModel: SettingsViewModel = koin.get()
-        runBlocking { settingsRepo.setShowBottomNavBar(false) }
+        runBlocking {
+            settingsRepo.setShowBottomNavBar(false)
+            settingsRepo.setThinkingOrbsMode(com.example.model.ThinkingOrbsMode.OFF)
+        }
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (
+            System.currentTimeMillis() < deadline &&
+            (settingsViewModel.settings.value.showBottomNavBar ||
+                settingsViewModel.settings.value.thinkingOrbsMode != com.example.model.ThinkingOrbsMode.OFF)
+        ) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10L)
+        }
 
         try {
             composeRule.setContent {
@@ -341,7 +353,10 @@ class NavigationDrawerAndBottomBarTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("bottom_bar_hidden_chip").assertIsSelected()
         } finally {
-            runBlocking { settingsRepo.setShowBottomNavBar(false) }
+            runBlocking {
+                settingsRepo.setShowBottomNavBar(false)
+                settingsRepo.setThinkingOrbsMode(com.example.model.ThinkingOrbsMode.NORMAL)
+            }
         }
     }
 

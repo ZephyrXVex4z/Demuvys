@@ -68,6 +68,8 @@ import com.example.data.coil.AlbumThemePalette
 import com.example.data.coil.AudioArtRequest
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.model.AnimationLevel
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.model.AppIcon
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon

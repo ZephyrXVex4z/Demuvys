@@ -23,7 +23,7 @@ import com.example.model.AiPendingPlaylistConfirmation
 import com.example.model.AiProviderTestResult
 import com.example.model.AiQueueSnapshot
 import com.example.model.AiUsageStats
-import com.example.ui.components.OrbState
+import com.example.ui.orbs.OrbState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +100,8 @@ class AiAssistantRepository(
     private val diagnosticLogs = ArrayDeque<String>(MAX_DIAG_LOGS)
 
     private var activeQueryJob: Job? = null
+    private var testConnectionJob: Job? = null
+    private var lastActiveQueryText: String? = null
     private var lastUndoSnapshot: AiQueueSnapshot? = null
     private var settleOrbJob: Job? = null
 
@@ -160,6 +162,8 @@ class AiAssistantRepository(
     }
 
     suspend fun testConnection(): AiProviderTestResult {
+        testConnectionJob?.cancel()
+        testConnectionJob = kotlin.coroutines.coroutineContext[Job]
         _isTestingConnection.value = true
         return try {
             val settings = getCurrentSettings()
@@ -181,7 +185,21 @@ class AiAssistantRepository(
             res
         } finally {
             _isTestingConnection.value = false
+            if (testConnectionJob == kotlin.coroutines.coroutineContext[Job]) {
+                testConnectionJob = null
+            }
         }
+    }
+
+    fun cancelTestConnectionForTimeout() {
+        if (!_isTestingConnection.value) return
+        testConnectionJob?.cancel()
+        testConnectionJob = null
+        _isTestingConnection.value = false
+        val msg = "La prueba de conexión tardó demasiado (30 s). Intenta de nuevo."
+        _lastTestResult.value = AiProviderTestResult(success = false, httpCode = 0, message = msg)
+        logDiagnostic("TEST_CONN_TIMEOUT", "timeout=30s")
+        _statusFeedback.tryEmit(msg)
     }
 
     suspend fun rebuildCatalogNow(): AiCatalogStatus {
@@ -264,9 +282,30 @@ class AiAssistantRepository(
     fun cancelActiveRequest() {
         activeQueryJob?.cancel()
         activeQueryJob = null
+        lastActiveQueryText = null
         _isBusy.value = false
         _orbState.value = null
         _orbLabel.value = null
+    }
+
+    fun handleQueryTimeout() {
+        if (!_isBusy.value) return
+        val pendingQuery = lastActiveQueryText?.takeIf { it.isNotBlank() }
+        activeQueryJob?.cancel()
+        activeQueryJob = null
+        lastActiveQueryText = null
+        _isBusy.value = false
+        _orbState.value = null
+        _orbLabel.value = null
+        logDiagnostic("QUERY_TIMEOUT", "timeout=30s")
+        scope.launch {
+            appendAndPersistMessage(
+                errorReply(
+                    text = "La solicitud tardó demasiado (30 s). Intenta de nuevo.",
+                    retryText = pendingQuery
+                )
+            )
+        }
     }
 
     fun clearChatHistory() {
@@ -281,9 +320,11 @@ class AiAssistantRepository(
 
     fun selectDisambiguation(messageId: String, candidate: AiDisambiguationCandidate) {
         scope.launch {
+            _orbState.value = OrbState.SOLVING
+            _orbLabel.value = "Preparando resumen del catálogo…"
             val catalog = catalogStore.ensureLoadedOrBuild()
             _orbState.value = OrbState.SHAPING
-            _orbLabel.value = "Aplicando selección..."
+            _orbLabel.value = "Armando la cola…"
             runCatching {
                 actionExecutor.execute(candidate.targetAction, catalog)
             }.onSuccess { res ->
@@ -501,12 +542,15 @@ class AiAssistantRepository(
             )
         }
 
+        lastActiveQueryText = query
         _isBusy.value = true
         return try {
-            _orbState.value = OrbState.CONNECTING
-            _orbLabel.value = "Buscando en tu catálogo local..."
-
+            _orbState.value = OrbState.SOLVING
+            _orbLabel.value = "Preparando resumen del catálogo…"
             val catalog = catalogStore.ensureLoadedOrBuild()
+
+            _orbState.value = OrbState.SEARCHING
+            _orbLabel.value = "Buscando en tu biblioteca…"
             val localMatches = AiLocalRetrieval.findLocalMatches(query, catalog, libraryRepository)
             logDiagnostic("LOCAL_RETRIEVAL", "matches=${localMatches.size} catalogSongs=${catalog.counts.songs}")
 
@@ -523,10 +567,20 @@ class AiAssistantRepository(
                 localMatches = localMatches
             )
 
-            _orbState.value = OrbState.COMPOSING
-            _orbLabel.value = "Consultando a ${settings.providerType.displayName}..."
+            _orbState.value = OrbState.CONNECTING
+            _orbLabel.value = "Conectando…"
 
-            when (val clientResult = client.completeWithProvider(settings, apiKey, payload)) {
+            when (
+                val clientResult = client.completeWithProvider(
+                    settings = settings,
+                    apiKey = apiKey,
+                    payload = payload,
+                    onAwaitingResponse = {
+                        _orbState.value = OrbState.COMPOSING
+                        _orbLabel.value = "Pensando…"
+                    }
+                )
+            ) {
                 is AiClientResult.Failure -> {
                     _orbState.value = null
                     _orbLabel.value = null
@@ -590,8 +644,8 @@ class AiAssistantRepository(
                             else -> OrbState.SEARCHING
                         }
                         _orbLabel.value = when (_orbState.value) {
-                            OrbState.SHAPING -> "Organizando selección..."
-                            else -> "Buscando en tu biblioteca..."
+                            OrbState.SHAPING -> "Armando la cola…"
+                            else -> "Buscando en tu biblioteca…"
                         }
 
                         when (val execRes = actionExecutor.execute(action, catalog)) {
@@ -651,6 +705,7 @@ class AiAssistantRepository(
             logDiagnostic(category, errSummary)
             errorReply(e.message ?: "Error al procesar la consulta.", retryText = query)
         } finally {
+            lastActiveQueryText = null
             _isBusy.value = false
         }
     }
@@ -687,7 +742,7 @@ class AiAssistantRepository(
     private fun triggerRespondingSettle() {
         settleOrbJob?.cancel()
         _orbState.value = OrbState.RESPONDING
-        _orbLabel.value = "Listo"
+        _orbLabel.value = "Respondiendo…"
         settleOrbJob = scope.launch {
             delay(1800L)
             if (!_isBusy.value && !catalogStatus.value.building) {

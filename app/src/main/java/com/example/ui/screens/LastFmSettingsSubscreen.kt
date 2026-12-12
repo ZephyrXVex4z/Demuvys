@@ -52,8 +52,8 @@ import com.example.model.LastFmScrobbleSource
 import com.example.model.LastFmServerPreset
 import com.example.model.ONLINE_RATINGS_ATTRIBUTION_NOTICE
 import com.example.model.UserSettings
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.text.SimpleDateFormat

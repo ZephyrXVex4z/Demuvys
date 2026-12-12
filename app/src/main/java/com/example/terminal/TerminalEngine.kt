@@ -30,7 +30,7 @@ import com.example.logging.ZephyrLogManager
 import com.example.model.CustomTerminalCommandDef
 import com.example.model.ZephyrMacro
 import com.example.performance.ZephyrPerformanceMonitor
-import com.example.ui.components.OrbState
+import com.example.ui.orbs.OrbState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,7 +61,12 @@ data class TerminalLine(
 
 data class OrbPreviewRequest(
     val state: OrbState,
-    val label: String = "Vista previa: ${state.displayName}",
+    val stateKey: String = state.name.lowercase(),
+    val label: String = if (stateKey == "responding") {
+        "Vista previa: Respondiendo…"
+    } else {
+        "Vista previa: ${state.labelEs}"
+    },
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -107,7 +112,7 @@ data class CommandExecutionContext(
     val hearingProtectionManager: HearingProtectionManager? = null,
     val appUpdateRepository: AppUpdateRepository? = null,
     val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
-    val orbPreviewSetter: ((OrbState?) -> Unit)? = null,
+    val orbPreviewSetter: ((OrbState?, String?) -> Unit)? = null,
     val aiAssistantRepository: AiAssistantRepository? = null
 )
 
@@ -258,8 +263,11 @@ class TerminalEngine(
 
     val aiKeyDialogRequests: SharedFlow<Unit>? = aiAssistantRepository?.terminalKeyDialogRequests
 
-    fun setOrbPreview(state: OrbState?) {
-        _orbPreview.value = state?.let { OrbPreviewRequest(state = it) }
+    fun setOrbPreview(state: OrbState?, stateKey: String? = null) {
+        _orbPreview.value = state?.let {
+            val resolvedKey = stateKey?.takeIf { k -> k.isNotBlank() } ?: it.name.lowercase()
+            OrbPreviewRequest(state = it, stateKey = resolvedKey)
+        }
     }
 
     private val context: CommandExecutionContext by lazy {
@@ -296,7 +304,7 @@ class TerminalEngine(
             hearingProtectionManager = hearingProtectionManager,
             appUpdateRepository = appUpdateRepository,
             mixedPlaylistPlaybackController = mixedPlaylistPlaybackController,
-            orbPreviewSetter = { state -> setOrbPreview(state) },
+            orbPreviewSetter = { state, stateKey -> setOrbPreview(state, stateKey) },
             aiAssistantRepository = aiAssistantRepository
         )
     }

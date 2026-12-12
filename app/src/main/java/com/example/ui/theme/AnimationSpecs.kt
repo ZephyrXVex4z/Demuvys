@@ -23,11 +23,34 @@ import androidx.compose.ui.graphics.Brush
 import com.example.model.AnimationLevel
 import com.example.model.EffectsLevel
 import com.example.model.ThinkingOrbsMode
+import com.example.ui.orbs.OrbMotion
 
 val LocalAnimationLevel = staticCompositionLocalOf { AnimationLevel.NORMAL }
 val LocalEffectsLevel = staticCompositionLocalOf { EffectsLevel.MAX }
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
-val LocalThinkingOrbsMode = staticCompositionLocalOf { ThinkingOrbsMode.NORMAL }
+
+/**
+ * Resuelve el modo efectivo de Thinking Orbs a partir de "Nivel de efectos" y el ajuste del usuario:
+ * - Si Nivel de efectos es Mínimo o Desactivado (o animaciones OFF) -> OrbMotion.OFF.
+ * - Si Nivel de efectos es Equilibrado -> OrbMotion.REDUCED (a menos que el usuario eligiera otra cosa).
+ * - En otro caso usa el modo elegido por el usuario.
+ */
+fun resolveEffectiveOrbMotion(
+    effectsLevel: EffectsLevel,
+    animationLevel: AnimationLevel,
+    userMode: ThinkingOrbsMode,
+    explicitlySet: Boolean
+): OrbMotion = when {
+    effectsLevel == EffectsLevel.MIN ||
+        effectsLevel == EffectsLevel.OFF ||
+        animationLevel == AnimationLevel.OFF -> OrbMotion.OFF
+    effectsLevel == EffectsLevel.BALANCED && !explicitlySet -> OrbMotion.REDUCED
+    else -> when (userMode) {
+        ThinkingOrbsMode.NORMAL -> OrbMotion.NORMAL
+        ThinkingOrbsMode.REDUCED -> OrbMotion.REDUCED
+        ThinkingOrbsMode.OFF -> OrbMotion.OFF
+    }
+}
 
 /**
  * Ajusta automáticamente el nivel de efectos en dispositivos con poca RAM para conservar 60 fps.

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,9 +17,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +30,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,13 +82,16 @@ import com.example.model.PerformanceMode
 import com.example.model.RatingDisplayMode
 import com.example.model.Song
 import com.example.model.UserSettings
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.components.CapabilityDeveloperInspectorCard
 import com.example.ui.components.LocalCapabilities
-import com.example.ui.components.OrbState
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.SupportedFormatsInfoDialog
-import com.example.ui.components.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
+import com.example.ui.orbs.ThinkingOrbsGallery
+import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.viewmodel.SettingsViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
@@ -784,7 +794,8 @@ internal fun BetaLabSettingsSubscreen(
     runWithBetaWarning: (String, () -> Unit) -> Unit,
     onPickConvolverIr: () -> Unit,
     onOpenLogsSheet: () -> Unit,
-    onOpenDjConsole: (() -> Unit)? = null
+    onOpenDjConsole: (() -> Unit)? = null,
+    onOpenThinkingOrbsGallery: () -> Unit = {}
 ) {
     val canLabLufs = capabilities.isEnabled(CapabilityIds.LAB_LUFS)
     val canLabConvolver = capabilities.isEnabled(CapabilityIds.LAB_CONVOLVER_IR)
@@ -1326,7 +1337,9 @@ internal fun BetaLabSettingsSubscreen(
         settingsViewModel = settingsViewModel
     )
 
-    ThinkingOrbsLabGallerySection()
+    ThinkingOrbsLabEntryCard(
+        onOpenGallery = onOpenThinkingOrbsGallery
+    )
 
     if (canDevTools) {
         CapabilityDeveloperInspectorCard(
@@ -1355,122 +1368,85 @@ internal fun BetaLabSettingsSubscreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ThinkingOrbsLabGallerySection() {
-    var selectedState by remember { mutableStateOf(OrbState.WORKING) }
-    var orbSizeDp by remember { mutableFloatStateOf(36f) }
-    var speedMultiplier by remember { mutableFloatStateOf(1f) }
-    var useDeterminate by remember { mutableStateOf(false) }
-    var determinateProgress by remember { mutableFloatStateOf(0.65f) }
-    var audioLevel by remember { mutableFloatStateOf(0.55f) }
-    var useCustomColor by remember { mutableStateOf(false) }
-    var testTimeout by remember { mutableStateOf(false) }
-
+private fun ThinkingOrbsLabEntryCard(
+    onOpenGallery: () -> Unit
+) {
     SettingsSectionCard(
-        title = "Galería Thinking Orbs (Zephyr Lab)",
-        modifier = Modifier.testTag("lab_thinking_orbs_gallery")
+        title = "Thinking Orbs (Zephyr Lab)",
+        modifier = Modifier.testTag("lab_thinking_orbs_entry_card")
     ) {
-        Text(
-            text = "Previsualiza los 9 estados animados sobre el reloj compartido con drawWithCache.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
             ThinkingOrb(
-                state = selectedState,
-                size = orbSizeDp.dp,
-                progress = if (useDeterminate) determinateProgress else null,
-                label = selectedState.displayName,
-                active = true,
-                audioLevel = audioLevel,
-                speedMultiplier = speedMultiplier,
-                colorOverride = if (useCustomColor) Color(0xFF00E5FF) else null,
-                maxIndeterminateMs = if (testTimeout) 1500L else 0L,
-                onRetry = if (testTimeout) {
-                    { testTimeout = false }
-                } else null,
-                modifier = Modifier.testTag("lab_thinking_orb_stage")
+                state = OrbState.WORKING,
+                size = 32.dp,
+                active = true
             )
-        }
-
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OrbState.entries.forEach { state ->
-                FilterChip(
-                    selected = selectedState == state,
-                    onClick = { selectedState = state },
-                    label = { Text(state.displayName) },
-                    modifier = Modifier.testTag("lab_orb_state_${state.key}")
-                )
-            }
-        }
-
-        Text("Tamaño: ${orbSizeDp.roundToInt()} dp", style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(20, 28, 40, 52).forEach { dpVal ->
-                FilterChip(
-                    selected = orbSizeDp.roundToInt() == dpVal,
-                    onClick = { orbSizeDp = dpVal.toFloat() },
-                    label = { Text("${dpVal} dp") }
-                )
-            }
-        }
-
-        Text(
-            text = "Velocidad: ${String.format(Locale.US, "%.2fx", speedMultiplier)}",
-            style = MaterialTheme.typography.labelMedium
-        )
-        Slider(
-            value = speedMultiplier,
-            onValueChange = { speedMultiplier = it.coerceIn(0.4f, 2.2f) },
-            valueRange = 0.4f..2.2f
-        )
-
-        if (selectedState == OrbState.LISTENING) {
             Text(
-                text = "Nivel de audio simulado: ${(audioLevel * 100).roundToInt()}%",
-                style = MaterialTheme.typography.labelMedium
-            )
-            Slider(
-                value = audioLevel,
-                onValueChange = { audioLevel = it.coerceIn(0f, 1f) },
-                valueRange = 0f..1f
+                text = "Explora los 9 orbes 3D en tamaño grande (64 dp) y pequeño (20 dp), velocidad, acento y movimiento.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
         }
-
-        SettingSwitchRow(
-            title = "Progreso determinado (anillo)",
-            subtitle = "Muestra el anillo de porcentaje sobre el estado seleccionado",
-            checked = useDeterminate,
-            onCheckedChange = { useDeterminate = it }
-        )
-        if (useDeterminate) {
-            Slider(
-                value = determinateProgress,
-                onValueChange = { determinateProgress = it.coerceIn(0f, 1f) },
-                valueRange = 0f..1f
-            )
+        OutlinedButton(
+            onClick = onOpenGallery,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lab_open_thinking_orbs_gallery_button")
+        ) {
+            Text("Abrir galería Thinking Orbs")
         }
+    }
+}
 
-        SettingSwitchRow(
-            title = "Color de acento personalizado",
-            subtitle = "Aplica colorOverride cian sobre la paleta Material 3",
-            checked = useCustomColor,
-            onCheckedChange = { useCustomColor = it }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ThinkingOrbsLabScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("lab_thinking_orbs_screen")
+    ) {
+        TopAppBar(
+            title = {
+                Text(
+                    text = "Thinking Orbs",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("thinking_orbs_gallery_back_button")
+                ) {
+                    AppVectorIcon(
+                        icon = AppIcon.ARROW_BACK,
+                        contentDescription = "Volver a Zephyr Lab"
+                    )
+                }
+            },
+            windowInsets = WindowInsets(0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
         )
-
-        SettingSwitchRow(
-            title = "Probar timeout + Reintentar (1.5 s)",
-            subtitle = "Simula bloqueo indeterminado hasta mostrar botón de reintento",
-            checked = testTimeout,
-            onCheckedChange = { testTimeout = it }
+        ThinkingOrbsGallery(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = bottomOverlayPadding)
         )
     }
 }

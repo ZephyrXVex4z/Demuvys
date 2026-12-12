@@ -49,6 +49,8 @@ import com.example.model.OnlineRatingSettings
 import com.example.model.OnlineRatingSource
 import com.example.model.RatingKeyHelper
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date

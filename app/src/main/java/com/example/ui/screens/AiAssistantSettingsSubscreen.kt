@@ -54,8 +54,8 @@ import com.example.model.AiPricingConfig
 import com.example.model.AiProviderType
 import com.example.model.AppIcon
 import com.example.model.UserSettings
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.OrbStatus
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.SettingsViewModel
 import java.util.Locale
@@ -388,27 +388,25 @@ internal fun AiAssistantSettingsSubscreen(
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
+        Button(
+            onClick = { settingsViewModel.testAiConnection() },
+            enabled = !isTesting && credStatus.hasApiKey,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_test_connection_button")
         ) {
-            Button(
-                onClick = { settingsViewModel.testAiConnection() },
-                enabled = !isTesting && credStatus.hasApiKey,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("ai_test_connection_button")
-            ) {
-                Text(if (isTesting) "Probando..." else "Probar conexión")
-            }
-            if (isTesting) {
-                ThinkingOrb(
-                    state = OrbState.CONNECTING,
-                    size = 28.dp,
-                    label = "Conectando"
-                )
-            }
+            Text("Probar conexión")
+        }
+        if (isTesting) {
+            OrbStatus(
+                state = OrbState.CONNECTING,
+                label = "Conectando…",
+                orbSize = 26.dp,
+                active = true,
+                timeoutMs = 30_000L,
+                onTimeout = { settingsViewModel.onAiTestConnectionTimeout() },
+                modifier = Modifier.testTag("ai_test_connection_orb")
+            )
         }
 
         testResult?.let { res ->
@@ -418,6 +416,14 @@ internal fun AiAssistantSettingsSubscreen(
                 color = if (res.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("ai_test_result_text")
             )
+            if (!res.success && !isTesting && credStatus.hasApiKey) {
+                OutlinedButton(
+                    onClick = { settingsViewModel.testAiConnection() },
+                    modifier = Modifier.testTag("ai_test_connection_retry_button")
+                ) {
+                    Text("Reintentar")
+                }
+            }
         }
     }
 

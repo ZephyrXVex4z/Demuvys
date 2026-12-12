@@ -80,13 +80,13 @@ import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.MediaDetailHeaderConfig
 import com.example.ui.components.MediaDetailScaffold
 import com.example.ui.components.OnlineRatingsSectionCard
-import com.example.ui.components.OrbState
+import com.example.ui.orbs.OrbState
 import com.example.ui.components.PlaylistEditDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SquareImageCropDialog
 import com.example.ui.components.StabilityBadge
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.components.buildDetailStatsLine
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.viewmodel.LibraryViewModel

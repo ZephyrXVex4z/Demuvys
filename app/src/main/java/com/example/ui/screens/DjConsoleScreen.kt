@@ -83,8 +83,8 @@ import com.example.model.Song
 import com.example.ui.components.BetaFeatureWarningDialog
 import com.example.ui.components.DjBadgePill
 import com.example.ui.components.DjBeatGridWaveform
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.components.DjCrossfaderBar
 import com.example.ui.components.DjRotaryKnob
 import com.example.ui.components.DjTurntablePlatter

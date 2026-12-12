@@ -76,9 +76,9 @@ import com.example.model.AiCredentialStatus
 import com.example.model.AiProviderTestResult
 import com.example.model.AiProviderType
 import com.example.model.AppIcon
-import com.example.ui.components.OrbState
 import com.example.ui.components.StabilityBadge
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.OrbStatus
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.viewmodel.AiAssistantViewModel
@@ -126,15 +126,25 @@ fun AiAssistantScreen(
     val effectiveOrbState: OrbState? = when {
         !ai.orbEnabled -> null
         orbState != null -> orbState
-        catalogStatus.building -> OrbState.WORKING
+        catalogStatus.building -> OrbState.SOLVING
         messages.isEmpty() && !playbackMeta.isPlaying && !isBusy -> OrbState.BREATHING
         else -> null
     }
     val effectiveOrbLabel: String? = when (effectiveOrbState) {
-        OrbState.WORKING -> "Indexando catálogo local..."
+        OrbState.SOLVING -> orbLabel ?: "Preparando resumen del catálogo…"
         OrbState.BREATHING -> "Listo para conversar"
+        OrbState.RESPONDING -> orbLabel ?: "Respondiendo…"
         null -> null
-        else -> orbLabel ?: effectiveOrbState.displayName
+        else -> orbLabel ?: effectiveOrbState.labelEs
+    }
+    val effectiveOrbProgress: Float? = if (effectiveOrbState == OrbState.SOLVING && catalogStatus.building) {
+        catalogStatus.buildProgress
+    } else {
+        null
+    }
+    val effectiveOrbTimeoutMs: Long = when (effectiveOrbState) {
+        null, OrbState.BREATHING, OrbState.RESPONDING -> 0L
+        else -> 30_000L
     }
 
     val needsSetupWizard = !credStatus.hasApiKey || !ai.enabled || !ai.networkEnabled || showWizardOverride
@@ -222,7 +232,7 @@ fun AiAssistantScreen(
             }
         }
 
-        // Franja de estado con ThinkingOrb + consumo/proveedor
+        // Franja de estado con OrbStatus + consumo/proveedor
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
@@ -235,25 +245,27 @@ fun AiAssistantScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                if (effectiveOrbState != null) {
-                    ThinkingOrb(
-                        state = effectiveOrbState,
-                        size = 30.dp,
-                        progress = if (effectiveOrbState == OrbState.WORKING) catalogStatus.buildProgress else null,
-                        label = null,
-                        active = true,
-                        modifier = Modifier.testTag("assistant_thinking_orb")
-                    )
-                }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = effectiveOrbLabel
-                            ?: "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (effectiveOrbState != null) {
+                        OrbStatus(
+                            state = effectiveOrbState,
+                            label = effectiveOrbLabel,
+                            progress = effectiveOrbProgress,
+                            orbSize = 28.dp,
+                            active = true,
+                            timeoutMs = effectiveOrbTimeoutMs,
+                            onTimeout = { viewModel.onQueryOrbTimeout() },
+                            modifier = Modifier.testTag("assistant_thinking_orb")
+                        )
+                    } else {
+                        Text(
+                            text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     val usd = String.format(Locale.US, "%.4f", usageStats.monthlyEstimatedUsd)
                     Text(
                         text = "Hoy ${usageStats.dailyMessages}/${ai.dailyMessageLimit} • Mes ~\$$usd USD • Clave ${credStatus.maskedLabel}",
@@ -291,6 +303,7 @@ fun AiAssistantScreen(
                 onSaveApiKey = { raw -> viewModel.saveApiKey(raw) },
                 onClearApiKey = { viewModel.clearApiKey() },
                 onTestConnection = { viewModel.testConnection() },
+                onTestTimeout = { viewModel.onTestConnectionOrbTimeout() },
                 onEnableAndActivate = {
                     viewModel.enableAssistantAndNetwork()
                     showWizardOverride = false
@@ -529,6 +542,7 @@ private fun AiByokSetupWizardCard(
     onSaveApiKey: (String) -> Boolean,
     onClearApiKey: () -> Unit,
     onTestConnection: () -> Unit,
+    onTestTimeout: () -> Unit,
     onEnableAndActivate: () -> Unit,
     onInspectPrompt: () -> Unit,
     modifier: Modifier = Modifier
@@ -705,23 +719,25 @@ private fun AiByokSetupWizardCard(
                         text = "Proveedor: ${ai.providerType.displayName} (${ai.activeModel()}) • Clave ${credStatus.maskedLabel}",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    OutlinedButton(
+                        onClick = onTestConnection,
+                        enabled = !isTesting && credStatus.hasApiKey,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("assistant_wizard_test_button")
                     ) {
-                        OutlinedButton(
-                            onClick = onTestConnection,
-                            enabled = !isTesting && credStatus.hasApiKey,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_wizard_test_button")
-                        ) {
-                            Text(if (isTesting) "Probando..." else "Probar conexión")
-                        }
-                        if (isTesting) {
-                            ThinkingOrb(state = OrbState.CONNECTING, size = 28.dp)
-                        }
+                        Text("Probar conexión")
+                    }
+                    if (isTesting) {
+                        OrbStatus(
+                            state = OrbState.CONNECTING,
+                            label = "Conectando…",
+                            orbSize = 26.dp,
+                            active = true,
+                            timeoutMs = 30_000L,
+                            onTimeout = onTestTimeout,
+                            modifier = Modifier.testTag("assistant_wizard_test_orb")
+                        )
                     }
 
                     testResult?.let { res ->
@@ -730,6 +746,14 @@ private fun AiByokSetupWizardCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (res.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                         )
+                        if (!res.success && !isTesting && credStatus.hasApiKey) {
+                            OutlinedButton(
+                                onClick = onTestConnection,
+                                modifier = Modifier.testTag("assistant_wizard_test_retry_button")
+                            ) {
+                                Text("Reintentar")
+                            }
+                        }
                     }
 
                     OutlinedButton(

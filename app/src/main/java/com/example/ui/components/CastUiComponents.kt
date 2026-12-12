@@ -49,6 +49,8 @@ import com.example.model.CastDiscoveredDevice
 import com.example.model.CastQueueCompatibilityPrompt
 import com.example.model.CastUiState
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.theme.ZephyrModalBottomSheet
 import com.google.android.gms.cast.framework.CastButtonFactory
 import kotlin.math.roundToInt
@@ -86,7 +88,7 @@ fun CastRouteIconButton(
             ThinkingOrb(
                 state = OrbState.CONNECTING,
                 size = 22.dp,
-                colorOverride = activeTint,
+                tint = activeTint,
                 active = true
             )
         } else {

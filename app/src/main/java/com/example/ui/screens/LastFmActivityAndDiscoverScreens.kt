@@ -57,8 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppIcon
 import com.example.model.LastFmPeriod
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType

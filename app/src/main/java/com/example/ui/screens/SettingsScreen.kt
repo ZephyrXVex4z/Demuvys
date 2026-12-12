@@ -188,6 +188,7 @@ fun SettingsScreen(
     var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
     var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
     var showHearingProtectionPage by rememberSaveable { mutableStateOf(false) }
+    var showThinkingOrbsGalleryPage by rememberSaveable { mutableStateOf(false) }
     var aboutSubPage by rememberSaveable { mutableStateOf(AboutSubPage.NONE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
@@ -223,6 +224,7 @@ fun SettingsScreen(
             showHiddenSongsPage = false
             showLyricsProvidersPage = false
             showHearingProtectionPage = false
+            showThinkingOrbsGalleryPage = false
             aboutSubPage = AboutSubPage.NONE
         }
         onInitialCategoryConsumed()
@@ -238,6 +240,7 @@ fun SettingsScreen(
             showHiddenSongsPage = false
             showLyricsProvidersPage = false
             showHearingProtectionPage = false
+            showThinkingOrbsGalleryPage = false
             aboutSubPage = AboutSubPage.NONE
         } else {
             if (activeCategory != SettingsCategory.LIBRARY) {
@@ -248,6 +251,9 @@ fun SettingsScreen(
             }
             if (activeCategory != SettingsCategory.AUDIO_EQ) {
                 showHearingProtectionPage = false
+            }
+            if (activeCategory != SettingsCategory.BETA_LAB) {
+                showThinkingOrbsGalleryPage = false
             }
             if (activeCategory != SettingsCategory.ABOUT) {
                 aboutSubPage = AboutSubPage.NONE
@@ -265,6 +271,7 @@ fun SettingsScreen(
         enabled = showHiddenSongsPage ||
             showLyricsProvidersPage ||
             showHearingProtectionPage ||
+            showThinkingOrbsGalleryPage ||
             aboutSubPage != AboutSubPage.NONE ||
             activeCategory != null
     ) { progressFlow ->
@@ -277,6 +284,7 @@ fun SettingsScreen(
                 showHiddenSongsPage -> showHiddenSongsPage = false
                 showLyricsProvidersPage -> showLyricsProvidersPage = false
                 showHearingProtectionPage -> showHearingProtectionPage = false
+                showThinkingOrbsGalleryPage -> showThinkingOrbsGalleryPage = false
                 aboutSubPage != AboutSubPage.NONE -> aboutSubPage = AboutSubPage.NONE
                 else -> activeCategoryId = null
             }
@@ -388,6 +396,7 @@ fun SettingsScreen(
             hiddenSongs = showHiddenSongsPage && activeCategory == SettingsCategory.LIBRARY,
             lyricsProviders = showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS,
             hearingProtection = showHearingProtectionPage && activeCategory == SettingsCategory.AUDIO_EQ,
+            thinkingOrbsGallery = showThinkingOrbsGalleryPage && activeCategory == SettingsCategory.BETA_LAB,
             aboutPage = if (activeCategory == SettingsCategory.ABOUT) aboutSubPage else AboutSubPage.NONE
         ),
         transitionSpec = {
@@ -399,6 +408,7 @@ fun SettingsScreen(
                         (!initialState.hiddenSongs && targetState.hiddenSongs) ||
                         (!initialState.lyricsProviders && targetState.lyricsProviders) ||
                         (!initialState.hearingProtection && targetState.hearingProtection) ||
+                        (!initialState.thinkingOrbsGallery && targetState.thinkingOrbsGallery) ||
                         (initialState.aboutPage == AboutSubPage.NONE && targetState.aboutPage != AboutSubPage.NONE)
                     if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
@@ -412,7 +422,7 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, showingHearingProtection, activeAboutPage) ->
+    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, showingHearingProtection, showingThinkingOrbsGallery, activeAboutPage) ->
         if (selectedCategory == null) {
             val filteredCategories = remember(
                 searchQuery,
@@ -618,6 +628,18 @@ fun SettingsScreen(
                         }
                     }
             )
+        } else if (showingThinkingOrbsGallery && selectedCategory == SettingsCategory.BETA_LAB) {
+            ThinkingOrbsLabScreen(
+                onBack = { showThinkingOrbsGalleryPage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
         } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.PROPRIETARY_LICENSE) {
             MuZicBitLicenseSubscreen(
                 onBack = { aboutSubPage = AboutSubPage.NONE },
@@ -797,7 +819,8 @@ fun SettingsScreen(
                                 pickConvolverIrLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*", "*/*"))
                             },
                             onOpenLogsSheet = { showLogsSheet = true },
-                            onOpenDjConsole = onOpenDjConsole
+                            onOpenDjConsole = onOpenDjConsole,
+                            onOpenThinkingOrbsGallery = { showThinkingOrbsGalleryPage = true }
                         )
 
                         SettingsCategory.SERVICES -> {
@@ -1163,5 +1186,6 @@ private data class SettingsNavState(
     val hiddenSongs: Boolean,
     val lyricsProviders: Boolean,
     val hearingProtection: Boolean,
+    val thinkingOrbsGallery: Boolean,
     val aboutPage: AboutSubPage
 )

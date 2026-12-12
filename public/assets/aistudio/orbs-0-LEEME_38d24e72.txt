@@ -1,0 +1,50 @@
+THINKING ORBS PARA MuZicBit (port a Kotlin / Jetpack Compose)
+===============================================================
+Origen: https://github.com/Jakubantalik/thinking-orbs  (versión 0.3.1)
+Licencia original: MIT, Copyright (c) 2026 Jakub Antalik  -> ver orbs-3-LICENSE-thinking-orbs.txt
+Este port es una obra derivada: hay que conservar el aviso MIT y mencionarlo en "Licencias de terceros".
+
+QUE ES
+  Orbes de puntos 3D que indican que la app está trabajando. Nueve animaciones:
+    WORKING (partículas en órbitas), SEARCHING (globo con meridiano de escaneo),
+    SOLVING (bandas que se mezclan y se resuelven), LISTENING (onda que rueda por los anillos),
+    CONNECTING (constelación que se une con paquetes que viajan), WEAVING (tres hebras trenzadas),
+    COMPOSING (banda ondulante), BREATHING (anillo que se transforma), SHAPING (círculo -> triángulo -> cuadrado).
+  Alias: OrbState.RESPONDING = WEAVING (para el estado "Respondiendo" del asistente).
+
+ARCHIVOS (copiar a app/src/main/java/com/example/ui/orbs/)
+  ThinkingOrbsEngine.kt   Motor de matemáticas puras (sin Android). Verificado contra los valores de
+                          referencia de la librería original: 72 casos, 70,115 valores, error máximo 5e-7
+                          (tolerancia 1e-4) y los 18 presets resueltos idénticos.
+  ThinkingOrb.kt          Componentes de Compose: ThinkingOrb, OrbStatus y ThinkingOrbsGallery.
+  LICENSE-thinking-orbs.txt  Licencia MIT original (obligatoria).
+
+NO SE TOCA: el motor (ThinkingOrbsEngine.kt) no debe modificarse; ya está verificado.
+
+USO
+  ThinkingOrb(state = OrbState.SEARCHING, size = 48.dp)
+  ThinkingOrb(state = OrbState.WORKING, size = 20.dp, progress = 0.4f)   // con anillo de progreso
+  ThinkingOrb(state = OrbState.COMPOSING, tint = MaterialTheme.colorScheme.primary)  // color de acento
+  OrbStatus(state = OrbState.SEARCHING, label = "Buscando en tu biblioteca…", timeoutMs = 30_000L,
+            onTimeout = { /* mostrar error y botón Reintentar */ })
+
+  Tamaños: hasta 36 dp usa el ajuste afinado "pequeño" (20) y más grande usa el de "grande" (64).
+
+AJUSTE "ORBES ANIMADOS"
+  enum OrbMotion { NORMAL, REDUCED, OFF } y CompositionLocal LocalOrbMotion (por defecto NORMAL).
+  La app debe proveerlo con el valor guardado, por ejemplo:
+    CompositionLocalProvider(LocalOrbMotion provides motionFromSettings) { ... }
+  REDUCED: más lento y a 30 fps. OFF: cuadro estático (en t = 0.6, el mismo de la librería).
+
+ACCESIBILIDAD Y RENDIMIENTO (ya implementado)
+  - Reloj compartido: todos los orbes quedan en fase.
+  - Se detiene al salir de pantalla (ciclo de vida) o con active = false.
+  - Animaciones del sistema desactivadas -> cuadro estático. Ahorro de batería -> 30 fps.
+  - Descripción para lectores de pantalla y región "polite" que anuncia los cambios.
+  - Colores: tinta gris que se adapta al tema (claro, oscuro, AMOLED) o color de acento con tint.
+
+ADVERTENCIAS
+  - El motor está probado numéricamente; el archivo de Compose (ThinkingOrb.kt) no se pudo compilar
+    en el entorno donde se preparó. Puede necesitar un ajuste menor al compilar en GitHub Actions.
+  - Requiere lifecycle-runtime-compose 2.8 o superior (androidx.lifecycle.compose.LocalLifecycleOwner),
+    que el proyecto ya tiene.

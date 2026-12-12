@@ -131,6 +131,7 @@ class SettingsRepository(private val context: Context) {
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
         val THINKING_ORBS_MODE = stringPreferencesKey("thinking_orbs_mode")
+        val THINKING_ORBS_MODE_EXPLICIT = booleanPreferencesKey("thinking_orbs_mode_explicit")
         val VISIBLE_TABS = stringPreferencesKey("visible_tabs")
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val GAPLESS_ENABLED = booleanPreferencesKey("gapless_enabled")
@@ -424,6 +425,7 @@ class SettingsRepository(private val context: Context) {
             cornerStyle = CornerStyle.fromKey(prefs[Keys.CORNER_STYLE] ?: CornerStyle.ROUNDED.key),
             glassStyle = GlassStyle.fromKey(prefs[Keys.GLASS_STYLE]) ?: GlassStyle.NORMAL,
             thinkingOrbsMode = ThinkingOrbsMode.fromKey(prefs[Keys.THINKING_ORBS_MODE]) ?: ThinkingOrbsMode.NORMAL,
+            thinkingOrbsModeExplicitlySet = prefs[Keys.THINKING_ORBS_MODE_EXPLICIT] ?: false,
             visibleTabs = parsedTabs,
             crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
             gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
@@ -543,7 +545,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThinkingOrbsMode(mode: ThinkingOrbsMode) {
         withContext(Dispatchers.IO) {
-            context.zephyrDataStore.edit { it[Keys.THINKING_ORBS_MODE] = mode.key }
+            context.zephyrDataStore.edit {
+                it[Keys.THINKING_ORBS_MODE] = mode.key
+                it[Keys.THINKING_ORBS_MODE_EXPLICIT] = true
+            }
         }
     }
 
@@ -1107,6 +1112,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CORNER_STYLE] = s.cornerStyle.key
             prefs[Keys.GLASS_STYLE] = s.glassStyle.key
             prefs[Keys.THINKING_ORBS_MODE] = s.thinkingOrbsMode.key
+            prefs[Keys.THINKING_ORBS_MODE_EXPLICIT] = s.thinkingOrbsModeExplicitlySet
             prefs[Keys.VISIBLE_TABS] = s.visibleTabs.ifEmpty { LibraryTab.defaultTabs() }.joinToString(",") { it.key }
             prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
             prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled

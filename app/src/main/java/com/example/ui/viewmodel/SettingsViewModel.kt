@@ -1983,6 +1983,11 @@ class SettingsViewModel(
         }
     }
 
+    fun onAiTestConnectionTimeout() {
+        aiAssistantRepository?.cancelTestConnectionForTimeout()
+        _aiFeedback.value = "La prueba de conexión tardó demasiado (30 s). Intenta de nuevo."
+    }
+
     fun rebuildAiCatalogNow() {
         val repo = aiAssistantRepository ?: return
         viewModelScope.launch {

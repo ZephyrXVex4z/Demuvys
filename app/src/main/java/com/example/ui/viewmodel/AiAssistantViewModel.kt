@@ -20,7 +20,7 @@ import com.example.model.AiProviderType
 import com.example.model.AiUsageStats
 import com.example.model.PlaybackUiState
 import com.example.model.UserSettings
-import com.example.ui.components.OrbState
+import com.example.ui.orbs.OrbState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +78,10 @@ class AiAssistantViewModel(
 
     fun cancelActiveRequest() {
         aiAssistantRepository.cancelActiveRequest()
+    }
+
+    fun onQueryOrbTimeout() {
+        aiAssistantRepository.handleQueryTimeout()
     }
 
     fun clearChatHistory() {
@@ -161,6 +165,11 @@ class AiAssistantViewModel(
             val res = aiAssistantRepository.testConnection()
             _feedback.value = res.message
         }
+    }
+
+    fun onTestConnectionOrbTimeout() {
+        aiAssistantRepository.cancelTestConnectionForTimeout()
+        _feedback.value = "La prueba de conexión tardó demasiado (30 s). Intenta de nuevo."
     }
 
     fun rebuildCatalog() {

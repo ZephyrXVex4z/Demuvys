@@ -40,6 +40,8 @@ import com.example.model.AppUpdateDownloadState
 import com.example.model.AppUpdateManifest
 import com.example.model.UPDATE_CONSENT_PROMPT_TEXT
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 
 /**
  * Pregunta explícita al primer inicio o al actualizar a esta versión para activar avisos de actualización.

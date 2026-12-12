@@ -33,6 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppIcon
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import java.text.NumberFormat
 import java.util.Locale
 

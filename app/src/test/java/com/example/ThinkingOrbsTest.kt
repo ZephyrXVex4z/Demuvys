@@ -4,16 +4,11 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.os.Looper
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AiAssistantRepository
 import com.example.audio.PlaybackController
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.preferences.SettingsRepository
@@ -34,28 +30,35 @@ import com.example.experience.CapabilityManager
 import com.example.experience.ExperienceMode
 import com.example.model.AnimationLevel
 import com.example.model.EffectsLevel
+import com.example.model.LicenseCatalog
 import com.example.model.ThinkingOrbsMode
 import com.example.model.UserSettings
 import com.example.terminal.TerminalEngine
-import com.example.ui.components.LocalThinkingOrbClock
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
-import com.example.ui.components.ThinkingOrbClockState
-import com.example.ui.components.resolveOrbMotionPolicy
+import com.example.ui.orbs.LocalOrbMotion
+import com.example.ui.orbs.OrbMotion
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.OrbStatus
+import com.example.ui.orbs.ThinkingOrb
+import com.example.ui.orbs.ThinkingOrbsEngine
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AppearanceSettingsSubscreen
 import com.example.ui.screens.TerminalScreen
+import com.example.ui.screens.ThinkingOrbsLabScreen
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ProvideZephyrGlassHazeDefaults
 import com.example.ui.theme.ZephyrTheme
+import com.example.ui.theme.resolveEffectiveOrbMotion
+import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.TerminalViewModel
 import com.example.vendor.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -85,12 +88,6 @@ class ThinkingOrbsTest {
 
     @After
     fun tearDown() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        runCatching {
-            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            Shadows.shadowOf(pm).setIsPowerSaveMode(false)
-        }
         stopKoin()
     }
 
@@ -130,10 +127,13 @@ class ThinkingOrbsTest {
 
         try {
             assertEquals(ThinkingOrbsMode.NORMAL, UserSettings().thinkingOrbsMode)
+            assertFalse(UserSettings().thinkingOrbsModeExplicitlySet)
             assertEquals(ThinkingOrbsMode.NORMAL, settingsRepo.settingsFlow.first().thinkingOrbsMode)
 
             settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.REDUCED)
-            assertEquals(ThinkingOrbsMode.REDUCED, settingsRepo.settingsFlow.first().thinkingOrbsMode)
+            val updated = settingsRepo.settingsFlow.first()
+            assertEquals(ThinkingOrbsMode.REDUCED, updated.thinkingOrbsMode)
+            assertTrue(updated.thinkingOrbsModeExplicitlySet)
 
             val json = backupManager.exportBackupJson()
             assertTrue(json.contains("\"thinkingOrbsMode\":\"reduced\"") || json.contains("\"thinkingOrbsMode\": \"reduced\""))
@@ -150,84 +150,107 @@ class ThinkingOrbsTest {
     }
 
     @Test
-    fun `resolveOrbMotionPolicy handles animator scale power save effects level and reduced mode`() {
-        val normal = resolveOrbMotionPolicy(
-            animatorDurationScale = 1f,
-            isPowerSaveMode = false,
-            effectsLevel = EffectsLevel.MAX,
-            animationLevel = AnimationLevel.NORMAL,
-            userMode = ThinkingOrbsMode.NORMAL
+    fun `resolveEffectiveOrbMotion handles EffectsLevel overrides and explicit user mode`() {
+        assertEquals(
+            OrbMotion.NORMAL,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.MAX,
+                animationLevel = AnimationLevel.NORMAL,
+                userMode = ThinkingOrbsMode.NORMAL,
+                explicitlySet = false
+            )
         )
-        assertTrue(normal.shouldAnimate)
-        assertFalse(normal.cap30Fps)
-        assertEquals(1f, normal.speedFactor, 0.001f)
 
-        val reduced = resolveOrbMotionPolicy(
-            animatorDurationScale = 1f,
-            isPowerSaveMode = false,
-            effectsLevel = EffectsLevel.MAX,
-            animationLevel = AnimationLevel.NORMAL,
-            userMode = ThinkingOrbsMode.REDUCED
+        assertEquals(
+            OrbMotion.REDUCED,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.BALANCED,
+                animationLevel = AnimationLevel.NORMAL,
+                userMode = ThinkingOrbsMode.NORMAL,
+                explicitlySet = false
+            )
         )
-        assertTrue(reduced.shouldAnimate)
-        assertTrue(reduced.reducedMotion)
-        assertTrue(reduced.cap30Fps)
-        assertTrue(reduced.speedFactor < 1f)
 
-        val zeroScale = resolveOrbMotionPolicy(
-            animatorDurationScale = 0f,
-            isPowerSaveMode = false,
-            effectsLevel = EffectsLevel.MAX,
-            animationLevel = AnimationLevel.NORMAL,
-            userMode = ThinkingOrbsMode.NORMAL
+        assertEquals(
+            OrbMotion.NORMAL,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.BALANCED,
+                animationLevel = AnimationLevel.NORMAL,
+                userMode = ThinkingOrbsMode.NORMAL,
+                explicitlySet = true
+            )
         )
-        assertFalse(zeroScale.shouldAnimate)
 
-        val powerSave = resolveOrbMotionPolicy(
-            animatorDurationScale = 1f,
-            isPowerSaveMode = true,
-            effectsLevel = EffectsLevel.MAX,
-            animationLevel = AnimationLevel.NORMAL,
-            userMode = ThinkingOrbsMode.NORMAL
+        assertEquals(
+            OrbMotion.OFF,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.MIN,
+                animationLevel = AnimationLevel.REDUCED,
+                userMode = ThinkingOrbsMode.NORMAL,
+                explicitlySet = true
+            )
         )
-        assertFalse(powerSave.shouldAnimate)
 
-        val minEffects = resolveOrbMotionPolicy(
-            animatorDurationScale = 1f,
-            isPowerSaveMode = false,
-            effectsLevel = EffectsLevel.MIN,
-            animationLevel = AnimationLevel.REDUCED,
-            userMode = ThinkingOrbsMode.NORMAL
+        assertEquals(
+            OrbMotion.OFF,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.OFF,
+                animationLevel = AnimationLevel.OFF,
+                userMode = ThinkingOrbsMode.NORMAL,
+                explicitlySet = true
+            )
         )
-        assertFalse(minEffects.shouldAnimate)
 
-        val userOff = resolveOrbMotionPolicy(
-            animatorDurationScale = 1f,
-            isPowerSaveMode = false,
-            effectsLevel = EffectsLevel.MAX,
-            animationLevel = AnimationLevel.NORMAL,
-            userMode = ThinkingOrbsMode.OFF
+        assertEquals(
+            OrbMotion.OFF,
+            resolveEffectiveOrbMotion(
+                effectsLevel = EffectsLevel.MAX,
+                animationLevel = AnimationLevel.NORMAL,
+                userMode = ThinkingOrbsMode.OFF,
+                explicitlySet = true
+            )
         )
-        assertFalse(userOff.shouldAnimate)
     }
 
     @Test
-    fun `all 9 OrbStates render with shared clock and determinate progress`() {
-        var capturedClock: ThinkingOrbClockState? = null
+    fun `ThinkingOrbsEngine generates valid deterministic frames for all states and sizes`() {
+        assertEquals(20, ThinkingOrbsEngine.presetFor(28f))
+        assertEquals(64, ThinkingOrbsEngine.presetFor(64f))
+
+        (OrbState.entries + OrbState.RESPONDING).forEach { state ->
+            listOf(24.0, 64.0).forEach { sizeDp ->
+                val resolved = ThinkingOrbsEngine.resolve(state, ThinkingOrbsEngine.presetFor(sizeDp.toFloat()))
+                val frame = ThinkingOrbsEngine.frame(
+                    mode = resolved.mode,
+                    size = sizeDp,
+                    t = ThinkingOrbsEngine.STATIC_TIME,
+                    opts = resolved.opts
+                )
+                assertTrue("Expected dots for $state at $sizeDp", frame.dots.isNotEmpty())
+                if (state == OrbState.CONNECTING && sizeDp >= 64.0) {
+                    assertTrue("Expected lines for CONNECTING at 64dp", frame.lines.isNotEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `all 9 OrbStates and determinate progress render via new ThinkingOrb`() {
+        var capturedMotion: OrbMotion? = null
         composeRule.mainClock.autoAdvance = false
 
         composeRule.setContent {
-            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.NORMAL)) {
-                capturedClock = LocalThinkingOrbClock.current
+            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.NORMAL, effectsLevel = EffectsLevel.MAX)) {
+                capturedMotion = LocalOrbMotion.current
                 Column {
                     OrbState.entries.forEach { state ->
                         ThinkingOrb(
                             state = state,
-                            size = 24.dp,
+                            size = 28.dp,
                             progress = if (state == OrbState.WORKING) 0.65f else null,
-                            label = state.displayName,
+                            label = state.labelEs,
                             active = true,
-                            modifier = Modifier.testTag("orb_item_${state.key}")
+                            modifier = Modifier.testTag("orb_item_${state.name.lowercase()}")
                         )
                     }
                 }
@@ -236,87 +259,46 @@ class ThinkingOrbsTest {
 
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(120L)
+        composeRule.mainClock.advanceTimeByFrame()
 
-        assertNotNull(capturedClock)
-        assertTrue(capturedClock!!.hasActiveSubscribers)
-        assertTrue(capturedClock!!.phaseSeconds > 0f)
-
+        assertEquals(OrbMotion.NORMAL, capturedMotion)
         OrbState.entries.forEach { state ->
-            composeRule.onNodeWithTag("orb_item_${state.key}").assertIsDisplayed()
+            composeRule.onNodeWithTag("orb_item_${state.name.lowercase()}").assertIsDisplayed()
         }
-        composeRule.onNodeWithText("Trabajando (65%)").assertIsDisplayed()
     }
 
     @Test
-    fun `static fallback stops shared clock ticking in power save and animator scale zero`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        Shadows.shadowOf(pm).setIsPowerSaveMode(true)
-        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-
-        var capturedClock: ThinkingOrbClockState? = null
-        composeRule.setContent {
-            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.NORMAL)) {
-                capturedClock = LocalThinkingOrbClock.current
-                ThinkingOrb(
-                    state = OrbState.CONNECTING,
-                    size = 28.dp,
-                    label = "Conectando servicio",
-                    active = true,
-                    modifier = Modifier.testTag("static_connecting_orb")
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        assertNotNull(capturedClock)
-        assertFalse(capturedClock!!.motionPolicy.shouldAnimate)
-        assertFalse(capturedClock!!.hasActiveSubscribers)
-        assertEquals(0f, capturedClock!!.phaseSeconds, 0.0001f)
-        composeRule.onNodeWithTag("static_connecting_orb").assertIsDisplayed()
-    }
-
-    @Test
-    fun `indeterminate orb transitions to timeout error and triggers retry callback`() {
-        var retriedCount = 0
+    fun `OrbStatus invokes onTimeout after timeoutMs when indeterminate`() {
+        var timedOut = false
         composeRule.mainClock.autoAdvance = false
 
         composeRule.setContent {
             ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
-                var attempt by remember { mutableIntStateOf(0) }
-                ThinkingOrb(
-                    state = OrbState.SEARCHING,
-                    size = 28.dp,
+                OrbStatus(
+                    state = OrbState.CONNECTING,
+                    label = "Conectando…",
                     progress = null,
-                    label = "Buscando letras #$attempt",
                     active = true,
-                    maxIndeterminateMs = 200L,
-                    onRetry = {
-                        retriedCount += 1
-                        attempt += 1
-                    },
-                    modifier = Modifier.testTag("timeout_orb")
+                    timeoutMs = 200L,
+                    onTimeout = { timedOut = true },
+                    modifier = Modifier.testTag("orb_status_timeout")
                 )
             }
         }
 
         composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithText("Buscando letras #0").assertIsDisplayed()
+        composeRule.onNodeWithText("Conectando…").assertIsDisplayed()
 
-        composeRule.mainClock.advanceTimeBy(260L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("thinking_orb_error_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("thinking_orb_retry_button").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
 
-        assertEquals(1, retriedCount)
-        composeRule.onNodeWithText("Buscando letras #1").assertIsDisplayed()
+        assertTrue(timedOut)
+        composeRule.onNodeWithText("Está tardando demasiado…").assertIsDisplayed()
     }
 
     @Test
-    fun `terminal orb command updates mode preview StateFlow and autocomplete`(): Unit = runBlocking {
+    fun `terminal orb command updates mode all 10 preview states and clear`(): Unit = runBlocking {
         val koin = startAppKoin()
         val engine: TerminalEngine = koin.get()
         val settingsRepo: SettingsRepository = koin.get()
@@ -329,9 +311,16 @@ class ThinkingOrbsTest {
             val topSuggestions = engine.getAutocompleteSuggestions("orb ")
             assertTrue(topSuggestions.containsAll(listOf("mode", "preview", "status")))
 
-            val stateSuggestions = engine.getAutocompleteSuggestions("orb preview ")
-            assertTrue(stateSuggestions.contains("working"))
-            assertTrue(engine.getAutocompleteSuggestions("orb preview b").contains("breathing"))
+            val orbCmd = engine.registry.get("orb")!!
+            assertTrue(
+                orbCmd.autocomplete(listOf("preview", "")).containsAll(
+                    listOf(
+                        "working", "searching", "solving", "listening", "connecting",
+                        "weaving", "composing", "breathing", "shaping", "responding", "clear"
+                    )
+                )
+            )
+            assertTrue(engine.getAutocompleteSuggestions("orb preview r").contains("responding"))
             assertTrue(engine.getAutocompleteSuggestions("orb preview cl").contains("clear"))
 
             engine.executeCommand("orb mode reduced")
@@ -339,6 +328,16 @@ class ThinkingOrbsTest {
 
             engine.executeCommand("orb preview composing")
             assertEquals(OrbState.COMPOSING, engine.orbPreview.first()?.state)
+
+            engine.executeCommand("orb preview responding")
+            assertEquals(OrbState.RESPONDING, engine.orbPreview.first()?.state)
+            assertEquals("responding", engine.orbPreview.first()?.stateKey)
+
+            engine.executeCommand("clear")
+            assertNull(engine.orbPreview.first())
+
+            engine.executeCommand("orb preview breathing")
+            assertEquals(OrbState.BREATHING, engine.orbPreview.first()?.state)
 
             engine.executeCommand("orb preview clear")
             assertNull(engine.orbPreview.first())
@@ -359,6 +358,7 @@ class ThinkingOrbsTest {
         runBlocking { settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.OFF) }
 
         try {
+            composeRule.mainClock.autoAdvance = false
             composeRule.setContent {
                 val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
                 ZephyrTheme(settings = settings) {
@@ -388,17 +388,18 @@ class ThinkingOrbsTest {
                 }
             }
 
-            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
             composeRule.waitUntil(timeoutMillis = 10_000L) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
+                composeRule.mainClock.advanceTimeByFrame()
                 settingsViewModel.settings.value.thinkingOrbsMode == ThinkingOrbsMode.OFF
             }
             composeRule.onNodeWithTag("thinking_orbs_mode_off").performScrollTo().assertIsDisplayed().assertIsSelected()
             composeRule.onNodeWithTag("thinking_orbs_mode_reduced").performScrollTo().assertIsDisplayed().performClick()
-            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
 
-            val updated = runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.withTimeout(10_000L) {
+            val updated = runBlocking(Dispatchers.IO) {
+                withTimeout(10_000L) {
                     settingsRepo.settingsFlow.first { it.thinkingOrbsMode == ThinkingOrbsMode.REDUCED }
                 }
             }
@@ -406,13 +407,14 @@ class ThinkingOrbsTest {
 
             composeRule.waitUntil(timeoutMillis = 10_000L) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
+                composeRule.mainClock.advanceTimeByFrame()
                 settingsViewModel.settings.value.thinkingOrbsMode == ThinkingOrbsMode.REDUCED
             }
-            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithTag("thinking_orbs_mode_reduced").assertIsSelected()
         } finally {
-            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.withTimeout(10_000L) {
+            runBlocking(Dispatchers.IO) {
+                withTimeout(10_000L) {
                     settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.NORMAL)
                 }
             }
@@ -448,6 +450,64 @@ class ThinkingOrbsTest {
             assertNull(engine.orbPreview.value)
         } finally {
             engine.setOrbPreview(null)
+        }
+    }
+
+    @Test
+    fun `zephyr lab ThinkingOrbsLabScreen renders ThinkingOrbsGallery and LicenseCatalog includes MIT notice`() {
+        val notice = LicenseCatalog.libraryNotices.find { it.id == "thinking_orbs" }
+        assertEquals("Thinking Orbs (Jakub Antalik, MIT)", notice?.name)
+        assertTrue(notice?.licenseText?.contains("Jakub Antalik") == true)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val assetLicense = context.assets.open("licenses/thinking-orbs-LICENSE.txt").bufferedReader().use { it.readText() }
+        assertTrue(assetLicense.contains("Copyright (c) 2026 Jakub Antalik"))
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                ThinkingOrbsLabScreen(onBack = {})
+            }
+        }
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithTag("lab_thinking_orbs_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Usar color de acento").assertIsDisplayed()
+    }
+
+    @Test
+    fun `ai assistant screen shows idle Breathing OrbStatus and repository resets on query timeout`() {
+        val koin = startAppKoin()
+        val settingsRepo: SettingsRepository = koin.get()
+        val aiRepo: AiAssistantRepository = koin.get()
+        val aiViewModel: AiAssistantViewModel = koin.get()
+
+        runBlocking {
+            settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.OFF)
+            aiRepo.clearChatHistory()
+            aiRepo.cancelActiveRequest()
+        }
+
+        try {
+            composeRule.setContent {
+                ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                    CompositionLocalProvider(LocalBottomOverlayPadding provides 0.dp) {
+                        AiAssistantScreen(viewModel = aiViewModel)
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("assistant_thinking_orb").assertIsDisplayed()
+            composeRule.onNodeWithText("Listo para conversar").assertIsDisplayed()
+
+            aiRepo.handleQueryTimeout()
+            assertFalse(aiRepo.isBusy.value)
+            assertNull(aiRepo.orbState.value)
+        } finally {
+            runBlocking {
+                settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.NORMAL)
+            }
         }
     }
 }

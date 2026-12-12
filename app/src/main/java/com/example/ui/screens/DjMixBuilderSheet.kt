@@ -73,8 +73,8 @@ import com.example.model.AppIcon
 import com.example.model.MixTransitionEffect
 import com.example.model.Song
 import com.example.ui.components.DjBadgePill
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.components.StabilityBadge
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding

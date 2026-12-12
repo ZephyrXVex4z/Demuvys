@@ -30,7 +30,7 @@ import com.example.model.RepeatMode
 import com.example.model.ThinkingOrbsMode
 import com.example.model.UiDensity
 import com.example.model.ViewMode
-import com.example.ui.components.OrbState
+import com.example.ui.orbs.OrbState
 import kotlinx.coroutines.flow.first
 
 /**
@@ -1066,11 +1066,38 @@ object BuiltInCommands {
         override val syntax = "orb <mode <normal|reduced|off> | preview <estado|clear> | status>"
         override val description = "Configura el modo de Thinking Orbs o previsualiza cualquier estado animado en pantalla."
 
+        private val previewKeys = listOf(
+            "working",
+            "searching",
+            "solving",
+            "listening",
+            "connecting",
+            "weaving",
+            "composing",
+            "breathing",
+            "shaping",
+            "responding"
+        )
+
+        private fun parsePreviewState(raw: String): Pair<OrbState, String>? = when (raw.lowercase()) {
+            "working" -> OrbState.WORKING to "working"
+            "searching" -> OrbState.SEARCHING to "searching"
+            "solving" -> OrbState.SOLVING to "solving"
+            "listening" -> OrbState.LISTENING to "listening"
+            "connecting" -> OrbState.CONNECTING to "connecting"
+            "weaving" -> OrbState.WEAVING to "weaving"
+            "composing" -> OrbState.COMPOSING to "composing"
+            "breathing" -> OrbState.BREATHING to "breathing"
+            "shaping" -> OrbState.SHAPING to "shaping"
+            "responding" -> OrbState.RESPONDING to "responding"
+            else -> null
+        }
+
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf("mode", "preview", "status").filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "mode" -> listOf("normal", "reduced", "off").filter { it.startsWith(args[1].lowercase()) }
-                "preview" -> (OrbState.entries.map { it.key } + "clear")
+                "preview" -> (previewKeys + "clear")
                     .filter { it.startsWith(args[1].lowercase()) }
                 else -> emptyList()
             }
@@ -1082,7 +1109,7 @@ object BuiltInCommands {
             return when (sub) {
                 "status" -> {
                     val mode = ctx.settingsRepository.getCurrentSettings().thinkingOrbsMode
-                    val states = OrbState.entries.joinToString(", ") { it.key }
+                    val states = previewKeys.joinToString(", ")
                     CommandResult("Orbes animados: ${mode.label} (${mode.key}). Estados: $states")
                 }
                 "mode" -> {
@@ -1096,20 +1123,21 @@ object BuiltInCommands {
                 "preview" -> {
                     val raw = args.getOrNull(1)?.lowercase()
                         ?: return CommandResult(
-                            "Uso: orb preview <${OrbState.entries.joinToString("|") { it.key }}|clear>",
+                            "Uso: orb preview <${previewKeys.joinToString("|")}|clear>",
                             isError = true
                         )
                     if (raw == "clear" || raw == "off" || raw == "none" || raw == "limpiar") {
-                        ctx.orbPreviewSetter?.invoke(null)
+                        ctx.orbPreviewSetter?.invoke(null, null)
                         return CommandResult("Vista previa de Thinking Orb cerrada.")
                     }
-                    val state = OrbState.fromKey(raw)
+                    val (state, canonicalKey) = parsePreviewState(raw)
                         ?: return CommandResult(
-                            "Estado desconocido '$raw'. Válidos: ${OrbState.entries.joinToString(", ") { it.key }}.",
+                            "Estado desconocido '$raw'. Válidos: ${previewKeys.joinToString(", ")}.",
                             isError = true
                         )
-                    ctx.orbPreviewSetter?.invoke(state)
-                    CommandResult("Mostrando Thinking Orb '${state.displayName}' (${state.key}).")
+                    ctx.orbPreviewSetter?.invoke(state, canonicalKey)
+                    val displayLabel = if (canonicalKey == "responding") "Respondiendo…" else state.labelEs
+                    CommandResult("Mostrando Thinking Orb '$displayLabel' ($canonicalKey).")
                 }
                 else -> CommandResult("Uso: $syntax", isError = true)
             }
@@ -1343,8 +1371,10 @@ object BuiltInCommands {
         override val name = "clear"
         override val syntax = "clear"
         override val description = "Limpia la consola de la terminal."
-        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult =
-            CommandResult("", clearConsole = true)
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            ctx.orbPreviewSetter?.invoke(null, null)
+            return CommandResult("", clearConsole = true)
+        }
     }
 
     private fun parseOnOff(raw: String?): Boolean? = when (raw?.lowercase()) {

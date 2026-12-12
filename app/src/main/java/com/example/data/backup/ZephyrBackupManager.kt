@@ -712,6 +712,7 @@ class ZephyrBackupManager(
         put("cornerStyle", s.cornerStyle.key)
         put("glassStyle", s.glassStyle.key)
         put("thinkingOrbsMode", s.thinkingOrbsMode.key)
+        put("thinkingOrbsModeExplicitlySet", s.thinkingOrbsModeExplicitlySet)
         put("visibleTabs", JSONArray().apply { s.visibleTabs.forEach { put(it.key) } })
         put("crossfadeSeconds", s.crossfadeSeconds)
         put("gaplessEnabled", s.gaplessEnabled)
@@ -839,6 +840,7 @@ class ZephyrBackupManager(
             glassStyle = com.example.model.GlassStyle.fromKey(obj.optString("glassStyle")) ?: com.example.model.GlassStyle.NORMAL,
             thinkingOrbsMode = com.example.model.ThinkingOrbsMode.fromKey(obj.optString("thinkingOrbsMode"))
                 ?: com.example.model.ThinkingOrbsMode.NORMAL,
+            thinkingOrbsModeExplicitlySet = obj.optBoolean("thinkingOrbsModeExplicitlySet", false),
             visibleTabs = tabs.distinct().ifEmpty { LibraryTab.defaultTabs() },
             crossfadeSeconds = obj.optInt("crossfadeSeconds", 0).coerceIn(0, 12),
             gaplessEnabled = obj.optBoolean("gaplessEnabled", true),

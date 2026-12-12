@@ -61,7 +61,7 @@ import com.example.ui.components.MacrosAndCustomCommandsPanel
 import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SensitiveOperationPermissionDialog
 import com.example.ui.components.StabilityBadge
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.components.ZxScriptEditorPanel
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -337,6 +337,7 @@ fun TerminalScreen(
                     ThinkingOrb(
                         state = preview.state,
                         size = 34.dp,
+                        label = preview.label,
                         active = true,
                         modifier = Modifier.testTag("terminal_orb_preview_indicator")
                     )
@@ -347,8 +348,13 @@ fun TerminalScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
+                        val stateDesc = if (preview.stateKey == "responding") {
+                            "Respondiendo…"
+                        } else {
+                            preview.state.labelEs
+                        }
                         Text(
-                            text = "${preview.state.a11yDescription} (orb preview clear para cerrar)",
+                            text = "$stateDesc • ${preview.stateKey} (orb preview clear para cerrar)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                         )

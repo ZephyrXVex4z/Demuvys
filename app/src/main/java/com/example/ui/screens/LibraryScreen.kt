@@ -103,8 +103,8 @@ import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.CollectionCommunitySort
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.model.CommunityRatingFilter
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab

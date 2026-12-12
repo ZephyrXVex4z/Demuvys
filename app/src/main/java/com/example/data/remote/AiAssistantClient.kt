@@ -174,7 +174,8 @@ class AiAssistantClient : AiProvider {
     suspend fun completeWithProvider(
         settings: AiAssistantSettings,
         apiKey: String,
-        payload: AiPromptPayload
+        payload: AiPromptPayload,
+        onAwaitingResponse: (() -> Unit)? = null
     ): AiClientResult = withContext(Dispatchers.IO) {
         val endpoint = settings.resolvedHttpsEndpoint()
             ?: return@withContext AiClientResult.Failure(
@@ -214,7 +215,7 @@ class AiAssistantClient : AiProvider {
                     maxTokensLimit = maxTokensLimit,
                     geminiDisableThinking = geminiThinkingFlag
                 )
-                when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody)) {
+                when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody, onAwaitingResponse)) {
                     is HttpCallOutcome.Success -> {
                         val completion = parseProviderResponse(settings.providerType, res.body)
                         return if (completion != null) {
@@ -371,7 +372,8 @@ class AiAssistantClient : AiProvider {
         providerType: AiProviderType,
         endpointUrl: String,
         apiKey: String,
-        jsonBody: JSONObject
+        jsonBody: JSONObject,
+        onAwaitingResponse: (() -> Unit)? = null
     ): HttpCallOutcome {
         val validatedUrl = AiEndpointValidator.normalizeHttpsEndpoint(endpointUrl)
             ?: return HttpCallOutcome.NetworkError("URL no válida: solo se permite HTTPS.")
@@ -404,6 +406,7 @@ class AiAssistantClient : AiProvider {
                 out.write(payloadBytes)
                 out.flush()
             }
+            onAwaitingResponse?.invoke()
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()

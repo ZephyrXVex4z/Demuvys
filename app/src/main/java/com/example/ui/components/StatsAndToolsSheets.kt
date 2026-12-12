@@ -72,6 +72,8 @@ import com.example.model.SmartRule
 import com.example.model.SmartSortBy
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.theme.ZephyrModalBottomSheet
 import com.example.ui.viewmodel.LibraryViewModel
 import java.text.SimpleDateFormat
@@ -583,9 +585,7 @@ fun LibraryToolsSheet(
                         ThinkingOrb(
                             state = OrbState.SOLVING,
                             size = 18.dp,
-                            active = true,
-                            maxIndeterminateMs = 30_000L,
-                            onRetry = { libraryViewModel.runHealthCheck() }
+                            active = true
                         )
                     } else {
                         AppVectorIcon(AppIcon.REFRESH, null, size = 18.dp)

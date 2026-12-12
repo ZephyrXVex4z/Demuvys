@@ -50,6 +50,8 @@ import com.example.model.LyricsQualityType
 import com.example.model.OnlineLyricsMode
 import com.example.model.Song
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.theme.ZephyrModalBottomSheet
 import kotlin.math.abs
 import kotlin.math.roundToInt

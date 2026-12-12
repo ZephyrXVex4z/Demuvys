@@ -828,6 +828,7 @@ data class UserSettings(
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
     val glassStyle: GlassStyle = GlassStyle.NORMAL,
     val thinkingOrbsMode: ThinkingOrbsMode = ThinkingOrbsMode.NORMAL,
+    val thinkingOrbsModeExplicitlySet: Boolean = false,
     val visibleTabs: List<LibraryTab> = LibraryTab.defaultTabs(),
     val crossfadeSeconds: Int = 0,
     val gaplessEnabled: Boolean = true,

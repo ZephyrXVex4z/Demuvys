@@ -96,8 +96,10 @@ import com.example.ui.components.ExperienceSwitcherSection
 import com.example.ui.components.IconCustomizationSection
 import com.example.ui.components.LyricsCustomizationContent
 import com.example.ui.components.LyricsProvidersContent
-import com.example.ui.components.OrbState
-import com.example.ui.components.ThinkingOrb
+import com.example.ui.orbs.OrbMotion
+import com.example.ui.orbs.OrbState
+import com.example.ui.orbs.LocalOrbMotion
+import com.example.ui.orbs.ThinkingOrb
 import com.example.ui.components.TypographySettingsSection
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
@@ -440,6 +442,7 @@ internal fun AppearanceSettingsSubscreen(
     }
 
     SettingsSectionCard(title = stringResource(R.string.appearance_thinking_orbs_title)) {
+        val activeMotion = LocalOrbMotion.current
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -448,15 +451,27 @@ internal fun AppearanceSettingsSubscreen(
             ThinkingOrb(
                 state = OrbState.COMPOSING,
                 size = 30.dp,
-                active = false,
+                active = true,
                 modifier = Modifier.testTag("appearance_thinking_orbs_preview")
             )
-            Text(
-                text = stringResource(R.string.appearance_thinking_orbs_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.appearance_thinking_orbs_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (activeMotion.name != settings.thinkingOrbsMode.name) {
+                    Text(
+                        text = "Efectivo ahora según Nivel de efectos: ${when (activeMotion) {
+                            OrbMotion.NORMAL -> "Normal"
+                            OrbMotion.REDUCED -> "Reducido"
+                            OrbMotion.OFF -> "Desactivado"
+                        }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThinkingOrbsMode.entries.forEach { mode ->
