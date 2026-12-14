@@ -82,6 +82,7 @@ import com.example.model.EffectsLevel
 import com.example.model.FontStyle
 import com.example.model.GlassStyle
 import com.example.model.LibraryTab
+import com.example.model.LibraryToolbarAction
 import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.Song
@@ -438,6 +439,34 @@ internal fun AppearanceSettingsSubscreen(
                 label = { Text(stringResource(R.string.appearance_bottom_nav_visible)) },
                 modifier = Modifier.testTag("bottom_bar_visible_chip")
             )
+        }
+    }
+
+    SettingsSectionCard(title = "Botones fijos de la barra de la biblioteca") {
+        Text(
+            text = "Elige hasta 2 acciones rápidas fuera del menú «⋯» (por defecto ninguna). En terminal: ui toolbar pin <acciones>.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = settings.pinnedLibraryToolbarActions.isEmpty(),
+                onClick = { settingsViewModel.resetPinnedLibraryToolbarActions() },
+                label = { Text("Ninguno (solo «⋯»)") },
+                modifier = Modifier.testTag("library_toolbar_pin_none")
+            )
+            LibraryToolbarAction.entries.forEach { action ->
+                val isPinned = action in settings.pinnedLibraryToolbarActions
+                FilterChip(
+                    selected = isPinned,
+                    onClick = { settingsViewModel.togglePinnedLibraryToolbarAction(action) },
+                    label = { Text(action.shortLabel) },
+                    modifier = Modifier.testTag("library_toolbar_pin_${action.key}")
+                )
+            }
         }
     }
 

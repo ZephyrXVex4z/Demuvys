@@ -107,6 +107,22 @@ enum class AiCatalogDetailMode(
     }
 }
 
+enum class AiTokenDisplayMode(
+    val key: String,
+    val label: String
+) {
+    NEVER("never", "Nunca"),
+    ON_TAP("on_tap", "Al tocar"),
+    ALWAYS("always", "Siempre");
+
+    companion object {
+        fun fromKey(raw: String?): AiTokenDisplayMode {
+            val clean = raw?.trim()?.lowercase(Locale.ROOT) ?: return ON_TAP
+            return entries.find { it.key == clean } ?: ON_TAP
+        }
+    }
+}
+
 @Immutable
 data class AiPricingConfig(
     val inputCachedUsdPer1M: Double,
@@ -176,6 +192,7 @@ data class AiAssistantSettings(
     val orbEnabled: Boolean = true,
     val assistantName: String = "Asistente",
     val processDisplayMode: AiProcessDisplayMode = AiProcessDisplayMode.FULL_LIST,
+    val tokenDisplayMode: AiTokenDisplayMode = AiTokenDisplayMode.ON_TAP,
     val chatStyle: AiChatStyle = AiChatStyle.MODERN,
     val typingSpeed: AiTypingSpeed = AiTypingSpeed.NORMAL,
     val streamingEnabled: Boolean = false,
@@ -303,6 +320,7 @@ object AiAssistantSettingsCodec {
         put("orbEnabled", clean.orbEnabled)
         put("assistantName", clean.assistantName)
         put("processDisplayMode", clean.processDisplayMode.key)
+        put("tokenDisplayMode", clean.tokenDisplayMode.key)
         put("chatStyle", clean.chatStyle.key)
         put("typingSpeed", clean.typingSpeed.key)
         put("streamingEnabled", clean.streamingEnabled)
@@ -340,6 +358,7 @@ object AiAssistantSettingsCodec {
             orbEnabled = obj.optBoolean("orbEnabled", true),
             assistantName = obj.optString("assistantName", "Asistente"),
             processDisplayMode = AiProcessDisplayMode.fromKey(obj.optString("processDisplayMode")),
+            tokenDisplayMode = AiTokenDisplayMode.fromKey(obj.optString("tokenDisplayMode")),
             chatStyle = AiChatStyle.fromKey(obj.optString("chatStyle")),
             typingSpeed = AiTypingSpeed.fromKey(obj.optString("typingSpeed")),
             streamingEnabled = obj.optBoolean("streamingEnabled", false),
@@ -805,6 +824,24 @@ enum class AiChatRole {
     SYSTEM
 }
 
+enum class AiErrorKind {
+    NONE,
+    INVALID_KEY,
+    NO_BALANCE,
+    RATE_LIMIT,
+    OFFLINE,
+    TIMEOUT,
+    EMPTY_OR_TRUNCATED,
+    INVALID_JSON,
+    ACTION_FAILED,
+    GENERIC;
+
+    companion object {
+        fun fromName(raw: String?): AiErrorKind =
+            entries.find { it.name.equals(raw?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
 @Immutable
 data class AiChatMessage(
     val id: String,
@@ -819,6 +856,9 @@ data class AiChatMessage(
     val proposedActionSummary: String? = null,
     val tokenSummary: String? = null,
     val isError: Boolean = false,
+    val errorKind: AiErrorKind = AiErrorKind.NONE,
+    val errorTitle: String? = null,
+    val technicalDetail: String? = null,
     val retryPromptText: String? = null,
     val processSteps: List<AiProcessStep> = emptyList(),
     val processTotalDurationMs: Long = 0L,
@@ -836,6 +876,9 @@ object AiChatHistoryCodec {
                 put("timestampMs", msg.timestampMs)
                 put("tokenSummary", msg.tokenSummary ?: "")
                 put("isError", msg.isError)
+                put("errorKind", msg.errorKind.name)
+                put("errorTitle", msg.errorTitle ?: "")
+                put("technicalDetail", msg.technicalDetail ?: "")
                 put("retryPromptText", msg.retryPromptText ?: "")
                 put("wasCancelled", msg.wasCancelled)
                 put("processTotalDurationMs", msg.processTotalDurationMs)
@@ -1017,6 +1060,9 @@ object AiChatHistoryCodec {
                             proposedActionSummary = obj.optString("proposedActionSummary").takeIf { it.isNotBlank() },
                             tokenSummary = obj.optString("tokenSummary").takeIf { it.isNotBlank() },
                             isError = obj.optBoolean("isError", false),
+                            errorKind = AiErrorKind.fromName(obj.optString("errorKind")),
+                            errorTitle = obj.optString("errorTitle").takeIf { it.isNotBlank() },
+                            technicalDetail = obj.optString("technicalDetail").takeIf { it.isNotBlank() },
                             retryPromptText = obj.optString("retryPromptText").takeIf { it.isNotBlank() },
                             processSteps = steps,
                             processTotalDurationMs = obj.optLong("processTotalDurationMs", 0L),

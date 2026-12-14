@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalSharedTransitionApi::class)
+@file:OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
 
 package com.example
 
@@ -35,14 +35,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -88,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -272,8 +276,11 @@ private fun ZephyrRootApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val isEmbeddedNowPlayingTabActive = activeLibraryTab == LibraryTab.NOW_PLAYING
     val hideMiniPlayer = showNowPlaying ||
+        isImeVisible ||
         (currentDest == RootDestination.LIBRARY && isEmbeddedNowPlayingTabActive)
 
     val visibleDestinations = remember(capabilities) {
@@ -569,10 +576,10 @@ private fun ZephyrRootApp(
                                 val isWideScreen = maxWidth >= 600.dp
 
                                 Scaffold(
-                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
                                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                                     bottomBar = {
-                                        if (!isWideScreen) {
+                                        if (!isWideScreen && !isImeVisible) {
                                             Column(modifier = Modifier.navigationBarsPadding()) {
                                                 MiniPlayerTransitionHost(
                                                     visible = !hideMiniPlayer && playbackMeta.currentSong != null,
@@ -597,7 +604,7 @@ private fun ZephyrRootApp(
                                                     }
                                                 )
                                                 AnimatedVisibility(
-                                                    visible = settings.showBottomNavBar && !showNowPlaying,
+                                                    visible = settings.showBottomNavBar && !showNowPlaying && !isImeVisible,
                                                     enter = fadeIn(tween(180)),
                                                     exit = fadeOut(tween(150))
                                                 ) {
@@ -657,11 +664,13 @@ private fun ZephyrRootApp(
                                         }
                                     }
                                 ) { innerPadding ->
-                                    val bottomOverlayPadding = if (isWideScreen) {
-                                        val miniReserve = if (!hideMiniPlayer && playbackMeta.currentSong != null) 96.dp else 0.dp
-                                        maxOf(innerPadding.calculateBottomPadding(), miniReserve)
-                                    } else {
-                                        innerPadding.calculateBottomPadding()
+                                    val bottomOverlayPadding = when {
+                                        isImeVisible -> 0.dp
+                                        isWideScreen -> {
+                                            val miniReserve = if (!hideMiniPlayer && playbackMeta.currentSong != null) 96.dp else 0.dp
+                                            maxOf(innerPadding.calculateBottomPadding(), miniReserve)
+                                        }
+                                        else -> innerPadding.calculateBottomPadding()
                                     }
 
                                     CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayPadding) {
@@ -713,6 +722,11 @@ private fun ZephyrRootApp(
                                                             playerViewModel = playerViewModel,
                                                             settingsViewModel = settingsViewModel,
                                                             onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
+                                                            onOpenAssistant = {
+                                                                activeLastFmPage = null
+                                                                showNowPlaying = false
+                                                                currentDest = RootDestination.ASSISTANT
+                                                            },
                                                             onActiveTabChanged = { tab ->
                                                                 activeLibraryTab = tab
                                                             },

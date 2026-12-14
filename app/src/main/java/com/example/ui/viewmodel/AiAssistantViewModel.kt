@@ -79,6 +79,10 @@ class AiAssistantViewModel(
         aiAssistantRepository.retryMessage(errorMessageId)
     }
 
+    fun dismissErrorMessage(errorMessageId: String) {
+        aiAssistantRepository.dismissErrorMessage(errorMessageId)
+    }
+
     fun regenerateLastResponse() {
         aiAssistantRepository.regenerateLastResponse()
     }

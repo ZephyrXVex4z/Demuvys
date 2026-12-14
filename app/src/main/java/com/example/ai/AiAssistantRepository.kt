@@ -17,6 +17,7 @@ import com.example.model.AiChatMessage
 import com.example.model.AiChatRole
 import com.example.model.AiCredentialStatus
 import com.example.model.AiDisambiguationCandidate
+import com.example.model.AiErrorKind
 import com.example.model.AiExecutionReceipt
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiPendingPlaylistConfirmation
@@ -369,13 +370,21 @@ class AiAssistantRepository(
         scope.launch {
             appendAndPersistMessage(
                 errorReply(
-                    text = "La solicitud tardó demasiado (30 s). Intenta de nuevo.",
+                    text = "Tiempo de espera agotado (30 s)",
                     retryText = pendingQuery,
                     processSteps = steps,
-                    processTotalDurationMs = totalMs
+                    processTotalDurationMs = totalMs,
+                    errorKind = AiErrorKind.TIMEOUT,
+                    errorTitle = "Tiempo de espera agotado",
+                    technicalDetail = "client_ui_timeout_30s"
                 )
             )
         }
+    }
+
+    fun dismissErrorMessage(messageId: String) {
+        _messages.update { list -> list.filterNot { it.id == messageId && it.isError } }
+        scope.launch { persistChatHistory() }
     }
 
     fun clearChatHistory() {
@@ -416,7 +425,7 @@ class AiAssistantRepository(
                     }
                     is AiActionExecutionResult.Failed -> {
                         logDiagnostic("DISAMBIG_FAIL", res.message)
-                        _statusFeedback.tryEmit(res.message)
+                        _statusFeedback.tryEmit(sanitizeUserActionFailure(res.message))
                         _orbState.value = null
                         _orbLabel.value = null
                     }
@@ -427,7 +436,7 @@ class AiAssistantRepository(
                 }
             }.onFailure { err ->
                 logDiagnostic("DISAMBIG_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
-                _statusFeedback.tryEmit(err.message ?: "Error al aplicar la selección.")
+                _statusFeedback.tryEmit("No pude ejecutar la acción, ¿lo intento de nuevo?")
                 _orbState.value = null
                 _orbLabel.value = null
             }
@@ -460,7 +469,7 @@ class AiAssistantRepository(
                 }
                 .onFailure { err ->
                     logDiagnostic("PLAYLIST_FAIL", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
-                    _statusFeedback.tryEmit(err.message ?: "No se pudo crear la playlist.")
+                    _statusFeedback.tryEmit("No pude ejecutar la acción, ¿lo intento de nuevo?")
                 }
         }
     }
@@ -538,7 +547,7 @@ class AiAssistantRepository(
                         }
                         is AiActionExecutionResult.Failed -> {
                             logDiagnostic("REC_FAIL", res.message)
-                            _statusFeedback.tryEmit(res.message)
+                            _statusFeedback.tryEmit(sanitizeUserActionFailure(res.message))
                         }
                         is AiActionExecutionResult.NeedsDisambiguation -> {
                             appendAndPersistMessage(
@@ -555,7 +564,7 @@ class AiAssistantRepository(
                 }
                 .onFailure { err ->
                     logDiagnostic("REC_ERROR", "${err.javaClass.simpleName}: ${err.message.orEmpty()}")
-                    _statusFeedback.tryEmit(err.message ?: "No se pudo reproducir la recomendación.")
+                    _statusFeedback.tryEmit("No pude ejecutar la acción, ¿lo intento de nuevo?")
                 }
         }
     }
@@ -572,43 +581,67 @@ class AiAssistantRepository(
         if (!settings.enabled || !settings.networkEnabled) {
             logDiagnostic("GATE_BLOCKED", "enabled=${settings.enabled} network=${settings.networkEnabled}")
             return errorReply(
-                text = "El Asistente IA está desactivado o el permiso de red está apagado. Activa ambos interruptores en Ajustes → Servicios.",
-                retryText = query
+                text = "Activa el Asistente y el permiso de red en Ajustes",
+                retryText = query,
+                errorKind = AiErrorKind.GENERIC,
+                errorTitle = "Asistente desactivado",
+                technicalDetail = "enabled=${settings.enabled}, networkEnabled=${settings.networkEnabled}"
             )
         }
         if (!settings.consentAccepted) {
             logDiagnostic("GATE_BLOCKED", "consentAccepted=false")
             return errorReply(
-                text = "Acepta primero el aviso de privacidad y clave propia para usar el Asistente IA.",
-                retryText = query
+                text = "Acepta primero el aviso de privacidad para continuar",
+                retryText = query,
+                errorKind = AiErrorKind.GENERIC,
+                errorTitle = "Consentimiento pendiente",
+                technicalDetail = "consentAccepted=false"
             )
         }
 
         val host = settings.resolvedHost()
             ?: run {
                 logDiagnostic("CONFIG_ERROR", "invalid_host provider=${settings.providerType.key}")
-                return errorReply("Configura una URL HTTPS válida y un modelo en Ajustes.", retryText = query)
+                return errorReply(
+                    text = "Revisa la URL y el modelo en Ajustes",
+                    retryText = query,
+                    errorKind = AiErrorKind.GENERIC,
+                    errorTitle = "Configuración inválida",
+                    technicalDetail = "invalid_host provider=${settings.providerType.key}"
+                )
             }
         val apiKey = credentialStore.getApiKeyForProviderHost(host)
             ?: run {
                 logDiagnostic("CONFIG_ERROR", "missing_key host=$host")
-                return errorReply("Falta tu clave API. Configúrala antes de enviar mensajes.", retryText = query)
+                return errorReply(
+                    text = "Revisa tu clave de API",
+                    retryText = query,
+                    errorKind = AiErrorKind.INVALID_KEY,
+                    errorTitle = "Falta tu clave de API",
+                    technicalDetail = "missing_key_for_host=$host"
+                )
             }
 
         val currentUsage = settingsRepository.getCurrentAiUsage().normalizedForNow()
         if (currentUsage.dailyMessages >= settings.dailyMessageLimit) {
             logDiagnostic("LIMIT_REACHED", "daily=${currentUsage.dailyMessages}/${settings.dailyMessageLimit}")
             return errorReply(
-                "Alcanzaste tu límite diario de ${settings.dailyMessageLimit} mensajes para controlar el consumo.",
-                retryText = null
+                text = "Alcanzaste el límite diario de ${settings.dailyMessageLimit} mensajes",
+                retryText = null,
+                errorKind = AiErrorKind.RATE_LIMIT,
+                errorTitle = "Límite diario alcanzado",
+                technicalDetail = "dailyMessages=${currentUsage.dailyMessages}/${settings.dailyMessageLimit}"
             )
         }
         if (settings.monthlyBudgetUsd > 0.0 && currentUsage.monthlyEstimatedUsd >= settings.monthlyBudgetUsd) {
             logDiagnostic("BUDGET_REACHED", "monthlyUsd=${currentUsage.monthlyEstimatedUsd}/${settings.monthlyBudgetUsd}")
             val formatted = String.format(Locale.US, "%.2f", settings.monthlyBudgetUsd)
             return errorReply(
-                "Alcanzaste tu presupuesto mensual configurado (\$$formatted USD estimados).",
-                retryText = null
+                text = "Alcanzaste tu presupuesto mensual (\$$formatted USD)",
+                retryText = null,
+                errorKind = AiErrorKind.NO_BALANCE,
+                errorTitle = "Presupuesto mensual alcanzado",
+                technicalDetail = "monthlyEstimatedUsd=${currentUsage.monthlyEstimatedUsd} budget=${settings.monthlyBudgetUsd}"
             )
         }
 
@@ -656,15 +689,25 @@ class AiAssistantRepository(
                     _streamingPreviewText.value = null
                     _orbState.value = null
                     _orbLabel.value = null
+                    val detail = buildString {
+                        if (clientResult.httpCode > 0) append("HTTP ${clientResult.httpCode}")
+                        if (clientResult.diagnosticDetail.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(clientResult.diagnosticDetail)
+                        }
+                    }.ifBlank { clientResult.userMessage }
                     logDiagnostic(
                         "CLIENT_FAILURE",
-                        "http=${clientResult.httpCode} ${clientResult.diagnosticDetail.ifBlank { clientResult.userMessage }}"
+                        detail
                     )
                     errorReply(
                         text = clientResult.userMessage,
                         retryText = query,
                         processSteps = steps,
-                        processTotalDurationMs = totalMs
+                        processTotalDurationMs = totalMs,
+                        errorKind = clientResult.errorKind,
+                        errorTitle = clientResult.errorTitle.ifBlank { "No se pudo completar" },
+                        technicalDetail = detail
                     )
                 }
                 is AiClientResult.Success -> {
@@ -680,19 +723,21 @@ class AiAssistantRepository(
 
                     val parsed = AiResponseParser.parse(completion.rawText)
                     if (parsed.parseError) {
-                        logDiagnostic(
-                            "JSON_PARSE_ERROR",
-                            "finishReason=${completion.finishReason} outTokens=${completion.outputTokens} chars=${completion.rawText.length}"
-                        )
+                        val parseDiag = "finishReason=${completion.finishReason} outTokens=${completion.outputTokens} chars=${completion.rawText.length}"
+                        logDiagnostic("JSON_PARSE_ERROR", parseDiag)
                         val (steps, totalMs) = completeProcessSteps()
                         _streamingPreviewText.value = null
                         _orbState.value = null
                         _orbLabel.value = null
+                        val isEmpty = completion.rawText.isBlank()
                         return errorReply(
-                            text = parsed.mensaje,
+                            text = if (isEmpty) "Respuesta vacía o incompleta" else "No entendí el formato de respuesta",
                             retryText = query,
                             processSteps = steps,
-                            processTotalDurationMs = totalMs
+                            processTotalDurationMs = totalMs,
+                            errorKind = if (isEmpty) AiErrorKind.EMPTY_OR_TRUNCATED else AiErrorKind.INVALID_JSON,
+                            errorTitle = if (isEmpty) "Respuesta incompleta" else "Formato inesperado",
+                            technicalDetail = parseDiag
                         )
                     }
                     if (parsed.recoveredFromTruncation) {
@@ -750,7 +795,8 @@ class AiAssistantRepository(
                                 logDiagnostic("PLAYLIST_PROPOSED", "songs=${execRes.confirmation.songIds.size}")
                             }
                             is AiActionExecutionResult.Failed -> {
-                                extraNote = "\n\n${execRes.message}"
+                                val safeMsg = sanitizeUserActionFailure(execRes.message)
+                                extraNote = "\n\n$safeMsg"
                                 logDiagnostic("ACTION_FAILED", "type=${action.typeKey} msg=${execRes.message}")
                             }
                         }
@@ -800,10 +846,13 @@ class AiAssistantRepository(
             }
             logDiagnostic(category, errSummary)
             errorReply(
-                text = e.message ?: "Error al procesar la consulta.",
+                text = "No pude ejecutar la acción, ¿lo intento de nuevo?",
                 retryText = query,
                 processSteps = steps,
-                processTotalDurationMs = totalMs
+                processTotalDurationMs = totalMs,
+                errorKind = AiErrorKind.ACTION_FAILED,
+                errorTitle = "No pude ejecutar la acción",
+                technicalDetail = errSummary
             )
         } finally {
             lastActiveQueryText = null
@@ -906,17 +955,38 @@ class AiAssistantRepository(
         text: String,
         retryText: String? = null,
         processSteps: List<AiProcessStep> = emptyList(),
-        processTotalDurationMs: Long = 0L
+        processTotalDurationMs: Long = 0L,
+        errorKind: AiErrorKind = AiErrorKind.GENERIC,
+        errorTitle: String = "No se pudo completar",
+        technicalDetail: String? = null
     ): AiChatMessage =
         AiChatMessage(
             id = UUID.randomUUID().toString(),
             role = AiChatRole.ASSISTANT,
             text = text,
             isError = true,
+            errorKind = errorKind,
+            errorTitle = errorTitle,
+            technicalDetail = technicalDetail?.takeIf { it.isNotBlank() },
             retryPromptText = retryText,
             processSteps = processSteps,
             processTotalDurationMs = processTotalDurationMs
         )
+
+    private fun sanitizeUserActionFailure(rawMessage: String): String {
+        val lower = rawMessage.lowercase(Locale.ROOT)
+        val looksTechnical = "exception" in lower ||
+            "wrong thread" in lower ||
+            "mediacontroller" in lower ||
+            "illegalstate" in lower ||
+            "nullpointer" in lower ||
+            "looper" in lower
+        return if (looksTechnical || rawMessage.isBlank()) {
+            "No pude ejecutar la acción, ¿lo intento de nuevo?"
+        } else {
+            rawMessage
+        }
+    }
 
     private suspend fun loadListeningStatsContext(): AiListeningStatsContext = withContext(Dispatchers.IO) {
         val topArtists = runCatching { libraryRepository.observeTopArtists(10).first() }.getOrDefault(emptyList())
@@ -930,7 +1000,14 @@ class AiAssistantRepository(
     }
 
     private suspend fun appendAndPersistMessage(msg: AiChatMessage) {
-        _messages.update { (it + msg).takeLast(80) }
+        _messages.update { current ->
+            val cleaned = if (msg.isError) {
+                current.dropLastWhile { it.isError }
+            } else {
+                current
+            }
+            (cleaned + msg).takeLast(80)
+        }
         persistChatHistory()
     }
 

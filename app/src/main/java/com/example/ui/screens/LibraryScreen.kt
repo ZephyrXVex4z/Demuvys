@@ -98,16 +98,19 @@ import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilityManager
+import com.example.experience.ExperienceMode
 import com.example.model.AlbumSummary
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.CollectionCommunitySort
+import com.example.ui.orbs.OrbMotion
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.ThinkingOrb
 import com.example.model.CommunityRatingFilter
 import com.example.model.GenreSummary
 import com.example.model.LibraryTab
+import com.example.model.LibraryToolbarAction
 import com.example.model.OnlineMatchCandidate
 import com.example.model.OnlineRatingKeyHelper
 import com.example.model.OnlineRatingLookup
@@ -176,6 +179,7 @@ fun LibraryScreen(
     playerViewModel: PlayerViewModel,
     settingsViewModel: SettingsViewModel,
     onOpenEqualizer: () -> Unit = {},
+    onOpenAssistant: (() -> Unit)? = null,
     onActiveTabChanged: (LibraryTab) -> Unit = {},
     modifier: Modifier = Modifier,
     onOpenDrawer: (() -> Unit)? = null,
@@ -282,7 +286,9 @@ fun LibraryScreen(
     // Diálogos y hojas
     var songForPlaylistDialog by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var sortExpandedInMenu by remember { mutableStateOf(false) }
+    var showPinnedSortMenu by remember { mutableStateOf(false) }
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
@@ -369,7 +375,9 @@ fun LibraryScreen(
                         text = "MuZicBit",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (showIdleBreathing) {
                         ThinkingOrb(
@@ -385,94 +393,296 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            IconButton(
-                onClick = { showStatsSheet = true },
-                modifier = Modifier.testTag("open_stats_button")
-            ) {
-                AppVectorIcon(AppIcon.QUERY_STATS, contentDescription = "Historial y estadísticas")
+            val isActionAllowed: (LibraryToolbarAction) -> Boolean = { action ->
+                when (action) {
+                    LibraryToolbarAction.SEARCH -> true
+                    LibraryToolbarAction.VIEW_MODE -> canFullCustom
+                    LibraryToolbarAction.SORT -> true
+                    LibraryToolbarAction.STATS -> true
+                    LibraryToolbarAction.TOOLS -> canEditMeta
+                    LibraryToolbarAction.ADD_FOLDER -> canManageFolders || folders.isEmpty()
+                }
             }
+            val allowedSortFields = SortField.entries.filter { field ->
+                when (field) {
+                    SortField.RATING -> canRatingsAdvanced
+                    SortField.COMMUNITY_RATING -> canRatingsOnline
+                    else -> true
+                }
+            }
+            val pinnedActions = settings.pinnedLibraryToolbarActions
+                .filter(isActionAllowed)
+                .take(LibraryToolbarAction.MAX_PINNED)
 
-            if (canEditMeta) {
-                IconButton(
-                    onClick = { showToolsSheet = true },
-                    modifier = Modifier.testTag("open_tools_button")
-                ) {
-                    AppVectorIcon(AppIcon.BUILD, contentDescription = "Herramientas offline")
+            pinnedActions.forEach { action ->
+                when (action) {
+                    LibraryToolbarAction.SEARCH -> {
+                        IconButton(
+                            onClick = { showSearchBar = !showSearchBar },
+                            modifier = Modifier.testTag("toggle_search_button")
+                        ) {
+                            AppVectorIcon(
+                                icon = if (showSearchBar) AppIcon.CLOSE else AppIcon.SEARCH,
+                                contentDescription = "Buscar"
+                            )
+                        }
+                    }
+                    LibraryToolbarAction.VIEW_MODE -> {
+                        IconButton(
+                            onClick = {
+                                val nextMode = if (settings.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
+                                settingsViewModel.setViewMode(nextMode)
+                            },
+                            modifier = Modifier.testTag("toggle_view_mode_button")
+                        ) {
+                            AppVectorIcon(
+                                icon = if (settings.viewMode == ViewMode.LIST) AppIcon.GRID_VIEW else AppIcon.VIEW_LIST,
+                                contentDescription = "Cambiar vista lista/cuadrícula"
+                            )
+                        }
+                    }
+                    LibraryToolbarAction.SORT -> {
+                        Box {
+                            IconButton(
+                                onClick = { showPinnedSortMenu = true },
+                                modifier = Modifier.testTag("sort_menu_button")
+                            ) {
+                                AppVectorIcon(AppIcon.SORT, contentDescription = "Ordenar")
+                            }
+                            DropdownMenu(
+                                expanded = showPinnedSortMenu,
+                                onDismissRequest = { showPinnedSortMenu = false },
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                allowedSortFields.forEach { field ->
+                                    val selected = field == sortField
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (selected) "✓ ${field.label} (${if (sortOrder == SortOrder.ASC) "↑" else "↓"})"
+                                                else field.label
+                                            )
+                                        },
+                                        onClick = {
+                                            if (selected) libraryViewModel.toggleSortOrder()
+                                            else libraryViewModel.setSort(field)
+                                            showPinnedSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    LibraryToolbarAction.STATS -> {
+                        IconButton(
+                            onClick = { showStatsSheet = true },
+                            modifier = Modifier.testTag("open_stats_button")
+                        ) {
+                            AppVectorIcon(AppIcon.QUERY_STATS, contentDescription = "Historial y estadísticas")
+                        }
+                    }
+                    LibraryToolbarAction.TOOLS -> {
+                        IconButton(
+                            onClick = { showToolsSheet = true },
+                            modifier = Modifier.testTag("open_tools_button")
+                        ) {
+                            AppVectorIcon(AppIcon.BUILD, contentDescription = "Herramientas offline")
+                        }
+                    }
+                    LibraryToolbarAction.ADD_FOLDER -> {
+                        FilledTonalIconButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                            modifier = Modifier.testTag("add_folder_button")
+                        ) {
+                            AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = "Añadir carpeta de música")
+                        }
+                    }
                 }
             }
 
-            IconButton(
-                onClick = { showSearchBar = !showSearchBar },
-                modifier = Modifier.testTag("toggle_search_button")
-            ) {
-                AppVectorIcon(
-                    icon = if (showSearchBar) AppIcon.CLOSE else AppIcon.SEARCH,
-                    contentDescription = "Buscar"
-                )
-            }
-
-            if (canFullCustom) {
+            val showLibraryAssistantButton = onOpenAssistant != null &&
+                caps.mode == ExperienceMode.EXPERIMENTAL &&
+                caps.isEnabled(CapabilityIds.AI_ASSISTANT)
+            if (showLibraryAssistantButton) {
                 IconButton(
-                    onClick = {
-                        val nextMode = if (settings.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
-                        settingsViewModel.setViewMode(nextMode)
-                    },
-                    modifier = Modifier.testTag("toggle_view_mode_button")
+                    onClick = { onOpenAssistant.invoke() },
+                    modifier = Modifier.testTag("library_assistant_button")
                 ) {
-                    AppVectorIcon(
-                        icon = if (settings.viewMode == ViewMode.LIST) AppIcon.GRID_VIEW else AppIcon.VIEW_LIST,
-                        contentDescription = "Cambiar vista lista/cuadrícula"
+                    ThinkingOrb(
+                        state = OrbState.BREATHING,
+                        size = 20.dp,
+                        active = false,
+                        motion = OrbMotion.OFF
                     )
                 }
             }
 
             Box {
                 IconButton(
-                    onClick = { showSortMenu = true },
-                    modifier = Modifier.testTag("sort_menu_button")
+                    onClick = {
+                        sortExpandedInMenu = false
+                        showOverflowMenu = true
+                    },
+                    modifier = Modifier.testTag("library_overflow_menu_button")
                 ) {
-                    AppVectorIcon(AppIcon.SORT, contentDescription = "Ordenar")
+                    AppVectorIcon(AppIcon.MORE_HORIZ, contentDescription = "Más opciones de biblioteca")
                 }
                 DropdownMenu(
-                    expanded = showSortMenu,
-                    onDismissRequest = { showSortMenu = false }
+                    expanded = showOverflowMenu,
+                    onDismissRequest = {
+                        showOverflowMenu = false
+                        sortExpandedInMenu = false
+                    },
+                    shape = MaterialTheme.shapes.large
                 ) {
-                    val allowedSortFields = SortField.entries.filter { field ->
-                        when (field) {
-                            SortField.RATING -> canRatingsAdvanced
-                            SortField.COMMUNITY_RATING -> canRatingsOnline
-                            else -> true
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            AppVectorIcon(
+                                icon = if (showSearchBar) AppIcon.CLOSE else AppIcon.SEARCH,
+                                contentDescription = null
+                            )
+                        },
+                        text = {
+                            Text(if (showSearchBar) "Cerrar búsqueda" else "Buscar")
+                        },
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            showOverflowMenu = false
+                            sortExpandedInMenu = false
+                        },
+                        modifier = if (LibraryToolbarAction.SEARCH !in pinnedActions) {
+                            Modifier.testTag("toggle_search_button")
+                        } else {
+                            Modifier
                         }
-                    }
-                    allowedSortFields.forEach { field ->
-                        val selected = field == sortField
+                    )
+
+                    if (canFullCustom) {
+                        val currentViewLabel = if (settings.viewMode == ViewMode.LIST) "Lista" else "Cuadrícula"
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (selected) "✓ ${field.label} (${if (sortOrder == SortOrder.ASC) "↑" else "↓"})"
-                                    else field.label
+                            leadingIcon = {
+                                AppVectorIcon(
+                                    icon = if (settings.viewMode == ViewMode.LIST) AppIcon.GRID_VIEW else AppIcon.VIEW_LIST,
+                                    contentDescription = null
                                 )
                             },
+                            text = { Text("Cambiar vista ($currentViewLabel)") },
                             onClick = {
-                                if (selected) libraryViewModel.toggleSortOrder()
-                                else libraryViewModel.setSort(field)
-                                showSortMenu = false
+                                val nextMode = if (settings.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST
+                                settingsViewModel.setViewMode(nextMode)
+                                showOverflowMenu = false
+                                sortExpandedInMenu = false
+                            },
+                            modifier = if (LibraryToolbarAction.VIEW_MODE !in pinnedActions) {
+                                Modifier.testTag("toggle_view_mode_button")
+                            } else {
+                                Modifier
                             }
                         )
                     }
-                }
-            }
 
-            if (canManageFolders || folders.isEmpty()) {
-                FilledTonalIconButton(
-                    onClick = { folderPickerLauncher.launch(null) },
-                    modifier = Modifier.testTag("add_folder_button")
-                ) {
-                    AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = "Añadir carpeta de música")
+                    DropdownMenuItem(
+                        leadingIcon = { AppVectorIcon(AppIcon.SORT, contentDescription = null) },
+                        trailingIcon = {
+                            AppVectorIcon(
+                                icon = if (sortExpandedInMenu) AppIcon.EXPAND_LESS else AppIcon.CHEVRON_RIGHT,
+                                contentDescription = null,
+                                size = 18.dp
+                            )
+                        },
+                        text = {
+                            Text("Ordenar (${sortField.label} ${if (sortOrder == SortOrder.ASC) "↑" else "↓"})")
+                        },
+                        onClick = { sortExpandedInMenu = !sortExpandedInMenu },
+                        modifier = if (LibraryToolbarAction.SORT !in pinnedActions) {
+                            Modifier.testTag("sort_menu_button")
+                        } else {
+                            Modifier
+                        }
+                    )
+
+                    if (sortExpandedInMenu) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        allowedSortFields.forEach { field ->
+                            val selected = field == sortField
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (selected) {
+                                            "✓ ${field.label} (${if (sortOrder == SortOrder.ASC) "↑" else "↓"})"
+                                        } else {
+                                            "   ${field.label}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    if (selected) libraryViewModel.toggleSortOrder()
+                                    else libraryViewModel.setSort(field)
+                                    sortExpandedInMenu = false
+                                    showOverflowMenu = false
+                                },
+                                modifier = Modifier.testTag("sort_field_${field.name.lowercase()}")
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    }
+
+                    DropdownMenuItem(
+                        leadingIcon = { AppVectorIcon(AppIcon.QUERY_STATS, contentDescription = null) },
+                        text = { Text("Historial y estadísticas") },
+                        onClick = {
+                            showStatsSheet = true
+                            showOverflowMenu = false
+                            sortExpandedInMenu = false
+                        },
+                        modifier = if (LibraryToolbarAction.STATS !in pinnedActions) {
+                            Modifier.testTag("open_stats_button")
+                        } else {
+                            Modifier
+                        }
+                    )
+
+                    if (canEditMeta) {
+                        DropdownMenuItem(
+                            leadingIcon = { AppVectorIcon(AppIcon.BUILD, contentDescription = null) },
+                            text = { Text("Herramientas offline") },
+                            onClick = {
+                                showToolsSheet = true
+                                showOverflowMenu = false
+                                sortExpandedInMenu = false
+                            },
+                            modifier = if (LibraryToolbarAction.TOOLS !in pinnedActions) {
+                                Modifier.testTag("open_tools_button")
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
+
+                    if (canManageFolders || folders.isEmpty()) {
+                        DropdownMenuItem(
+                            leadingIcon = { AppVectorIcon(AppIcon.CREATE_NEW_FOLDER, contentDescription = null) },
+                            text = { Text("Añadir carpeta de música") },
+                            onClick = {
+                                showOverflowMenu = false
+                                sortExpandedInMenu = false
+                                folderPickerLauncher.launch(null)
+                            },
+                            modifier = if (LibraryToolbarAction.ADD_FOLDER !in pinnedActions) {
+                                Modifier.testTag("add_folder_button")
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
                 }
             }
         }

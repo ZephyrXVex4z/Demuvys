@@ -83,6 +83,7 @@ import com.example.model.SafeVolumePreset
 import com.example.model.TypographyPreset
 import com.example.model.ZoneTypographyStyle
 import com.example.model.LibraryTab
+import com.example.model.LibraryToolbarAction
 import com.example.model.LufsTelemetry
 import com.example.model.LyricsAlignment
 import com.example.data.repository.LastFmRepository
@@ -455,6 +456,15 @@ class SettingsViewModel(
     fun setDetailCoverStyle(style: DetailCoverStyle) = viewModelScope.launch { settingsRepository.setDetailCoverStyle(style) }
     fun setShowQualityBadges(show: Boolean) = viewModelScope.launch { settingsRepository.setShowQualityBadges(show) }
     fun setShowBottomNavBar(show: Boolean) = viewModelScope.launch { settingsRepository.setShowBottomNavBar(show) }
+    fun setPinnedLibraryToolbarActions(actions: List<LibraryToolbarAction>) = viewModelScope.launch {
+        settingsRepository.setPinnedLibraryToolbarActions(actions)
+    }
+    fun togglePinnedLibraryToolbarAction(action: LibraryToolbarAction) = viewModelScope.launch {
+        settingsRepository.togglePinnedLibraryToolbarAction(action)
+    }
+    fun resetPinnedLibraryToolbarActions() = viewModelScope.launch {
+        settingsRepository.resetPinnedLibraryToolbarActions()
+    }
     fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsRepository.setViewMode(mode) }
     fun setGridColumns(cols: Int) = viewModelScope.launch { settingsRepository.setGridColumns(cols) }
     fun setUiDensity(density: UiDensity) = viewModelScope.launch { settingsRepository.setUiDensity(density) }

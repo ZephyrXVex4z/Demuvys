@@ -3,6 +3,11 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,9 +17,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -87,7 +97,7 @@ import java.util.Locale
  * de respuesta inferior ([AiTurnProgress]), pasos de proceso colapsables, Markdown ligero y
  * soporte de acciones musicales locales verificadas.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AiAssistantScreen(
     viewModel: AiAssistantViewModel,
@@ -125,11 +135,22 @@ fun AiAssistantScreen(
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val bottomReserve = if (isImeVisible) 0.dp else bottomOverlayPadding
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var inputText by rememberSaveable { mutableStateOf("") }
     var showWizardOverride by rememberSaveable { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
-    var localBannerMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(feedback) {
+        val msg = feedback
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearFeedback()
+        }
+    }
 
     // Controla qué mensajes ya existían al abrir para no re-animar el historial cargado
     var revealedMessageIds by remember {
@@ -189,6 +210,13 @@ fun AiAssistantScreen(
         }
     }
 
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && (messages.isNotEmpty() || showTurnProgress)) {
+            val targetIdx = (messages.size + (if (showTurnProgress) 1 else 0) - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIdx)
+        }
+    }
+
     val needsSetupWizard = !credStatus.hasApiKey || !ai.enabled || !ai.networkEnabled || showWizardOverride
     val lastAssistantId = remember(messages) {
         messages.lastOrNull { it.role == AiChatRole.ASSISTANT }?.id
@@ -201,7 +229,7 @@ fun AiAssistantScreen(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(bottom = bottomOverlayPadding)
+                .padding(bottom = bottomReserve)
         ) {
             AiChatBackgroundLayer(
                 chatColors = chatColors,
@@ -222,11 +250,18 @@ fun AiAssistantScreen(
                         ) {
                             Text(
                                 text = ai.assistantName,
+                                style = if (isImeVisible) {
+                                    MaterialTheme.typography.titleMedium
+                                } else {
+                                    MaterialTheme.typography.titleLarge
+                                },
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            StabilityBadge(stability = FeatureStability.BETA)
+                            if (!isImeVisible) {
+                                StabilityBadge(stability = FeatureStability.BETA)
+                            }
                         }
                     },
                     navigationIcon = {
@@ -269,77 +304,75 @@ fun AiAssistantScreen(
                     )
                 )
 
-                val bannerText = localBannerMessage ?: feedback
-                bannerText?.let { msg ->
+                // Franja superior compacta (oculta cuando se abre el teclado; ultra-compacta con mensajes)
+                AnimatedVisibility(
+                    visible = !isImeVisible,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
                     Surface(
-                        color = chatColors.actionCard,
-                        border = BorderStroke(1.dp, chatColors.accent.copy(alpha = 0.45f)),
+                        color = chatColors.bars.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, chatColors.divider),
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .testTag("assistant_top_status_strip")
                     ) {
+                        val isUltraCompact = messages.isNotEmpty() && !needsSetupWizard
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(
+                                horizontal = 12.dp,
+                                vertical = if (isUltraCompact) 3.dp else 6.dp
+                            )
                         ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = chatColors.actionCardText,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                localBannerMessage = null
-                                viewModel.clearFeedback()
-                            }) {
-                                Text("OK", color = chatColors.accent)
+                            if (isUltraCompact) {
+                                Text(
+                                    text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }} • ${usageStats.dailyMessages}/${ai.dailyMessageLimit}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chatColors.aiSubtext,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = chatColors.barsContent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val usd = String.format(Locale.US, "%.4f", usageStats.monthlyEstimatedUsd)
+                                    Text(
+                                        text = "Hoy ${usageStats.dailyMessages}/${ai.dailyMessageLimit} • Mes ~\$$usd USD • Clave ${credStatus.maskedLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = chatColors.aiSubtext,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
-                    }
-                }
-
-                // Franja superior compacta: solo proveedor, modelo, consumo y "Configurar" (sin orbe)
-                Surface(
-                    color = chatColors.bars.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, chatColors.divider),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .testTag("assistant_top_status_strip")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = chatColors.barsContent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val usd = String.format(Locale.US, "%.4f", usageStats.monthlyEstimatedUsd)
-                            Text(
-                                text = "Hoy ${usageStats.dailyMessages}/${ai.dailyMessageLimit} • Mes ~\$$usd USD • Clave ${credStatus.maskedLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = chatColors.aiSubtext,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (needsSetupWizard && credStatus.hasApiKey) {
-                            TextButton(onClick = { showWizardOverride = false }) {
-                                Text("Ocultar", color = chatColors.accent)
-                            }
-                        } else if (!needsSetupWizard) {
-                            TextButton(onClick = { showWizardOverride = true }) {
-                                Text("Configurar", color = chatColors.accent)
+                            if (needsSetupWizard && credStatus.hasApiKey) {
+                                TextButton(
+                                    onClick = { showWizardOverride = false },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                ) {
+                                    Text("Ocultar", color = chatColors.accent)
+                                }
+                            } else if (!needsSetupWizard) {
+                                TextButton(
+                                    onClick = { showWizardOverride = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                ) {
+                                    Text("Configurar", color = chatColors.accent)
+                                }
                             }
                         }
                     }
@@ -387,6 +420,7 @@ fun AiAssistantScreen(
                                 orbEnabled = ai.orbEnabled,
                                 isPlaying = playbackMeta.isPlaying,
                                 isBusy = isBusy,
+                                showSuggestions = inputText.isBlank() && !isImeVisible,
                                 onSuggestionClick = { suggestion ->
                                     viewModel.sendMessage(suggestion)
                                 },
@@ -424,6 +458,9 @@ fun AiAssistantScreen(
                                             isLastAssistantMessage = msg.id == lastAssistantId,
                                             isLastUserMessage = msg.id == lastUserId,
                                             isBusy = isBusy,
+                                            tokenDisplayMode = ai.tokenDisplayMode,
+                                            onOpenSettings = onOpenSettings,
+                                            onDismissError = { viewModel.dismissErrorMessage(msg.id) },
                                             onTypingFinished = {
                                                 revealedMessageIds = revealedMessageIds + msg.id
                                             },
@@ -441,7 +478,9 @@ fun AiAssistantScreen(
                                                 inputText = original
                                             },
                                             onCopyFeedback = { copied ->
-                                                localBannerMessage = copied
+                                                coroutineScope.launch {
+                                                    snackbarHostState.showSnackbar(copied)
+                                                }
                                             }
                                         )
                                     }
@@ -477,6 +516,13 @@ fun AiAssistantScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 14.dp, bottom = 10.dp)
+                        )
+
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
 

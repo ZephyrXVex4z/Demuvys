@@ -5,6 +5,7 @@ import com.example.ai.AiPromptPayload
 import com.example.ai.AiResponseParser
 import com.example.model.AiAssistantSettings
 import com.example.model.AiEndpointValidator
+import com.example.model.AiErrorKind
 import com.example.model.AiProviderTestResult
 import com.example.model.AiProviderType
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,9 @@ sealed interface AiClientResult {
         val userMessage: String,
         val httpCode: Int = 0,
         val retryable: Boolean = false,
-        val diagnosticDetail: String = ""
+        val diagnosticDetail: String = "",
+        val errorKind: AiErrorKind = AiErrorKind.GENERIC,
+        val errorTitle: String = "No se pudo completar"
     ) : AiClientResult
 }
 
@@ -180,21 +183,27 @@ open class AiAssistantClient : AiProvider {
     ): AiClientResult = withContext(Dispatchers.IO) {
         val endpoint = settings.resolvedHttpsEndpoint()
             ?: return@withContext AiClientResult.Failure(
-                userMessage = "Endpoint HTTPS o modelo inválido.",
-                diagnosticDetail = "invalid_endpoint_or_model"
+                userMessage = "Revisa la URL y el modelo en Ajustes",
+                diagnosticDetail = "invalid_endpoint_or_model",
+                errorKind = AiErrorKind.GENERIC,
+                errorTitle = "Configuración inválida"
             )
         val model = settings.activeModel()
         if (model.isBlank()) {
             return@withContext AiClientResult.Failure(
-                userMessage = "Falta el identificador del modelo.",
-                diagnosticDetail = "missing_model"
+                userMessage = "Revisa el modelo en Ajustes",
+                diagnosticDetail = "missing_model",
+                errorKind = AiErrorKind.GENERIC,
+                errorTitle = "Falta el modelo"
             )
         }
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) {
             return@withContext AiClientResult.Failure(
-                userMessage = "Falta tu clave API.",
-                diagnosticDetail = "missing_api_key"
+                userMessage = "Revisa tu clave de API",
+                diagnosticDetail = "missing_api_key",
+                errorKind = AiErrorKind.INVALID_KEY,
+                errorTitle = "Falta tu clave de API"
             )
         }
 
@@ -248,10 +257,12 @@ open class AiAssistantClient : AiProvider {
                         } else {
                             HttpPassOutcome.Failure(
                                 AiClientResult.Failure(
-                                    userMessage = "El proveedor respondió con un formato inesperado.",
+                                    userMessage = "No entendí el formato de respuesta",
                                     httpCode = res.code,
                                     retryable = true,
-                                    diagnosticDetail = "unexpected_response_envelope http=${res.code} bodyLen=${res.body.length}"
+                                    diagnosticDetail = "unexpected_response_envelope http=${res.code} bodyLen=${res.body.length}",
+                                    errorKind = AiErrorKind.INVALID_JSON,
+                                    errorTitle = "Formato inesperado"
                                 )
                             )
                         }
@@ -271,12 +282,15 @@ open class AiAssistantClient : AiProvider {
                             delay(900L)
                             continue
                         }
+                        val mapped = classifyHttpError(res.code, res.body, settings.providerType)
                         return HttpPassOutcome.Failure(
                             AiClientResult.Failure(
-                                userMessage = mapHttpErrorToSpanish(res.code, res.body, settings.providerType),
+                                userMessage = mapped.userMessage,
                                 httpCode = res.code,
                                 retryable = res.code == 429 || res.code >= 500,
-                                diagnosticDetail = "http_error code=${res.code} provider=${settings.providerType.key}"
+                                diagnosticDetail = "http_error code=${res.code} provider=${settings.providerType.key} snippet=${res.body.replace(Regex("[\r\n]+"), " ").take(180)}",
+                                errorKind = mapped.kind,
+                                errorTitle = mapped.title
                             )
                         )
                     }
@@ -286,12 +300,24 @@ open class AiAssistantClient : AiProvider {
                             delay(700L)
                             continue
                         }
+                        val kind = when {
+                            res.isTimeout -> AiErrorKind.TIMEOUT
+                            res.isOffline -> AiErrorKind.OFFLINE
+                            else -> AiErrorKind.GENERIC
+                        }
+                        val title = when (kind) {
+                            AiErrorKind.TIMEOUT -> "Tiempo de espera agotado"
+                            AiErrorKind.OFFLINE -> "Sin conexión"
+                            else -> "Error de conexión"
+                        }
                         return HttpPassOutcome.Failure(
                             AiClientResult.Failure(
                                 userMessage = res.message,
                                 httpCode = 0,
                                 retryable = true,
-                                diagnosticDetail = "network_error timeout=${res.isTimeout} msg=${res.message.take(80)}"
+                                diagnosticDetail = res.detail.ifBlank { "network_error timeout=${res.isTimeout}" },
+                                errorKind = kind,
+                                errorTitle = title
                             )
                         )
                     }
@@ -332,10 +358,12 @@ open class AiAssistantClient : AiProvider {
 
         if (combinedCompletion.rawText.isBlank()) {
             return@withContext AiClientResult.Failure(
-                userMessage = "La respuesta se cortó; intenta de nuevo",
+                userMessage = "Respuesta vacía o incompleta",
                 httpCode = 200,
                 retryable = true,
-                diagnosticDetail = "empty_after_retry firstFinish=${firstCompletion.finishReason} secondFinish=${secondCompletion.finishReason} outTokens=${combinedCompletion.outputTokens}"
+                diagnosticDetail = "empty_after_retry firstFinish=${firstCompletion.finishReason} secondFinish=${secondCompletion.finishReason} outTokens=${combinedCompletion.outputTokens}",
+                errorKind = AiErrorKind.EMPTY_OR_TRUNCATED,
+                errorTitle = "Respuesta incompleta"
             )
         }
 
@@ -343,10 +371,12 @@ open class AiAssistantClient : AiProvider {
             !AiResponseParser.isCompleteValidJson(secondCompletion.rawText)
         ) {
             return@withContext AiClientResult.Failure(
-                userMessage = "La respuesta se cortó; intenta de nuevo",
+                userMessage = "Respuesta vacía o incompleta",
                 httpCode = 200,
                 retryable = true,
-                diagnosticDetail = "truncated_after_retry finishReason=${secondCompletion.finishReason} outTokens=${secondCompletion.outputTokens}"
+                diagnosticDetail = "truncated_after_retry finishReason=${secondCompletion.finishReason} outTokens=${secondCompletion.outputTokens}",
+                errorKind = AiErrorKind.EMPTY_OR_TRUNCATED,
+                errorTitle = "Respuesta incompleta"
             )
         }
 
@@ -424,12 +454,15 @@ open class AiAssistantClient : AiProvider {
             if (code !in 200..299) {
                 if (code == 401 || code == 402 || code == 403 || code == 429) {
                     val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    val mapped = classifyHttpError(code, errBody, settings.providerType)
                     return StreamAttemptResult.FatalFailure(
                         AiClientResult.Failure(
-                            userMessage = mapHttpErrorToSpanish(code, errBody, settings.providerType),
+                            userMessage = mapped.userMessage,
                             httpCode = code,
                             retryable = code == 429,
-                            diagnosticDetail = "stream_http_error code=$code"
+                            diagnosticDetail = "stream_http_error code=$code provider=${settings.providerType.key}",
+                            errorKind = mapped.kind,
+                            errorTitle = mapped.title
                         )
                     )
                 }
@@ -617,7 +650,12 @@ open class AiAssistantClient : AiProvider {
     private sealed interface HttpCallOutcome {
         data class Success(val code: Int, val body: String) : HttpCallOutcome
         data class HttpError(val code: Int, val body: String) : HttpCallOutcome
-        data class NetworkError(val message: String, val isTimeout: Boolean = false) : HttpCallOutcome
+        data class NetworkError(
+            val message: String,
+            val isTimeout: Boolean = false,
+            val isOffline: Boolean = false,
+            val detail: String = ""
+        ) : HttpCallOutcome
     }
 
     private suspend fun executeHttpOnce(
@@ -669,15 +707,27 @@ open class AiAssistantClient : AiProvider {
             }
         } catch (_: kotlinx.coroutines.CancellationException) {
             throw kotlinx.coroutines.CancellationException("Request cancelled")
-        } catch (_: SocketTimeoutException) {
-            HttpCallOutcome.NetworkError("Tiempo de espera agotado al contactar al proveedor.", isTimeout = true)
-        } catch (_: UnknownHostException) {
-            HttpCallOutcome.NetworkError("Sin conexión a Internet o DNS no disponible.")
+        } catch (e: SocketTimeoutException) {
+            HttpCallOutcome.NetworkError(
+                message = "Tiempo de espera agotado (30 s)",
+                isTimeout = true,
+                detail = "SocketTimeoutException: ${e.message.orEmpty()}"
+            )
+        } catch (e: UnknownHostException) {
+            HttpCallOutcome.NetworkError(
+                message = "Verifica tu conexión a internet",
+                isOffline = true,
+                detail = "UnknownHostException: ${e.message.orEmpty()}"
+            )
         } catch (e: IOException) {
             if (coroutineContext[Job]?.isActive == false) {
                 throw kotlinx.coroutines.CancellationException("Request cancelled during IO")
             }
-            HttpCallOutcome.NetworkError(e.message ?: "Error de red al conectar con el proveedor.")
+            HttpCallOutcome.NetworkError(
+                message = "Verifica tu conexión a internet",
+                isOffline = true,
+                detail = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
+            )
         } finally {
             cancelHandle?.dispose()
             runCatching { conn.disconnect() }
@@ -862,27 +912,75 @@ open class AiAssistantClient : AiProvider {
             }
         }
 
+        data class ClassifiedHttpError(
+            val kind: AiErrorKind,
+            val title: String,
+            val userMessage: String
+        )
+
+        fun classifyHttpError(
+            code: Int,
+            errorBody: String,
+            providerType: AiProviderType
+        ): ClassifiedHttpError {
+            val lowerBody = errorBody.lowercase()
+            return when (code) {
+                401, 403 -> ClassifiedHttpError(
+                    kind = AiErrorKind.INVALID_KEY,
+                    title = "Clave de API inválida",
+                    userMessage = "Revisa tu clave de API"
+                )
+                402 -> ClassifiedHttpError(
+                    kind = AiErrorKind.NO_BALANCE,
+                    title = "Saldo insuficiente",
+                    userMessage = "Tu proveedor no tiene saldo"
+                )
+                429 -> ClassifiedHttpError(
+                    kind = AiErrorKind.RATE_LIMIT,
+                    title = "Límite de uso alcanzado",
+                    userMessage = "Límite de uso alcanzado, intenta en unos 30 s"
+                )
+                400 -> when {
+                    "balance" in lowerBody || "billing" in lowerBody || "credit" in lowerBody ->
+                        ClassifiedHttpError(
+                            kind = AiErrorKind.NO_BALANCE,
+                            title = "Saldo insuficiente",
+                            userMessage = "Tu proveedor no tiene saldo"
+                        )
+                    "api key" in lowerBody || "api_key" in lowerBody || "invalid" in lowerBody ->
+                        ClassifiedHttpError(
+                            kind = AiErrorKind.INVALID_KEY,
+                            title = "Clave de API inválida",
+                            userMessage = "Revisa tu clave de API"
+                        )
+                    else -> ClassifiedHttpError(
+                        kind = AiErrorKind.GENERIC,
+                        title = "Solicitud rechazada",
+                        userMessage = "Revisa la configuración de ${providerType.displayName}"
+                    )
+                }
+                404 -> ClassifiedHttpError(
+                    kind = AiErrorKind.GENERIC,
+                    title = "Modelo no encontrado",
+                    userMessage = "Verifica el nombre del modelo en Ajustes"
+                )
+                in 500..599 -> ClassifiedHttpError(
+                    kind = AiErrorKind.GENERIC,
+                    title = "Servicio temporalmente ocupado",
+                    userMessage = "${providerType.displayName} no respondió a tiempo; intenta de nuevo"
+                )
+                else -> ClassifiedHttpError(
+                    kind = AiErrorKind.GENERIC,
+                    title = "Error de conexión",
+                    userMessage = "No se pudo completar con ${providerType.displayName} (HTTP $code)"
+                )
+            }
+        }
+
         fun mapHttpErrorToSpanish(
             code: Int,
             errorBody: String,
             providerType: AiProviderType
-        ): String {
-            val lowerBody = errorBody.lowercase()
-            return when (code) {
-                401, 403 -> "Clave API inválida o rechazada por ${providerType.displayName} (HTTP $code)."
-                402 -> "Sin saldo o facturación inactiva en tu cuenta de ${providerType.displayName} (HTTP 402)."
-                429 -> "Límite de peticiones o cuota alcanzado en ${providerType.displayName} (HTTP 429)."
-                400 -> when {
-                    "balance" in lowerBody || "billing" in lowerBody || "credit" in lowerBody ->
-                        "Tu cuenta de ${providerType.displayName} requiere saldo o facturación activa."
-                    "api key" in lowerBody || "api_key" in lowerBody || "invalid" in lowerBody ->
-                        "Revisa el modelo o tu clave API en ${providerType.displayName} (HTTP 400)."
-                    else -> "Solicitud rechazada por ${providerType.displayName} (HTTP 400)."
-                }
-                404 -> "Modelo o endpoint no encontrado (HTTP 404). Verifica el nombre del modelo."
-                in 500..599 -> "Error temporal del servidor de ${providerType.displayName} (HTTP $code)."
-                else -> "Error HTTP $code al comunicar con ${providerType.displayName}."
-            }
-        }
+        ): String = classifyHttpError(code, errorBody, providerType).userMessage
     }
 }

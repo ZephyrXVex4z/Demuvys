@@ -14,6 +14,7 @@ import com.example.model.EqMode
 import com.example.model.FontStyle
 import com.example.model.GlassStyle
 import com.example.model.LibraryTab
+import com.example.model.LibraryToolbarAction
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
@@ -916,11 +917,11 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off> | bottombar <on|off>>"
-        override val description = "Personaliza el diseño, barra inferior, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | visualizer <on|off> | bottombar <on|off> | toolbar <pin <acciones>|reset>>"
+        override val description = "Personaliza el diseño, barra inferior, botones fijos de Biblioteca, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "visualizer", "bottombar")
+            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "visualizer", "bottombar", "toolbar")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
@@ -935,15 +936,21 @@ object BuiltInCommands {
                 "effects" -> listOf("max", "balanced", "min", "off")
                 "haptics", "visualizer", "bottombar" -> listOf("on", "off")
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
+                "toolbar" -> listOf("pin", "reset")
                 else -> emptyList()
             }
-            3 -> if (args[0].equals("detail", ignoreCase = true)) {
-                when (args[1].lowercase()) {
+            3 -> when {
+                args[0].equals("detail", ignoreCase = true) -> when (args[1].lowercase()) {
                     "cover" -> listOf("large", "compact")
                     "badges" -> listOf("on", "off")
                     else -> emptyList()
                 }
-            } else emptyList()
+                args[0].equals("toolbar", ignoreCase = true) && args[1].equals("pin", ignoreCase = true) -> {
+                    val keys = LibraryToolbarAction.entries.map { it.key }
+                    keys.filter { it.startsWith(args[2].lowercase()) }
+                }
+                else -> emptyList()
+            }
             else -> emptyList()
         }
 
@@ -1055,6 +1062,36 @@ object BuiltInCommands {
                     val on = parseOnOff(valStr) ?: return CommandResult("Usa 'on' o 'off'.", isError = true)
                     ctx.settingsRepository.setShowBottomNavBar(on)
                     CommandResult("Barra de navegación inferior ${if (on) "visible" else "oculta (por defecto)"}.")
+                }
+                "toolbar" -> {
+                    when (valStr) {
+                        "reset", "clear", "none" -> {
+                            ctx.settingsRepository.resetPinnedLibraryToolbarActions()
+                            CommandResult("Barra superior de Biblioteca restablecida (todos los botones en el menú «⋯»).")
+                        }
+                        "pin" -> {
+                            val rawTokens = args.drop(2)
+                                .flatMap { it.split(",") }
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                            if (rawTokens.isEmpty()) {
+                                val keys = LibraryToolbarAction.entries.joinToString(", ") { it.key }
+                                return CommandResult("Indica hasta 2 acciones: $keys. Ej: ui toolbar pin search,sort", isError = true)
+                            }
+                            val invalid = rawTokens.filter { LibraryToolbarAction.fromKey(it) == null }
+                            if (invalid.isNotEmpty()) {
+                                val keys = LibraryToolbarAction.entries.joinToString(", ") { it.key }
+                                return CommandResult("Acción desconocida (${invalid.joinToString(", ")}). Válidas: $keys", isError = true)
+                            }
+                            val parsed = rawTokens.mapNotNull { LibraryToolbarAction.fromKey(it) }
+                                .distinct()
+                                .take(LibraryToolbarAction.MAX_PINNED)
+                            ctx.settingsRepository.setPinnedLibraryToolbarActions(parsed)
+                            val summary = parsed.joinToString(", ") { "${it.label} (${it.key})" }
+                            CommandResult("Botones fijos de Biblioteca (máx. 2): $summary.")
+                        }
+                        else -> CommandResult("Uso: ui toolbar <pin <search|view|sort|stats|tools|folder> | reset>", isError = true)
+                    }
                 }
                 else -> CommandResult("Opción UI desconocida '$sub'.", isError = true)
             }

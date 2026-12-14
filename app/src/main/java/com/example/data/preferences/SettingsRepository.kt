@@ -51,6 +51,7 @@ import com.example.model.IconSettingsCodec
 import com.example.model.LastFmSettings
 import com.example.model.LastFmSettingsCodec
 import com.example.model.LibraryTab
+import com.example.model.LibraryToolbarAction
 import com.example.model.LyricsAlignment
 import com.example.model.LyricsAnimationType
 import com.example.model.LyricsBackgroundMode
@@ -116,6 +117,7 @@ class SettingsRepository(private val context: Context) {
         val DETAIL_COVER_STYLE = stringPreferencesKey("detail_cover_style")
         val SHOW_QUALITY_BADGES = booleanPreferencesKey("show_quality_badges")
         val SHOW_BOTTOM_NAV_BAR = booleanPreferencesKey("show_bottom_nav_bar")
+        val PINNED_LIBRARY_TOOLBAR_ACTIONS = stringPreferencesKey("pinned_library_toolbar_actions")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -410,6 +412,7 @@ class SettingsRepository(private val context: Context) {
             detailCoverStyle = DetailCoverStyle.fromKey(prefs[Keys.DETAIL_COVER_STYLE] ?: DetailCoverStyle.LARGE.key),
             showQualityBadges = prefs[Keys.SHOW_QUALITY_BADGES] ?: true,
             showBottomNavBar = prefs[Keys.SHOW_BOTTOM_NAV_BAR] ?: false,
+            pinnedLibraryToolbarActions = LibraryToolbarAction.decodeList(prefs[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS]),
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
@@ -541,6 +544,30 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowBottomNavBar(show: Boolean) {
         context.zephyrDataStore.edit { it[Keys.SHOW_BOTTOM_NAV_BAR] = show }
+    }
+
+    suspend fun setPinnedLibraryToolbarActions(actions: List<LibraryToolbarAction>) {
+        context.zephyrDataStore.edit {
+            it[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS] = LibraryToolbarAction.encodeList(actions)
+        }
+    }
+
+    suspend fun togglePinnedLibraryToolbarAction(action: LibraryToolbarAction) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = LibraryToolbarAction.decodeList(prefs[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS])
+            val next = if (action in current) {
+                current - action
+            } else {
+                (current + action).takeLast(LibraryToolbarAction.MAX_PINNED)
+            }
+            prefs[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS] = LibraryToolbarAction.encodeList(next)
+        }
+    }
+
+    suspend fun resetPinnedLibraryToolbarActions() {
+        context.zephyrDataStore.edit {
+            it[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS] = ""
+        }
     }
 
     suspend fun setThinkingOrbsMode(mode: ThinkingOrbsMode) {

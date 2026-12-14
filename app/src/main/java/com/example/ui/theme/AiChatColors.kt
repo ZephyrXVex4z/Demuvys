@@ -43,7 +43,10 @@ data class AiChatColors(
     val orbTint: Color,
     val divider: Color,
     val errorContainer: Color,
-    val onErrorContainer: Color
+    val onErrorContainer: Color,
+    val errorAccent: Color = Color(0xFFF87171),
+    val errorCardBackground: Color = Color(0xFF362A36),
+    val onErrorCard: Color = Color(0xFFF5ECEF)
 ) {
     val userTextContrastRatio: Float
         get() = AiChatColorUtils.contrastRatio(userText, userBubble)
@@ -111,6 +114,9 @@ object AiChatColorUtils {
 
     fun defaultDarkChatColors(): AiChatColors {
         val p = AiChatThemePalette.DEFAULT_DARK
+        val actionCard = parseHexColor(p.actionCardHex, Color(0xFF1C212E))
+        val errAccent = Color(0xFFF87171)
+        val (errBg, onErr) = resolveErrorCardColors(baseCard = actionCard, errorAccent = errAccent, isDark = true)
         return AiChatColors(
             isDark = true,
             followAppTheme = true,
@@ -124,7 +130,7 @@ object AiChatColorUtils {
             aiSubtext = Color(0xFFA6B0C3),
             accent = parseHexColor(p.accentHex, Color(0xFF38BDF8)),
             onAccent = Color(0xFF08141C),
-            actionCard = parseHexColor(p.actionCardHex, Color(0xFF1C212E)),
+            actionCard = actionCard,
             actionCardText = Color(0xFFECEFF4),
             bars = parseHexColor(p.barsHex, Color(0xFF171A23)),
             barsContent = Color(0xFFECEFF4),
@@ -134,8 +140,31 @@ object AiChatColorUtils {
             orbTint = Color.Unspecified,
             divider = Color(0xFF2B3242),
             errorContainer = Color(0xFF5C1D24),
-            onErrorContainer = Color(0xFFFFDAD9)
+            onErrorContainer = Color(0xFFFFDAD9),
+            errorAccent = errAccent,
+            errorCardBackground = errBg,
+            onErrorCard = onErr
         )
+    }
+
+    private fun resolveErrorCardColors(
+        baseCard: Color,
+        errorAccent: Color,
+        isDark: Boolean
+    ): Pair<Color, Color> {
+        val safeBase = when {
+            isDark && baseCard.luminance() < 0.015f -> Color(0xFF1A1D26)
+            !isDark && baseCard.luminance() > 0.98f -> Color(0xFFFAFAFC)
+            else -> baseCard
+        }
+        val bg = blend(safeBase, errorAccent, 0.12f)
+        val candidate = if (isDark) Color(0xFFF5ECEF) else Color(0xFF2B1316)
+        val onBg = if (contrastRatio(candidate, bg) >= MIN_AA_TEXT_CONTRAST) {
+            candidate
+        } else {
+            idealOnColor(bg)
+        }
+        return bg to onBg
     }
 
     fun resolveAiChatColors(
@@ -152,6 +181,8 @@ object AiChatColorUtils {
             val bars = if (isAmoled && isDark) Color(0xFF0D0D10) else appColorScheme.surfaceContainerLow
             val input = if (isAmoled && isDark) Color(0xFF16161B) else appColorScheme.surfaceContainerHigh
             val actionCard = if (isAmoled && isDark) Color(0xFF141419) else appColorScheme.surfaceContainer
+            val errAccent = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
+            val (errBg, onErr) = resolveErrorCardColors(baseCard = actionCard, errorAccent = errAccent, isDark = isDark)
             return AiChatColors(
                 isDark = isDark,
                 followAppTheme = true,
@@ -175,7 +206,10 @@ object AiChatColorUtils {
                 orbTint = if (clean.orbTintMode == AiOrbTintMode.CHAT_ACCENT) accent else Color.Unspecified,
                 divider = appColorScheme.outlineVariant,
                 errorContainer = appColorScheme.errorContainer,
-                onErrorContainer = appColorScheme.onErrorContainer
+                onErrorContainer = appColorScheme.onErrorContainer,
+                errorAccent = errAccent,
+                errorCardBackground = errBg,
+                onErrorCard = onErr
             )
         }
 
@@ -212,6 +246,8 @@ object AiChatColorUtils {
         val inputText = idealOnColor(inputField)
         val actionCardText = idealOnColor(actionCard)
         val divider = blend(aiText, effectiveBg, 0.80f)
+        val errAccent = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
+        val (errBg, onErr) = resolveErrorCardColors(baseCard = actionCard, errorAccent = errAccent, isDark = isDark)
 
         return AiChatColors(
             isDark = isDark,
@@ -236,7 +272,10 @@ object AiChatColorUtils {
             orbTint = if (clean.orbTintMode == AiOrbTintMode.CHAT_ACCENT) accent else Color.Unspecified,
             divider = divider,
             errorContainer = appColorScheme.errorContainer,
-            onErrorContainer = appColorScheme.onErrorContainer
+            onErrorContainer = appColorScheme.onErrorContainer,
+            errorAccent = errAccent,
+            errorCardBackground = errBg,
+            onErrorCard = onErr
         )
     }
 }

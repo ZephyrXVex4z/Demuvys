@@ -55,6 +55,7 @@ import com.example.model.AiChatStyle
 import com.example.model.AiPricingConfig
 import com.example.model.AiProcessDisplayMode
 import com.example.model.AiProviderType
+import com.example.model.AiTokenDisplayMode
 import com.example.model.AiTypingSpeed
 import com.example.model.AppIcon
 import com.example.model.UserSettings
@@ -338,6 +339,27 @@ internal fun AiAssistantSettingsSubscreen(
                     },
                     label = { Text(mode.label) },
                     modifier = Modifier.testTag("ai_settings_steps_${mode.key}")
+                )
+            }
+        }
+
+        Text(
+            text = "Mostrar consumo en cada mensaje",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiTokenDisplayMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = ai.tokenDisplayMode == mode,
+                    onClick = {
+                        settingsViewModel.updateAiAssistantSettings { it.copy(tokenDisplayMode = mode) }
+                    },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("ai_settings_tokens_${mode.key}")
                 )
             }
         }

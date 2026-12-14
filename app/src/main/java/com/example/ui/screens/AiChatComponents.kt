@@ -8,8 +8,10 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,14 +50,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,9 +104,11 @@ import com.example.model.AiChatMessage
 import com.example.model.AiChatRole
 import com.example.model.AiChatStyle
 import com.example.model.AiDisambiguationCandidate
+import com.example.model.AiErrorKind
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiProcessDisplayMode
 import com.example.model.AiProcessStep
+import com.example.model.AiTokenDisplayMode
 import com.example.model.AiTypingSpeed
 import com.example.model.AppIcon
 import com.example.model.FontZone
@@ -192,7 +205,8 @@ internal fun AiEmptyChatHero(
     isPlaying: Boolean,
     isBusy: Boolean,
     onSuggestionClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSuggestions: Boolean = true
 ) {
     val chatColors = LocalAiChatColors.current
     val fontResolver = LocalFontResolver.current
@@ -215,7 +229,7 @@ internal fun AiEmptyChatHero(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.widthIn(max = 520.dp)
         ) {
             if (orbEnabled && !isPlaying && !isBusy) {
@@ -240,36 +254,47 @@ internal fun AiEmptyChatHero(
                 color = chatColors.aiText,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = "Prueba una de estas ideas rápidas:",
-                style = subtitleStyle,
-                color = chatColors.aiSubtext
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            AnimatedVisibility(
+                visible = showSuggestions,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                listOf(
-                    "Pon rock tranquilo de mi biblioteca",
-                    "Recomiéndame un álbum de jazz que ya tenga",
-                    "Crea una cola relajante con 10 temas",
-                    "Activa aleatorio"
-                ).forEach { suggestion ->
-                    AssistChip(
-                        onClick = { onSuggestionClick(suggestion) },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = chatColors.actionCard,
-                            labelColor = chatColors.actionCardText
-                        ),
-                        border = BorderStroke(1.dp, chatColors.divider),
-                        label = {
-                            Text(
-                                text = suggestion,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Prueba una de estas ideas rápidas:",
+                        style = subtitleStyle,
+                        color = chatColors.aiSubtext
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "Pon rock tranquilo de mi biblioteca",
+                            "Recomiéndame un álbum de jazz que ya tenga",
+                            "Crea una cola relajante con 10 temas",
+                            "Activa aleatorio"
+                        ).forEach { suggestion ->
+                            AssistChip(
+                                onClick = { onSuggestionClick(suggestion) },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = chatColors.actionCard,
+                                    labelColor = chatColors.actionCardText
+                                ),
+                                border = BorderStroke(1.dp, chatColors.divider),
+                                label = {
+                                    Text(
+                                        text = suggestion,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -425,25 +450,25 @@ internal fun AiCollapsibleProcessSummary(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { expanded = !expanded }
-                .defaultMinSize(minHeight = 32.dp)
+                .defaultMinSize(minHeight = 28.dp)
                 .padding(horizontal = 4.dp, vertical = 2.dp)
                 .testTag("assistant_process_summary_toggle")
         ) {
             Text(
                 text = "Pensó ${formatProcessDuration(summaryMs)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 fontWeight = FontWeight.Medium,
-                color = chatColors.aiSubtext
+                color = chatColors.aiSubtext.copy(alpha = 0.72f)
             )
             AppVectorIcon(
                 icon = if (expanded) AppIcon.EXPAND_LESS else AppIcon.CHEVRON_RIGHT,
                 contentDescription = if (expanded) "Ocultar pasos" else "Ver pasos",
-                tint = chatColors.aiSubtext,
-                modifier = Modifier.size(14.dp)
+                tint = chatColors.aiSubtext.copy(alpha = 0.72f),
+                modifier = Modifier.size(13.dp)
             )
         }
 
@@ -514,7 +539,7 @@ internal fun AiChatDaySeparator(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun AiChatMessageItem(
     msg: AiChatMessage,
@@ -539,7 +564,10 @@ internal fun AiChatMessageItem(
     onRegenerate: () -> Unit,
     onEditUserMessage: (String) -> Unit,
     onCopyFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tokenDisplayMode: AiTokenDisplayMode = AiTokenDisplayMode.ON_TAP,
+    onOpenSettings: () -> Unit = {},
+    onDismissError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val chatColors = LocalAiChatColors.current
@@ -691,23 +719,54 @@ internal fun AiChatMessageItem(
                     )
                 }
             }
+        } else if (msg.isError) {
+            val dismissState = rememberSwipeToDismissBoxState(
+                confirmValueChange = { value ->
+                    if (value != SwipeToDismissBoxValue.Settled) {
+                        onDismissError()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            )
+            SwipeToDismissBox(
+                state = dismissState,
+                backgroundContent = {},
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AiErrorCard(
+                    msg = msg,
+                    isBusy = isBusy,
+                    onRetry = onRetry,
+                    onOpenSettings = onOpenSettings,
+                    onDismiss = onDismissError,
+                    onCopyDetail = { detail ->
+                        copyTextToClipboard(context, detail)
+                        onCopyFeedback("Detalle técnico copiado.")
+                    }
+                )
+            }
         } else {
-            val useBubbleContainer = when {
-                msg.isError -> true
-                chatStyle == AiChatStyle.BUBBLES -> true
-                else -> false
+            val useBubbleContainer = chatStyle == AiChatStyle.BUBBLES
+            val messageTextColor = if (useBubbleContainer) chatColors.actionCardText else chatColors.aiText
+            val secondaryTextColor = if (useBubbleContainer) {
+                chatColors.actionCardText.copy(alpha = 0.75f)
+            } else {
+                chatColors.aiSubtext
             }
 
-            val messageTextColor = when {
-                msg.isError -> chatColors.onErrorContainer
-                useBubbleContainer && !msg.isError -> chatColors.actionCardText
-                else -> chatColors.aiText
+            var receiptCompact by remember(msg.id) { mutableStateOf(false) }
+            LaunchedEffect(msg.id, msg.executionReceipt) {
+                if (msg.executionReceipt != null && !receiptCompact) {
+                    delay(3000L)
+                    receiptCompact = true
+                }
             }
-            val secondaryTextColor = when {
-                msg.isError -> chatColors.onErrorContainer.copy(alpha = 0.85f)
-                useBubbleContainer -> chatColors.actionCardText.copy(alpha = 0.75f)
-                else -> chatColors.aiSubtext
-            }
+
+            var showTokensOnTap by rememberSaveable(msg.id) { mutableStateOf(false) }
+            var showOlderActions by remember(msg.id) { mutableStateOf(false) }
+            var showExternals by rememberSaveable(msg.id) { mutableStateOf(false) }
 
             val markdownBody = remember(
                 displayedText,
@@ -738,7 +797,12 @@ internal fun AiChatMessageItem(
                     if (chatStyle != AiChatStyle.COMPACT && !useBubbleContainer) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.clickable(
+                                enabled = !msg.tokenSummary.isNullOrBlank() && tokenDisplayMode == AiTokenDisplayMode.ON_TAP
+                            ) {
+                                showTokensOnTap = !showTokensOnTap
+                            }
                         ) {
                             if (orbEnabled) {
                                 ThinkingOrb(
@@ -792,50 +856,95 @@ internal fun AiChatMessageItem(
                     )
 
                     msg.executionReceipt?.let { receipt ->
+                        val receiptText = if (receipt.undone) "${receipt.summary} (Deshecho)" else receipt.summary
                         Surface(
                             color = chatColors.actionCard,
                             shape = RoundedCornerShape((appearance.cornerRadiusDp * 0.72f).dp),
                             border = BorderStroke(1.dp, chatColors.divider),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { receiptCompact = !receiptCompact }
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(10.dp)
-                            ) {
-                                Text(
-                                    text = if (receipt.undone) "${receipt.summary} (Deshecho)" else receipt.summary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = chatColors.actionCardText
-                                )
-                                if (receipt.canUndo || receipt.canStop) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (receipt.canUndo && !receipt.undone) {
-                                            OutlinedButton(
-                                                onClick = onUndo,
-                                                border = BorderStroke(1.dp, chatColors.accent),
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = chatColors.accent
-                                                ),
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .testTag("assistant_undo_button")
-                                            ) {
-                                                Text("Deshacer")
-                                            }
+                            if (receiptCompact) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "▶ $receiptText",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = chatColors.actionCardText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (receipt.canUndo && !receipt.undone) {
+                                        TextButton(
+                                            onClick = onUndo,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 40.dp)
+                                                .testTag("assistant_undo_button")
+                                        ) {
+                                            Text("Deshacer", color = chatColors.accent)
                                         }
-                                        if (receipt.canStop) {
-                                            OutlinedButton(
-                                                onClick = onStopPlayback,
-                                                border = BorderStroke(1.dp, chatColors.divider),
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = chatColors.actionCardText
-                                                ),
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .testTag("assistant_stop_button")
-                                            ) {
-                                                Text("Detener")
+                                    }
+                                    if (receipt.canStop) {
+                                        TextButton(
+                                            onClick = onStopPlayback,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 40.dp)
+                                                .testTag("assistant_stop_button")
+                                        ) {
+                                            Text("Detener", color = chatColors.actionCardText)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = receiptText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = chatColors.actionCardText
+                                    )
+                                    if (receipt.canUndo || receipt.canStop) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (receipt.canUndo && !receipt.undone) {
+                                                OutlinedButton(
+                                                    onClick = onUndo,
+                                                    border = BorderStroke(1.dp, chatColors.accent),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = chatColors.accent
+                                                    ),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("assistant_undo_button")
+                                                ) {
+                                                    Text("Deshacer")
+                                                }
+                                            }
+                                            if (receipt.canStop) {
+                                                OutlinedButton(
+                                                    onClick = onStopPlayback,
+                                                    border = BorderStroke(1.dp, chatColors.divider),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = chatColors.actionCardText
+                                                    ),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("assistant_stop_button")
+                                                ) {
+                                                    Text("Detener")
+                                                }
                                             }
                                         }
                                     }
@@ -942,11 +1051,13 @@ internal fun AiChatMessageItem(
                                 fontWeight = FontWeight.Bold,
                                 color = chatColors.accent
                             )
-                            FlowRow(
+                            LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("assistant_in_library_recs_row")
                             ) {
-                                msg.enBiblioteca.forEach { rec ->
+                                items(msg.enBiblioteca.take(6)) { rec ->
                                     val title = rec.titulo.ifBlank { rec.album.ifBlank { rec.artista } }
                                     AssistChip(
                                         onClick = { onPlayRecommendation(rec) },
@@ -972,34 +1083,65 @@ internal fun AiChatMessageItem(
 
                     if (msg.externos.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Externos (no están en tu biblioteca):",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = secondaryTextColor
-                            )
-                            msg.externos.forEach { ext ->
-                                Surface(
-                                    color = chatColors.actionCard,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, chatColors.divider)
-                                ) {
-                                    Text(
-                                        text = "${ext.artista} — ${ext.motivo}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = chatColors.actionCardText,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showExternals = !showExternals }
+                                    .defaultMinSize(minHeight = 32.dp)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("assistant_externals_toggle")
+                            ) {
+                                Text(
+                                    text = if (showExternals) {
+                                        "Ocultar sugerencias externas"
+                                    } else {
+                                        "Ver sugerencias externas (${msg.externos.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = secondaryTextColor
+                                )
+                                AppVectorIcon(
+                                    icon = if (showExternals) AppIcon.EXPAND_LESS else AppIcon.CHEVRON_RIGHT,
+                                    contentDescription = null,
+                                    tint = secondaryTextColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = showExternals) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    msg.externos.forEach { ext ->
+                                        Surface(
+                                            color = chatColors.actionCard,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, chatColors.divider)
+                                        ) {
+                                            Text(
+                                                text = "${ext.artista} — ${ext.motivo}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = chatColors.actionCardText,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    msg.tokenSummary?.let { summary ->
+                    val shouldShowTokenSummary = !msg.tokenSummary.isNullOrBlank() && when (tokenDisplayMode) {
+                        AiTokenDisplayMode.NEVER -> false
+                        AiTokenDisplayMode.ON_TAP -> showTokensOnTap
+                        AiTokenDisplayMode.ALWAYS -> true
+                    }
+                    if (shouldShowTokenSummary) {
                         Text(
-                            text = summary,
+                            text = msg.tokenSummary.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = secondaryTextColor
+                            color = secondaryTextColor,
+                            modifier = Modifier.testTag("assistant_token_summary_text")
                         )
                     }
 
@@ -1023,45 +1165,53 @@ internal fun AiChatMessageItem(
                         Text(
                             text = formatMessageTime(msg.timestampMs),
                             style = MaterialTheme.typography.labelSmall,
-                            color = secondaryTextColor
+                            color = secondaryTextColor,
+                            modifier = Modifier.clickable(
+                                enabled = !msg.tokenSummary.isNullOrBlank() && tokenDisplayMode == AiTokenDisplayMode.ON_TAP
+                            ) {
+                                showTokensOnTap = !showTokensOnTap
+                            }
                         )
                     }
 
-                    // Acciones discretas del mensaje
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        AiDiscreteActionIcon(
-                            icon = AppIcon.COPY,
-                            description = "Copiar mensaje",
-                            tint = secondaryTextColor,
-                            onClick = {
-                                copyTextToClipboard(context, msg.text)
-                                onCopyFeedback("Mensaje copiado.")
-                            }
-                        )
-                        AiDiscreteActionIcon(
-                            icon = AppIcon.OPEN_IN_BROWSER,
-                            description = "Compartir respuesta",
-                            tint = secondaryTextColor,
-                            onClick = { sharePlainText(context, msg.text) }
-                        )
-                        if (isLastAssistantMessage && !isBusy) {
+                    if (isLastAssistantMessage || showOlderActions) {
+                        // Acciones discretas del mensaje (por defecto solo en el último mensaje de la IA)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.testTag("assistant_message_actions_row")
+                        ) {
                             AiDiscreteActionIcon(
-                                icon = AppIcon.REFRESH,
-                                description = "Regenerar respuesta",
-                                tint = chatColors.accent,
-                                onClick = onRegenerate,
-                                modifier = Modifier.testTag("assistant_regenerate_button")
+                                icon = AppIcon.COPY,
+                                description = "Copiar mensaje",
+                                tint = secondaryTextColor,
+                                onClick = {
+                                    copyTextToClipboard(context, msg.text)
+                                    onCopyFeedback("Mensaje copiado.")
+                                }
+                            )
+                            AiDiscreteActionIcon(
+                                icon = AppIcon.OPEN_IN_BROWSER,
+                                description = "Compartir respuesta",
+                                tint = secondaryTextColor,
+                                onClick = { sharePlainText(context, msg.text) }
+                            )
+                            if (isLastAssistantMessage && !isBusy) {
+                                AiDiscreteActionIcon(
+                                    icon = AppIcon.REFRESH,
+                                    description = "Regenerar respuesta",
+                                    tint = chatColors.accent,
+                                    onClick = onRegenerate,
+                                    modifier = Modifier.testTag("assistant_regenerate_button")
+                                )
+                            }
+                            AiDiscreteActionIcon(
+                                icon = AppIcon.MORE_HORIZ,
+                                description = "Más acciones del mensaje",
+                                tint = secondaryTextColor,
+                                onClick = { showContextMenu = true }
                             )
                         }
-                        AiDiscreteActionIcon(
-                            icon = AppIcon.MORE_HORIZ,
-                            description = "Más acciones del mensaje",
-                            tint = secondaryTextColor,
-                            onClick = { showContextMenu = true }
-                        )
                     }
                 }
             }
@@ -1071,21 +1221,26 @@ internal fun AiChatMessageItem(
                     onClick = {
                         if (revealedWordCount < tokens.size) {
                             skipTypingRequested = true
+                        } else if (!msg.tokenSummary.isNullOrBlank() && tokenDisplayMode == AiTokenDisplayMode.ON_TAP) {
+                            showTokensOnTap = !showTokensOnTap
                         }
                     },
-                    onLongClick = { showContextMenu = true }
+                    onLongClick = {
+                        if (!isLastAssistantMessage) showOlderActions = true
+                        showContextMenu = true
+                    }
                 )
 
                 if (useBubbleContainer) {
                     Surface(
-                        color = if (msg.isError) chatColors.errorContainer else chatColors.actionCard,
+                        color = chatColors.actionCard,
                         shape = RoundedCornerShape(
                             topStart = bubbleCorner,
                             topEnd = bubbleCorner,
                             bottomStart = (appearance.cornerRadiusDp / 3).coerceAtLeast(4).dp,
                             bottomEnd = bubbleCorner
                         ),
-                        border = if (!msg.isError) BorderStroke(1.dp, chatColors.divider) else null,
+                        border = BorderStroke(1.dp, chatColors.divider),
                         modifier = Modifier
                             .fillMaxWidth(maxWidthFraction.coerceAtLeast(0.9f))
                             .then(clickModifier)
@@ -1112,6 +1267,9 @@ internal fun AiChatMessageItem(
                     isLastAssistantMessage = isLastAssistantMessage,
                     isLastUserMessage = false,
                     isBusy = isBusy,
+                    canToggleTokens = !msg.tokenSummary.isNullOrBlank() && tokenDisplayMode == AiTokenDisplayMode.ON_TAP,
+                    tokensVisible = showTokensOnTap,
+                    onToggleTokens = { showTokensOnTap = !showTokensOnTap },
                     onCopy = {
                         copyTextToClipboard(context, msg.text)
                         onCopyFeedback("Mensaje copiado.")
@@ -1161,6 +1319,158 @@ internal fun AiChatMessageItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiErrorCard(
+    msg: AiChatMessage,
+    isBusy: Boolean,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    onCopyDetail: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chatColors = LocalAiChatColors.current
+    var showDetails by rememberSaveable(msg.id) { mutableStateOf(false) }
+
+    Surface(
+        color = chatColors.errorCardBackground,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, chatColors.errorAccent.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("assistant_error_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AppVectorIcon(
+                    icon = AppIcon.WARNING,
+                    contentDescription = null,
+                    tint = chatColors.errorAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = msg.errorTitle ?: "No se pudo completar",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = chatColors.onErrorCard,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("assistant_error_dismiss_button")
+                ) {
+                    AppVectorIcon(
+                        icon = AppIcon.CLOSE,
+                        contentDescription = "Cerrar aviso de error",
+                        tint = chatColors.onErrorCard.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = msg.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = chatColors.onErrorCard,
+                modifier = Modifier.testTag("assistant_error_message")
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (!msg.retryPromptText.isNullOrBlank()) {
+                    FilledTonalButton(
+                        onClick = onRetry,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = chatColors.errorAccent.copy(alpha = 0.18f),
+                            contentColor = chatColors.onErrorCard
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("assistant_retry_button")
+                    ) {
+                        Text("Reintentar")
+                    }
+                }
+                if (msg.errorKind == AiErrorKind.INVALID_KEY) {
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        border = BorderStroke(1.dp, chatColors.errorAccent.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = chatColors.onErrorCard
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("assistant_error_open_settings_button")
+                    ) {
+                        Text("Abrir ajustes del Asistente")
+                    }
+                }
+                if (!msg.technicalDetail.isNullOrBlank()) {
+                    TextButton(
+                        onClick = { showDetails = !showDetails },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("assistant_error_details_toggle")
+                    ) {
+                        Text(
+                            text = if (showDetails) "Ocultar detalles" else "Detalles",
+                            color = chatColors.onErrorCard.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showDetails && !msg.technicalDetail.isNullOrBlank()) {
+                Surface(
+                    color = chatColors.actionCard.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, chatColors.divider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = msg.technicalDetail.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = chatColors.onErrorCard.copy(alpha = 0.86f),
+                                modifier = Modifier.testTag("assistant_error_details_text")
+                            )
+                        }
+                        TextButton(
+                            onClick = { onCopyDetail(msg.technicalDetail.orEmpty()) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("assistant_error_copy_details_button")
+                        ) {
+                            Text("Copiar detalle", color = chatColors.accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AiDiscreteActionIcon(
     icon: AppIcon,
@@ -1197,7 +1507,10 @@ private fun AiMessageDropdownMenu(
     onSelectText: () -> Unit,
     onShare: () -> Unit,
     onRegenerate: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    canToggleTokens: Boolean = false,
+    tokensVisible: Boolean = false,
+    onToggleTokens: () -> Unit = {}
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
@@ -1224,6 +1537,16 @@ private fun AiMessageDropdownMenu(
                 onShare()
             }
         )
+        if (canToggleTokens) {
+            DropdownMenuItem(
+                text = { Text(if (tokensVisible) "Ocultar consumo" else "Ver consumo") },
+                leadingIcon = { AppVectorIcon(AppIcon.INFO, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onToggleTokens()
+                }
+            )
+        }
         if (!isUser && isLastAssistantMessage && !isBusy) {
             DropdownMenuItem(
                 text = { Text("Regenerar") },
@@ -1257,34 +1580,35 @@ internal fun AiChatInputPill(
     modifier: Modifier = Modifier
 ) {
     val chatColors = LocalAiChatColors.current
-    Surface(
-        color = chatColors.bars,
-        border = BorderStroke(1.dp, chatColors.divider),
-        modifier = modifier.fillMaxWidth()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(chatColors.bars.copy(alpha = 0.92f))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+        Surface(
+            color = chatColors.inputField,
+            shape = RoundedCornerShape(26.dp),
+            border = BorderStroke(1.dp, chatColors.divider),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                color = chatColors.inputField,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, chatColors.divider),
-                modifier = Modifier.weight(1f)
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 40.dp)
+                        .padding(vertical = 8.dp)
                 ) {
                     if (value.isEmpty()) {
                         Text(
-                            text = "Ej. Pon Random Access Memories…",
+                            text = "Escribe un mensaje…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = chatColors.inputPlaceholder,
                             maxLines = 1,
@@ -1296,7 +1620,7 @@ internal fun AiChatInputPill(
                         onValueChange = onValueChange,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = chatColors.inputText),
                         cursorBrush = SolidColor(chatColors.accent),
-                        maxLines = 5,
+                        maxLines = 4,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(
                             onSend = {
@@ -1308,36 +1632,36 @@ internal fun AiChatInputPill(
                             .testTag("assistant_input_field")
                     )
                 }
-            }
 
-            if (isBusy) {
-                FilledIconButton(
-                    onClick = onCancel,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = chatColors.accent,
-                        contentColor = chatColors.onAccent
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("assistant_cancel_button")
-                ) {
-                    AppVectorIcon(AppIcon.STOP, contentDescription = "Detener respuesta")
-                }
-            } else {
-                FilledIconButton(
-                    onClick = onSend,
-                    enabled = value.isNotBlank(),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = chatColors.accent,
-                        contentColor = chatColors.onAccent,
-                        disabledContainerColor = chatColors.inputField,
-                        disabledContentColor = chatColors.inputPlaceholder
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("assistant_send_button")
-                ) {
-                    AppVectorIcon(AppIcon.SEND, contentDescription = "Enviar mensaje")
+                if (isBusy) {
+                    FilledIconButton(
+                        onClick = onCancel,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = chatColors.accent,
+                            contentColor = chatColors.onAccent
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_cancel_button")
+                    ) {
+                        AppVectorIcon(AppIcon.STOP, contentDescription = "Detener respuesta")
+                    }
+                } else {
+                    FilledIconButton(
+                        onClick = onSend,
+                        enabled = value.isNotBlank(),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = chatColors.accent,
+                            contentColor = chatColors.onAccent,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = chatColors.inputPlaceholder
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_send_button")
+                    ) {
+                        AppVectorIcon(AppIcon.SEND, contentDescription = "Enviar mensaje")
+                    }
                 }
             }
         }

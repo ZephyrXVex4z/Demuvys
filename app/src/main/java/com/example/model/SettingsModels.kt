@@ -802,6 +802,47 @@ object LyricsOutputLatencyCodec {
 }
 
 /**
+ * Acciones de la barra superior de Biblioteca que el usuario puede fijar fuera del menú "⋯" (máx. 2, por defecto ninguna).
+ */
+enum class LibraryToolbarAction(
+    val key: String,
+    val label: String,
+    val shortLabel: String
+) {
+    SEARCH("search", "Buscar", "Buscar"),
+    VIEW_MODE("view", "Cambiar vista", "Vista"),
+    SORT("sort", "Ordenar", "Ordenar"),
+    STATS("stats", "Historial y estadísticas", "Estadísticas"),
+    TOOLS("tools", "Herramientas offline", "Herramientas"),
+    ADD_FOLDER("folder", "Añadir carpeta", "Carpeta");
+
+    companion object {
+        const val MAX_PINNED = 2
+
+        fun fromKey(raw: String?): LibraryToolbarAction? = when (raw?.trim()?.lowercase()) {
+            "search", "buscar" -> SEARCH
+            "view", "view_mode", "vista" -> VIEW_MODE
+            "sort", "ordenar", "orden" -> SORT
+            "stats", "estadisticas", "estadísticas", "history", "historial" -> STATS
+            "tools", "herramientas" -> TOOLS
+            "folder", "add_folder", "carpeta" -> ADD_FOLDER
+            else -> null
+        }
+
+        fun decodeList(raw: String?): List<LibraryToolbarAction> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return raw.split(",")
+                .mapNotNull { fromKey(it) }
+                .distinct()
+                .take(MAX_PINNED)
+        }
+
+        fun encodeList(actions: List<LibraryToolbarAction>): String =
+            actions.distinct().take(MAX_PINNED).joinToString(",") { it.key }
+    }
+}
+
+/**
  * Todas las preferencias persistidas en DataStore y sincronizadas en vivo entre UI y Terminal.
  */
 @Immutable
@@ -813,6 +854,7 @@ data class UserSettings(
     val detailCoverStyle: DetailCoverStyle = DetailCoverStyle.LARGE,
     val showQualityBadges: Boolean = true,
     val showBottomNavBar: Boolean = false,
+    val pinnedLibraryToolbarActions: List<LibraryToolbarAction> = emptyList(),
     val viewMode: ViewMode = ViewMode.LIST,
     val gridColumns: Int = 2,
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,

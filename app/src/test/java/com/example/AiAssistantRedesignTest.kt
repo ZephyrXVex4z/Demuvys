@@ -6,16 +6,25 @@ import android.content.Context
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AiAssistantRepository
@@ -46,12 +55,16 @@ import com.example.model.AiChatStyle
 import com.example.model.AiChatThemePalette
 import com.example.model.AiDisambiguationCandidate
 import com.example.model.AiDisambiguationPrompt
+import com.example.model.AiErrorKind
 import com.example.model.AiExecutionReceipt
+import com.example.model.AiExternalRecommendation
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiOrbTintMode
 import com.example.model.AiPendingPlaylistConfirmation
 import com.example.model.AiProcessDisplayMode
 import com.example.model.AiProcessStep
+import com.example.model.AiProviderType
+import com.example.model.AiTokenDisplayMode
 import com.example.model.AiTypingSpeed
 import com.example.model.BuiltInAiChatPresets
 import com.example.model.ThinkingOrbsMode
@@ -59,7 +72,9 @@ import com.example.model.UserSettings
 import com.example.terminal.TerminalEngine
 import com.example.ui.orbs.OrbState
 import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.AiAssistantSettingsSubscreen
 import com.example.ui.screens.AiChatAppearanceScreen
+import com.example.ui.screens.AiChatInputPill
 import com.example.ui.screens.AiChatMessageItem
 import com.example.ui.screens.AiEmptyChatHero
 import com.example.ui.screens.AiTurnProgress
@@ -72,6 +87,7 @@ import com.example.ui.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -563,5 +579,349 @@ class AiAssistantRedesignTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ai_chat_appearance_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("ai_chat_contrast_warning").assertIsDisplayed()
+    }
+
+    @Test
+    fun `AiAssistantClient classifyHttpError maps HTTP errors to plain Spanish without technical leaks`() {
+        val err401 = AiAssistantClient.classifyHttpError(401, """{"error":"invalid_api_key"}""", AiProviderType.DEEPSEEK)
+        assertEquals(AiErrorKind.INVALID_KEY, err401.kind)
+        assertEquals("Revisa tu clave de API", err401.userMessage)
+
+        val err402 = AiAssistantClient.classifyHttpError(402, """{"error":"insufficient_balance"}""", AiProviderType.DEEPSEEK)
+        assertEquals(AiErrorKind.NO_BALANCE, err402.kind)
+        assertEquals("Tu proveedor no tiene saldo", err402.userMessage)
+
+        val err429 = AiAssistantClient.classifyHttpError(429, """{"error":"rate_limit"}""", AiProviderType.GEMINI)
+        assertEquals(AiErrorKind.RATE_LIMIT, err429.kind)
+        assertEquals("Límite de uso alcanzado, intenta en unos 30 s", err429.userMessage)
+    }
+
+    @Test
+    fun `AiChatColors errorCardBackground avoids pure black and satisfies WCAG AA contrast across light dark and AMOLED`() {
+        val lightScheme = androidx.compose.material3.lightColorScheme()
+        val darkScheme = androidx.compose.material3.darkColorScheme()
+
+        val themeLight = AiChatColorUtils.resolveAiChatColors(AiChatAppearance(followAppTheme = true), lightScheme, isDark = false, isAmoled = false)
+        val themeDark = AiChatColorUtils.resolveAiChatColors(AiChatAppearance(followAppTheme = true), darkScheme, isDark = true, isAmoled = false)
+        val themeAmoled = AiChatColorUtils.resolveAiChatColors(AiChatAppearance(followAppTheme = true), darkScheme, isDark = true, isAmoled = true)
+
+        listOf(themeLight, themeDark, themeAmoled).forEach { colors ->
+            assertFalse(colors.errorCardBackground == Color.Black)
+            assertTrue(
+                "Error card contrast too low: ${AiChatColorUtils.contrastRatio(colors.onErrorCard, colors.errorCardBackground)}",
+                AiChatColorUtils.contrastRatio(colors.onErrorCard, colors.errorCardBackground) >= 4.5f
+            )
+        }
+        assertTrue(themeAmoled.errorCardBackground.luminance() > 0.01f)
+
+        BuiltInAiChatPresets.all.drop(1).forEach { preset ->
+            val appearance = BuiltInAiChatPresets.applyPreset(AiChatAppearance(), preset)
+            val resolvedDark = AiChatColorUtils.resolveAiChatColors(appearance, darkScheme, isDark = true, isAmoled = true)
+            assertFalse(resolvedDark.errorCardBackground == Color.Black)
+            assertTrue(AiChatColorUtils.contrastRatio(resolvedDark.onErrorCard, resolvedDark.errorCardBackground) >= 4.5f)
+        }
+    }
+
+    @Test
+    fun `AiAssistantRepository maps errors cleanly deduplicates trailing error cards and supports dismiss`() = runBlocking {
+        var callCount = 0
+        val failingClient = object : AiAssistantClient() {
+            override suspend fun completeWithProvider(
+                settings: AiAssistantSettings,
+                apiKey: String,
+                payload: AiPromptPayload,
+                onAwaitingResponse: (() -> Unit)?,
+                onStreamTextUpdate: ((String) -> Unit)?
+            ): AiClientResult {
+                callCount++
+                return AiClientResult.Failure(
+                    userMessage = "Revisa tu clave de API",
+                    httpCode = 401,
+                    retryable = false,
+                    diagnosticDetail = "HTTP 401: invalid_api_key trace #$callCount",
+                    errorKind = AiErrorKind.INVALID_KEY,
+                    errorTitle = "Clave de API inválida"
+                )
+            }
+        }
+
+        val koin = startAppKoin(fakeClient = failingClient)
+        val settingsRepo: SettingsRepository = koin.get()
+        val aiRepo: AiAssistantRepository = koin.get()
+        val previousAiSettings = settingsRepo.getCurrentSettings().aiAssistant
+
+        try {
+            aiRepo.saveApiKey("sk-invalid-test-0000")
+            settingsRepo.updateAiAssistantSettings {
+                it.copy(enabled = true, networkEnabled = true, consentAccepted = true)
+            }
+            aiRepo.clearChatHistory()
+
+            aiRepo.sendUserMessage("Pon música")
+            withTimeout(10_000L) {
+                while (aiRepo.isBusy.value || aiRepo.messages.value.none { it.isError }) {
+                    delay(20L)
+                }
+            }
+
+            val firstErr = aiRepo.messages.value.last { it.isError }
+            assertEquals(AiErrorKind.INVALID_KEY, firstErr.errorKind)
+            assertEquals("Revisa tu clave de API", firstErr.text)
+            assertTrue(firstErr.technicalDetail?.contains("HTTP 401") == true)
+
+            aiRepo.retryMessage(firstErr.id)
+            withTimeout(10_000L) {
+                while (aiRepo.isBusy.value || callCount < 2 || aiRepo.messages.value.none { it.isError }) {
+                    delay(20L)
+                }
+            }
+
+            val errCount = aiRepo.messages.value.count { it.isError }
+            assertEquals("Retrying an error card should not stack duplicate error cards", 1, errCount)
+
+            val latestErr = aiRepo.messages.value.last { it.isError }
+            aiRepo.dismissErrorMessage(latestErr.id)
+            assertEquals(0, aiRepo.messages.value.count { it.isError })
+        } finally {
+            aiRepo.cancelActiveRequest()
+            aiRepo.clearChatHistory()
+            aiRepo.clearApiKey()
+            settingsRepo.updateAiAssistantSettings { previousAiSettings }
+        }
+    }
+
+    @Test
+    fun `AiChatMessageItem error card renders soft UX retry settings link and expandable details`() {
+        var retryClicks = 0
+        var settingsClicks = 0
+        var dismissClicks = 0
+
+        val errorMsg = AiChatMessage(
+            id = "err_1",
+            role = AiChatRole.ASSISTANT,
+            text = "Revisa tu clave de API",
+            isError = true,
+            errorKind = AiErrorKind.INVALID_KEY,
+            errorTitle = "Clave de API inválida",
+            technicalDetail = "HTTP 401 unauthorized (key invalid)",
+            retryPromptText = "pon algo de jazz"
+        )
+
+        composeRule.setContent {
+            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                CompositionLocalProvider(LocalAiChatColors provides AiChatColorUtils.defaultDarkChatColors()) {
+                    AiChatMessageItem(
+                        msg = errorMsg,
+                        assistantName = "Nora",
+                        chatStyle = AiChatStyle.MODERN,
+                        appearance = AiChatAppearance(),
+                        processDisplayMode = AiProcessDisplayMode.FULL_LIST,
+                        typingSpeed = AiTypingSpeed.INSTANT,
+                        shouldAnimateTyping = false,
+                        orbEnabled = true,
+                        isLastAssistantMessage = true,
+                        isLastUserMessage = false,
+                        isBusy = false,
+                        onOpenSettings = { settingsClicks++ },
+                        onDismissError = { dismissClicks++ },
+                        onTypingFinished = {},
+                        onUndo = {},
+                        onStopPlayback = {},
+                        onSelectDisambiguation = {},
+                        onConfirmPlaylist = {},
+                        onDismissPlaylist = {},
+                        onPlayRecommendation = {},
+                        onRetry = { retryClicks++ },
+                        onRegenerate = {},
+                        onEditUserMessage = {},
+                        onCopyFeedback = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_error_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_error_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_error_open_settings_button").assertIsDisplayed().performClick()
+        assertEquals(1, settingsClicks)
+
+        composeRule.onNodeWithTag("assistant_retry_button").assertIsDisplayed().performClick()
+        assertEquals(1, retryClicks)
+
+        composeRule.onAllNodesWithTag("assistant_error_details_text").assertCountEquals(0)
+        composeRule.onNodeWithTag("assistant_error_details_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_error_details_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_error_copy_details_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("assistant_error_dismiss_button").assertIsDisplayed().performClick()
+        assertEquals(1, dismissClicks)
+    }
+
+    @Test
+    fun `AiChatMessageItem reduces density with max 6 library chips collapsed externals token mode and last-message actions`() {
+        val eightLibraryRecs = (1..8).map { idx ->
+            AiInLibraryRecommendation(id = "$idx", titulo = "Canción $idx", artista = "Artista $idx")
+        }
+        val msg = AiChatMessage(
+            id = "m_density",
+            role = AiChatRole.ASSISTANT,
+            text = "Aquí tienes sugerencias.",
+            enBiblioteca = eightLibraryRecs,
+            externos = listOf(
+                AiExternalRecommendation(artista = "Daft Punk", motivo = "Electrónica afín"),
+                AiExternalRecommendation(artista = "Justice", motivo = "Energía similar")
+            ),
+            tokenSummary = "Tokens: 310 entrada • 85 salida"
+        )
+
+        var tokenMode by androidx.compose.runtime.mutableStateOf(AiTokenDisplayMode.ON_TAP)
+        var isLast by androidx.compose.runtime.mutableStateOf(false)
+
+        composeRule.setContent {
+            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                CompositionLocalProvider(LocalAiChatColors provides AiChatColorUtils.defaultDarkChatColors()) {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        AiChatMessageItem(
+                            msg = msg,
+                            assistantName = "Nora",
+                            chatStyle = AiChatStyle.MODERN,
+                            appearance = AiChatAppearance(),
+                            processDisplayMode = AiProcessDisplayMode.FULL_LIST,
+                            typingSpeed = AiTypingSpeed.INSTANT,
+                            shouldAnimateTyping = false,
+                            orbEnabled = false,
+                            isLastAssistantMessage = isLast,
+                            isLastUserMessage = false,
+                            isBusy = false,
+                            tokenDisplayMode = tokenMode,
+                            onTypingFinished = {},
+                            onUndo = {},
+                            onStopPlayback = {},
+                            onSelectDisambiguation = {},
+                            onConfirmPlaylist = {},
+                            onDismissPlaylist = {},
+                            onPlayRecommendation = {},
+                            onRetry = {},
+                            onRegenerate = {},
+                            onEditUserMessage = {},
+                            onCopyFeedback = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_in_library_recs_row", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("Canción 7 — Artista 7", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Daft Punk — Electrónica afín", useUnmergedTree = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("assistant_externals_toggle", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Daft Punk — Electrónica afín", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // ON_TAP hides tokens until tapped; older assistant messages hide discrete action row
+        composeRule.onAllNodesWithTag("assistant_token_summary_text", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("assistant_message_actions_row", useUnmergedTree = true).assertCountEquals(0)
+
+        tokenMode = AiTokenDisplayMode.ALWAYS
+        isLast = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_token_summary_text", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_message_actions_row", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        tokenMode = AiTokenDisplayMode.NEVER
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("assistant_token_summary_text", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `AiEmptyChatHero hides suggestions when showSuggestions is false and AiChatInputPill toggles send state`() {
+        var inputValue by androidx.compose.runtime.mutableStateOf("")
+
+        composeRule.setContent {
+            ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                CompositionLocalProvider(LocalAiChatColors provides AiChatColorUtils.defaultDarkChatColors()) {
+                    androidx.compose.foundation.layout.Column {
+                        AiEmptyChatHero(
+                            assistantName = "Nora",
+                            orbEnabled = false,
+                            isPlaying = false,
+                            isBusy = false,
+                            showSuggestions = false,
+                            onSuggestionClick = {}
+                        )
+                        AiChatInputPill(
+                            value = inputValue,
+                            onValueChange = { inputValue = it },
+                            isBusy = false,
+                            onSend = {},
+                            onCancel = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Prueba una de estas ideas rápidas:").assertCountEquals(0)
+        composeRule.onNodeWithText("Escribe un mensaje…").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_send_button").assertIsNotEnabled()
+
+        inputValue = "Pon música tranquila"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_send_button").assertIsEnabled()
+    }
+
+    @Test
+    fun `AiAssistantSettingsSubscreen persists tokenDisplayMode selection`() {
+        val koin = startAppKoin()
+        val settingsRepo: SettingsRepository = koin.get()
+        val settingsViewModel: SettingsViewModel = koin.get()
+        val previousAi = runBlocking { settingsRepo.getCurrentSettings().aiAssistant }
+
+        try {
+            runBlocking {
+                settingsRepo.updateAiAssistantSettings { it.copy(tokenDisplayMode = AiTokenDisplayMode.ON_TAP) }
+            }
+            composeRule.setContent {
+                ZephyrTheme(settings = UserSettings(thinkingOrbsMode = ThinkingOrbsMode.OFF)) {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        AiAssistantSettingsSubscreen(
+                            settings = settingsViewModel.settings.value,
+                            settingsViewModel = settingsViewModel,
+                            onOpenChatAppearance = {}
+                        )
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("ai_settings_tokens_always").performScrollTo().performClick()
+            composeRule.waitForIdle()
+
+            val updated = runBlocking {
+                settingsRepo.settingsFlow.first { it.aiAssistant.tokenDisplayMode == AiTokenDisplayMode.ALWAYS }
+            }
+            assertEquals(AiTokenDisplayMode.ALWAYS, updated.aiAssistant.tokenDisplayMode)
+        } finally {
+            runBlocking { settingsRepo.updateAiAssistantSettings { previousAi } }
+        }
     }
 }
