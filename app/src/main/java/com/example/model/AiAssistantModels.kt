@@ -2,6 +2,7 @@
 package com.example.model
 
 import androidx.compose.runtime.Immutable
+import com.example.ui.orbs.OrbState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -173,6 +174,12 @@ data class AiAssistantSettings(
     val monthlyBudgetUsd: Double = 5.0,
     val extraRequestJson: String = "",
     val orbEnabled: Boolean = true,
+    val assistantName: String = "Asistente",
+    val processDisplayMode: AiProcessDisplayMode = AiProcessDisplayMode.FULL_LIST,
+    val chatStyle: AiChatStyle = AiChatStyle.MODERN,
+    val typingSpeed: AiTypingSpeed = AiTypingSpeed.NORMAL,
+    val streamingEnabled: Boolean = false,
+    val appearance: AiChatAppearance = AiChatAppearance(),
     val deepSeekPricing: AiPricingConfig = AiPricingConfig.defaultFor(AiProviderType.DEEPSEEK),
     val geminiPricing: AiPricingConfig = AiPricingConfig.defaultFor(AiProviderType.GEMINI),
     val customPricing: AiPricingConfig = AiPricingConfig.defaultFor(AiProviderType.CUSTOM)
@@ -222,6 +229,8 @@ data class AiAssistantSettings(
         dailyMessageLimit = dailyMessageLimit.coerceIn(1, 500),
         monthlyBudgetUsd = monthlyBudgetUsd.coerceIn(0.0, 500.0),
         extraRequestJson = extraRequestJson.trim(),
+        assistantName = assistantName.trim().ifBlank { "Asistente" }.take(32),
+        appearance = appearance.normalized(),
         deepSeekPricing = deepSeekPricing.sanitized(),
         geminiPricing = geminiPricing.sanitized(),
         customPricing = customPricing.sanitized()
@@ -292,6 +301,12 @@ object AiAssistantSettingsCodec {
         put("monthlyBudgetUsd", clean.monthlyBudgetUsd)
         put("extraRequestJson", clean.extraRequestJson)
         put("orbEnabled", clean.orbEnabled)
+        put("assistantName", clean.assistantName)
+        put("processDisplayMode", clean.processDisplayMode.key)
+        put("chatStyle", clean.chatStyle.key)
+        put("typingSpeed", clean.typingSpeed.key)
+        put("streamingEnabled", clean.streamingEnabled)
+        put("appearance", AiChatAppearanceCodec.encode(clean.appearance))
         put("deepSeekPricing", encodePricing(clean.deepSeekPricing))
         put("geminiPricing", encodePricing(clean.geminiPricing))
         put("customPricing", encodePricing(clean.customPricing))
@@ -323,6 +338,12 @@ object AiAssistantSettingsCodec {
             monthlyBudgetUsd = obj.optDouble("monthlyBudgetUsd", 5.0),
             extraRequestJson = obj.optString("extraRequestJson", ""),
             orbEnabled = obj.optBoolean("orbEnabled", true),
+            assistantName = obj.optString("assistantName", "Asistente"),
+            processDisplayMode = AiProcessDisplayMode.fromKey(obj.optString("processDisplayMode")),
+            chatStyle = AiChatStyle.fromKey(obj.optString("chatStyle")),
+            typingSpeed = AiTypingSpeed.fromKey(obj.optString("typingSpeed")),
+            streamingEnabled = obj.optBoolean("streamingEnabled", false),
+            appearance = AiChatAppearanceCodec.decode(obj.optJSONObject("appearance")),
             deepSeekPricing = decodePricing(
                 obj.optJSONObject("deepSeekPricing"),
                 AiPricingConfig.defaultFor(AiProviderType.DEEPSEEK)
@@ -761,6 +782,23 @@ data class AiExecutionReceipt(
     val undone: Boolean = false
 )
 
+@Immutable
+data class AiProcessStep(
+    val id: String,
+    val label: String,
+    val orbState: OrbState,
+    val startedAtMs: Long,
+    val endedAtMs: Long? = null
+) {
+    val isCompleted: Boolean
+        get() = endedAtMs != null
+
+    fun durationMs(nowMs: Long = System.currentTimeMillis()): Long =
+        ((endedAtMs ?: nowMs) - startedAtMs).coerceAtLeast(0L)
+
+    fun compactLabel(): String = label.trim().trimEnd('…', '.')
+}
+
 enum class AiChatRole {
     USER,
     ASSISTANT,
@@ -781,7 +819,10 @@ data class AiChatMessage(
     val proposedActionSummary: String? = null,
     val tokenSummary: String? = null,
     val isError: Boolean = false,
-    val retryPromptText: String? = null
+    val retryPromptText: String? = null,
+    val processSteps: List<AiProcessStep> = emptyList(),
+    val processTotalDurationMs: Long = 0L,
+    val wasCancelled: Boolean = false
 )
 
 object AiChatHistoryCodec {
@@ -796,6 +837,21 @@ object AiChatHistoryCodec {
                 put("tokenSummary", msg.tokenSummary ?: "")
                 put("isError", msg.isError)
                 put("retryPromptText", msg.retryPromptText ?: "")
+                put("wasCancelled", msg.wasCancelled)
+                put("processTotalDurationMs", msg.processTotalDurationMs)
+                if (msg.processSteps.isNotEmpty()) {
+                    put("processSteps", JSONArray().apply {
+                        msg.processSteps.forEach { step ->
+                            put(JSONObject().apply {
+                                put("id", step.id)
+                                put("label", step.label)
+                                put("orbState", step.orbState.name)
+                                put("startedAtMs", step.startedAtMs)
+                                step.endedAtMs?.let { put("endedAtMs", it) }
+                            })
+                        }
+                    })
+                }
                 if (msg.enBiblioteca.isNotEmpty()) {
                     put("enBiblioteca", JSONArray().apply {
                         msg.enBiblioteca.forEach { rec ->
@@ -929,6 +985,25 @@ object AiChatHistoryCodec {
                             dismissed = p.optBoolean("dismissed", false)
                         )
                     }
+                    val stepsArr = obj.optJSONArray("processSteps")
+                    val steps = buildList {
+                        if (stepsArr != null) {
+                            for (sIdx in 0 until stepsArr.length()) {
+                                val st = stepsArr.optJSONObject(sIdx) ?: continue
+                                val orbName = st.optString("orbState")
+                                val orb = runCatching { OrbState.valueOf(orbName) }.getOrNull() ?: OrbState.SOLVING
+                                add(
+                                    AiProcessStep(
+                                        id = st.optString("id").ifBlank { "step_${i}_$sIdx" },
+                                        label = st.optString("label"),
+                                        orbState = orb,
+                                        startedAtMs = st.optLong("startedAtMs", 0L),
+                                        endedAtMs = if (st.has("endedAtMs") && !st.isNull("endedAtMs")) st.optLong("endedAtMs") else null
+                                    )
+                                )
+                            }
+                        }
+                    }
                     add(
                         AiChatMessage(
                             id = obj.optString("id").ifBlank { "msg_${i}_${obj.optLong("timestampMs")}" },
@@ -942,7 +1017,10 @@ object AiChatHistoryCodec {
                             proposedActionSummary = obj.optString("proposedActionSummary").takeIf { it.isNotBlank() },
                             tokenSummary = obj.optString("tokenSummary").takeIf { it.isNotBlank() },
                             isError = obj.optBoolean("isError", false),
-                            retryPromptText = obj.optString("retryPromptText").takeIf { it.isNotBlank() }
+                            retryPromptText = obj.optString("retryPromptText").takeIf { it.isNotBlank() },
+                            processSteps = steps,
+                            processTotalDurationMs = obj.optLong("processTotalDurationMs", 0L),
+                            wasCancelled = obj.optBoolean("wasCancelled", false)
                         )
                     )
                 }

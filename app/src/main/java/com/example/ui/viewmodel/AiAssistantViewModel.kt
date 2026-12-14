@@ -15,6 +15,7 @@ import com.example.model.AiCredentialStatus
 import com.example.model.AiDisambiguationCandidate
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiPricingConfig
+import com.example.model.AiProcessStep
 import com.example.model.AiProviderTestResult
 import com.example.model.AiProviderType
 import com.example.model.AiUsageStats
@@ -46,6 +47,8 @@ class AiAssistantViewModel(
     val isBusy: StateFlow<Boolean> = aiAssistantRepository.isBusy
     val orbState: StateFlow<OrbState?> = aiAssistantRepository.orbState
     val orbLabel: StateFlow<String?> = aiAssistantRepository.orbLabel
+    val processSteps: StateFlow<List<AiProcessStep>> = aiAssistantRepository.processSteps
+    val streamingPreviewText: StateFlow<String?> = aiAssistantRepository.streamingPreviewText
     val credentialStatus: StateFlow<AiCredentialStatus> = aiAssistantRepository.credentialStatus
     val catalogStatus: StateFlow<AiCatalogStatus> = aiAssistantRepository.catalogStatus
     val usageStats: StateFlow<AiUsageStats> = aiAssistantRepository.usageStats
@@ -74,6 +77,10 @@ class AiAssistantViewModel(
 
     fun retryMessage(errorMessageId: String) {
         aiAssistantRepository.retryMessage(errorMessageId)
+    }
+
+    fun regenerateLastResponse() {
+        aiAssistantRepository.regenerateLastResponse()
     }
 
     fun cancelActiveRequest() {

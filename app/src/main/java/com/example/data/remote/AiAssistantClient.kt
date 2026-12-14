@@ -63,7 +63,7 @@ interface AiProvider {
  * - Ignora siempre `reasoning_content` y partes `thought=true`.
  * - Nunca registra claves API ni prompts completos en logs.
  */
-class AiAssistantClient : AiProvider {
+open class AiAssistantClient : AiProvider {
 
     override val type: AiProviderType = AiProviderType.DEEPSEEK
 
@@ -171,11 +171,12 @@ class AiAssistantClient : AiProvider {
         }
     }
 
-    suspend fun completeWithProvider(
+    open suspend fun completeWithProvider(
         settings: AiAssistantSettings,
         apiKey: String,
         payload: AiPromptPayload,
-        onAwaitingResponse: (() -> Unit)? = null
+        onAwaitingResponse: (() -> Unit)? = null,
+        onStreamTextUpdate: ((String) -> Unit)? = null
     ): AiClientResult = withContext(Dispatchers.IO) {
         val endpoint = settings.resolvedHttpsEndpoint()
             ?: return@withContext AiClientResult.Failure(
@@ -201,6 +202,29 @@ class AiAssistantClient : AiProvider {
         val firstPrompt = payload.turns.lastOrNull()?.content.orEmpty()
         var geminiThinkingFlag = true
 
+        // Streaming opcional (BETA): intenta SSE si está activado y hay callback; si falla, vuelve al modo normal sin mostrar JSON crudo
+        if (settings.streamingEnabled && onStreamTextUpdate != null) {
+            val streamOutcome = attemptStreamingPass(
+                settings = settings,
+                endpoint = endpoint,
+                model = model,
+                apiKey = cleanKey,
+                payload = payload,
+                userPromptText = firstPrompt,
+                maxTokensLimit = initialMaxTokens,
+                geminiDisableThinking = geminiThinkingFlag,
+                onAwaitingResponse = onAwaitingResponse,
+                onStreamTextUpdate = onStreamTextUpdate
+            )
+            when (streamOutcome) {
+                is StreamAttemptResult.Completed -> return@withContext AiClientResult.Success(streamOutcome.completion)
+                is StreamAttemptResult.FatalFailure -> return@withContext streamOutcome.failure
+                StreamAttemptResult.FallbackToNormal -> {
+                    // Continúa automáticamente al flujo estándar stream=false
+                }
+            }
+        }
+
         suspend fun runSingleCompletionPass(
             userPromptText: String,
             maxTokensLimit: Int
@@ -213,7 +237,8 @@ class AiAssistantClient : AiProvider {
                     payload = payload,
                     userPromptText = userPromptText,
                     maxTokensLimit = maxTokensLimit,
-                    geminiDisableThinking = geminiThinkingFlag
+                    geminiDisableThinking = geminiThinkingFlag,
+                    stream = false
                 )
                 when (val res = executeHttpOnce(settings.providerType, endpoint, cleanKey, requestBody, onAwaitingResponse)) {
                     is HttpCallOutcome.Success -> {
@@ -328,13 +353,238 @@ class AiAssistantClient : AiProvider {
         AiClientResult.Success(combinedCompletion)
     }
 
+    private sealed interface StreamAttemptResult {
+        data class Completed(val completion: AiProviderCompletion) : StreamAttemptResult
+        data class FatalFailure(val failure: AiClientResult.Failure) : StreamAttemptResult
+        data object FallbackToNormal : StreamAttemptResult
+    }
+
+    private suspend fun attemptStreamingPass(
+        settings: AiAssistantSettings,
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        payload: AiPromptPayload,
+        userPromptText: String,
+        maxTokensLimit: Int,
+        geminiDisableThinking: Boolean,
+        onAwaitingResponse: (() -> Unit)?,
+        onStreamTextUpdate: (String) -> Unit
+    ): StreamAttemptResult {
+        val streamEndpoint = if (settings.providerType == AiProviderType.GEMINI) {
+            val replaced = endpoint.replace(":generateContent", ":streamGenerateContent?alt=sse")
+            AiEndpointValidator.normalizeHttpsEndpoint(replaced) ?: return StreamAttemptResult.FallbackToNormal
+        } else {
+            endpoint
+        }
+
+        val requestBody = buildProviderPayload(
+            settings = settings,
+            model = model,
+            payload = payload,
+            userPromptText = userPromptText,
+            maxTokensLimit = maxTokensLimit,
+            geminiDisableThinking = geminiDisableThinking,
+            stream = true
+        )
+
+        val validatedUrl = AiEndpointValidator.normalizeHttpsEndpoint(streamEndpoint)
+            ?: return StreamAttemptResult.FallbackToNormal
+
+        val conn = (URL(validatedUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            useCaches = false
+            instanceFollowRedirects = false
+            doInput = true
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "text/event-stream, application/json")
+            setRequestProperty("Cache-Control", "no-cache")
+            when (settings.providerType) {
+                AiProviderType.GEMINI -> setRequestProperty("x-goog-api-key", apiKey)
+                AiProviderType.DEEPSEEK, AiProviderType.CUSTOM ->
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+        }
+
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
+            runCatching { conn.disconnect() }
+        }
+
+        return try {
+            val payloadBytes = requestBody.toString().toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { out ->
+                out.write(payloadBytes)
+                out.flush()
+            }
+            onAwaitingResponse?.invoke()
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                if (code == 401 || code == 402 || code == 403 || code == 429) {
+                    val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    return StreamAttemptResult.FatalFailure(
+                        AiClientResult.Failure(
+                            userMessage = mapHttpErrorToSpanish(code, errBody, settings.providerType),
+                            httpCode = code,
+                            retryable = code == 429,
+                            diagnosticDetail = "stream_http_error code=$code"
+                        )
+                    )
+                }
+                return StreamAttemptResult.FallbackToNormal
+            }
+
+            val accumulatedRaw = StringBuilder()
+            var uncachedIn = 0
+            var cachedIn = 0
+            var outputTokens = 0
+            var finishReason = ""
+            var lastShownMessage = ""
+
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    if (coroutineContext[Job]?.isActive == false) {
+                        throw kotlinx.coroutines.CancellationException("Streaming cancelled")
+                    }
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || !trimmed.startsWith("data:")) continue
+                    val dataJson = trimmed.removePrefix("data:").trim()
+                    if (dataJson == "[DONE]") break
+
+                    val chunkObj = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
+                    val parsedDelta = extractStreamDelta(settings.providerType, chunkObj)
+                    if (parsedDelta.deltaText.isNotEmpty()) {
+                        accumulatedRaw.append(parsedDelta.deltaText)
+                        val liveMessage = AiResponseParser.extractStreamingMensaje(accumulatedRaw.toString())
+                        if (!liveMessage.isNullOrBlank() && liveMessage != lastShownMessage) {
+                            lastShownMessage = liveMessage
+                            onStreamTextUpdate(liveMessage)
+                        }
+                    }
+                    if (parsedDelta.finishReason.isNotEmpty()) {
+                        finishReason = parsedDelta.finishReason
+                    }
+                    if (parsedDelta.uncachedIn > 0 || parsedDelta.cachedIn > 0 || parsedDelta.output > 0) {
+                        uncachedIn = parsedDelta.uncachedIn
+                        cachedIn = parsedDelta.cachedIn
+                        outputTokens = parsedDelta.output
+                    }
+                }
+            }
+
+            if (coroutineContext[Job]?.isActive == false) {
+                throw kotlinx.coroutines.CancellationException("Streaming cancelled")
+            }
+
+            val rawText = accumulatedRaw.toString().trim()
+            if (rawText.isBlank() ||
+                !AiResponseParser.isCompleteValidJson(rawText) ||
+                isTruncatedFinishReason(finishReason)
+            ) {
+                return StreamAttemptResult.FallbackToNormal
+            }
+
+            StreamAttemptResult.Completed(
+                AiProviderCompletion(
+                    rawText = rawText,
+                    uncachedInputTokens = uncachedIn,
+                    cachedInputTokens = cachedIn,
+                    outputTokens = outputTokens,
+                    finishReason = finishReason
+                )
+            )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            if (coroutineContext[Job]?.isActive == false) {
+                throw kotlinx.coroutines.CancellationException("Streaming cancelled")
+            }
+            StreamAttemptResult.FallbackToNormal
+        } finally {
+            cancelHandle?.dispose()
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private data class StreamChunkDelta(
+        val deltaText: String = "",
+        val finishReason: String = "",
+        val uncachedIn: Int = 0,
+        val cachedIn: Int = 0,
+        val output: Int = 0
+    )
+
+    private fun extractStreamDelta(providerType: AiProviderType, root: JSONObject): StreamChunkDelta {
+        return when (providerType) {
+            AiProviderType.GEMINI -> {
+                val candidates = root.optJSONArray("candidates")
+                val first = candidates?.optJSONObject(0)
+                val finishReason = if (first != null && !first.isNull("finishReason")) {
+                    first.optString("finishReason", "")
+                } else ""
+                val parts = first?.optJSONObject("content")?.optJSONArray("parts")
+                val text = buildString {
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val p = parts.optJSONObject(i) ?: continue
+                            if (p.optBoolean("thought", false)) continue
+                            val t = if (p.isNull("text")) "" else p.optString("text", "")
+                            if (t.isNotEmpty()) append(t)
+                        }
+                    }
+                }
+                val usage = root.optJSONObject("usageMetadata")
+                val totalPrompt = usage?.optInt("promptTokenCount", 0) ?: 0
+                val cached = usage?.optInt("cachedContentTokenCount", 0) ?: 0
+                val output = usage?.optInt("candidatesTokenCount", 0) ?: 0
+                StreamChunkDelta(
+                    deltaText = text,
+                    finishReason = finishReason,
+                    uncachedIn = (totalPrompt - cached).coerceAtLeast(0),
+                    cachedIn = cached.coerceAtLeast(0),
+                    output = output.coerceAtLeast(0)
+                )
+            }
+            AiProviderType.DEEPSEEK, AiProviderType.CUSTOM -> {
+                val choices = root.optJSONArray("choices")
+                val first = choices?.optJSONObject(0)
+                val finishReason = if (first != null && !first.isNull("finish_reason")) {
+                    first.optString("finish_reason", "")
+                } else ""
+                val delta = first?.optJSONObject("delta")
+                val text = if (delta != null && delta.has("content") && !delta.isNull("content")) {
+                    delta.optString("content", "")
+                } else ""
+                val usage = root.optJSONObject("usage")
+                val promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0
+                val cachedDetails = usage?.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0) ?: 0
+                val deepSeekHit = usage?.optInt("prompt_cache_hit_tokens", 0) ?: 0
+                val cached = maxOf(cachedDetails, deepSeekHit).coerceAtLeast(0)
+                val deepSeekMiss = usage?.optInt("prompt_cache_miss_tokens", -1) ?: -1
+                val uncached = if (deepSeekMiss >= 0) deepSeekMiss else (promptTokens - cached).coerceAtLeast(0)
+                val completionTokens = usage?.optInt("completion_tokens", 0) ?: 0
+                StreamChunkDelta(
+                    deltaText = text,
+                    finishReason = finishReason,
+                    uncachedIn = uncached,
+                    cachedIn = cached,
+                    output = completionTokens.coerceAtLeast(0)
+                )
+            }
+        }
+    }
+
     private fun buildProviderPayload(
         settings: AiAssistantSettings,
         model: String,
         payload: AiPromptPayload,
         userPromptText: String,
         maxTokensLimit: Int,
-        geminiDisableThinking: Boolean
+        geminiDisableThinking: Boolean,
+        stream: Boolean = false
     ): JSONObject = when (settings.providerType) {
         AiProviderType.GEMINI -> buildGeminiRequestBody(
             systemPrompt = payload.systemPrompt,
@@ -353,7 +603,9 @@ class AiAssistantClient : AiProvider {
             temperature = 0.3,
             maxTokens = maxTokensLimit,
             extraRequestJson = settings.extraRequestJson,
-            disableThinking = settings.providerType == AiProviderType.DEEPSEEK
+            disableThinking = settings.providerType == AiProviderType.DEEPSEEK,
+            stream = stream,
+            includeStreamUsage = settings.providerType == AiProviderType.DEEPSEEK
         )
     }
 
@@ -415,11 +667,16 @@ class AiAssistantClient : AiProvider {
             } else {
                 HttpCallOutcome.HttpError(code, body)
             }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            throw kotlinx.coroutines.CancellationException("Request cancelled")
         } catch (_: SocketTimeoutException) {
             HttpCallOutcome.NetworkError("Tiempo de espera agotado al contactar al proveedor.", isTimeout = true)
         } catch (_: UnknownHostException) {
             HttpCallOutcome.NetworkError("Sin conexión a Internet o DNS no disponible.")
         } catch (e: IOException) {
+            if (coroutineContext[Job]?.isActive == false) {
+                throw kotlinx.coroutines.CancellationException("Request cancelled during IO")
+            }
             HttpCallOutcome.NetworkError(e.message ?: "Error de red al conectar con el proveedor.")
         } finally {
             cancelHandle?.dispose()
@@ -448,7 +705,9 @@ class AiAssistantClient : AiProvider {
             temperature: Double,
             maxTokens: Int,
             extraRequestJson: String,
-            disableThinking: Boolean = false
+            disableThinking: Boolean = false,
+            stream: Boolean = false,
+            includeStreamUsage: Boolean = false
         ): JSONObject {
             val messages = JSONArray().apply {
                 put(JSONObject().apply {
@@ -474,10 +733,13 @@ class AiAssistantClient : AiProvider {
                     put("thinking", JSONObject().put("type", "disabled"))
                 }
                 put("response_format", JSONObject().put("type", "json_object"))
-                put("stream", false)
+                put("stream", stream)
+                if (stream && includeStreamUsage) {
+                    put("stream_options", JSONObject().put("include_usage", true))
+                }
                 put("temperature", temperature)
                 put("max_tokens", maxTokens.coerceIn(1, 8192))
-                mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("stream", "messages", "model"))
+                mergeExtraJsonSafely(this, extraRequestJson, blockedKeys = setOf("stream", "stream_options", "messages", "model"))
             }
         }
 

@@ -4,8 +4,17 @@ package com.example.terminal
 import com.example.experience.CapabilityIds
 import com.example.experience.ExperienceMode
 import com.example.model.AiCatalogDetailMode
+import com.example.model.AiChatAppearance
+import com.example.model.AiChatBackgroundType
+import com.example.model.AiChatStyle
+import com.example.model.AiChatThemePalette
+import com.example.model.AiProcessDisplayMode
 import com.example.model.AiProviderType
+import com.example.model.AiTypingSpeed
 import com.example.model.AiUsageStats
+import com.example.model.AppThemeMode
+import com.example.model.BuiltInAiChatPresets
+import com.example.ui.theme.AiChatColorUtils
 import java.util.Locale
 
 /**
@@ -22,6 +31,10 @@ import java.util.Locale
  * - ai usage
  * - ai catalog rebuild | status | export
  * - ai orb on | off
+ * - ai theme preset <nombre> | bg|user|ai|accent <#HEX> | style modern|bubbles|compact | reset
+ * - ai typing fast|normal|slow|instant
+ * - ai steps none|current|full
+ * - ai name <texto>
  * - ai log [clear]
  */
 object AiTerminalCommand {
@@ -33,14 +46,15 @@ object AiTerminalCommand {
     private class AiCommand : TerminalCommand {
         override val name = "ai"
         override val syntax =
-            "ai <status|on|off|ask <texto>|key set|key clear|test|provider <deepseek|gemini|custom>|model <id>|context [compact|songs]|clear|usage|catalog <rebuild|status|export>|orb <on|off>|log [clear]>"
+            "ai <status|on|off|ask <texto>|key set|key clear|test|provider <deepseek|gemini|custom>|model <id>|context [compact|songs]|clear|usage|catalog <rebuild|status|export>|orb <on|off>|theme <preset|bg|user|ai|accent|style|reset>|typing <fast|normal|slow|instant>|steps <none|current|full>|name <texto>|log [clear]>"
         override val description =
-            "Controla el Asistente IA conversacional (BETA) con tu propia clave API sin guardar secretos en el historial."
+            "Controla el Asistente IA conversacional (BETA), su apariencia del chat y su clave API sin guardar secretos en el historial."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf(
                 "status", "on", "off", "ask", "key", "test", "provider",
-                "model", "context", "clear", "usage", "catalog", "orb", "log"
+                "model", "context", "clear", "usage", "catalog", "orb",
+                "theme", "typing", "steps", "name", "log"
             ).filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "key" -> listOf("set", "clear").filter { it.startsWith(args[1].lowercase()) }
@@ -48,7 +62,20 @@ object AiTerminalCommand {
                 "context" -> listOf("compact", "songs").filter { it.startsWith(args[1].lowercase()) }
                 "catalog" -> listOf("rebuild", "status", "export").filter { it.startsWith(args[1].lowercase()) }
                 "orb" -> listOf("on", "off").filter { it.startsWith(args[1].lowercase()) }
+                "theme" -> listOf("preset", "bg", "user", "ai", "accent", "style", "reset")
+                    .filter { it.startsWith(args[1].lowercase()) }
+                "typing" -> listOf("fast", "normal", "slow", "instant").filter { it.startsWith(args[1].lowercase()) }
+                "steps" -> listOf("none", "current", "full").filter { it.startsWith(args[1].lowercase()) }
                 "log" -> listOf("clear").filter { it.startsWith(args[1].lowercase()) }
+                else -> emptyList()
+            }
+            3 -> when (args[0].lowercase()) {
+                "theme" -> when (args[1].lowercase()) {
+                    "preset" -> BuiltInAiChatPresets.all.map { it.name.lowercase(Locale.ROOT) }
+                        .filter { it.startsWith(args[2].lowercase()) }
+                    "style" -> listOf("modern", "bubbles", "compact").filter { it.startsWith(args[2].lowercase()) }
+                    else -> emptyList()
+                }
                 else -> emptyList()
             }
             else -> emptyList()
@@ -85,6 +112,8 @@ object AiTerminalCommand {
                         buildString {
                             appendLine("=== Asistente IA (BETA • BYOK) ===")
                             appendLine("Asistente: ${if (s.enabled) "ON" else "OFF"} | Red: ${if (s.networkEnabled) "ON" else "OFF"} | Consentimiento: ${if (s.consentAccepted) "Aceptado" else "Pendiente"}")
+                            appendLine("Nombre chat: ${s.assistantName} | Estilo: ${s.chatStyle.label} | Procesos: ${s.processDisplayMode.label} | Escritura: ${s.typingSpeed.label}")
+                            appendLine("Apariencia chat: ${s.appearance.activePresetName} (seguir tema: ${if (s.appearance.followAppTheme) "Sí" else "No"}) | Streaming BETA: ${if (s.streamingEnabled) "ON" else "OFF"}")
                             appendLine("Proveedor: ${s.providerType.displayName} | Modelo: ${s.activeModel().ifBlank { "(sin definir)" }}")
                             appendLine("Endpoint HTTPS: ${s.resolvedHttpsEndpoint() ?: "(sin definir)"}")
                             appendLine("Clave API: ${cred.maskedLabel} (${cred.encryptionMethod})")
@@ -283,6 +312,122 @@ object AiTerminalCommand {
                         }
                         else -> CommandResult("Uso: ai orb <on|off>", isError = true)
                     }
+                }
+
+                "theme" -> {
+                    val themeSub = args.getOrNull(1)?.lowercase()
+                        ?: return CommandResult(
+                            "Uso: ai theme <preset <nombre>|bg <#HEX>|user <#HEX>|ai <#HEX>|accent <#HEX>|style <modern|bubbles|compact>|reset>",
+                            isError = true
+                        )
+                    when (themeSub) {
+                        "preset" -> {
+                            val presetQuery = args.drop(2).joinToString(" ").trim()
+                            if (presetQuery.isBlank()) {
+                                val available = BuiltInAiChatPresets.all.joinToString(", ") { it.name }
+                                return CommandResult("Uso: ai theme preset <nombre>. Disponibles: $available", isError = true)
+                            }
+                            val current = repo.getCurrentSettings()
+                            val found = BuiltInAiChatPresets.findByName(presetQuery, current.appearance.customPresets)
+                                ?: return CommandResult("Preset '$presetQuery' no encontrado.", isError = true)
+                            repo.updateSettings { s ->
+                                s.copy(appearance = BuiltInAiChatPresets.applyPreset(s.appearance, found))
+                            }
+                            CommandResult("Apariencia del chat cambiada al preset '${found.name}'.")
+                        }
+                        "style" -> {
+                            val styleArg = args.getOrNull(2)?.lowercase()
+                                ?: return CommandResult("Uso: ai theme style <modern|bubbles|compact>", isError = true)
+                            val target = when (styleArg) {
+                                "modern", "moderno" -> AiChatStyle.MODERN
+                                "bubbles", "burbujas" -> AiChatStyle.BUBBLES
+                                "compact", "compacto" -> AiChatStyle.COMPACT
+                                else -> return CommandResult("Estilo inválido '$styleArg'. Usa modern, bubbles o compact.", isError = true)
+                            }
+                            repo.updateSettings { it.copy(chatStyle = target) }
+                            CommandResult("Estilo del chat cambiado a ${target.label}.")
+                        }
+                        "reset" -> {
+                            repo.updateSettings {
+                                it.copy(
+                                    chatStyle = AiChatStyle.MODERN,
+                                    appearance = AiChatAppearance(customPresets = it.appearance.customPresets)
+                                )
+                            }
+                            CommandResult("Apariencia del chat restablecida a 'Seguir tema' y estilo Moderno.")
+                        }
+                        "bg", "user", "ai", "accent" -> {
+                            val rawHex = args.getOrNull(2)
+                                ?: return CommandResult("Uso: ai theme $themeSub <#HEX>", isError = true)
+                            val parsed = AiChatColorUtils.parseHexColorOrNull(rawHex)
+                                ?: return CommandResult("Color HEX inválido '$rawHex'. Usa formato #RRGGBB.", isError = true)
+                            val hex = AiChatColorUtils.colorToHex(parsed)
+                            val appThemeMode = ctx.settingsRepository.getCurrentSettings().themeMode
+                            val updatePalettes: (AiChatAppearance) -> AiChatAppearance = { app ->
+                                val transform: (AiChatThemePalette) -> AiChatThemePalette = { pal ->
+                                    when (themeSub) {
+                                        "bg" -> pal.copy(backgroundType = AiChatBackgroundType.SOLID, bgHex = hex)
+                                        "user" -> pal.copy(userBubbleHex = hex)
+                                        "ai" -> pal.copy(aiTextHex = hex)
+                                        else -> pal.copy(accentHex = hex)
+                                    }
+                                }
+                                when (appThemeMode) {
+                                    AppThemeMode.LIGHT -> app.withPalette(isDark = false, transform = transform)
+                                    AppThemeMode.DARK, AppThemeMode.AMOLED -> app.withPalette(isDark = true, transform = transform)
+                                    AppThemeMode.AUTO -> app.copy(
+                                        followAppTheme = false,
+                                        lightPalette = transform(app.lightPalette).normalized(false),
+                                        darkPalette = transform(app.darkPalette).normalized(true),
+                                        activePresetName = "Personalizado"
+                                    )
+                                }
+                            }
+                            repo.updateSettings { s -> s.copy(appearance = updatePalettes(s.appearance)) }
+                            CommandResult("Color '$themeSub' del chat actualizado a $hex.")
+                        }
+                        else -> CommandResult(
+                            "Subcomando 'ai theme' inválido '$themeSub'. Usa preset, bg, user, ai, accent, style o reset.",
+                            isError = true
+                        )
+                    }
+                }
+
+                "typing" -> {
+                    val speedArg = args.getOrNull(1)?.lowercase()
+                        ?: return CommandResult("Uso: ai typing <fast|normal|slow|instant>", isError = true)
+                    val speed = when (speedArg) {
+                        "fast", "rapida", "rápida" -> AiTypingSpeed.FAST
+                        "normal" -> AiTypingSpeed.NORMAL
+                        "slow", "lenta" -> AiTypingSpeed.SLOW
+                        "instant", "instantanea", "instantánea", "off" -> AiTypingSpeed.INSTANT
+                        else -> return CommandResult("Velocidad inválida '$speedArg'. Usa fast, normal, slow o instant.", isError = true)
+                    }
+                    repo.updateSettings { it.copy(typingSpeed = speed) }
+                    CommandResult("Velocidad de escritura del chat: ${speed.label}.")
+                }
+
+                "steps" -> {
+                    val modeArg = args.getOrNull(1)?.lowercase()
+                        ?: return CommandResult("Uso: ai steps <none|current|full>", isError = true)
+                    val mode = when (modeArg) {
+                        "none", "ninguno", "off" -> AiProcessDisplayMode.NONE
+                        "current", "actual" -> AiProcessDisplayMode.CURRENT_ONLY
+                        "full", "completa" -> AiProcessDisplayMode.FULL_LIST
+                        else -> return CommandResult("Modo inválido '$modeArg'. Usa none, current o full.", isError = true)
+                    }
+                    repo.updateSettings { it.copy(processDisplayMode = mode) }
+                    CommandResult("Visualización de procesos del chat: ${mode.label}.")
+                }
+
+                "name" -> {
+                    val nextName = args.drop(1).joinToString(" ").trim()
+                    if (nextName.isBlank()) {
+                        return CommandResult("Uso: ai name <texto>", isError = true)
+                    }
+                    val safeName = nextName.take(32)
+                    repo.updateSettings { it.copy(assistantName = safeName) }
+                    CommandResult("Nombre del asistente actualizado a '$safeName'.")
                 }
 
                 "log" -> {

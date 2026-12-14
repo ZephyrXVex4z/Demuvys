@@ -43,6 +43,7 @@ import com.example.logging.ZephyrLogManager
 import com.example.model.AccentMode
 import com.example.model.AiAssistantSettings
 import com.example.model.AiCatalogStatus
+import com.example.model.AiChatAppearanceCodec
 import com.example.model.AiCredentialStatus
 import com.example.model.AiPricingConfig
 import com.example.model.AiProviderTestResult
@@ -2028,5 +2029,45 @@ class SettingsViewModel(
 
     fun clearAiFeedback() {
         _aiFeedback.value = null
+    }
+
+    fun exportAiChatAppearanceToUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val appearance = settingsRepository.getCurrentSettings().aiAssistant.appearance
+                val json = AiChatAppearanceCodec.encodePackage(appearance)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error("No se pudo abrir el archivo de destino.")
+                }
+            }.onSuccess {
+                _aiFeedback.value = "Tema del chat exportado en JSON."
+            }.onFailure { err ->
+                _aiFeedback.value = err.message ?: "No se pudo exportar la apariencia del chat."
+            }
+        }
+    }
+
+    fun importAiChatAppearanceFromUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }.orEmpty()
+                }
+                AiChatAppearanceCodec.decodePackage(raw)
+                    ?: error("Archivo JSON de apariencia del chat inválido.")
+            }.onSuccess { imported ->
+                settingsRepository.updateAiAssistantSettings { cur ->
+                    cur.copy(appearance = imported)
+                }
+                _aiFeedback.value = "Tema del chat importado correctamente."
+            }.onFailure { err ->
+                _aiFeedback.value = err.message ?: "No se pudo importar la apariencia del chat."
+            }
+        }
     }
 }

@@ -189,6 +189,7 @@ fun SettingsScreen(
     var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
     var showHearingProtectionPage by rememberSaveable { mutableStateOf(false) }
     var showThinkingOrbsGalleryPage by rememberSaveable { mutableStateOf(false) }
+    var showAiChatAppearancePage by rememberSaveable { mutableStateOf(false) }
     var aboutSubPage by rememberSaveable { mutableStateOf(AboutSubPage.NONE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
@@ -225,6 +226,7 @@ fun SettingsScreen(
             showLyricsProvidersPage = false
             showHearingProtectionPage = false
             showThinkingOrbsGalleryPage = false
+            showAiChatAppearancePage = false
             aboutSubPage = AboutSubPage.NONE
         }
         onInitialCategoryConsumed()
@@ -241,6 +243,7 @@ fun SettingsScreen(
             showLyricsProvidersPage = false
             showHearingProtectionPage = false
             showThinkingOrbsGalleryPage = false
+            showAiChatAppearancePage = false
             aboutSubPage = AboutSubPage.NONE
         } else {
             if (activeCategory != SettingsCategory.LIBRARY) {
@@ -254,6 +257,9 @@ fun SettingsScreen(
             }
             if (activeCategory != SettingsCategory.BETA_LAB) {
                 showThinkingOrbsGalleryPage = false
+            }
+            if (activeCategory != SettingsCategory.SERVICES) {
+                showAiChatAppearancePage = false
             }
             if (activeCategory != SettingsCategory.ABOUT) {
                 aboutSubPage = AboutSubPage.NONE
@@ -272,6 +278,7 @@ fun SettingsScreen(
             showLyricsProvidersPage ||
             showHearingProtectionPage ||
             showThinkingOrbsGalleryPage ||
+            showAiChatAppearancePage ||
             aboutSubPage != AboutSubPage.NONE ||
             activeCategory != null
     ) { progressFlow ->
@@ -285,6 +292,7 @@ fun SettingsScreen(
                 showLyricsProvidersPage -> showLyricsProvidersPage = false
                 showHearingProtectionPage -> showHearingProtectionPage = false
                 showThinkingOrbsGalleryPage -> showThinkingOrbsGalleryPage = false
+                showAiChatAppearancePage -> showAiChatAppearancePage = false
                 aboutSubPage != AboutSubPage.NONE -> aboutSubPage = AboutSubPage.NONE
                 else -> activeCategoryId = null
             }
@@ -397,6 +405,7 @@ fun SettingsScreen(
             lyricsProviders = showLyricsProvidersPage && activeCategory == SettingsCategory.LYRICS,
             hearingProtection = showHearingProtectionPage && activeCategory == SettingsCategory.AUDIO_EQ,
             thinkingOrbsGallery = showThinkingOrbsGalleryPage && activeCategory == SettingsCategory.BETA_LAB,
+            aiChatAppearance = showAiChatAppearancePage && activeCategory == SettingsCategory.SERVICES,
             aboutPage = if (activeCategory == SettingsCategory.ABOUT) aboutSubPage else AboutSubPage.NONE
         ),
         transitionSpec = {
@@ -409,6 +418,7 @@ fun SettingsScreen(
                         (!initialState.lyricsProviders && targetState.lyricsProviders) ||
                         (!initialState.hearingProtection && targetState.hearingProtection) ||
                         (!initialState.thinkingOrbsGallery && targetState.thinkingOrbsGallery) ||
+                        (!initialState.aiChatAppearance && targetState.aiChatAppearance) ||
                         (initialState.aboutPage == AboutSubPage.NONE && targetState.aboutPage != AboutSubPage.NONE)
                     if (forward) {
                         (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))) togetherWith
@@ -422,7 +432,14 @@ fun SettingsScreen(
         },
         label = "settings_navigation",
         modifier = modifier.fillMaxSize()
-    ) { (selectedCategory, showingHiddenSongs, showingLyricsProviders, showingHearingProtection, showingThinkingOrbsGallery, activeAboutPage) ->
+    ) { navState ->
+        val selectedCategory = navState.category
+        val showingHiddenSongs = navState.hiddenSongs
+        val showingLyricsProviders = navState.lyricsProviders
+        val showingHearingProtection = navState.hearingProtection
+        val showingThinkingOrbsGallery = navState.thinkingOrbsGallery
+        val showingAiChatAppearance = navState.aiChatAppearance
+        val activeAboutPage = navState.aboutPage
         if (selectedCategory == null) {
             val filteredCategories = remember(
                 searchQuery,
@@ -640,6 +657,21 @@ fun SettingsScreen(
                         }
                     }
             )
+        } else if (showingAiChatAppearance && selectedCategory == SettingsCategory.SERVICES) {
+            AiChatAppearanceScreen(
+                settings = settings,
+                currentSongUri = playbackMeta.currentSong?.uri,
+                settingsViewModel = settingsViewModel,
+                onBack = { showAiChatAppearancePage = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (backPreviewProgress > 0f && animLevel != AnimationLevel.OFF) {
+                            translationX = backPreviewProgress * 72f
+                            alpha = (1f - backPreviewProgress * 0.25f).coerceIn(0.65f, 1f)
+                        }
+                    }
+            )
         } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.PROPRIETARY_LICENSE) {
             MuZicBitLicenseSubscreen(
                 onBack = { aboutSubPage = AboutSubPage.NONE },
@@ -827,7 +859,8 @@ fun SettingsScreen(
                             if (canAiAssistant) {
                                 AiAssistantSettingsSubscreen(
                                     settings = settings,
-                                    settingsViewModel = settingsViewModel
+                                    settingsViewModel = settingsViewModel,
+                                    onOpenChatAppearance = { showAiChatAppearancePage = true }
                                 )
                             }
                             if (canLastFm) {
@@ -1187,5 +1220,6 @@ private data class SettingsNavState(
     val lyricsProviders: Boolean,
     val hearingProtection: Boolean,
     val thinkingOrbsGallery: Boolean,
+    val aiChatAppearance: Boolean,
     val aboutPage: AboutSubPage
 )

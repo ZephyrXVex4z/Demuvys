@@ -112,6 +112,14 @@ enum class FontZone(
         defaultFontId = FontIds.JETBRAINS_MONO,
         defaultFontName = "JetBrains Mono",
         defaultWeight = 500
+    ),
+    AI_CHAT(
+        key = "ai_chat",
+        label = "Chat IA",
+        description = "Mensajes y respuestas del Asistente IA",
+        defaultFontId = FontIds.SYSTEM_DEFAULT,
+        defaultFontName = "Fuente del sistema",
+        defaultWeight = 400
     );
 
     companion object {
@@ -123,6 +131,7 @@ enum class FontZone(
             "lyrics", "letras", "lrc" -> LYRICS
             "terminal", "console", "consola", "zx" -> TERMINAL
             "numbers", "numeros", "números", "time", "tiempos", "tabular" -> NUMBERS
+            "ai_chat", "aichat", "chat_ia", "chatia", "chat", "assistant", "asistente" -> AI_CHAT
             else -> null
         }
     }

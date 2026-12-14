@@ -481,9 +481,19 @@ class ThinkingOrbsTest {
         val settingsRepo: SettingsRepository = koin.get()
         val aiRepo: AiAssistantRepository = koin.get()
         val aiViewModel: AiAssistantViewModel = koin.get()
+        val previousAiSettings = runBlocking { settingsRepo.getCurrentSettings().aiAssistant }
 
         runBlocking {
             settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.OFF)
+            aiRepo.saveApiKey("sk-test-valid-1234")
+            settingsRepo.updateAiAssistantSettings {
+                it.copy(
+                    enabled = true,
+                    networkEnabled = true,
+                    consentAccepted = true,
+                    orbEnabled = true
+                )
+            }
             aiRepo.clearChatHistory()
             aiRepo.cancelActiveRequest()
         }
@@ -506,6 +516,8 @@ class ThinkingOrbsTest {
             assertNull(aiRepo.orbState.value)
         } finally {
             runBlocking {
+                aiRepo.clearApiKey()
+                settingsRepo.updateAiAssistantSettings { previousAiSettings }
                 settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.NORMAL)
             }
         }

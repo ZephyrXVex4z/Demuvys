@@ -20,6 +20,7 @@ import com.example.model.AiDisambiguationCandidate
 import com.example.model.AiExecutionReceipt
 import com.example.model.AiInLibraryRecommendation
 import com.example.model.AiPendingPlaylistConfirmation
+import com.example.model.AiProcessStep
 import com.example.model.AiProviderTestResult
 import com.example.model.AiQueueSnapshot
 import com.example.model.AiUsageStats
@@ -84,6 +85,12 @@ class AiAssistantRepository(
     private val _orbLabel = MutableStateFlow<String?>(null)
     val orbLabel: StateFlow<String?> = _orbLabel.asStateFlow()
 
+    private val _processSteps = MutableStateFlow<List<AiProcessStep>>(emptyList())
+    val processSteps: StateFlow<List<AiProcessStep>> = _processSteps.asStateFlow()
+
+    private val _streamingPreviewText = MutableStateFlow<String?>(null)
+    val streamingPreviewText: StateFlow<String?> = _streamingPreviewText.asStateFlow()
+
     private val _isTestingConnection = MutableStateFlow(false)
     val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
 
@@ -98,6 +105,8 @@ class AiAssistantRepository(
 
     private val diagnosticLock = Any()
     private val diagnosticLogs = ArrayDeque<String>(MAX_DIAG_LOGS)
+    private val stepLock = Any()
+    private var turnStartedAtMs: Long = 0L
 
     private var activeQueryJob: Job? = null
     private var testConnectionJob: Job? = null
@@ -279,30 +288,91 @@ class AiAssistantRepository(
         return reply
     }
 
+    fun regenerateLastResponse() {
+        if (_isBusy.value) return
+        val currentMessages = _messages.value
+        val lastAssistantIndex = currentMessages.indexOfLast { it.role == AiChatRole.ASSISTANT }
+        if (lastAssistantIndex < 0) return
+        val precedingUser = currentMessages.take(lastAssistantIndex).lastOrNull { it.role == AiChatRole.USER }
+        val prompt = precedingUser?.text?.trim()
+            ?: currentMessages[lastAssistantIndex].retryPromptText?.trim()
+            ?: return
+        if (prompt.isEmpty()) return
+
+        activeQueryJob?.cancel()
+        settleOrbJob?.cancel()
+
+        logDiagnostic("REGENERATE", "Regenerando última respuesta (${prompt.split(' ').size} palabras)")
+
+        activeQueryJob = scope.launch {
+            val targetId = currentMessages[lastAssistantIndex].id
+            _messages.update { list -> list.filterNot { it.id == targetId } }
+            persistChatHistory()
+
+            val result = executeQueryInternal(prompt)
+            appendAndPersistMessage(result)
+        }
+    }
+
     fun cancelActiveRequest() {
+        val wasActive = _isBusy.value || activeQueryJob?.isActive == true
+        val pendingQuery = lastActiveQueryText?.takeIf { it.isNotBlank() }
+        val (steps, totalMs) = completeProcessSteps()
+        val partialPreview = _streamingPreviewText.value?.trim()?.takeIf { it.isNotEmpty() }
+
         activeQueryJob?.cancel()
         activeQueryJob = null
+        settleOrbJob?.cancel()
+        settleOrbJob = null
         lastActiveQueryText = null
         _isBusy.value = false
         _orbState.value = null
         _orbLabel.value = null
+        _streamingPreviewText.value = null
+
+        if (wasActive) {
+            logDiagnostic("QUERY_CANCELLED", "Cancelada por el usuario")
+            scope.launch {
+                val cancelledText = if (partialPreview != null) {
+                    "$partialPreview\n\nRespuesta detenida"
+                } else {
+                    "Respuesta detenida"
+                }
+                appendAndPersistMessage(
+                    AiChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = AiChatRole.ASSISTANT,
+                        text = cancelledText,
+                        isError = false,
+                        wasCancelled = true,
+                        retryPromptText = pendingQuery,
+                        processSteps = steps,
+                        processTotalDurationMs = totalMs
+                    )
+                )
+            }
+        }
     }
 
     fun handleQueryTimeout() {
         if (!_isBusy.value) return
         val pendingQuery = lastActiveQueryText?.takeIf { it.isNotBlank() }
+        val (steps, totalMs) = completeProcessSteps()
         activeQueryJob?.cancel()
         activeQueryJob = null
         lastActiveQueryText = null
         _isBusy.value = false
         _orbState.value = null
         _orbLabel.value = null
+        _streamingPreviewText.value = null
         logDiagnostic("QUERY_TIMEOUT", "timeout=30s")
         scope.launch {
             appendAndPersistMessage(
                 errorReply(
                     text = "La solicitud tardó demasiado (30 s). Intenta de nuevo.",
-                    retryText = pendingQuery
+                    retryText = pendingQuery,
+                    processSteps = steps,
+                    processTotalDurationMs = totalMs
                 )
             )
         }
@@ -543,19 +613,18 @@ class AiAssistantRepository(
         }
 
         lastActiveQueryText = query
+        resetProcessSteps()
         _isBusy.value = true
         return try {
-            _orbState.value = OrbState.SOLVING
-            _orbLabel.value = "Preparando resumen del catálogo…"
+            beginStep(OrbState.SOLVING, "Analizando catálogo…")
             val catalog = catalogStore.ensureLoadedOrBuild()
 
-            _orbState.value = OrbState.SEARCHING
-            _orbLabel.value = "Buscando en tu biblioteca…"
+            beginStep(OrbState.SEARCHING, "Buscando en tu biblioteca…")
             val localMatches = AiLocalRetrieval.findLocalMatches(query, catalog, libraryRepository)
             logDiagnostic("LOCAL_RETRIEVAL", "matches=${localMatches.size} catalogSongs=${catalog.counts.songs}")
 
             val statsCtx = if (settings.shareListeningStats) loadListeningStatsContext() else null
-            val cleanHistory = _messages.value.filterNot { it.isError }.dropLastWhile {
+            val cleanHistory = _messages.value.filterNot { it.isError || it.wasCancelled }.dropLastWhile {
                 it.role == AiChatRole.USER && it.text == query
             }
             val payload = AiPromptContextBuilder.buildPayload(
@@ -567,8 +636,7 @@ class AiAssistantRepository(
                 localMatches = localMatches
             )
 
-            _orbState.value = OrbState.CONNECTING
-            _orbLabel.value = "Conectando…"
+            beginStep(OrbState.CONNECTING, "Conectando con ${settings.providerType.displayName}…")
 
             when (
                 val clientResult = client.completeWithProvider(
@@ -576,19 +644,28 @@ class AiAssistantRepository(
                     apiKey = apiKey,
                     payload = payload,
                     onAwaitingResponse = {
-                        _orbState.value = OrbState.COMPOSING
-                        _orbLabel.value = "Pensando…"
+                        beginStep(OrbState.COMPOSING, "Pensando…")
+                    },
+                    onStreamTextUpdate = { partial ->
+                        _streamingPreviewText.value = partial
                     }
                 )
             ) {
                 is AiClientResult.Failure -> {
+                    val (steps, totalMs) = completeProcessSteps()
+                    _streamingPreviewText.value = null
                     _orbState.value = null
                     _orbLabel.value = null
                     logDiagnostic(
                         "CLIENT_FAILURE",
                         "http=${clientResult.httpCode} ${clientResult.diagnosticDetail.ifBlank { clientResult.userMessage }}"
                     )
-                    errorReply(clientResult.userMessage, retryText = query)
+                    errorReply(
+                        text = clientResult.userMessage,
+                        retryText = query,
+                        processSteps = steps,
+                        processTotalDurationMs = totalMs
+                    )
                 }
                 is AiClientResult.Success -> {
                     val completion = clientResult.completion
@@ -607,9 +684,16 @@ class AiAssistantRepository(
                             "JSON_PARSE_ERROR",
                             "finishReason=${completion.finishReason} outTokens=${completion.outputTokens} chars=${completion.rawText.length}"
                         )
+                        val (steps, totalMs) = completeProcessSteps()
+                        _streamingPreviewText.value = null
                         _orbState.value = null
                         _orbLabel.value = null
-                        return errorReply(parsed.mensaje, retryText = query)
+                        return errorReply(
+                            text = parsed.mensaje,
+                            retryText = query,
+                            processSteps = steps,
+                            processTotalDurationMs = totalMs
+                        )
                     }
                     if (parsed.recoveredFromTruncation) {
                         logDiagnostic(
@@ -638,15 +722,17 @@ class AiAssistantRepository(
                     var extraNote = ""
 
                     if (action != null) {
-                        _orbState.value = when (action) {
+                        val actionOrb = when (action) {
                             is AiAction.CreateQueue, is AiAction.CreatePlaylist, is AiAction.AddToQueue, is AiAction.PlayNext ->
                                 OrbState.SHAPING
                             else -> OrbState.SEARCHING
                         }
-                        _orbLabel.value = when (_orbState.value) {
-                            OrbState.SHAPING -> "Armando la cola…"
-                            else -> "Buscando en tu biblioteca…"
+                        val actionLabel = if (actionOrb == OrbState.SHAPING) {
+                            "Armando la cola…"
+                        } else {
+                            "Ejecutando acción…"
                         }
+                        beginStep(actionOrb, actionLabel)
 
                         when (val execRes = actionExecutor.execute(action, catalog)) {
                             is AiActionExecutionResult.Executed -> {
@@ -673,7 +759,11 @@ class AiAssistantRepository(
                         logDiagnostic("ACTION_REJECTED", parsed.rejectedActionReason)
                     }
 
-                    triggerRespondingSettle()
+                    val (steps, totalMs) = completeProcessSteps()
+                    _streamingPreviewText.value = null
+                    _orbState.value = null
+                    _orbLabel.value = null
+
                     AiChatMessage(
                         id = UUID.randomUUID().toString(),
                         role = AiChatRole.ASSISTANT,
@@ -685,15 +775,21 @@ class AiAssistantRepository(
                         pendingPlaylist = pendingPlaylist,
                         proposedActionSummary = proposedActionSummary,
                         tokenSummary = tokenInfo,
-                        retryPromptText = if (parsed.recoveredFromTruncation) query else null
+                        retryPromptText = if (parsed.recoveredFromTruncation) query else null,
+                        processSteps = steps,
+                        processTotalDurationMs = totalMs
                     )
                 }
             }
         } catch (ce: CancellationException) {
+            completeProcessSteps()
+            _streamingPreviewText.value = null
             _orbState.value = null
             _orbLabel.value = null
             throw ce
         } catch (e: Exception) {
+            val (steps, totalMs) = completeProcessSteps()
+            _streamingPreviewText.value = null
             _orbState.value = null
             _orbLabel.value = null
             val errSummary = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
@@ -703,10 +799,64 @@ class AiAssistantRepository(
                 "EXECUTION_ERROR"
             }
             logDiagnostic(category, errSummary)
-            errorReply(e.message ?: "Error al procesar la consulta.", retryText = query)
+            errorReply(
+                text = e.message ?: "Error al procesar la consulta.",
+                retryText = query,
+                processSteps = steps,
+                processTotalDurationMs = totalMs
+            )
         } finally {
             lastActiveQueryText = null
+            _streamingPreviewText.value = null
             _isBusy.value = false
+        }
+    }
+
+    private fun resetProcessSteps() {
+        synchronized(stepLock) {
+            turnStartedAtMs = System.currentTimeMillis()
+            _processSteps.value = emptyList()
+        }
+        _streamingPreviewText.value = null
+    }
+
+    private fun beginStep(orbState: OrbState, label: String) {
+        synchronized(stepLock) {
+            val now = System.currentTimeMillis()
+            if (turnStartedAtMs == 0L) turnStartedAtMs = now
+            val current = _processSteps.value
+            val closed = current.mapIndexed { index, step ->
+                if (index == current.lastIndex && step.endedAtMs == null) {
+                    step.copy(endedAtMs = now)
+                } else {
+                    step
+                }
+            }
+            _processSteps.value = closed + AiProcessStep(
+                id = UUID.randomUUID().toString(),
+                label = label,
+                orbState = orbState,
+                startedAtMs = now
+            )
+        }
+        _orbState.value = orbState
+        _orbLabel.value = label
+    }
+
+    private fun completeProcessSteps(): Pair<List<AiProcessStep>, Long> {
+        return synchronized(stepLock) {
+            val now = System.currentTimeMillis()
+            val finalized = _processSteps.value.map { step ->
+                if (step.endedAtMs == null) step.copy(endedAtMs = now) else step
+            }
+            val totalMs = if (turnStartedAtMs > 0L) {
+                (now - turnStartedAtMs).coerceAtLeast(0L)
+            } else {
+                finalized.sumOf { it.durationMs(now) }
+            }
+            _processSteps.value = emptyList()
+            turnStartedAtMs = 0L
+            finalized to totalMs
         }
     }
 
@@ -752,13 +902,20 @@ class AiAssistantRepository(
         }
     }
 
-    private fun errorReply(text: String, retryText: String? = null): AiChatMessage =
+    private fun errorReply(
+        text: String,
+        retryText: String? = null,
+        processSteps: List<AiProcessStep> = emptyList(),
+        processTotalDurationMs: Long = 0L
+    ): AiChatMessage =
         AiChatMessage(
             id = UUID.randomUUID().toString(),
             role = AiChatRole.ASSISTANT,
             text = text,
             isError = true,
-            retryPromptText = retryText
+            retryPromptText = retryText,
+            processSteps = processSteps,
+            processTotalDurationMs = processTotalDurationMs
         )
 
     private suspend fun loadListeningStatsContext(): AiListeningStatsContext = withContext(Dispatchers.IO) {

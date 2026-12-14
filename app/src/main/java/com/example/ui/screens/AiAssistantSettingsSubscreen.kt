@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,8 +51,11 @@ import com.example.model.AI_GEMINI_FREE_TIER_NOTICE
 import com.example.model.AI_PRIVACY_WHAT_IS_NEVER_SENT
 import com.example.model.AI_PRIVACY_WHAT_IS_SENT
 import com.example.model.AiCatalogDetailMode
+import com.example.model.AiChatStyle
 import com.example.model.AiPricingConfig
+import com.example.model.AiProcessDisplayMode
 import com.example.model.AiProviderType
+import com.example.model.AiTypingSpeed
 import com.example.model.AppIcon
 import com.example.model.UserSettings
 import com.example.ui.orbs.OrbState
@@ -68,7 +72,8 @@ import kotlin.math.roundToInt
 @Composable
 internal fun AiAssistantSettingsSubscreen(
     settings: UserSettings,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    onOpenChatAppearance: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ai = settings.aiAssistant
@@ -82,6 +87,7 @@ internal fun AiAssistantSettingsSubscreen(
     val promptPreview by settingsViewModel.aiPromptPreview.collectAsStateWithLifecycle()
 
     var apiKeyInput by rememberSaveable { mutableStateOf("") }
+    var assistantNameInput by rememberSaveable(ai.assistantName) { mutableStateOf(ai.assistantName) }
     var modelInput by rememberSaveable(ai.providerType) { mutableStateOf(ai.activeModel()) }
     var customUrlInput by rememberSaveable(ai.customBaseUrl) { mutableStateOf(ai.customBaseUrl) }
     var extraJsonInput by rememberSaveable(ai.extraRequestJson) { mutableStateOf(ai.extraRequestJson) }
@@ -228,6 +234,144 @@ internal fun AiAssistantSettingsSubscreen(
                 Text("Borrar historial")
             }
         }
+    }
+
+    SettingsSectionCard(title = "Conversación, estilo y apariencia del chat") {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenChatAppearance)
+                .testTag("ai_open_chat_appearance_card")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+            ) {
+                AppVectorIcon(
+                    icon = AppIcon.PALETTE,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Apariencia del chat",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Preset: ${ai.appearance.activePresetName} • Estilo: ${ai.chatStyle.label} • Colores independientes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                AppVectorIcon(
+                    icon = AppIcon.CHEVRON_RIGHT,
+                    contentDescription = "Abrir Apariencia del chat"
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = assistantNameInput,
+                onValueChange = { assistantNameInput = it.take(32) },
+                label = { Text("Nombre del asistente") },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("ai_assistant_name_input")
+            )
+            OutlinedButton(
+                onClick = {
+                    val clean = assistantNameInput.trim().ifBlank { "Asistente" }
+                    assistantNameInput = clean
+                    settingsViewModel.updateAiAssistantSettings { it.copy(assistantName = clean) }
+                },
+                modifier = Modifier.testTag("ai_save_name_button")
+            ) {
+                Text("Aplicar")
+            }
+        }
+
+        Text(
+            text = "Estilo del chat",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiChatStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = ai.chatStyle == style,
+                    onClick = {
+                        settingsViewModel.updateAiAssistantSettings { it.copy(chatStyle = style) }
+                    },
+                    label = { Text(style.label) },
+                    modifier = Modifier.testTag("ai_settings_style_${style.key}")
+                )
+            }
+        }
+
+        Text(
+            text = "Mostrar procesos debajo del mensaje",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiProcessDisplayMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = ai.processDisplayMode == mode,
+                    onClick = {
+                        settingsViewModel.updateAiAssistantSettings { it.copy(processDisplayMode = mode) }
+                    },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("ai_settings_steps_${mode.key}")
+                )
+            }
+        }
+
+        Text(
+            text = "Velocidad de escritura",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiTypingSpeed.entries.forEach { speed ->
+                FilterChip(
+                    selected = ai.typingSpeed == speed,
+                    onClick = {
+                        settingsViewModel.updateAiAssistantSettings { it.copy(typingSpeed = speed) }
+                    },
+                    label = { Text(speed.label) },
+                    modifier = Modifier.testTag("ai_settings_typing_${speed.key}")
+                )
+            }
+        }
+
+        SettingSwitchRow(
+            title = "Respuesta en vivo (streaming BETA)",
+            subtitle = "Muestra palabras conforme llegan; si el proveedor falla vuelve al modo normal sin mostrar JSON.",
+            checked = ai.streamingEnabled,
+            modifier = Modifier.testTag("ai_streaming_switch"),
+            onCheckedChange = { enabled ->
+                settingsViewModel.updateAiAssistantSettings { it.copy(streamingEnabled = enabled) }
+            }
+        )
     }
 
     SettingsSectionCard(title = "Proveedor, modelo y clave API (BYOK)") {

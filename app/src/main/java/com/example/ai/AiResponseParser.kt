@@ -128,17 +128,127 @@ object AiResponseParser {
     }
 
     /**
-     * Extrae de forma tolerante el valor string de `"field": "..."` aunque la respuesta esté truncada antes de cerrar comillas.
+     * Extractor incremental tolerante del campo `"mensaje"` (o `"message"`) sobre JSON parcial o completo
+     * durante respuestas en streaming. Ignora claves anidadas y decodifica secuencias de escape.
+     * Devuelve `null` si todavía no empieza el campo `"mensaje"` o si el buffer no parece JSON.
      */
-    internal fun extractPartialJsonStringField(raw: String, fieldName: String): String? {
-        val keyPattern = Regex("\"${Regex.escape(fieldName)}\"\\s*:\\s*\"")
-        val match = keyPattern.find(raw) ?: return null
-        var i = match.range.last + 1
+    fun extractStreamingMensaje(rawPartialJson: String): String? {
+        if (rawPartialJson.isBlank()) return null
+        val startBrace = rawPartialJson.indexOf('{')
+        if (startBrace < 0) return null
+
+        var i = startBrace
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var currentStringStart = -1
+        var expectingValueForMensaje = false
+
+        while (i < rawPartialJson.length) {
+            val ch = rawPartialJson[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    val decoded = decodeJsonStringSlice(rawPartialJson, currentStringStart, i)
+                    inString = false
+                    if (depth == 1) {
+                        if (expectingValueForMensaje) {
+                            return decoded
+                        }
+                        if (decoded == "mensaje" || decoded == "message") {
+                            var j = i + 1
+                            while (j < rawPartialJson.length && rawPartialJson[j].isWhitespace()) j++
+                            if (j < rawPartialJson.length && rawPartialJson[j] == ':') {
+                                j++
+                                while (j < rawPartialJson.length && rawPartialJson[j].isWhitespace()) j++
+                                if (j < rawPartialJson.length && rawPartialJson[j] == '"') {
+                                    // Leemos el valor parcial o completo desde j + 1
+                                    return decodePartialJsonString(rawPartialJson, j + 1)
+                                }
+                                expectingValueForMensaje = true
+                            }
+                        }
+                    }
+                }
+            } else {
+                when (ch) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth <= 0) break
+                    }
+                    '"' -> {
+                        inString = true
+                        currentStringStart = i + 1
+                        if (expectingValueForMensaje && depth == 1) {
+                            return decodePartialJsonString(rawPartialJson, currentStringStart)
+                        }
+                    }
+                    ',', ':' -> {
+                        if (ch == ',') expectingValueForMensaje = false
+                    }
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    private fun decodeJsonStringSlice(raw: String, start: Int, endExclusive: Int): String {
+        val sb = StringBuilder(endExclusive - start)
+        var i = start
+        while (i < endExclusive) {
+            val ch = raw[i]
+            if (ch == '\\' && i + 1 < endExclusive) {
+                val next = raw[i + 1]
+                when (next) {
+                    '"', '\\', '/' -> {
+                        sb.append(next); i += 2
+                    }
+                    'n' -> {
+                        sb.append('\n'); i += 2
+                    }
+                    'r' -> i += 2
+                    't' -> {
+                        sb.append('\t'); i += 2
+                    }
+                    'b', 'f' -> i += 2
+                    'u' -> {
+                        if (i + 5 < endExclusive) {
+                            val code = raw.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                            } else {
+                                sb.append(ch)
+                                i++
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                    else -> {
+                        sb.append(next); i += 2
+                    }
+                }
+            } else {
+                sb.append(ch)
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun decodePartialJsonString(raw: String, startIndex: Int): String? {
+        var i = startIndex
         val out = StringBuilder()
         while (i < raw.length) {
             val ch = raw[i]
             if (ch == '"') {
-                return out.toString().trim().takeIf { it.isNotEmpty() }
+                return out.toString()
             }
             if (ch == '\\') {
                 if (i + 1 >= raw.length) break
@@ -152,23 +262,15 @@ object AiResponseParser {
                         out.append('\n')
                         i += 2
                     }
-                    'r' -> {
-                        i += 2
-                    }
+                    'r' -> i += 2
                     't' -> {
                         out.append('\t')
                         i += 2
                     }
-                    'b' -> {
-                        i += 2
-                    }
-                    'f' -> {
-                        i += 2
-                    }
+                    'b', 'f' -> i += 2
                     'u' -> {
                         if (i + 5 < raw.length) {
-                            val hex = raw.substring(i + 2, i + 6)
-                            val code = hex.toIntOrNull(16)
+                            val code = raw.substring(i + 2, i + 6).toIntOrNull(16)
                             if (code != null) {
                                 out.append(code.toChar())
                                 i += 6
@@ -189,8 +291,21 @@ object AiResponseParser {
                 i++
             }
         }
-        val clean = out.toString().trim()
-        return clean.takeIf { it.isNotEmpty() }
+        return out.toString().takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Extrae de forma tolerante el valor string de `"field": "..."` aunque la respuesta esté truncada antes de cerrar comillas.
+     */
+    internal fun extractPartialJsonStringField(raw: String, fieldName: String): String? {
+        if (fieldName == "mensaje" || fieldName == "message") {
+            val direct = extractStreamingMensaje(raw)?.trim()
+            if (!direct.isNullOrEmpty()) return direct
+        }
+        val keyPattern = Regex("\"${Regex.escape(fieldName)}\"\\s*:\\s*\"")
+        val match = keyPattern.find(raw) ?: return null
+        val decoded = decodePartialJsonString(raw, match.range.last + 1)?.trim()
+        return decoded?.takeIf { it.isNotEmpty() }
     }
 
     private fun parseWhitelistedAction(obj: JSONObject): Pair<AiAction?, String?> {

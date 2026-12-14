@@ -3,38 +3,30 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,19 +38,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,27 +64,30 @@ import com.example.model.AI_GEMINI_FREE_TIER_NOTICE
 import com.example.model.AI_PRIVACY_WHAT_IS_NEVER_SENT
 import com.example.model.AI_PRIVACY_WHAT_IS_SENT
 import com.example.model.AiAssistantSettings
-import com.example.model.AiCatalogStatus
-import com.example.model.AiChatMessage
 import com.example.model.AiChatRole
 import com.example.model.AiCredentialStatus
 import com.example.model.AiProviderTestResult
 import com.example.model.AiProviderType
 import com.example.model.AppIcon
+import com.example.model.AppThemeMode
 import com.example.ui.components.StabilityBadge
+import com.example.ui.icons.AppVectorIcon
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.OrbStatus
-import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.AiChatColorUtils
+import com.example.ui.theme.LocalAiChatColors
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.viewmodel.AiAssistantViewModel
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * Pantalla principal del Asistente IA conversacional (BETA • Tu propia clave API).
- * Integra consentimiento explícito, asistente 3 pasos BYOK, ThinkingOrb compartido,
- * acciones locales verificadas con deshacer/detener y chat persistido localmente.
+ * Usa su propia paleta independiente [LocalAiChatColors], ThinkingOrb integrado en el flujo
+ * de respuesta inferior ([AiTurnProgress]), pasos de proceso colapsables, Markdown ligero y
+ * soporte de acciones musicales locales verificadas.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiAssistantScreen(
     viewModel: AiAssistantViewModel,
@@ -104,6 +102,8 @@ fun AiAssistantScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val orbState by viewModel.orbState.collectAsStateWithLifecycle()
     val orbLabel by viewModel.orbLabel.collectAsStateWithLifecycle()
+    val processSteps by viewModel.processSteps.collectAsStateWithLifecycle()
+    val streamingPreviewText by viewModel.streamingPreviewText.collectAsStateWithLifecycle()
     val credStatus by viewModel.credentialStatus.collectAsStateWithLifecycle()
     val catalogStatus by viewModel.catalogStatus.collectAsStateWithLifecycle()
     val usageStats by viewModel.usageStats.collectAsStateWithLifecycle()
@@ -112,334 +112,415 @@ fun AiAssistantScreen(
     val promptPreview by viewModel.promptPreview.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isAmoled = settings.themeMode == AppThemeMode.AMOLED
+    val colorScheme = MaterialTheme.colorScheme
+    val chatColors = remember(ai.appearance, colorScheme, isDark, isAmoled) {
+        AiChatColorUtils.resolveAiChatColors(
+            appearance = ai.appearance,
+            appColorScheme = colorScheme,
+            isDark = isDark,
+            isAmoled = isAmoled
+        )
+    }
+
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val coroutineScope = rememberCoroutineScope()
     var inputText by rememberSaveable { mutableStateOf("") }
     var showWizardOverride by rememberSaveable { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var localBannerMessage by remember { mutableStateOf<String?>(null) }
 
-    val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    // Controla qué mensajes ya existían al abrir para no re-animar el historial cargado
+    var revealedMessageIds by remember {
+        mutableStateOf(messages.map { it.id }.toSet())
+    }
+    var hadLiveStreamingInTurn by remember { mutableStateOf(false) }
+    LaunchedEffect(streamingPreviewText) {
+        if (!streamingPreviewText.isNullOrBlank()) {
+            hadLiveStreamingInTurn = true
+        }
+    }
+    LaunchedEffect(messages.size, isBusy) {
+        if (!isBusy && hadLiveStreamingInTurn) {
+            val latestAssistant = messages.lastOrNull { it.role == AiChatRole.ASSISTANT }
+            if (latestAssistant != null) {
+                revealedMessageIds = revealedMessageIds + latestAssistant.id
+            }
+            hadLiveStreamingInTurn = false
         }
     }
 
-    val effectiveOrbState: OrbState? = when {
-        !ai.orbEnabled -> null
+    val listState = rememberLazyListState()
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            messages.isNotEmpty() && listState.canScrollForward && !isNearBottom
+        }
+    }
+
+    val showTurnProgress = isBusy || catalogStatus.building ||
+        (orbState != null && orbState != OrbState.BREATHING && orbState != OrbState.RESPONDING)
+    val effectiveTurnOrbState: OrbState? = when {
         orbState != null -> orbState
         catalogStatus.building -> OrbState.SOLVING
-        messages.isEmpty() && !playbackMeta.isPlaying && !isBusy -> OrbState.BREATHING
+        isBusy -> OrbState.COMPOSING
         else -> null
     }
-    val effectiveOrbLabel: String? = when (effectiveOrbState) {
-        OrbState.SOLVING -> orbLabel ?: "Preparando resumen del catálogo…"
-        OrbState.BREATHING -> "Listo para conversar"
-        OrbState.RESPONDING -> orbLabel ?: "Respondiendo…"
-        null -> null
-        else -> orbLabel ?: effectiveOrbState.labelEs
-    }
-    val effectiveOrbProgress: Float? = if (effectiveOrbState == OrbState.SOLVING && catalogStatus.building) {
+    val effectiveCatalogProgress: Float? = if (effectiveTurnOrbState == OrbState.SOLVING && catalogStatus.building) {
         catalogStatus.buildProgress
     } else {
         null
     }
-    val effectiveOrbTimeoutMs: Long = when (effectiveOrbState) {
-        null, OrbState.BREATHING, OrbState.RESPONDING -> 0L
-        else -> 30_000L
+
+    LaunchedEffect(messages.size, showTurnProgress, processSteps.size, streamingPreviewText) {
+        if (isNearBottom) {
+            val targetIdx = (messages.size + (if (showTurnProgress) 1 else 0) - 1).coerceAtLeast(0)
+            if (messages.isNotEmpty() || showTurnProgress) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
     }
 
     val needsSetupWizard = !credStatus.hasApiKey || !ai.enabled || !ai.networkEnabled || showWizardOverride
+    val lastAssistantId = remember(messages) {
+        messages.lastOrNull { it.role == AiChatRole.ASSISTANT }?.id
+    }
+    val lastUserId = remember(messages) {
+        messages.lastOrNull { it.role == AiChatRole.USER }?.id
+    }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(bottom = bottomOverlayPadding)
-    ) {
-        TopAppBar(
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Asistente",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    StabilityBadge(stability = FeatureStability.BETA)
-                }
-            },
-            navigationIcon = {
-                if (onOpenDrawer != null) {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("assistant_open_drawer_button")
-                    ) {
-                        AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
-                    }
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = { viewModel.loadPromptPreview(inputText) },
-                    modifier = Modifier.testTag("assistant_inspect_prompt_action")
-                ) {
-                    AppVectorIcon(AppIcon.INFO, contentDescription = "Ver exactamente lo que se enviará")
-                }
-                IconButton(
-                    onClick = { viewModel.clearChatHistory() },
-                    enabled = messages.isNotEmpty(),
-                    modifier = Modifier.testTag("assistant_clear_chat_button")
-                ) {
-                    AppVectorIcon(AppIcon.DELETE, contentDescription = "Borrar historial del chat")
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("assistant_settings_button")
-                ) {
-                    AppVectorIcon(AppIcon.SETTINGS, contentDescription = "Ajustes del Asistente IA")
-                }
-            },
-            windowInsets = WindowInsets(0),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        )
-
-        feedback?.let { msg ->
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { viewModel.clearFeedback() }) {
-                        Text("OK")
-                    }
-                }
-            }
-        }
-
-        // Franja de estado con OrbStatus + consumo/proveedor
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            shape = MaterialTheme.shapes.medium
+    CompositionLocalProvider(LocalAiChatColors provides chatColors) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(bottom = bottomOverlayPadding)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    if (effectiveOrbState != null) {
-                        OrbStatus(
-                            state = effectiveOrbState,
-                            label = effectiveOrbLabel,
-                            progress = effectiveOrbProgress,
-                            orbSize = 28.dp,
-                            active = true,
-                            timeoutMs = effectiveOrbTimeoutMs,
-                            onTimeout = { viewModel.onQueryOrbTimeout() },
-                            modifier = Modifier.testTag("assistant_thinking_orb")
-                        )
-                    } else {
-                        Text(
-                            text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    val usd = String.format(Locale.US, "%.4f", usageStats.monthlyEstimatedUsd)
-                    Text(
-                        text = "Hoy ${usageStats.dailyMessages}/${ai.dailyMessageLimit} • Mes ~\$$usd USD • Clave ${credStatus.maskedLabel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (needsSetupWizard && credStatus.hasApiKey) {
-                    TextButton(onClick = { showWizardOverride = false }) {
-                        Text("Ocultar")
-                    }
-                } else if (!needsSetupWizard) {
-                    TextButton(onClick = { showWizardOverride = true }) {
-                        Text("Configurar")
-                    }
-                }
-            }
-        }
+            AiChatBackgroundLayer(
+                chatColors = chatColors,
+                currentSongUri = playbackMeta.currentSong?.uri,
+                modifier = Modifier.fillMaxSize()
+            )
 
-        if (!ai.consentAccepted) {
-            AiConsentCard(
-                onAccept = { viewModel.acceptConsent() },
-                onInspect = { viewModel.loadPromptPreview() },
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        } else if (needsSetupWizard) {
-            AiByokSetupWizardCard(
-                ai = ai,
-                credStatus = credStatus,
-                isTesting = isTestingConnection,
-                testResult = lastTestResult,
-                onSaveProviderAndModel = { p, m, url -> viewModel.updateProviderEndpointAndModel(p, m, url) },
-                onSaveApiKey = { raw -> viewModel.saveApiKey(raw) },
-                onClearApiKey = { viewModel.clearApiKey() },
-                onTestConnection = { viewModel.testConnection() },
-                onTestTimeout = { viewModel.onTestConnectionOrbTimeout() },
-                onEnableAndActivate = {
-                    viewModel.enableAssistantAndNetwork()
-                    showWizardOverride = false
-                },
-                onInspectPrompt = { viewModel.loadPromptPreview() },
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        } else {
-            // Conversación + sugerencias rápidas
-            if (messages.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 20.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Pide música de tu biblioteca, crea colas o pide recomendaciones.",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxSize()
+                    .imePadding()
+            ) {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(
-                                "Pon rock tranquilo de mi biblioteca",
-                                "Recomiéndame un álbum de jazz que ya tenga",
-                                "Crea una cola relajante con 10 temas",
-                                "Activa aleatorio"
-                            ).forEach { suggestion ->
-                                AssistChip(
-                                    onClick = { viewModel.sendMessage(suggestion) },
-                                    label = { Text(suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                )
+                            Text(
+                                text = ai.assistantName,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            StabilityBadge(stability = FeatureStability.BETA)
+                        }
+                    },
+                    navigationIcon = {
+                        if (onOpenDrawer != null) {
+                            IconButton(
+                                onClick = onOpenDrawer,
+                                modifier = Modifier.testTag("assistant_open_drawer_button")
+                            ) {
+                                AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { viewModel.loadPromptPreview(inputText) },
+                            modifier = Modifier.testTag("assistant_inspect_prompt_action")
+                        ) {
+                            AppVectorIcon(AppIcon.INFO, contentDescription = "Ver exactamente lo que se enviará")
+                        }
+                        IconButton(
+                            onClick = { showClearConfirmDialog = true },
+                            enabled = messages.isNotEmpty(),
+                            modifier = Modifier.testTag("assistant_clear_chat_button")
+                        ) {
+                            AppVectorIcon(AppIcon.DELETE, contentDescription = "Nuevo chat / borrar historial")
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("assistant_settings_button")
+                        ) {
+                            AppVectorIcon(AppIcon.SETTINGS, contentDescription = "Ajustes del Asistente IA")
+                        }
+                    },
+                    windowInsets = WindowInsets(0),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = chatColors.bars,
+                        titleContentColor = chatColors.barsContent,
+                        navigationIconContentColor = chatColors.barsContent,
+                        actionIconContentColor = chatColors.barsContent
+                    )
+                )
+
+                val bannerText = localBannerMessage ?: feedback
+                bannerText?.let { msg ->
+                    Surface(
+                        color = chatColors.actionCard,
+                        border = BorderStroke(1.dp, chatColors.accent.copy(alpha = 0.45f)),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = chatColors.actionCardText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                localBannerMessage = null
+                                viewModel.clearFeedback()
+                            }) {
+                                Text("OK", color = chatColors.accent)
                             }
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+
+                // Franja superior compacta: solo proveedor, modelo, consumo y "Configurar" (sin orbe)
+                Surface(
+                    color = chatColors.bars.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, chatColors.divider),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .testTag("assistant_top_status_strip")
                 ) {
-                    items(items = messages, key = { it.id }) { msg ->
-                        AiChatMessageBubble(
-                            msg = msg,
-                            onUndo = { viewModel.undoLastAction(msg.id) },
-                            onStopPlayback = { viewModel.stopPlaybackNow() },
-                            onSelectDisambiguation = { candidate ->
-                                viewModel.selectDisambiguation(msg.id, candidate)
-                            },
-                            onConfirmPlaylist = { viewModel.confirmPendingPlaylist(msg.id) },
-                            onDismissPlaylist = { viewModel.dismissPendingPlaylist(msg.id) },
-                            onPlayRecommendation = { rec -> viewModel.playRecommendation(rec) },
-                            isBusy = isBusy,
-                            onRetry = { viewModel.retryMessage(msg.id) }
-                        )
-                    }
-                }
-            }
-
-            // Barra de entrada
-            Surface(
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = { Text("Ej. Pon Random Access Memories…") },
-                            singleLine = false,
-                            maxLines = 3,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    if (!isBusy && inputText.isNotBlank()) {
-                                        val toSend = inputText
-                                        inputText = ""
-                                        viewModel.sendMessage(toSend)
-                                    }
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_input_field")
-                        )
-
-                        if (isBusy) {
-                            FilledIconButton(
-                                onClick = { viewModel.cancelActiveRequest() },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("assistant_cancel_button")
-                            ) {
-                                AppVectorIcon(AppIcon.STOP, contentDescription = "Cancelar consulta")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${ai.providerType.displayName} • ${ai.activeModel().ifBlank { "sin modelo" }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = chatColors.barsContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val usd = String.format(Locale.US, "%.4f", usageStats.monthlyEstimatedUsd)
+                            Text(
+                                text = "Hoy ${usageStats.dailyMessages}/${ai.dailyMessageLimit} • Mes ~\$$usd USD • Clave ${credStatus.maskedLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = chatColors.aiSubtext,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (needsSetupWizard && credStatus.hasApiKey) {
+                            TextButton(onClick = { showWizardOverride = false }) {
+                                Text("Ocultar", color = chatColors.accent)
                             }
-                        } else {
-                            FilledIconButton(
-                                onClick = {
-                                    if (inputText.isNotBlank()) {
-                                        val toSend = inputText
-                                        inputText = ""
-                                        viewModel.sendMessage(toSend)
-                                    }
-                                },
-                                enabled = inputText.isNotBlank(),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("assistant_send_button")
-                            ) {
-                                AppVectorIcon(AppIcon.PLAY, contentDescription = "Enviar mensaje")
+                        } else if (!needsSetupWizard) {
+                            TextButton(onClick = { showWizardOverride = true }) {
+                                Text("Configurar", color = chatColors.accent)
                             }
                         }
                     }
                 }
+
+                if (!ai.consentAccepted) {
+                    AiConsentCard(
+                        onAccept = { viewModel.acceptConsent() },
+                        onInspect = { viewModel.loadPromptPreview() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                } else if (needsSetupWizard) {
+                    AiByokSetupWizardCard(
+                        ai = ai,
+                        credStatus = credStatus,
+                        isTesting = isTestingConnection,
+                        testResult = lastTestResult,
+                        onSaveProviderAndModel = { p, m, url -> viewModel.updateProviderEndpointAndModel(p, m, url) },
+                        onSaveApiKey = { raw -> viewModel.saveApiKey(raw) },
+                        onClearApiKey = { viewModel.clearApiKey() },
+                        onTestConnection = { viewModel.testConnection() },
+                        onTestTimeout = { viewModel.onTestConnectionOrbTimeout() },
+                        onEnableAndActivate = {
+                            viewModel.enableAssistantAndNetwork()
+                            showWizardOverride = false
+                        },
+                        onInspectPrompt = { viewModel.loadPromptPreview() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        if (messages.isEmpty() && !showTurnProgress) {
+                            AiEmptyChatHero(
+                                assistantName = ai.assistantName,
+                                orbEnabled = ai.orbEnabled,
+                                isPlaying = playbackMeta.isPlaying,
+                                isBusy = isBusy,
+                                onSuggestionClick = { suggestion ->
+                                    viewModel.sendMessage(suggestion)
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(
+                                    items = messages,
+                                    key = { _, msg -> msg.id },
+                                    contentType = { _, msg -> msg.role }
+                                ) { index, msg ->
+                                    val prev = if (index > 0) messages[index - 1] else null
+                                    val showDay = prev == null || !sameCalendarDay(prev.timestampMs, msg.timestampMs)
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (showDay) {
+                                            AiChatDaySeparator(label = formatDayHeader(msg.timestampMs))
+                                        }
+                                        val isNewAssistant = msg.role == AiChatRole.ASSISTANT &&
+                                            msg.id !in revealedMessageIds
+                                        AiChatMessageItem(
+                                            msg = msg,
+                                            assistantName = ai.assistantName,
+                                            chatStyle = ai.chatStyle,
+                                            appearance = ai.appearance,
+                                            processDisplayMode = ai.processDisplayMode,
+                                            typingSpeed = ai.typingSpeed,
+                                            shouldAnimateTyping = isNewAssistant,
+                                            orbEnabled = ai.orbEnabled,
+                                            isLastAssistantMessage = msg.id == lastAssistantId,
+                                            isLastUserMessage = msg.id == lastUserId,
+                                            isBusy = isBusy,
+                                            onTypingFinished = {
+                                                revealedMessageIds = revealedMessageIds + msg.id
+                                            },
+                                            onUndo = { viewModel.undoLastAction(msg.id) },
+                                            onStopPlayback = { viewModel.stopPlaybackNow() },
+                                            onSelectDisambiguation = { candidate ->
+                                                viewModel.selectDisambiguation(msg.id, candidate)
+                                            },
+                                            onConfirmPlaylist = { viewModel.confirmPendingPlaylist(msg.id) },
+                                            onDismissPlaylist = { viewModel.dismissPendingPlaylist(msg.id) },
+                                            onPlayRecommendation = { rec -> viewModel.playRecommendation(rec) },
+                                            onRetry = { viewModel.retryMessage(msg.id) },
+                                            onRegenerate = { viewModel.regenerateLastResponse() },
+                                            onEditUserMessage = { original ->
+                                                inputText = original
+                                            },
+                                            onCopyFeedback = { copied ->
+                                                localBannerMessage = copied
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (showTurnProgress) {
+                                    item(key = "turn_progress", contentType = "turn_progress") {
+                                        AiTurnProgress(
+                                            orbState = effectiveTurnOrbState,
+                                            orbLabel = orbLabel,
+                                            processSteps = processSteps,
+                                            processDisplayMode = ai.processDisplayMode,
+                                            streamingPreviewText = streamingPreviewText,
+                                            catalogProgress = effectiveCatalogProgress,
+                                            orbEnabled = ai.orbEnabled,
+                                            isBusy = isBusy,
+                                            onTimeout = { viewModel.onQueryOrbTimeout() }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AiScrollToBottomButton(
+                            visible = showScrollToBottom,
+                            onClick = {
+                                coroutineScope.launch {
+                                    val target = (messages.size + (if (showTurnProgress) 1 else 0) - 1)
+                                        .coerceAtLeast(0)
+                                    listState.animateScrollToItem(target)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 10.dp)
+                        )
+                    }
+
+                    AiChatInputPill(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        isBusy = isBusy,
+                        onSend = {
+                            if (!isBusy && inputText.isNotBlank()) {
+                                val toSend = inputText
+                                inputText = ""
+                                viewModel.sendMessage(toSend)
+                                coroutineScope.launch {
+                                    val target = messages.size.coerceAtLeast(0)
+                                    if (target > 0) listState.animateScrollToItem(target)
+                                }
+                            }
+                        },
+                        onCancel = { viewModel.cancelActiveRequest() }
+                    )
+                }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("Iniciar un nuevo chat") },
+            text = { Text("Se borrarán los mensajes actuales de la conversación en este dispositivo.") },
+            confirmButton = {
+                Button(onClick = {
+                    showClearConfirmDialog = false
+                    viewModel.clearChatHistory()
+                }) {
+                    Text("Borrar chat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 
     promptPreview?.let { raw ->
@@ -771,226 +852,6 @@ private fun AiByokSetupWizardCard(
                             .testTag("assistant_wizard_activate_button")
                     ) {
                         Text("Activar Asistente y red para comenzar")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AiChatMessageBubble(
-    msg: AiChatMessage,
-    onUndo: () -> Unit,
-    onStopPlayback: () -> Unit,
-    onSelectDisambiguation: (com.example.model.AiDisambiguationCandidate) -> Unit,
-    onConfirmPlaylist: () -> Unit,
-    onDismissPlaylist: () -> Unit,
-    onPlayRecommendation: (com.example.model.AiInLibraryRecommendation) -> Unit,
-    isBusy: Boolean = false,
-    onRetry: () -> Unit
-) {
-    val isUser = msg.role == AiChatRole.USER
-    val containerColor = when {
-        msg.isError -> MaterialTheme.colorScheme.errorContainer
-        isUser -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val contentColor = when {
-        msg.isError -> MaterialTheme.colorScheme.onErrorContainer
-        isUser -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-
-    Row(
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Surface(
-            color = containerColor,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(0.92f)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(12.dp)
-            ) {
-                Text(
-                    text = msg.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = contentColor
-                )
-
-                msg.executionReceipt?.let { receipt ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            Text(
-                                text = if (receipt.undone) "${receipt.summary} (Deshecho)" else receipt.summary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            if (receipt.canUndo || receipt.canStop) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (receipt.canUndo && !receipt.undone) {
-                                        OutlinedButton(
-                                            onClick = onUndo,
-                                            modifier = Modifier.testTag("assistant_undo_button")
-                                        ) {
-                                            Text("Deshacer")
-                                        }
-                                    }
-                                    if (receipt.canStop) {
-                                        OutlinedButton(
-                                            onClick = onStopPlayback,
-                                            modifier = Modifier.testTag("assistant_stop_button")
-                                        ) {
-                                            Text("Detener")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                msg.disambiguation?.let { prompt ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = prompt.promptText,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        prompt.candidates.forEach { candidate ->
-                            OutlinedButton(
-                                onClick = { onSelectDisambiguation(candidate) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(candidate.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        candidate.subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                msg.pendingPlaylist?.let { pending ->
-                    if (!pending.confirmed && !pending.dismissed) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(10.dp)
-                            ) {
-                                Text(
-                                    text = "Confirmar playlist: \"${pending.playlistName}\" (${pending.songIds.size} canciones)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                pending.previewLabels.take(5).forEach { label ->
-                                    Text("• $label", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = onConfirmPlaylist,
-                                        modifier = Modifier.testTag("assistant_confirm_playlist_button")
-                                    ) {
-                                        Text("Crear playlist")
-                                    }
-                                    TextButton(onClick = onDismissPlaylist) {
-                                        Text("Cancelar")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (msg.enBiblioteca.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "En tu biblioteca (toca para reproducir):",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            msg.enBiblioteca.forEach { rec ->
-                                val title = rec.titulo.ifBlank { rec.album.ifBlank { rec.artista } }
-                                AssistChip(
-                                    onClick = { onPlayRecommendation(rec) },
-                                    label = {
-                                        Text(
-                                            text = if (rec.artista.isNotBlank() && title != rec.artista) "$title — ${rec.artista}" else title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (msg.externos.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Externos (no están en tu biblioteca):",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        msg.externos.forEach { ext ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = MaterialTheme.shapes.small
-                            ) {
-                                Text(
-                                    text = "${ext.artista} — ${ext.motivo}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                msg.tokenSummary?.let { summary ->
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (!msg.retryPromptText.isNullOrBlank()) {
-                    OutlinedButton(
-                        onClick = onRetry,
-                        enabled = !isBusy,
-                        modifier = Modifier.testTag("assistant_retry_button")
-                    ) {
-                        Text("Reintentar")
                     }
                 }
             }
