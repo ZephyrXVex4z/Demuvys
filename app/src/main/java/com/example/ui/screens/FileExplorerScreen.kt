@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -53,6 +53,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,12 +66,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.explorer.ExplorerItem
 import com.example.data.explorer.ExplorerRootKind
+import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ExplorerRecentEntry
 import com.example.ui.components.AudioQualityBadge
+import com.example.ui.components.LocalUiMemoryStore
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.scrollToTopAndClearMemory
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.OrbStatus
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.zephyrGlassSurface
@@ -78,6 +84,7 @@ import com.example.ui.viewmodel.FileExplorerViewModel
 import com.example.vendor.haze.HazeProgressive
 import com.example.vendor.haze.hazeSource
 import com.example.vendor.haze.rememberHazeState
+import kotlinx.coroutines.launch
 
 /**
  * Pantalla "Explorador de archivos" 100% offline:
@@ -130,10 +137,33 @@ fun FileExplorerScreen(
         }
     }
 
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
+    val coroutineScope = rememberCoroutineScope()
     val explorerHazeState = rememberHazeState()
-    val filesListState = rememberLazyListState()
+    val dirMemoryKey = "files/${uiState.currentDirectoryUri ?: "root"}"
+    val filesListState = rememberRestorableLazyListState(
+        screenKey = dirMemoryKey,
+        itemCount = uiState.filteredItems.size,
+        findIndexByKey = { key ->
+            uiState.filteredItems.indexOfFirst { it.uri == key }.takeIf { it >= 0 }
+        }
+    )
+    val recentsListState = rememberRestorableLazyListState(
+        screenKey = "files/recents",
+        itemCount = recents.size,
+        findIndexByKey = { key ->
+            recents.indexOfFirst { it.uri == key }.takeIf { it >= 0 }
+        }
+    )
     val isFilesScrolled by remember {
-        derivedStateOf { filesListState.firstVisibleItemIndex > 0 || filesListState.firstVisibleItemScrollOffset > 8 }
+        derivedStateOf {
+            if (uiState.showRecents) {
+                recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 8
+            } else {
+                filesListState.firstVisibleItemIndex > 0 || filesListState.firstVisibleItemScrollOffset > 8
+            }
+        }
     }
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
 
@@ -187,7 +217,29 @@ fun FileExplorerScreen(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            coroutineScope.launch {
+                                if (uiState.showRecents) {
+                                    scrollToTopAndClearMemory(
+                                        recentsListState,
+                                        memoryStore,
+                                        "files/recents",
+                                        animLevel != AnimationLevel.OFF
+                                    )
+                                } else {
+                                    scrollToTopAndClearMemory(
+                                        filesListState,
+                                        memoryStore,
+                                        dirMemoryKey,
+                                        animLevel != AnimationLevel.OFF
+                                    )
+                                }
+                            }
+                        }
+                ) {
                     Text(
                         text = "Explorador",
                         style = MaterialTheme.typography.headlineSmall,
@@ -443,6 +495,7 @@ fun FileExplorerScreen(
             if (uiState.showRecents) {
                 ExplorerRecentsContent(
                     recents = recents,
+                    listState = recentsListState,
                     onPlayRecent = { viewModel.playRecentEntry(it) },
                     onRemoveRecent = { viewModel.removeRecent(it.uri) },
                     onClearAll = { viewModel.clearRecents() },
@@ -782,6 +835,7 @@ private fun ExplorerItemRow(
 @Composable
 private fun ExplorerRecentsContent(
     recents: List<ExplorerRecentEntry>,
+    listState: LazyListState,
     onPlayRecent: (ExplorerRecentEntry) -> Unit,
     onRemoveRecent: (ExplorerRecentEntry) -> Unit,
     onClearAll: () -> Unit,
@@ -814,6 +868,7 @@ private fun ExplorerRecentsContent(
         } else {
             val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = bottomClearance),
                 modifier = Modifier.fillMaxSize()

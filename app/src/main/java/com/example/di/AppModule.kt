@@ -17,6 +17,7 @@ import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.ZephyrDatabase
 import com.example.data.explorer.FileExplorerRepository
 import com.example.data.icons.IconPackManager
+import com.example.data.memory.UiMemoryStore
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.remote.AiAssistantClient
@@ -88,6 +89,7 @@ val appModule = module {
     single { ZephyrLogManager(androidContext()) }
     single { ZephyrPerformanceMonitor() }
     single { SettingsRepository(androidContext()) }
+    single { UiMemoryStore(androidContext()) }
     single { ScriptRepository(androidContext()) }
     single { CapabilityManager(androidContext(), get()) }
     single { LastFmCredentialStore(androidContext()) }
@@ -151,7 +153,8 @@ val appModule = module {
             eqPresetDao = get(),
             pendingLyricsDao = get(),
             songRatingDao = get(),
-            playlistTransitionDao = get()
+            playlistTransitionDao = get(),
+            uiMemoryStore = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }
@@ -215,6 +218,7 @@ val appModule = module {
             appUpdateRepository = get(),
             mixedPlaylistPlaybackController = get(),
             aiAssistantRepository = get(),
+            uiMemoryStore = get(),
             urlOpener = { url ->
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -226,12 +230,12 @@ val appModule = module {
         )
     }
 
-    viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), androidContext()) }
-    viewModel { FileExplorerViewModel(get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), androidContext(), get()) }
+    viewModel { FileExplorerViewModel(get(), get(), get()) }
     viewModel { PlayerViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { EqualizerViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { TerminalViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { DjViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { AiAssistantViewModel(get(), get(), get()) }
 }

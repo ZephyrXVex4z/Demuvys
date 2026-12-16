@@ -7,7 +7,9 @@ import com.example.audio.PlaybackController
 import com.example.data.explorer.ExplorerItem
 import com.example.data.explorer.ExplorerRoot
 import com.example.data.explorer.FileExplorerRepository
+import com.example.data.memory.UiMemoryStore
 import com.example.model.ExplorerRecentEntry
+import com.example.model.ExplorerUiMemory
 import com.example.model.Song
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +57,8 @@ data class FileExplorerUiState(
 
 class FileExplorerViewModel(
     private val explorerRepository: FileExplorerRepository,
-    private val playbackController: PlaybackController
+    private val playbackController: PlaybackController,
+    private val uiMemoryStore: UiMemoryStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FileExplorerUiState())
@@ -67,24 +70,91 @@ class FileExplorerViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private var userInteractedExplorer = false
+    private var appliedHydratedExplorer = false
+
     init {
-        refreshRoots(autoOpenFirst = true)
+        val initialMem = uiMemoryStore?.getExplorerMemory()
+        if (initialMem != null && hasSavedExplorerState(initialMem)) {
+            appliedHydratedExplorer = true
+            applyExplorerMemory(initialMem)
+            refreshRoots(autoOpenFirst = initialMem.breadcrumbs.isEmpty())
+        } else {
+            refreshRoots(autoOpenFirst = true)
+        }
+        if (uiMemoryStore != null) {
+            viewModelScope.launch {
+                uiMemoryStore.revision.collect { rev ->
+                    if (rev > 0L && !userInteractedExplorer && !appliedHydratedExplorer) {
+                        val mem = uiMemoryStore.getExplorerMemory()
+                        if (hasSavedExplorerState(mem)) {
+                            appliedHydratedExplorer = true
+                            applyExplorerMemory(mem)
+                            refreshRoots(autoOpenFirst = mem.breadcrumbs.isEmpty())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun hasSavedExplorerState(mem: ExplorerUiMemory): Boolean =
+        mem.breadcrumbs.isNotEmpty() || mem.showRecents || !mem.audioOnly ||
+            mem.searchQuery.isNotEmpty() || mem.activeRootUri != null
+
+    private fun applyExplorerMemory(mem: ExplorerUiMemory) {
+        _uiState.update { state ->
+            state.copy(
+                breadcrumbs = if (mem.breadcrumbs.isNotEmpty()) mem.breadcrumbs else state.breadcrumbs,
+                showRecents = mem.showRecents,
+                audioOnly = mem.audioOnly,
+                searchQuery = mem.searchQuery
+            )
+        }
+        val targetDir = mem.breadcrumbs.lastOrNull()?.first
+        if (!targetDir.isNullOrBlank()) {
+            loadDirectory(targetDir)
+        }
+    }
+
+    private fun persistExplorerMemory() {
+        val st = _uiState.value
+        uiMemoryStore?.updateExplorerMemory { cur ->
+            cur.copy(
+                activeRootUri = st.activeRoot?.uri ?: cur.activeRootUri,
+                breadcrumbs = st.breadcrumbs,
+                showRecents = st.showRecents,
+                audioOnly = st.audioOnly,
+                searchQuery = st.searchQuery
+            )
+        }
     }
 
     fun refreshRoots(autoOpenFirst: Boolean = false) {
         viewModelScope.launch {
             val roots = explorerRepository.discoverRoots()
             val currentActive = _uiState.value.activeRoot
-            val matched = roots.find { it.uri == currentActive?.uri }
+            val savedRootUri = uiMemoryStore?.getExplorerMemory()?.activeRootUri
+            val matched = roots.find { it.uri == (currentActive?.uri ?: savedRootUri) }
                 ?: if (autoOpenFirst) roots.firstOrNull() else currentActive
-            _uiState.update { it.copy(roots = roots) }
-            if (matched != null && (_uiState.value.breadcrumbs.isEmpty() || autoOpenFirst && currentActive == null)) {
-                selectRoot(matched)
+            _uiState.update { state ->
+                state.copy(
+                    roots = roots,
+                    activeRoot = state.activeRoot ?: matched
+                )
+            }
+            if (matched != null && (_uiState.value.breadcrumbs.isEmpty() || (autoOpenFirst && currentActive == null && _uiState.value.breadcrumbs.isEmpty()))) {
+                selectRootInternal(matched, recordMemory = false)
             }
         }
     }
 
     fun selectRoot(root: ExplorerRoot) {
+        userInteractedExplorer = true
+        selectRootInternal(root, recordMemory = true)
+    }
+
+    private fun selectRootInternal(root: ExplorerRoot, recordMemory: Boolean) {
         _uiState.update {
             it.copy(
                 activeRoot = root,
@@ -94,11 +164,13 @@ class FileExplorerViewModel(
                 errorMessage = null
             )
         }
+        if (recordMemory) persistExplorerMemory()
         loadDirectory(root.uri)
     }
 
     fun openDirectory(item: ExplorerItem) {
         if (!item.isDirectory) return
+        userInteractedExplorer = true
         _uiState.update {
             it.copy(
                 breadcrumbs = it.breadcrumbs + (item.uri to item.name),
@@ -106,14 +178,17 @@ class FileExplorerViewModel(
                 errorMessage = null
             )
         }
+        persistExplorerMemory()
         loadDirectory(item.uri)
     }
 
     fun navigateUp(): Boolean {
         val crumbs = _uiState.value.breadcrumbs
         if (crumbs.size <= 1) return false
+        userInteractedExplorer = true
         val next = crumbs.dropLast(1)
         _uiState.update { it.copy(breadcrumbs = next, selectedUris = emptySet(), errorMessage = null) }
+        persistExplorerMemory()
         loadDirectory(next.last().first)
         return true
     }
@@ -121,8 +196,10 @@ class FileExplorerViewModel(
     fun navigateToBreadcrumb(index: Int) {
         val crumbs = _uiState.value.breadcrumbs
         if (index !in crumbs.indices) return
+        userInteractedExplorer = true
         val next = crumbs.take(index + 1)
         _uiState.update { it.copy(breadcrumbs = next, selectedUris = emptySet(), errorMessage = null) }
+        persistExplorerMemory()
         loadDirectory(next.last().first)
     }
 
@@ -159,16 +236,22 @@ class FileExplorerViewModel(
     }
 
     fun toggleAudioOnlyFilter() {
+        userInteractedExplorer = true
         _uiState.update { it.copy(audioOnly = !it.audioOnly, selectedUris = emptySet()) }
+        persistExplorerMemory()
         refreshCurrentDirectory()
     }
 
     fun updateSearchQuery(query: String) {
+        userInteractedExplorer = true
         _uiState.update { it.copy(searchQuery = query) }
+        persistExplorerMemory()
     }
 
     fun setShowRecents(show: Boolean) {
+        userInteractedExplorer = true
         _uiState.update { it.copy(showRecents = show) }
+        persistExplorerMemory()
     }
 
     fun toggleSelection(uri: String) {

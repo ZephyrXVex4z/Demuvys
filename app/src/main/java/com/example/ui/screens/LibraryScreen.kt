@@ -104,6 +104,7 @@ import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.CollectionCommunitySort
+import com.example.model.CrossDetailRef
 import com.example.ui.orbs.OrbMotion
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.ThinkingOrb
@@ -131,6 +132,7 @@ import com.example.model.SmartPlaylist
 import com.example.model.Song
 import com.example.model.SortField
 import com.example.model.SortOrder
+import com.example.model.UiMemoryMode
 import com.example.model.ViewMode
 import com.example.ui.components.AlphabetFastScroller
 import com.example.ui.components.AudioQualityBadge
@@ -139,6 +141,7 @@ import com.example.ui.components.BatchMetadataEditorSheet
 import com.example.ui.components.DeleteAudioFilesConfirmationDialog
 import com.example.ui.components.LibraryToolsSheet
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.LocalUiMemoryStore
 import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.OnlineCommunityBadge
 import com.example.ui.components.PlaylistCardThumbnail
@@ -152,6 +155,9 @@ import com.example.ui.components.SongRatingPickerDialog
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.components.StatsAndHistorySheet
+import com.example.ui.components.rememberRestorableLazyGridState
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.scrollToTopAndClearMemory
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalHapticsEnabled
@@ -159,6 +165,8 @@ import com.example.ui.theme.LocalUserSettings
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -166,6 +174,16 @@ private sealed interface CrossDetailTarget {
     data class Album(val summary: AlbumSummary) : CrossDetailTarget
     data class Artist(val artistName: String) : CrossDetailTarget
     data class Genre(val genreName: String) : CrossDetailTarget
+}
+
+private fun encodeCrossRef(ref: CrossDetailRef): String = "${ref.type}\t${ref.id}"
+
+private fun decodeCrossRef(token: String): CrossDetailRef? {
+    val idx = token.indexOf('\t')
+    if (idx <= 0 || idx >= token.lastIndex) return null
+    val type = token.substring(0, idx)
+    val id = token.substring(idx + 1)
+    return if (id.isNotBlank()) CrossDetailRef(type, id) else null
 }
 
 /**
@@ -241,22 +259,168 @@ fun LibraryScreen(
     val tabs = remember(caps, settings.visibleTabs) {
         CapabilityManager.allowedLibraryTabs(caps, settings.visibleTabs)
     }
+    val memoryStore = LocalUiMemoryStore.current
+    val memoryEnabled = memoryStore != null && memoryStore.mode != UiMemoryMode.OFF
+    val memoryRevision by (memoryStore?.revision ?: remember { MutableStateFlow(0L) }).collectAsStateWithLifecycle()
+
+    val initialTabKey = remember(memoryStore, memoryEnabled) {
+        if (memoryEnabled) memoryStore?.getLibraryMemory()?.activeTabKey else null
+    }
+    val initialPageIndex = remember(tabs, initialTabKey) {
+        val idx = if (initialTabKey != null) tabs.indexOfFirst { it.key == initialTabKey } else -1
+        if (idx >= 0) idx else 0
+    }
     val coroutineScope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(initialPage = 0) { tabs.size.coerceAtLeast(1) }
+    val pagerState = rememberPagerState(initialPage = initialPageIndex) { tabs.size.coerceAtLeast(1) }
     val safeTabIndex = pagerState.currentPage.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     val activeTab = tabs.getOrElse(safeTabIndex) { LibraryTab.SONGS }
 
+    var userInteractedLibrary by rememberSaveable { mutableStateOf(false) }
+    var appliedHydratedLibrary by rememberSaveable { mutableStateOf(false) }
+    var scrollToTopTabAndSeq by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
     LaunchedEffect(activeTab) {
         onActiveTabChanged(activeTab)
+        if (memoryEnabled) {
+            memoryStore?.updateLibraryMemory { it.copy(activeTabKey = activeTab.key) }
+        }
     }
 
     // Sub-navegación interna dentro de Álbumes, Artistas, Carpetas o Playlists + pila cruzada (Artista/Género/Álbum)
-    var selectedAlbum by remember { mutableStateOf<AlbumSummary?>(null) }
-    var selectedArtist by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedPlaylist by remember { mutableStateOf<PlaylistSummary?>(null) }
-    var selectedSmartPlaylist by remember { mutableStateOf<SmartPlaylist?>(null) }
-    val crossDetailStack = remember { mutableStateListOf<CrossDetailTarget>() }
+    var selectedAlbumName by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.selectedAlbumName else null)
+    }
+    var selectedArtist by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.selectedArtistName else null)
+    }
+    var selectedFolderPath by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.selectedFolderPath else null)
+    }
+    var selectedPlaylistId by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.selectedPlaylistId else null)
+    }
+    var selectedSmartPlaylistId by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.selectedSmartPlaylistId else null)
+    }
+    var crossDetailTokens by rememberSaveable {
+        mutableStateOf(
+            if (memoryEnabled) {
+                memoryStore?.getLibraryMemory()?.crossDetailStack?.map(::encodeCrossRef).orEmpty()
+            } else {
+                emptyList()
+            }
+        )
+    }
+    var showSearchBar by rememberSaveable {
+        mutableStateOf(if (memoryEnabled) memoryStore?.getLibraryMemory()?.showSearchBar == true else false)
+    }
+
+    LaunchedEffect(memoryRevision, tabs, requestedTab) {
+        if (!memoryEnabled || memoryStore == null || memoryRevision <= 0L) return@LaunchedEffect
+        if (userInteractedLibrary || appliedHydratedLibrary || requestedTab != null) return@LaunchedEffect
+        val libMem = memoryStore.getLibraryMemory()
+        val idx = tabs.indexOfFirst { it.key == libMem.activeTabKey }
+        if (idx >= 0 && idx != pagerState.currentPage) {
+            pagerState.scrollToPage(idx)
+        }
+        selectedAlbumName = libMem.selectedAlbumName
+        selectedArtist = libMem.selectedArtistName
+        selectedFolderPath = libMem.selectedFolderPath
+        selectedPlaylistId = libMem.selectedPlaylistId
+        selectedSmartPlaylistId = libMem.selectedSmartPlaylistId
+        crossDetailTokens = libMem.crossDetailStack.map(::encodeCrossRef)
+        showSearchBar = libMem.showSearchBar
+        appliedHydratedLibrary = true
+    }
+
+    LaunchedEffect(
+        memoryEnabled,
+        selectedAlbumName,
+        selectedArtist,
+        selectedFolderPath,
+        selectedPlaylistId,
+        selectedSmartPlaylistId,
+        crossDetailTokens,
+        showSearchBar
+    ) {
+        if (!memoryEnabled || memoryStore == null) return@LaunchedEffect
+        val crossRefs = crossDetailTokens.mapNotNull(::decodeCrossRef)
+        memoryStore.updateLibraryMemory {
+            it.copy(
+                selectedAlbumName = selectedAlbumName,
+                selectedArtistName = selectedArtist,
+                selectedFolderPath = selectedFolderPath,
+                selectedPlaylistId = selectedPlaylistId,
+                selectedSmartPlaylistId = selectedSmartPlaylistId,
+                crossDetailStack = crossRefs,
+                showSearchBar = showSearchBar
+            )
+        }
+    }
+
+    val selectedAlbum = remember(selectedAlbumName, albums) {
+        val name = selectedAlbumName ?: return@remember null
+        albums.find { it.albumName == name } ?: if (albums.isEmpty()) {
+            AlbumSummary(
+                albumName = name,
+                albumArtist = "",
+                year = 0,
+                trackCount = 0,
+                representativeUri = "",
+                totalDurationMs = 0L
+            )
+        } else null
+    }
+    val selectedPlaylist = remember(selectedPlaylistId, playlists) {
+        val id = selectedPlaylistId ?: return@remember null
+        playlists.find { it.id == id }
+    }
+    val selectedSmartPlaylist = remember(selectedSmartPlaylistId, smartPlaylists) {
+        val id = selectedSmartPlaylistId ?: return@remember null
+        smartPlaylists.find { it.id == id }
+    }
+    val crossDetailStack = remember(crossDetailTokens, albums) {
+        crossDetailTokens.mapNotNull { token ->
+            val ref = decodeCrossRef(token) ?: return@mapNotNull null
+            when (ref.type) {
+                "album" -> {
+                    val summary = albums.find { it.albumName == ref.id } ?: AlbumSummary(
+                        albumName = ref.id,
+                        albumArtist = "",
+                        year = 0,
+                        trackCount = 0,
+                        representativeUri = "",
+                        totalDurationMs = 0L
+                    )
+                    CrossDetailTarget.Album(summary)
+                }
+                "artist" -> CrossDetailTarget.Artist(ref.id)
+                "genre" -> CrossDetailTarget.Genre(ref.id)
+                else -> null
+            }
+        }
+    }
+
+    // Limpia detalles abiertos si la entidad ya no existe tras borrar o reescanear.
+    LaunchedEffect(albums, artists, folderPaths, playlists, smartPlaylists, scanState.isScanning) {
+        if (scanState.isScanning) return@LaunchedEffect
+        delay(450L)
+        if (selectedAlbumName != null && albums.none { it.albumName == selectedAlbumName }) {
+            selectedAlbumName = null
+        }
+        if (selectedArtist != null && artists.none { it.artistName == selectedArtist }) {
+            selectedArtist = null
+        }
+        if (selectedFolderPath != null && folderPaths.none { it == selectedFolderPath }) {
+            selectedFolderPath = null
+        }
+        if (selectedPlaylistId != null && playlists.none { it.id == selectedPlaylistId }) {
+            selectedPlaylistId = null
+        }
+        if (selectedSmartPlaylistId != null && smartPlaylists.none { it.id == selectedSmartPlaylistId }) {
+            selectedSmartPlaylistId = null
+        }
+    }
 
     val isTabDetailOpen = when (activeTab) {
         LibraryTab.ALBUMS -> selectedAlbum != null
@@ -271,12 +435,13 @@ fun LibraryScreen(
         if (requestedTabTrigger > 0 && requestedTab != null) {
             val targetIdx = tabs.indexOf(requestedTab)
             if (targetIdx >= 0) {
-                selectedAlbum = null
+                userInteractedLibrary = true
+                selectedAlbumName = null
                 selectedArtist = null
                 selectedFolderPath = null
-                selectedPlaylist = null
-                selectedSmartPlaylist = null
-                crossDetailStack.clear()
+                selectedPlaylistId = null
+                selectedSmartPlaylistId = null
+                crossDetailTokens = emptyList()
                 pagerState.scrollToPage(targetIdx)
             }
             onRequestedTabConsumed()
@@ -289,7 +454,6 @@ fun LibraryScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var sortExpandedInMenu by remember { mutableStateOf(false) }
     var showPinnedSortMenu by remember { mutableStateOf(false) }
-    var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var songForMetadataEditor by remember { mutableStateOf<Song?>(null) }
@@ -360,7 +524,15 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        val nextSeq = (scrollToTopTabAndSeq?.second ?: 0) + 1
+                        scrollToTopTabAndSeq = activeTab.key to nextSeq
+                    }
+                    .testTag("library_header_title")
+            ) {
                 val showIdleBreathing = !playbackState.isPlaying &&
                     !scanState.isScanning &&
                     searchQuery.isBlank() &&
@@ -888,17 +1060,24 @@ fun LibraryScreen(
                         selected = index == safeTabIndex,
                         onClick = {
                             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedAlbum = null
+                            userInteractedLibrary = true
+                            val alreadySelected = index == safeTabIndex && !isDetailOpen
+                            selectedAlbumName = null
                             selectedArtist = null
                             selectedFolderPath = null
-                            selectedPlaylist = null
-                            selectedSmartPlaylist = null
-                            crossDetailStack.clear()
-                            coroutineScope.launch {
-                                if (animLevel == AnimationLevel.OFF) {
-                                    pagerState.scrollToPage(index)
-                                } else {
-                                    pagerState.animateScrollToPage(index)
+                            selectedPlaylistId = null
+                            selectedSmartPlaylistId = null
+                            crossDetailTokens = emptyList()
+                            if (alreadySelected) {
+                                val nextSeq = (scrollToTopTabAndSeq?.second ?: 0) + 1
+                                scrollToTopTabAndSeq = tab.key to nextSeq
+                            } else {
+                                coroutineScope.launch {
+                                    if (animLevel == AnimationLevel.OFF) {
+                                        pagerState.scrollToPage(index)
+                                    } else {
+                                        pagerState.animateScrollToPage(index)
+                                    }
                                 }
                             }
                         },
@@ -933,7 +1112,11 @@ fun LibraryScreen(
                     key = { page -> tabs.getOrNull(page)?.key ?: page.toString() },
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    when (tabs.getOrElse(page) { LibraryTab.SONGS }) {
+                    val pageTab = tabs.getOrElse(page) { LibraryTab.SONGS }
+                    val tabScrollTrigger = if (scrollToTopTabAndSeq?.first == pageTab.key) {
+                        scrollToTopTabAndSeq?.second ?: 0
+                    } else 0
+                    when (pageTab) {
                         LibraryTab.NOW_PLAYING -> NowPlayingScreen(
                             playerViewModel = playerViewModel,
                             settingsViewModel = settingsViewModel,
@@ -969,6 +1152,7 @@ fun LibraryScreen(
                             onlineLoadingKeys = onlineLoadingKeys,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            scrollToTopTrigger = tabScrollTrigger,
                             onRatingFilterChange = { libraryViewModel.setRatingFilter(it) },
                             onCommunityRatingFilterChange = { libraryViewModel.setCommunityRatingFilter(it) },
                             onRateSong = { songToRate = it },
@@ -995,7 +1179,10 @@ fun LibraryScreen(
                             },
                             onShuffleAll = { libraryViewModel.shuffleAll() },
                             onRescan = { libraryViewModel.rescanAll() },
-                            onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                            onOpenGenre = { genre ->
+                                userInteractedLibrary = true
+                                crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                            },
                             onPlayRecentAt = { idx -> libraryViewModel.playSongFromList(recentlyPlayed, idx) },
                             onPlayPagedSong = { clickedSong ->
                                 if (selectionMode) libraryViewModel.toggleSongSelection(clickedSong.id)
@@ -1035,9 +1222,18 @@ fun LibraryScreen(
                                         sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                         animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
                                         sharedArtKey = "album_art_${albumSummary.albumName}",
-                                        onBack = { selectedAlbum = null },
-                                        onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
-                                        onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onBack = {
+                                            userInteractedLibrary = true
+                                            selectedAlbumName = null
+                                        },
+                                        onOpenArtist = { artist ->
+                                            userInteractedLibrary = true
+                                            crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("artist", artist))
+                                        },
+                                        onOpenGenre = { genre ->
+                                            userInteractedLibrary = true
+                                            crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                        },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                         onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                         onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1050,10 +1246,14 @@ fun LibraryScreen(
                                         canRatingsOnline = canRatingsOnline,
                                         onlineRatingLookup = onlineRatingLookup,
                                         collectionSort = albumCollectionSort,
+                                        scrollToTopTrigger = tabScrollTrigger,
                                         onCollectionSortChange = { libraryViewModel.setAlbumCollectionSort(it) },
                                         sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                         animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
-                                        onAlbumClick = { selectedAlbum = it },
+                                        onAlbumClick = {
+                                            userInteractedLibrary = true
+                                            selectedAlbumName = it.albumName
+                                        },
                                         onHideAlbum = { album ->
                                             coroutineScope.launch {
                                                 val albumSongs = libraryViewModel.observeAlbumSongs(album.albumName).first()
@@ -1095,9 +1295,18 @@ fun LibraryScreen(
                                         selectionMode = selectionMode,
                                         selectedIds = selectedSongIds,
                                         playlists = playlists,
-                                        onBack = { selectedArtist = null },
-                                        onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
-                                        onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onBack = {
+                                            userInteractedLibrary = true
+                                            selectedArtist = null
+                                        },
+                                        onOpenAlbum = { album ->
+                                            userInteractedLibrary = true
+                                            crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("album", album.albumName))
+                                        },
+                                        onOpenGenre = { genre ->
+                                            userInteractedLibrary = true
+                                            crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                        },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                         onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                         onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1109,14 +1318,19 @@ fun LibraryScreen(
                                         canRatingsOnline = canRatingsOnline,
                                         onlineRatingLookup = onlineRatingLookup,
                                         collectionSort = artistCollectionSort,
+                                        scrollToTopTrigger = tabScrollTrigger,
                                         onCollectionSortChange = { libraryViewModel.setArtistCollectionSort(it) },
-                                        onArtistClick = { selectedArtist = it.artistName }
+                                        onArtistClick = {
+                                            userInteractedLibrary = true
+                                            selectedArtist = it.artistName
+                                        }
                                     )
                                 }
                             }
                         }
 
                         LibraryTab.SINGLES -> SimpleSongsList(
+                            memoryKey = "library/singles",
                             emptyMessage = "No hay canciones marcadas como Sencillo.\nUsa el menú (⋮) de cualquier canción para marcarla como Sencillo y excluirla de Álbumes.",
                             songs = singles,
                             currentSongId = playbackState.currentSong?.id,
@@ -1124,6 +1338,7 @@ fun LibraryScreen(
                             onlineRatingLookup = onlineRatingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            scrollToTopTrigger = tabScrollTrigger,
                             onRateSong = { songToRate = it },
                             onPlayIndex = { idx ->
                                 val s = singles[idx]
@@ -1161,8 +1376,14 @@ fun LibraryScreen(
                                         selectionMode = selectionMode,
                                         selectedIds = selectedSongIds,
                                         playlists = playlists,
-                                        onBack = { selectedFolderPath = null },
-                                        onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                        onBack = {
+                                            userInteractedLibrary = true
+                                            selectedFolderPath = null
+                                        },
+                                        onGenreClick = { genre ->
+                                            userInteractedLibrary = true
+                                            crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                        },
                                         onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                         onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                         onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1173,10 +1394,14 @@ fun LibraryScreen(
                                         safFolders = folders,
                                         folderPaths = folderPaths,
                                         canManageFolders = canManageFolders,
+                                        scrollToTopTrigger = tabScrollTrigger,
                                         onAddFolder = { folderPickerLauncher.launch(null) },
                                         onRescan = { libraryViewModel.rescanAll() },
                                         onRemoveFolder = { libraryViewModel.removeFolder(it) },
-                                        onOpenFolderPath = { selectedFolderPath = it }
+                                        onOpenFolderPath = {
+                                            userInteractedLibrary = true
+                                            selectedFolderPath = it
+                                        }
                                     )
                                 }
                             }
@@ -1206,8 +1431,14 @@ fun LibraryScreen(
                                             selectionMode = selectionMode,
                                             selectedIds = selectedSongIds,
                                             playlists = playlists,
-                                            onBack = { selectedSmartPlaylist = null },
-                                            onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                            onBack = {
+                                                userInteractedLibrary = true
+                                                selectedSmartPlaylistId = null
+                                            },
+                                            onGenreClick = { genre ->
+                                                userInteractedLibrary = true
+                                                crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                            },
                                             onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                             onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                             onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1223,9 +1454,18 @@ fun LibraryScreen(
                                             sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                             animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
                                             sharedArtKey = "playlist_art_${target.id}",
-                                            onBack = { selectedPlaylist = null },
-                                            onDuplicatedPlaylist = { duplicated -> selectedPlaylist = duplicated },
-                                            onGenreClick = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                            onBack = {
+                                                userInteractedLibrary = true
+                                                selectedPlaylistId = null
+                                            },
+                                            onDuplicatedPlaylist = { duplicated ->
+                                                userInteractedLibrary = true
+                                                selectedPlaylistId = duplicated.id
+                                            },
+                                            onGenreClick = { genre ->
+                                                userInteractedLibrary = true
+                                                crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                            },
                                             onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                             onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                             onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1237,6 +1477,7 @@ fun LibraryScreen(
                                             smartCounts = smartCounts,
                                             playlists = playlists,
                                             libraryViewModel = libraryViewModel,
+                                            scrollToTopTrigger = tabScrollTrigger,
                                             sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                             animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
                                             onCreatePlaylist = { showCreatePlaylistDialog = true },
@@ -1244,14 +1485,20 @@ fun LibraryScreen(
                                                 smartBuilderTarget = null
                                                 showSmartBuilder = true
                                             },
-                                            onOpenSmartPlaylist = { selectedSmartPlaylist = it },
+                                            onOpenSmartPlaylist = {
+                                                userInteractedLibrary = true
+                                                selectedSmartPlaylistId = it.id
+                                            },
                                             onPlaySmartPlaylist = { libraryViewModel.playSmartPlaylist(it) },
                                             onEditSmartPlaylist = {
                                                 smartBuilderTarget = it
                                                 showSmartBuilder = true
                                             },
                                             onDeleteSmartPlaylist = { libraryViewModel.deleteSmartPlaylist(it.id) },
-                                            onOpenPlaylist = { selectedPlaylist = it },
+                                            onOpenPlaylist = {
+                                                userInteractedLibrary = true
+                                                selectedPlaylistId = it.id
+                                            },
                                             onRenamePlaylist = { pl, name -> libraryViewModel.renamePlaylist(pl.id, name) },
                                             onDeletePlaylist = { libraryViewModel.deletePlaylist(it.id) },
                                             onHidePlaylistSongs = { pl ->
@@ -1277,6 +1524,7 @@ fun LibraryScreen(
                         }
 
                         LibraryTab.FAVORITES -> SimpleSongsList(
+                            memoryKey = "library/favorites",
                             emptyMessage = "Aún no tienes canciones favoritas.\nToca el corazón en cualquier canción.",
                             songs = favorites,
                             currentSongId = playbackState.currentSong?.id,
@@ -1284,6 +1532,7 @@ fun LibraryScreen(
                             onlineRatingLookup = onlineRatingLookup,
                             selectionMode = selectionMode,
                             selectedIds = selectedSongIds,
+                            scrollToTopTrigger = tabScrollTrigger,
                             onRateSong = { songToRate = it },
                             onPlayIndex = { idx ->
                                 val s = favorites[idx]
@@ -1326,9 +1575,18 @@ fun LibraryScreen(
                                 selectionMode = selectionMode,
                                 selectedIds = selectedSongIds,
                                 playlists = playlists,
-                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
-                                onOpenArtist = { artist -> crossDetailStack.add(CrossDetailTarget.Artist(artist)) },
-                                onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                onBack = {
+                                    userInteractedLibrary = true
+                                    if (crossDetailTokens.isNotEmpty()) crossDetailTokens = crossDetailTokens.dropLast(1)
+                                },
+                                onOpenArtist = { artist ->
+                                    userInteractedLibrary = true
+                                    crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("artist", artist))
+                                },
+                                onOpenGenre = { genre ->
+                                    userInteractedLibrary = true
+                                    crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                 onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                 onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1341,9 +1599,18 @@ fun LibraryScreen(
                                 selectionMode = selectionMode,
                                 selectedIds = selectedSongIds,
                                 playlists = playlists,
-                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
-                                onOpenAlbum = { album -> crossDetailStack.add(CrossDetailTarget.Album(album)) },
-                                onOpenGenre = { genre -> crossDetailStack.add(CrossDetailTarget.Genre(genre)) },
+                                onBack = {
+                                    userInteractedLibrary = true
+                                    if (crossDetailTokens.isNotEmpty()) crossDetailTokens = crossDetailTokens.dropLast(1)
+                                },
+                                onOpenAlbum = { album ->
+                                    userInteractedLibrary = true
+                                    crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("album", album.albumName))
+                                },
+                                onOpenGenre = { genre ->
+                                    userInteractedLibrary = true
+                                    crossDetailTokens = crossDetailTokens + encodeCrossRef(CrossDetailRef("genre", genre))
+                                },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                 onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                 onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1356,7 +1623,10 @@ fun LibraryScreen(
                                 selectionMode = selectionMode,
                                 selectedIds = selectedSongIds,
                                 playlists = playlists,
-                                onBack = { if (crossDetailStack.isNotEmpty()) crossDetailStack.removeAt(crossDetailStack.lastIndex) },
+                                onBack = {
+                                    userInteractedLibrary = true
+                                    if (crossDetailTokens.isNotEmpty()) crossDetailTokens = crossDetailTokens.dropLast(1)
+                                },
                                 onRequestAddSongToPlaylist = { songForPlaylistDialog = it },
                                 onRequestEditSongMetadata = if (canEditMeta) { { songForMetadataEditor = it } } else null,
                                 onRequestHideSongs = { libraryViewModel.hideSongs(it) },
@@ -1625,6 +1895,7 @@ private fun SongsTabContent(
     onlineLoadingKeys: Set<String>,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
+    scrollToTopTrigger: Int = 0,
     onRatingFilterChange: (RatingFilter) -> Unit,
     onCommunityRatingFilterChange: (CommunityRatingFilter) -> Unit,
     onRateSong: (Song) -> Unit,
@@ -1647,8 +1918,8 @@ private fun SongsTabContent(
     onDeleteFile: (Song) -> Unit
 ) {
     val settings = LocalUserSettings.current
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
     val scope = rememberCoroutineScope()
     var songForTechInfo by remember { mutableStateOf<Song?>(null) }
     var songForManualOnlineMatch by remember { mutableStateOf<Song?>(null) }
@@ -1660,6 +1931,43 @@ private fun SongsTabContent(
         ratingFilter == RatingFilter.ALL && communityRatingFilter == CommunityRatingFilter.ALL
     val hasGenresStrip = genres.isNotEmpty() && !selectionMode &&
         ratingFilter == RatingFilter.ALL && communityRatingFilter == CommunityRatingFilter.ALL
+    val headerOffset = (if (hasRecentStrip) 1 else 0) + (if (hasGenresStrip) 1 else 0)
+    val totalListCount = headerOffset + pagedSongs.itemCount
+
+    val listState = rememberRestorableLazyListState(
+        screenKey = "library/songs",
+        itemCount = totalListCount,
+        findIndexByKey = { key ->
+            when (key) {
+                "recent_strip" -> if (hasRecentStrip) 0 else null
+                "genres_strip" -> if (hasGenresStrip) (if (hasRecentStrip) 1 else 0) else null
+                else -> key.toLongOrNull()?.let { id ->
+                    val idx = pagedSongs.itemSnapshotList.items.indexOfFirst { it.id == id }
+                    if (idx >= 0) idx + headerOffset else null
+                }
+            }
+        }
+    )
+    val gridState = rememberRestorableLazyGridState(
+        screenKey = "library/songs-grid",
+        itemCount = pagedSongs.itemCount,
+        findIndexByKey = { key ->
+            key.toLongOrNull()?.let { id ->
+                pagedSongs.itemSnapshotList.items.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+            }
+        }
+    )
+
+    LaunchedEffect(scrollToTopTrigger, viewMode) {
+        if (scrollToTopTrigger > 0) {
+            val animate = animLevel != AnimationLevel.OFF
+            if (viewMode == ViewMode.LIST) {
+                scrollToTopAndClearMemory(listState, memoryStore, "library/songs", animate)
+            } else {
+                scrollToTopAndClearMemory(gridState, memoryStore, "library/songs-grid", animate)
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -2137,6 +2445,7 @@ private fun AlbumsGridOrList(
     canRatingsOnline: Boolean,
     onlineRatingLookup: OnlineRatingLookup,
     collectionSort: CollectionCommunitySort,
+    scrollToTopTrigger: Int = 0,
     onCollectionSortChange: (CollectionCommunitySort) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -2172,7 +2481,18 @@ private fun AlbumsGridOrList(
             }
             return
         }
-        val gridState = rememberLazyGridState()
+        val memoryStore = LocalUiMemoryStore.current
+        val animLevel = LocalAnimationLevel.current
+        val gridState = rememberRestorableLazyGridState(
+            screenKey = "library/albums",
+            itemCount = albums.size,
+            findIndexByKey = { key -> albums.indexOfFirst { it.albumName == key }.takeIf { it >= 0 } }
+        )
+        LaunchedEffect(scrollToTopTrigger) {
+            if (scrollToTopTrigger > 0) {
+                scrollToTopAndClearMemory(gridState, memoryStore, "library/albums", animLevel != AnimationLevel.OFF)
+            }
+        }
         val scope = rememberCoroutineScope()
         val (letters, alphaIndex) = remember(albums) {
             buildAlphaIndex(albums.map { it.albumName })
@@ -2309,6 +2629,7 @@ private fun ArtistsList(
     canRatingsOnline: Boolean,
     onlineRatingLookup: OnlineRatingLookup,
     collectionSort: CollectionCommunitySort,
+    scrollToTopTrigger: Int = 0,
     onCollectionSortChange: (CollectionCommunitySort) -> Unit,
     onArtistClick: (ArtistSummary) -> Unit
 ) {
@@ -2335,7 +2656,18 @@ private fun ArtistsList(
             }
             return
         }
-        val listState = rememberLazyListState()
+        val memoryStore = LocalUiMemoryStore.current
+        val animLevel = LocalAnimationLevel.current
+        val listState = rememberRestorableLazyListState(
+            screenKey = "library/artists",
+            itemCount = artists.size,
+            findIndexByKey = { key -> artists.indexOfFirst { it.artistName == key }.takeIf { it >= 0 } }
+        )
+        LaunchedEffect(scrollToTopTrigger) {
+            if (scrollToTopTrigger > 0) {
+                scrollToTopAndClearMemory(listState, memoryStore, "library/artists", animLevel != AnimationLevel.OFF)
+            }
+        }
         val scope = rememberCoroutineScope()
         val (letters, alphaIndex) = remember(artists) {
             buildAlphaIndex(artists.map { it.artistName })
@@ -2415,6 +2747,7 @@ private fun ArtistsList(
 
 @Composable
 private fun SimpleSongsList(
+    memoryKey: String,
     emptyMessage: String,
     songs: List<Song>,
     currentSongId: Long?,
@@ -2422,6 +2755,7 @@ private fun SimpleSongsList(
     onlineRatingLookup: OnlineRatingLookup = OnlineRatingLookup.EMPTY,
     selectionMode: Boolean,
     selectedIds: Set<Long>,
+    scrollToTopTrigger: Int = 0,
     onRateSong: (Song) -> Unit,
     onPlayIndex: (Int) -> Unit,
     onLongClickSong: (Song) -> Unit,
@@ -2445,8 +2779,23 @@ private fun SimpleSongsList(
         }
         return
     }
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
+    val listState = rememberRestorableLazyListState(
+        screenKey = memoryKey,
+        itemCount = songs.size,
+        findIndexByKey = { key ->
+            key.toLongOrNull()?.let { id -> songs.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+        }
+    )
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            scrollToTopAndClearMemory(listState, memoryStore, memoryKey, animLevel != AnimationLevel.OFF)
+        }
+    }
     val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = bottomClearance),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -2483,13 +2832,40 @@ private fun FoldersTabContent(
     safFolders: List<com.example.model.MusicFolder>,
     folderPaths: List<String>,
     canManageFolders: Boolean,
+    scrollToTopTrigger: Int = 0,
     onAddFolder: () -> Unit,
     onRescan: () -> Unit,
     onRemoveFolder: (String) -> Unit,
     onOpenFolderPath: (String) -> Unit
 ) {
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
+    val folderKeys = remember(safFolders, folderPaths) {
+        buildList {
+            add("folder_actions")
+            if (safFolders.isNotEmpty()) {
+                add("saf_header")
+                safFolders.forEach { add(it.treeUri) }
+            }
+            if (folderPaths.isNotEmpty()) {
+                add("detected_header")
+                folderPaths.forEach { add(it) }
+            }
+        }
+    }
+    val listState = rememberRestorableLazyListState(
+        screenKey = "library/folders",
+        itemCount = folderKeys.size,
+        findIndexByKey = { key -> folderKeys.indexOf(key).takeIf { it >= 0 } }
+    )
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            scrollToTopAndClearMemory(listState, memoryStore, "library/folders", animLevel != AnimationLevel.OFF)
+        }
+    }
     val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
@@ -2597,6 +2973,7 @@ private fun PlaylistsTabContent(
     smartCounts: Map<Long, Int>,
     playlists: List<PlaylistSummary>,
     libraryViewModel: LibraryViewModel,
+    scrollToTopTrigger: Int = 0,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onCreatePlaylist: () -> Unit,
@@ -2612,9 +2989,34 @@ private fun PlaylistsTabContent(
     onDeletePlaylistFiles: (PlaylistSummary) -> Unit
 ) {
     var renamingTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
+    val playlistKeys = remember(allowSmartPlaylists, smartPlaylists, playlists) {
+        buildList {
+            add("playlist_actions")
+            if (allowSmartPlaylists && smartPlaylists.isNotEmpty()) {
+                add("smart_header")
+                smartPlaylists.forEach { add("smart_${it.id}_${it.name}") }
+            }
+            add("manual_header")
+            if (playlists.isEmpty()) add("manual_empty")
+            else playlists.forEach { add(it.id.toString()) }
+        }
+    }
+    val listState = rememberRestorableLazyListState(
+        screenKey = "library/playlists",
+        itemCount = playlistKeys.size,
+        findIndexByKey = { key -> playlistKeys.indexOf(key).takeIf { it >= 0 } }
+    )
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            scrollToTopAndClearMemory(listState, memoryStore, "library/playlists", animLevel != AnimationLevel.OFF)
+        }
+    }
 
     val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()

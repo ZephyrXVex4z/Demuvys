@@ -59,6 +59,7 @@ import com.example.ui.components.BatchDeleteResultDialog
 import com.example.ui.components.DeleteAudioFilesConfirmationDialog
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -113,7 +114,15 @@ fun HiddenSongsSubscreen(
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(
+        screenKey = "settings/hidden-songs",
+        itemCount = hiddenSongs.size,
+        findIndexByKey = { key ->
+            key.toLongOrNull()?.let { id ->
+                hiddenSongs.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+            }
+        }
+    )
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled by remember {

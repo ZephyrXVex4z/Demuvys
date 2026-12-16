@@ -10,6 +10,7 @@ import androidx.paging.cachedIn
 import com.example.audio.PlaybackController
 import com.example.data.db.DjDao
 import com.example.data.db.HiddenSongEntity
+import com.example.data.memory.UiMemoryStore
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.AudioDeleteTarget
 import com.example.data.repository.BatchDeleteResult
@@ -65,6 +66,7 @@ import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import com.example.model.UiMemoryMode
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -100,8 +102,11 @@ class LibraryViewModel(
     private val autoDjPlanner: AutoDjPlanner? = null,
     private val mixRenderCoordinator: MixRenderCoordinator? = null,
     private val djDao: DjDao? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val uiMemoryStore: UiMemoryStore? = null
 ) : ViewModel() {
+
+    private var userModifiedFilters = false
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -381,6 +386,12 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     init {
+        applyUiMemoryIfPristine()
+        viewModelScope.launch {
+            uiMemoryStore?.revision?.collect {
+                applyUiMemoryIfPristine()
+            }
+        }
         viewModelScope.launch {
             delay(750L)
             val settings = settingsRepository.getCurrentSettings()
@@ -390,33 +401,77 @@ class LibraryViewModel(
         }
     }
 
+    private fun applyUiMemoryIfPristine() {
+        val store = uiMemoryStore ?: return
+        if (store.mode == UiMemoryMode.OFF || userModifiedFilters) return
+        val mem = store.getLibraryMemory()
+        if (mem.searchQuery.isNotEmpty() && _searchQuery.value.isEmpty()) {
+            _searchQuery.value = mem.searchQuery
+        }
+        mem.sortFieldKey?.let { key ->
+            SortField.entries.find { it.name == key }?.let { _sortField.value = it }
+        }
+        mem.sortOrderKey?.let { key ->
+            SortOrder.entries.find { it.name == key }?.let { _sortOrder.value = it }
+        }
+        mem.ratingFilterKey?.let { key ->
+            _ratingFilter.value = RatingFilter.fromKey(key)
+        }
+        mem.communityFilterKey?.let { key ->
+            _communityRatingFilter.value = CommunityRatingFilter.fromKey(key)
+        }
+        mem.albumCollectionSortKey?.let { key ->
+            _albumCollectionSort.value = CollectionCommunitySort.fromKey(key)
+        }
+        mem.artistCollectionSortKey?.let { key ->
+            _artistCollectionSort.value = CollectionCommunitySort.fromKey(key)
+        }
+    }
+
     fun setSearchQuery(query: String) {
+        userModifiedFilters = true
         _searchQuery.value = query
+        uiMemoryStore?.updateLibraryMemory { it.copy(searchQuery = query) }
     }
 
     fun setSort(field: SortField, order: SortOrder = _sortOrder.value) {
+        userModifiedFilters = true
         _sortField.value = field
         _sortOrder.value = order
+        uiMemoryStore?.updateLibraryMemory {
+            it.copy(sortFieldKey = field.name, sortOrderKey = order.name)
+        }
     }
 
     fun toggleSortOrder() {
-        _sortOrder.value = if (_sortOrder.value == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
+        userModifiedFilters = true
+        val next = if (_sortOrder.value == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
+        _sortOrder.value = next
+        uiMemoryStore?.updateLibraryMemory { it.copy(sortOrderKey = next.name) }
     }
 
     fun setRatingFilter(filter: RatingFilter) {
+        userModifiedFilters = true
         _ratingFilter.value = filter
+        uiMemoryStore?.updateLibraryMemory { it.copy(ratingFilterKey = filter.key) }
     }
 
     fun setCommunityRatingFilter(filter: CommunityRatingFilter) {
+        userModifiedFilters = true
         _communityRatingFilter.value = filter
+        uiMemoryStore?.updateLibraryMemory { it.copy(communityFilterKey = filter.key) }
     }
 
     fun setAlbumCollectionSort(sort: CollectionCommunitySort) {
+        userModifiedFilters = true
         _albumCollectionSort.value = sort
+        uiMemoryStore?.updateLibraryMemory { it.copy(albumCollectionSortKey = sort.key) }
     }
 
     fun setArtistCollectionSort(sort: CollectionCommunitySort) {
+        userModifiedFilters = true
         _artistCollectionSort.value = sort
+        uiMemoryStore?.updateLibraryMemory { it.copy(artistCollectionSortKey = sort.key) }
     }
 
     private fun filterAndSortSongsCombined(

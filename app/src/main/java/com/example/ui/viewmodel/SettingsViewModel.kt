@@ -20,6 +20,7 @@ import com.example.data.db.HiddenSongEntity
 import com.example.data.db.SavedLyricsEntity
 import com.example.data.icons.IconPackData
 import com.example.data.icons.IconPackManager
+import com.example.data.memory.UiMemoryStore
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.remote.FontsourceCatalogSnapshot
@@ -113,6 +114,8 @@ import com.example.model.PlayerBackgroundMode
 import com.example.model.PlayerStyle
 import com.example.model.RatingDisplayMode
 import com.example.model.UiDensity
+import com.example.model.UiMemoryMode
+import com.example.model.AppStartDestination
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.dj.model.MixTransitionCurve
@@ -159,7 +162,8 @@ class SettingsViewModel(
     private val performanceMonitor: ZephyrPerformanceMonitor? = null,
     private val hearingProtectionManager: HearingProtectionManager? = null,
     private val appUpdateRepository: AppUpdateRepository? = null,
-    private val aiAssistantRepository: AiAssistantRepository? = null
+    private val aiAssistantRepository: AiAssistantRepository? = null,
+    private val uiMemoryStore: UiMemoryStore? = null
 ) : ViewModel() {
 
     val performanceSnapshot: StateFlow<PerformanceTelemetrySnapshot> =
@@ -478,6 +482,25 @@ class SettingsViewModel(
     fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { settingsRepository.setCornerStyle(style) }
     fun setGlassStyle(style: GlassStyle) = viewModelScope.launch { settingsRepository.setGlassStyle(style) }
     fun setThinkingOrbsMode(mode: ThinkingOrbsMode) = viewModelScope.launch { settingsRepository.setThinkingOrbsMode(mode) }
+    fun setUiMemoryMode(mode: UiMemoryMode) = viewModelScope.launch {
+        settingsRepository.setUiMemoryMode(mode)
+        val cur = settingsRepository.getCurrentSettings()
+        uiMemoryStore?.configure(mode, cur.uiMemoryTtlHours, cur.appStartDestination)
+    }
+    fun setUiMemoryTtlHours(hours: Int) = viewModelScope.launch {
+        settingsRepository.setUiMemoryTtlHours(hours)
+        val cur = settingsRepository.getCurrentSettings()
+        uiMemoryStore?.configure(cur.uiMemoryMode, hours, cur.appStartDestination)
+    }
+    fun setAppStartDestination(destination: AppStartDestination) = viewModelScope.launch {
+        settingsRepository.setAppStartDestination(destination)
+        val cur = settingsRepository.getCurrentSettings()
+        uiMemoryStore?.configure(cur.uiMemoryMode, cur.uiMemoryTtlHours, destination)
+    }
+    fun clearUiMemory() = viewModelScope.launch {
+        uiMemoryStore?.clearAll()
+        _backupStatus.value = "Memoria de posición borrada."
+    }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
     fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {
         val safe = seconds.coerceIn(0, 12)

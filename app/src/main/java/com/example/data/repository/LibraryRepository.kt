@@ -17,6 +17,7 @@ import com.example.data.db.HiddenPlaylistRef
 import com.example.data.db.HiddenSnapshotCodec
 import com.example.data.db.HiddenSongDao
 import com.example.data.db.HiddenSongEntity
+import com.example.data.memory.UiMemoryStore
 import com.example.data.db.PendingLyricsDao
 import com.example.data.db.PlaybackHistoryDao
 import com.example.data.db.PlaybackHistoryEntity
@@ -179,7 +180,8 @@ class LibraryRepository(
     private val eqPresetDao: EqPresetDao? = null,
     private val pendingLyricsDao: PendingLyricsDao? = null,
     private val songRatingDao: SongRatingDao? = null,
-    private val playlistTransitionDao: PlaylistTransitionDao? = null
+    private val playlistTransitionDao: PlaylistTransitionDao? = null,
+    private val uiMemoryStore: UiMemoryStore? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -462,10 +464,13 @@ class LibraryRepository(
 
     suspend fun deleteSmartPlaylist(id: Long) = withContext(Dispatchers.IO) {
         smartPlaylistDao.deleteCustom(id)
+        invalidateUiMemoryFromDb()
     }
 
     suspend fun deleteSmartPlaylistByName(name: String): Boolean = withContext(Dispatchers.IO) {
-        smartPlaylistDao.deleteCustomByName(name.trim()) > 0
+        val deleted = smartPlaylistDao.deleteCustomByName(name.trim()) > 0
+        if (deleted) invalidateUiMemoryFromDb()
+        deleted
     }
 
     suspend fun getSmartPlaylistByName(name: String): SmartPlaylist? = withContext(Dispatchers.IO) {
@@ -815,6 +820,7 @@ class LibraryRepository(
         }
 
         refreshFolderSongCounts(affectedFolderUris)
+        invalidateUiMemoryFromDb()
         snapshots
     }
 
@@ -1010,6 +1016,7 @@ class LibraryRepository(
         }
         if (deletedUris.isNotEmpty()) {
             refreshFolderSongCounts(affectedFolderUris)
+            invalidateUiMemoryFromDb()
         }
 
         BatchDeleteResult(
@@ -1078,9 +1085,14 @@ class LibraryRepository(
 
     suspend fun removeFolder(treeUri: String) {
         scanner.removeFolder(treeUri)
+        invalidateUiMemoryFromDb()
     }
 
-    suspend fun rescanAll(): Int = scanner.scanAllFolders()
+    suspend fun rescanAll(): Int {
+        val count = scanner.scanAllFolders()
+        invalidateUiMemoryFromDb()
+        return count
+    }
 
     /** Marca o desmarca una canción como Sencillo (excluida de Álbumes). */
     suspend fun setSingleStatus(songId: Long, isSingle: Boolean): Song? {
@@ -1160,6 +1172,32 @@ class LibraryRepository(
             runCatching { java.io.File(existing).delete() }
         }
         playlistDao.deletePlaylist(playlistId)
+        invalidateUiMemoryFromDb()
+    }
+
+    private suspend fun invalidateUiMemoryFromDb() {
+        val store = uiMemoryStore ?: return
+        if (store.mode == com.example.model.UiMemoryMode.OFF) return
+        runCatching {
+            val allSongs = songDao.getAllSongsSnapshot()
+            val albumNames = HashSet<String>(allSongs.size)
+            val artistNames = HashSet<String>(allSongs.size)
+            val folderPaths = HashSet<String>()
+            allSongs.forEach { song ->
+                if (song.album.isNotBlank()) albumNames += song.album
+                if (song.artist.isNotBlank()) artistNames += song.artist
+                if (song.folderPath.isNotBlank()) folderPaths += song.folderPath
+            }
+            val playlistIds = playlistDao.getAllPlaylistsSnapshot().mapTo(HashSet()) { it.id }
+            val smartPlaylistIds = smartPlaylistDao.getAllSmartPlaylistsSnapshot().mapTo(HashSet()) { it.id }
+            store.invalidateMissingEntities(
+                validAlbumNames = albumNames,
+                validArtistNames = artistNames,
+                validPlaylistIds = playlistIds,
+                validSmartPlaylistIds = smartPlaylistIds,
+                validFolderPaths = folderPaths
+            )
+        }
     }
 
     suspend fun getPlaylistByName(name: String): PlaylistSummary? = withContext(Dispatchers.IO) {

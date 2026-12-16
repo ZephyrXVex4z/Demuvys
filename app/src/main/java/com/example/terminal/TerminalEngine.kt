@@ -10,6 +10,7 @@ import com.example.cast.ZephyrCastManager
 import com.example.data.backup.ZephyrBackupManager
 import com.example.data.db.DjDao
 import com.example.data.icons.IconPackManager
+import com.example.data.memory.UiMemoryStore
 import com.example.data.preferences.ScriptRepository
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.AppUpdateRepository
@@ -113,7 +114,8 @@ data class CommandExecutionContext(
     val appUpdateRepository: AppUpdateRepository? = null,
     val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
     val orbPreviewSetter: ((OrbState?, String?) -> Unit)? = null,
-    val aiAssistantRepository: AiAssistantRepository? = null
+    val aiAssistantRepository: AiAssistantRepository? = null,
+    val uiMemoryStore: UiMemoryStore? = null
 )
 
 /**
@@ -241,7 +243,8 @@ class TerminalEngine(
     private val hearingProtectionManager: HearingProtectionManager? = null,
     private val appUpdateRepository: AppUpdateRepository? = null,
     private val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
-    private val aiAssistantRepository: AiAssistantRepository? = null
+    private val aiAssistantRepository: AiAssistantRepository? = null,
+    private val uiMemoryStore: UiMemoryStore? = null
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val customSyncMutex = Mutex()
@@ -305,7 +308,8 @@ class TerminalEngine(
             appUpdateRepository = appUpdateRepository,
             mixedPlaylistPlaybackController = mixedPlaylistPlaybackController,
             orbPreviewSetter = { state, stateKey -> setOrbPreview(state, stateKey) },
-            aiAssistantRepository = aiAssistantRepository
+            aiAssistantRepository = aiAssistantRepository,
+            uiMemoryStore = uiMemoryStore
         )
     }
 

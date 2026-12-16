@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,8 +87,12 @@ import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.HearingProtectionSubscreen
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.LocalUiMemoryStore
 import com.example.ui.components.RealTimeLogViewerPanel
 import com.example.ui.components.SavedLyricsManagerSheet
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.rememberRestorableScrollState
+import com.example.ui.components.scrollToTopAndClearMemory
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
@@ -101,6 +106,8 @@ import com.example.vendor.haze.HazeProgressive
 import com.example.vendor.haze.hazeSource
 import com.example.vendor.haze.rememberHazeState
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Pantalla de Ajustes seccionada estilo Poweramp:
@@ -184,14 +191,39 @@ fun SettingsScreen(
     val canSafeVolumeAdvanced = caps.isEnabled(CapabilityIds.SAFE_VOLUME_ADVANCED)
     val canAdvancedUpdates = caps.mode.includes(com.example.experience.ExperienceMode.ADVANCED)
 
-    var activeCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showHiddenSongsPage by rememberSaveable { mutableStateOf(false) }
-    var showLyricsProvidersPage by rememberSaveable { mutableStateOf(false) }
-    var showHearingProtectionPage by rememberSaveable { mutableStateOf(false) }
-    var showThinkingOrbsGalleryPage by rememberSaveable { mutableStateOf(false) }
-    var showAiChatAppearancePage by rememberSaveable { mutableStateOf(false) }
-    var aboutSubPage by rememberSaveable { mutableStateOf(AboutSubPage.NONE) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val memoryStore = LocalUiMemoryStore.current
+    val coroutineScope = rememberCoroutineScope()
+    val memoryRevision by remember(memoryStore) {
+        memoryStore?.revision ?: MutableStateFlow(0L)
+    }.collectAsStateWithLifecycle()
+    val initialSettingsMemory = remember(memoryStore, initialCategoryId) {
+        if (initialCategoryId == null) memoryStore?.getSettingsMemory() else null
+    }
+
+    var activeCategoryId by rememberSaveable { mutableStateOf(initialSettingsMemory?.activeCategoryId) }
+    var showHiddenSongsPage by rememberSaveable { mutableStateOf(initialSettingsMemory?.subPage == "hidden_songs") }
+    var showLyricsProvidersPage by rememberSaveable { mutableStateOf(initialSettingsMemory?.subPage == "lyrics_providers") }
+    var showHearingProtectionPage by rememberSaveable { mutableStateOf(initialSettingsMemory?.subPage == "hearing_protection") }
+    var showThinkingOrbsGalleryPage by rememberSaveable { mutableStateOf(initialSettingsMemory?.subPage == "thinking_orbs_gallery") }
+    var showAiChatAppearancePage by rememberSaveable { mutableStateOf(initialSettingsMemory?.subPage == "ai_chat_appearance") }
+    var aboutSubPage by rememberSaveable {
+        mutableStateOf(
+            when (initialSettingsMemory?.subPage) {
+                "proprietary_license" -> AboutSubPage.PROPRIETARY_LICENSE
+                "third_party_licenses" -> AboutSubPage.THIRD_PARTY_LICENSES
+                else -> AboutSubPage.NONE
+            }
+        )
+    }
+    var searchQuery by rememberSaveable { mutableStateOf(initialSettingsMemory?.searchQuery.orEmpty()) }
+    var userInteractedSettings by rememberSaveable { mutableStateOf(initialCategoryId != null) }
+    var appliedHydratedSettings by rememberSaveable {
+        mutableStateOf(
+            initialSettingsMemory?.activeCategoryId != null ||
+                initialSettingsMemory?.subPage != null ||
+                !initialSettingsMemory?.searchQuery.isNullOrEmpty()
+        )
+    }
     var backPreviewProgress by remember { mutableFloatStateOf(0f) }
 
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
@@ -218,9 +250,32 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(memoryRevision, initialCategoryId) {
+        if (userInteractedSettings || appliedHydratedSettings || initialCategoryId != null) return@LaunchedEffect
+        val mem = memoryStore?.getSettingsMemory() ?: return@LaunchedEffect
+        if (mem.activeCategoryId != null || mem.subPage != null || mem.searchQuery.isNotEmpty()) {
+            activeCategoryId = mem.activeCategoryId
+            showHiddenSongsPage = mem.subPage == "hidden_songs"
+            showLyricsProvidersPage = mem.subPage == "lyrics_providers"
+            showHearingProtectionPage = mem.subPage == "hearing_protection"
+            showThinkingOrbsGalleryPage = mem.subPage == "thinking_orbs_gallery"
+            showAiChatAppearancePage = mem.subPage == "ai_chat_appearance"
+            aboutSubPage = when (mem.subPage) {
+                "proprietary_license" -> AboutSubPage.PROPRIETARY_LICENSE
+                "third_party_licenses" -> AboutSubPage.THIRD_PARTY_LICENSES
+                else -> AboutSubPage.NONE
+            }
+            if (mem.searchQuery.isNotEmpty()) {
+                searchQuery = mem.searchQuery
+            }
+            appliedHydratedSettings = true
+        }
+    }
+
     LaunchedEffect(initialCategoryId, initialCategoryTrigger, availableCategories) {
         val target = initialCategoryId ?: return@LaunchedEffect
         if (availableCategories.any { it.id == target }) {
+            userInteractedSettings = true
             activeCategoryId = target
             showHiddenSongsPage = false
             showLyricsProvidersPage = false
@@ -267,6 +322,31 @@ fun SettingsScreen(
         }
     }
 
+    val currentSubPageKey = when {
+        showHiddenSongsPage -> "hidden_songs"
+        showLyricsProvidersPage -> "lyrics_providers"
+        showHearingProtectionPage -> "hearing_protection"
+        showThinkingOrbsGalleryPage -> "thinking_orbs_gallery"
+        showAiChatAppearancePage -> "ai_chat_appearance"
+        aboutSubPage == AboutSubPage.PROPRIETARY_LICENSE -> "proprietary_license"
+        aboutSubPage == AboutSubPage.THIRD_PARTY_LICENSES -> "third_party_licenses"
+        else -> null
+    }
+    LaunchedEffect(activeCategoryId, currentSubPageKey, searchQuery, userInteractedSettings, appliedHydratedSettings) {
+        if (!userInteractedSettings && !appliedHydratedSettings &&
+            activeCategoryId == null && currentSubPageKey == null && searchQuery.isEmpty()
+        ) {
+            return@LaunchedEffect
+        }
+        memoryStore?.updateSettingsMemory {
+            it.copy(
+                activeCategoryId = activeCategoryId,
+                subPage = currentSubPageKey,
+                searchQuery = searchQuery
+            )
+        }
+    }
+
     LaunchedEffect(batchLyricsImportReport) {
         if (batchLyricsImportReport != null) {
             playerViewModel.reloadCurrentLyrics()
@@ -287,6 +367,7 @@ fun SettingsScreen(
                 backPreviewProgress = backEvent.progress
             }
             backPreviewProgress = 0f
+            userInteractedSettings = true
             when {
                 showHiddenSongsPage -> showHiddenSongsPage = false
                 showLyricsProvidersPage -> showLyricsProvidersPage = false
@@ -476,7 +557,13 @@ fun SettingsScreen(
             val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
             val glassBarPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
             val bottomOverlayPadding = LocalBottomOverlayPadding.current
-            val rootListState = rememberLazyListState()
+            val rootListState = rememberRestorableLazyListState(
+                screenKey = "settings/root",
+                itemCount = filteredCategories.size,
+                findIndexByKey = { key ->
+                    filteredCategories.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+                }
+            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -488,7 +575,17 @@ fun SettingsScreen(
                             text = if (canFullCustom) "Ajustes y Personalización" else "Ajustes",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                coroutineScope.launch {
+                                    scrollToTopAndClearMemory(
+                                        rootListState,
+                                        memoryStore,
+                                        "settings/root",
+                                        animLevel != AnimationLevel.OFF
+                                    )
+                                }
+                            }
                         )
                     },
                     navigationIcon = {
@@ -531,12 +628,18 @@ fun SettingsScreen(
                 // Barra de búsqueda de ajustes
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = {
+                        userInteractedSettings = true
+                        searchQuery = it
+                    },
                     placeholder = { Text("Buscar ajuste, tema, iconos, DSP, letras...") },
                     leadingIcon = { AppVectorIcon(AppIcon.SEARCH, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(onClick = {
+                                userInteractedSettings = true
+                                searchQuery = ""
+                            }) {
                                 AppVectorIcon(AppIcon.CLOSE, contentDescription = "Limpiar búsqueda")
                             }
                         }
@@ -596,7 +699,10 @@ fun SettingsScreen(
                                     "v${appUpdateUiState.availableManifest?.versionName.orEmpty()}".trimEnd('v')
                                         .let { if (it.isNotBlank()) "Nueva" else null }
                                 } else null,
-                                onClick = { activeCategoryId = category.id }
+                                onClick = {
+                                    userInteractedSettings = true
+                                    activeCategoryId = category.id
+                                }
                             )
                         }
                     }
@@ -698,7 +804,8 @@ fun SettingsScreen(
             )
         } else {
             val detailHazeState = rememberHazeState()
-            val detailScrollState = rememberScrollState()
+            val detailMemoryKey = "settings/category/${selectedCategory.id}"
+            val detailScrollState = rememberRestorableScrollState(detailMemoryKey)
             val detailBarPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
             val isDetailScrolled = detailScrollState.value > 8
             val detailGlassActive = isDetailScrolled && detailBarPolicy.isGlassVisualEnabled
@@ -903,12 +1010,25 @@ fun SettingsScreen(
                             text = selectedCategory.title,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                coroutineScope.launch {
+                                    scrollToTopAndClearMemory(
+                                        detailScrollState,
+                                        memoryStore,
+                                        detailMemoryKey,
+                                        animLevel != AnimationLevel.OFF
+                                    )
+                                }
+                            }
                         )
                     },
                     navigationIcon = {
                         IconButton(
-                            onClick = { activeCategoryId = null },
+                            onClick = {
+                                userInteractedSettings = true
+                                activeCategoryId = null
+                            },
                             modifier = Modifier.testTag("settings_back_button")
                         ) {
                             AppVectorIcon(

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,14 +79,19 @@ import com.example.model.AiChatRole
 import com.example.model.AiCredentialStatus
 import com.example.model.AiProviderTestResult
 import com.example.model.AiProviderType
+import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.AppThemeMode
+import com.example.ui.components.LocalUiMemoryStore
 import com.example.ui.components.StabilityBadge
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.scrollToTopAndClearMemory
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.OrbStatus
 import com.example.ui.theme.AiChatColorUtils
 import com.example.ui.theme.LocalAiChatColors
+import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.viewmodel.AiAssistantViewModel
 import kotlinx.coroutines.launch
@@ -172,21 +178,8 @@ fun AiAssistantScreen(
         }
     }
 
-    val listState = rememberLazyListState()
-    val isNearBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total == 0 || lastVisible >= total - 2
-        }
-    }
-    val showScrollToBottom by remember {
-        derivedStateOf {
-            messages.isNotEmpty() && listState.canScrollForward && !isNearBottom
-        }
-    }
-
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
     val showTurnProgress = isBusy || catalogStatus.building ||
         (orbState != null && orbState != OrbState.BREATHING && orbState != OrbState.RESPONDING)
     val effectiveTurnOrbState: OrbState? = when {
@@ -201,7 +194,55 @@ fun AiAssistantScreen(
         null
     }
 
+    val totalChatItems = messages.size + (if (showTurnProgress) 1 else 0)
+    val listState = rememberRestorableLazyListState(
+        screenKey = "assistant",
+        itemCount = totalChatItems,
+        findIndexByKey = { key ->
+            if (key == "turn_progress") {
+                if (showTurnProgress) messages.size else null
+            } else {
+                messages.indexOfFirst { it.id == key }.takeIf { it >= 0 }
+            }
+        }
+    )
+    val hadSavedAnchor = remember(memoryStore) {
+        memoryStore?.getScrollAnchor("assistant") != null
+    }
+    val lastSeenOnEntry = remember(memoryStore) {
+        memoryStore?.getAssistantMemory()?.lastSeenMessageCount ?: 0
+    }
+    var prevMessageCount by remember { mutableIntStateOf(messages.size) }
+    var skipInitialAutoScroll by remember(hadSavedAnchor, lastSeenOnEntry) {
+        mutableStateOf(hadSavedAnchor && messages.size <= lastSeenOnEntry)
+    }
+
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            messages.isNotEmpty() && listState.canScrollForward && !isNearBottom
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.size > prevMessageCount) {
+            skipInitialAutoScroll = false
+        }
+        prevMessageCount = messages.size
+        memoryStore?.updateAssistantMemory { it.copy(lastSeenMessageCount = messages.size) }
+    }
+
     LaunchedEffect(messages.size, showTurnProgress, processSteps.size, streamingPreviewText) {
+        if (skipInitialAutoScroll && !showTurnProgress && streamingPreviewText.isNullOrBlank()) {
+            return@LaunchedEffect
+        }
         if (isNearBottom) {
             val targetIdx = (messages.size + (if (showTurnProgress) 1 else 0) - 1).coerceAtLeast(0)
             if (messages.isNotEmpty() || showTurnProgress) {

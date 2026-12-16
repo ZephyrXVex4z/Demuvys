@@ -102,6 +102,7 @@ import com.example.model.OnlineRatingLookup
 import com.example.model.RatingKeyHelper
 import com.example.model.RatingLookup
 import com.example.model.Song
+import com.example.model.UiMemoryMode
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
@@ -329,6 +330,7 @@ fun MediaDetailScaffold(
     onlineRatingLookup: OnlineRatingLookup = OnlineRatingLookup.EMPTY,
     onRateSong: ((Song) -> Unit)? = null,
     showCollectionRatingHeader: Boolean = false,
+    detailMemoryKey: String? = null,
     modifier: Modifier = Modifier,
     extraHeaderContent: (@Composable () -> Unit)? = null
 ) {
@@ -406,18 +408,46 @@ fun MediaDetailScaffold(
         label = "detail_bg_mid_tint"
     )
 
+    val memoryStore = LocalUiMemoryStore.current
+    val memoryEnabled = memoryStore != null && memoryStore.mode != UiMemoryMode.OFF && !detailMemoryKey.isNullOrBlank()
+    val initialDetailMem = remember(detailMemoryKey, memoryStore, memoryEnabled) {
+        if (memoryEnabled && detailMemoryKey != null) memoryStore?.getDetailMemory(detailMemoryKey) else null
+    }
+
     // Estado interno de búsqueda, ordenamiento, vista pista/miniatura y diálogos
-    var sortOption by remember { mutableStateOf(DetailSortOption.ALBUM_ORDER) }
+    var sortOption by remember(detailMemoryKey) {
+        mutableStateOf(
+            initialDetailMem?.sortKey?.let { key -> DetailSortOption.entries.find { it.key == key } }
+                ?: DetailSortOption.ALBUM_ORDER
+        )
+    }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showSearchField by remember { mutableStateOf(false) }
-    var searchFilter by remember { mutableStateOf("") }
-    var showTrackThumbnails by remember(config.defaultShowThumbnails) {
-        mutableStateOf(config.defaultShowThumbnails)
+    var showSearchField by remember(detailMemoryKey) {
+        mutableStateOf(initialDetailMem?.searchVisible == true)
+    }
+    var searchFilter by remember(detailMemoryKey) {
+        mutableStateOf(initialDetailMem?.searchQuery.orEmpty())
+    }
+    var showTrackThumbnails by remember(detailMemoryKey, config.defaultShowThumbnails) {
+        mutableStateOf(initialDetailMem?.showThumbnails ?: config.defaultShowThumbnails)
     }
     var showTopMenu by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var songForTechInfo by remember { mutableStateOf<Song?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(memoryEnabled, detailMemoryKey, sortOption, showSearchField, searchFilter, showTrackThumbnails) {
+        val key = detailMemoryKey ?: return@LaunchedEffect
+        if (!memoryEnabled || memoryStore == null) return@LaunchedEffect
+        memoryStore.updateDetailMemory(key) {
+            it.copy(
+                sortKey = sortOption.key,
+                searchVisible = showSearchField,
+                searchQuery = searchFilter,
+                showThumbnails = showTrackThumbnails
+            )
+        }
+    }
 
     // Lista mutable local para drag-and-drop instantáneo a 60fps en playlists editables
     val localOrderedSongs = remember { mutableStateListOf<Song>() }
@@ -468,7 +498,43 @@ fun MediaDetailScaffold(
         songs.isNotEmpty() && songs.all { it.isFavorite }
     }
 
-    val listState = rememberLazyListState()
+    val discGroups = remember(displayedSongs, config.enableMultiDiscGrouping, sortOption, searchFilter) {
+        if (config.enableMultiDiscGrouping &&
+            sortOption == DetailSortOption.ALBUM_ORDER &&
+            searchFilter.isBlank()
+        ) {
+            groupAlbumTracksByDisc(displayedSongs)
+        } else {
+            emptyList()
+        }
+    }
+    val useDiscSections = discGroups.size > 1 || (discGroups.size == 1 && discGroups[0].label.isNotEmpty())
+
+    val flatItemKeys = remember(displayedSongs, useDiscSections, discGroups) {
+        buildList {
+            add("detail_hero_header")
+            if (displayedSongs.isEmpty()) {
+                add("detail_empty")
+            } else if (useDiscSections) {
+                discGroups.forEach { group ->
+                    if (group.label.isNotBlank()) add("disc_header_${group.discNumber}")
+                    group.tracks.forEach { add(it.id.toString()) }
+                }
+            } else {
+                displayedSongs.forEach { add(it.id.toString()) }
+            }
+        }
+    }
+
+    val listState = if (!detailMemoryKey.isNullOrBlank()) {
+        rememberRestorableLazyListState(
+            screenKey = detailMemoryKey,
+            itemCount = flatItemKeys.size,
+            findIndexByKey = { key -> flatItemKeys.indexOf(key).takeIf { it >= 0 } }
+        )
+    } else {
+        rememberLazyListState()
+    }
     val headerScrollCollapseThreshold = if (isCompactCover) 140 else 320
     val showTopTitle by remember(headerScrollCollapseThreshold) {
         derivedStateOf {
@@ -489,18 +555,6 @@ fun MediaDetailScaffold(
         animationSpec = if (animationsActive) tween(180) else snap(),
         label = "detail_topbar_title_alpha"
     )
-
-    val discGroups = remember(displayedSongs, config.enableMultiDiscGrouping, sortOption, searchFilter) {
-        if (config.enableMultiDiscGrouping &&
-            sortOption == DetailSortOption.ALBUM_ORDER &&
-            searchFilter.isBlank()
-        ) {
-            groupAlbumTracksByDisc(displayedSongs)
-        } else {
-            emptyList()
-        }
-    }
-    val useDiscSections = discGroups.size > 1 || (discGroups.size == 1 && discGroups[0].label.isNotEmpty())
 
     val backScale = (1f - backProgress * 0.05f).coerceIn(0.93f, 1f)
 
@@ -1046,6 +1100,15 @@ fun MediaDetailScaffold(
                     modifier = Modifier
                         .weight(1f)
                         .graphicsLayer { alpha = topTitleAlpha }
+                        .clickable(enabled = showTopTitle) {
+                            scope.launch {
+                                if (!detailMemoryKey.isNullOrBlank()) {
+                                    scrollToTopAndClearMemory(listState, memoryStore, detailMemoryKey, animationsActive)
+                                } else {
+                                    listState.animateScrollToItem(0, 0)
+                                }
+                            }
+                        }
                         .padding(horizontal = 4.dp)
                 ) {
                     Text(

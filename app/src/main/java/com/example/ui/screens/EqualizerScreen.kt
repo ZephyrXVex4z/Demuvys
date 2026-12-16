@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,7 @@ import com.example.experience.CapabilityIds
 import com.example.model.AdaptiveEqBands
 import com.example.model.AdaptiveEqMode
 import com.example.model.AdaptiveEqSpeed
+import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EqBandConfig
 import com.example.model.EqMode
@@ -79,7 +83,11 @@ import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.DeviceProfilesPanel
 import com.example.ui.components.DspEffectsPanel
 import com.example.ui.components.LocalCapabilities
+import com.example.ui.components.LocalUiMemoryStore
+import com.example.ui.components.rememberRestorableScrollState
+import com.example.ui.components.scrollToTopAndClearMemory
 import com.example.ui.icons.AppVectorIcon
+import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.currentZephyrGlassPolicy
@@ -89,6 +97,8 @@ import com.example.vendor.haze.HazeProgressive
 import com.example.vendor.haze.hazeSource
 import com.example.vendor.haze.rememberHazeState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 private enum class EqTabSection(val key: String, val label: String) {
     EQ("eq", "Ecualizador"),
@@ -133,7 +143,35 @@ fun EqualizerScreen(
         }
     }
 
-    var activeSection by remember { mutableStateOf(EqTabSection.EQ) }
+    val memoryStore = LocalUiMemoryStore.current
+    val animLevel = LocalAnimationLevel.current
+    val coroutineScope = rememberCoroutineScope()
+    val memoryRevision by remember(memoryStore) {
+        memoryStore?.revision ?: MutableStateFlow(0L)
+    }.collectAsStateWithLifecycle()
+    val initialEqSection = remember(memoryStore) {
+        val key = memoryStore?.getEqualizerMemory()?.activeSectionKey
+        EqTabSection.entries.find { it.name == key || it.key == key } ?: EqTabSection.EQ
+    }
+    var activeSection by rememberSaveable { mutableStateOf(initialEqSection) }
+    var userInteractedEq by rememberSaveable { mutableStateOf(false) }
+    var appliedHydratedEq by rememberSaveable { mutableStateOf(initialEqSection != EqTabSection.EQ) }
+
+    LaunchedEffect(memoryRevision) {
+        if (userInteractedEq || appliedHydratedEq || memoryRevision <= 0L) return@LaunchedEffect
+        val key = memoryStore?.getEqualizerMemory()?.activeSectionKey ?: return@LaunchedEffect
+        val restored = EqTabSection.entries.find { it.name == key || it.key == key }
+        if (restored != null && restored != EqTabSection.EQ) {
+            activeSection = restored
+            appliedHydratedEq = true
+        }
+    }
+
+    LaunchedEffect(activeSection, userInteractedEq, appliedHydratedEq) {
+        if (!userInteractedEq && !appliedHydratedEq && activeSection == EqTabSection.EQ) return@LaunchedEffect
+        memoryStore?.updateEqualizerMemory { it.copy(activeSectionKey = activeSection.key) }
+    }
+
     LaunchedEffect(canDsp) {
         if (!canDsp && activeSection != EqTabSection.EQ) {
             activeSection = EqTabSection.EQ
@@ -157,7 +195,7 @@ fun EqualizerScreen(
         if (uri != null) equalizerViewModel.importPresetFromUri(uri)
     }
 
-    val scrollState = rememberScrollState()
+    val scrollState = rememberRestorableScrollState("equalizer")
     val eqHazeState = rememberHazeState()
     val isEqScrolled = scrollState.value > 8
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
@@ -187,7 +225,10 @@ fun EqualizerScreen(
                     EqTabSection.entries.forEachIndexed { index, sec ->
                         SegmentedButton(
                             selected = activeSection == sec,
-                            onClick = { activeSection = sec },
+                            onClick = {
+                                userInteractedEq = true
+                                activeSection = sec
+                            },
                             shape = SegmentedButtonDefaults.itemShape(index, EqTabSection.entries.size),
                             modifier = Modifier.testTag("eq_section_${sec.key}")
                         ) {
@@ -651,7 +692,20 @@ fun EqualizerScreen(
                     AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú lateral")
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        coroutineScope.launch {
+                            scrollToTopAndClearMemory(
+                                scrollState,
+                                memoryStore,
+                                "equalizer",
+                                animLevel != AnimationLevel.OFF
+                            )
+                        }
+                    }
+            ) {
                 Text(
                     text = if (canDsp) "Ecualizador DSP" else "Ecualizador",
                     style = MaterialTheme.typography.headlineSmall,

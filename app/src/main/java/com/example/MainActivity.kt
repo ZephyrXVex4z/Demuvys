@@ -85,6 +85,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.PlayabilityAttemptPrompt
+import com.example.data.memory.UiMemoryStore
 import com.example.data.scanner.PlaybackFailureNotice
 import com.example.experience.CapabilityIds
 import com.example.experience.CapabilitySnapshot
@@ -121,6 +123,7 @@ import com.example.ui.components.CastCompatibilityDialog
 import com.example.ui.components.CastDevicePickerSheet
 import com.example.ui.components.CastRouteIconButton
 import com.example.ui.components.ExposureAlertDialog
+import com.example.ui.components.LocalUiMemoryStore
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.StabilityBadge
@@ -175,16 +178,20 @@ import org.koin.androidx.compose.koinViewModel
 class MainActivity : ComponentActivity() {
     private val latestIntent = MutableStateFlow<Intent?>(null)
     private val performanceMonitor: ZephyrPerformanceMonitor by inject()
+    private val uiMemoryStore: UiMemoryStore by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         performanceMonitor.attachToWindow(window)
         latestIntent.value = intent
+        val hasSavedInstanceState = savedInstanceState != null
         setContent {
             ZephyrRootApp(
                 latestIntent = latestIntent,
-                performanceMonitor = performanceMonitor
+                performanceMonitor = performanceMonitor,
+                uiMemoryStore = uiMemoryStore,
+                hasSavedInstanceState = hasSavedInstanceState
             ) {
                 latestIntent.value = null
             }
@@ -197,8 +204,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        uiMemoryStore.persistNowAsync()
         performanceMonitor.setActiveTracking(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        uiMemoryStore.persistNowAsync()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -232,6 +245,8 @@ internal enum class RootDestination(
 private fun ZephyrRootApp(
     latestIntent: StateFlow<Intent?>,
     performanceMonitor: ZephyrPerformanceMonitor? = null,
+    uiMemoryStore: UiMemoryStore,
+    hasSavedInstanceState: Boolean = false,
     onIntentConsumed: () -> Unit
 ) {
     val settingsViewModel: SettingsViewModel = koinViewModel()
@@ -283,10 +298,49 @@ private fun ZephyrRootApp(
         isImeVisible ||
         (currentDest == RootDestination.LIBRARY && isEmbeddedNowPlayingTabActive)
 
+    var memoryHydrated by remember { mutableStateOf(false) }
+    var coldStartRestored by rememberSaveable { mutableStateOf(hasSavedInstanceState) }
+
+    LaunchedEffect(uiMemoryStore) {
+        uiMemoryStore.hydrateFromDiskIfNeeded()
+        memoryHydrated = true
+    }
+
+    LaunchedEffect(settings.uiMemoryMode, settings.uiMemoryTtlHours, settings.appStartDestination) {
+        uiMemoryStore.configure(
+            mode = settings.uiMemoryMode,
+            ttlHours = settings.uiMemoryTtlHours,
+            startDestination = settings.appStartDestination
+        )
+    }
+
     val visibleDestinations = remember(capabilities) {
         val snap = capabilities ?: return@remember emptyList()
         RootDestination.entries.filter { dest ->
             dest.requiredCapabilityId == null || snap.isEnabled(dest.requiredCapabilityId)
+        }
+    }
+
+    LaunchedEffect(memoryHydrated, coldStartRestored, capabilities?.hasSelectedExperience, visibleDestinations, pendingIntent) {
+        if (!memoryHydrated || coldStartRestored) return@LaunchedEffect
+        val caps = capabilities ?: return@LaunchedEffect
+        if (!caps.hasSelectedExperience || visibleDestinations.isEmpty()) return@LaunchedEffect
+        val action = pendingIntent?.action
+        val isLauncherEntry = action == null || action == Intent.ACTION_MAIN
+        if (isLauncherEntry && uiMemoryStore.shouldRestoreOnColdStart()) {
+            val savedRoute = uiMemoryStore.getCurrentRoute()
+            val targetDest = visibleDestinations.find { it.route == savedRoute }
+            if (targetDest != null) {
+                currentDest = targetDest
+            }
+        }
+        coldStartRestored = true
+    }
+
+    LaunchedEffect(currentDest, memoryHydrated, coldStartRestored) {
+        if (memoryHydrated && coldStartRestored) {
+            uiMemoryStore.setCurrentRoute(currentDest.route)
+            uiMemoryStore.persistNowAsync()
         }
     }
 
@@ -493,10 +547,12 @@ private fun ZephyrRootApp(
         activeIconPack = activeIconPack,
         performanceAutoDowngradeLevel = autoDowngradeLevel
     ) {
+        CompositionLocalProvider(LocalUiMemoryStore provides uiMemoryStore) {
         val resolvedCaps = capabilities
         val animLevel = LocalAnimationLevel.current
         val hapticsEnabled = LocalHapticsEnabled.current
         val haptic = LocalHapticFeedback.current
+        val saveableStateHolder = rememberSaveableStateHolder()
 
         when {
             resolvedCaps == null -> {
@@ -716,66 +772,68 @@ private fun ZephyrRootApp(
                                                         .fillMaxSize()
                                                         .hazeSource(state = rootHazeState, zIndex = 0f)
                                                 ) {
-                                                    when (currentDest) {
-                                                        RootDestination.LIBRARY -> LibraryScreen(
-                                                            libraryViewModel = libraryViewModel,
-                                                            playerViewModel = playerViewModel,
-                                                            settingsViewModel = settingsViewModel,
-                                                            onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
-                                                            onOpenAssistant = {
-                                                                activeLastFmPage = null
-                                                                showNowPlaying = false
-                                                                currentDest = RootDestination.ASSISTANT
-                                                            },
-                                                            onActiveTabChanged = { tab ->
-                                                                activeLibraryTab = tab
-                                                            },
-                                                            onOpenDrawer = openDrawerAction,
-                                                            requestedTab = libraryRequestedTab,
-                                                            requestedTabTrigger = libraryTabTrigger,
-                                                            onRequestedTabConsumed = { libraryRequestedTab = null }
-                                                        )
-                                                        RootDestination.EXPLORER -> FileExplorerScreen(
-                                                            viewModel = fileExplorerViewModel,
-                                                            onOpenDrawer = openDrawerAction
-                                                        )
-                                                        RootDestination.EQUALIZER -> EqualizerScreen(
-                                                            equalizerViewModel = equalizerViewModel,
-                                                            onOpenDrawer = openDrawerAction
-                                                        )
-                                                        RootDestination.ASSISTANT -> com.example.ui.screens.AiAssistantScreen(
-                                                            viewModel = aiAssistantViewModel,
-                                                            onOpenDrawer = openDrawerAction,
-                                                            onOpenSettings = {
-                                                                settingsRequestedCategoryId = "services"
-                                                                settingsRequestedCategoryTrigger++
-                                                                currentDest = RootDestination.SETTINGS
-                                                            }
-                                                        )
-                                                        RootDestination.DJ -> DjConsoleScreen(
-                                                            djViewModel = djViewModel,
-                                                            settingsViewModel = settingsViewModel,
-                                                            onOpenDrawer = openDrawerAction
-                                                        )
-                                                        RootDestination.TERMINAL -> TerminalScreen(
-                                                            terminalViewModel = terminalViewModel,
-                                                            onAcknowledgeBetaWarning = {
-                                                                settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
-                                                            },
-                                                            onOpenDrawer = openDrawerAction,
-                                                            modifier = Modifier.fillMaxSize()
-                                                        )
-                                                        RootDestination.SETTINGS -> SettingsScreen(
-                                                            settingsViewModel = settingsViewModel,
-                                                            playerViewModel = playerViewModel,
-                                                            onOpenDrawer = openDrawerAction,
-                                                            onOpenLastFmActivity = { activeLastFmPage = "activity" },
-                                                            onOpenLastFmDiscover = { activeLastFmPage = "discover" },
-                                                            onOpenDjConsole = { currentDest = RootDestination.DJ },
-                                                            initialCategoryId = settingsRequestedCategoryId,
-                                                            initialCategoryTrigger = settingsRequestedCategoryTrigger,
-                                                            onInitialCategoryConsumed = { settingsRequestedCategoryId = null }
-                                                        )
+                                                    saveableStateHolder.SaveableStateProvider(currentDest.route) {
+                                                        when (currentDest) {
+                                                            RootDestination.LIBRARY -> LibraryScreen(
+                                                                libraryViewModel = libraryViewModel,
+                                                                playerViewModel = playerViewModel,
+                                                                settingsViewModel = settingsViewModel,
+                                                                onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
+                                                                onOpenAssistant = {
+                                                                    activeLastFmPage = null
+                                                                    showNowPlaying = false
+                                                                    currentDest = RootDestination.ASSISTANT
+                                                                },
+                                                                onActiveTabChanged = { tab ->
+                                                                    activeLibraryTab = tab
+                                                                },
+                                                                onOpenDrawer = openDrawerAction,
+                                                                requestedTab = libraryRequestedTab,
+                                                                requestedTabTrigger = libraryTabTrigger,
+                                                                onRequestedTabConsumed = { libraryRequestedTab = null }
+                                                            )
+                                                            RootDestination.EXPLORER -> FileExplorerScreen(
+                                                                viewModel = fileExplorerViewModel,
+                                                                onOpenDrawer = openDrawerAction
+                                                            )
+                                                            RootDestination.EQUALIZER -> EqualizerScreen(
+                                                                equalizerViewModel = equalizerViewModel,
+                                                                onOpenDrawer = openDrawerAction
+                                                            )
+                                                            RootDestination.ASSISTANT -> com.example.ui.screens.AiAssistantScreen(
+                                                                viewModel = aiAssistantViewModel,
+                                                                onOpenDrawer = openDrawerAction,
+                                                                onOpenSettings = {
+                                                                    settingsRequestedCategoryId = "services"
+                                                                    settingsRequestedCategoryTrigger++
+                                                                    currentDest = RootDestination.SETTINGS
+                                                                }
+                                                            )
+                                                            RootDestination.DJ -> DjConsoleScreen(
+                                                                djViewModel = djViewModel,
+                                                                settingsViewModel = settingsViewModel,
+                                                                onOpenDrawer = openDrawerAction
+                                                            )
+                                                            RootDestination.TERMINAL -> TerminalScreen(
+                                                                terminalViewModel = terminalViewModel,
+                                                                onAcknowledgeBetaWarning = {
+                                                                    settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
+                                                                },
+                                                                onOpenDrawer = openDrawerAction,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                            RootDestination.SETTINGS -> SettingsScreen(
+                                                                settingsViewModel = settingsViewModel,
+                                                                playerViewModel = playerViewModel,
+                                                                onOpenDrawer = openDrawerAction,
+                                                                onOpenLastFmActivity = { activeLastFmPage = "activity" },
+                                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" },
+                                                                onOpenDjConsole = { currentDest = RootDestination.DJ },
+                                                                initialCategoryId = settingsRequestedCategoryId,
+                                                                initialCategoryTrigger = settingsRequestedCategoryTrigger,
+                                                                onInitialCategoryConsumed = { settingsRequestedCategoryId = null }
+                                                            )
+                                                        }
                                                     }
                                                 }
 
@@ -1147,6 +1205,7 @@ private fun ZephyrRootApp(
                     modifier = Modifier.align(Alignment.TopEnd)
                 )
             }
+        }
         }
     }
 }

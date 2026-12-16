@@ -902,6 +902,9 @@ data class UserSettings(
     val appUpdate: AppUpdateSettings = AppUpdateSettings(),
     val transition: TransitionSettings = TransitionSettings(),
     val aiAssistant: AiAssistantSettings = AiAssistantSettings(),
+    val uiMemoryMode: UiMemoryMode = UiMemoryMode.ALWAYS,
+    val uiMemoryTtlHours: Int = UiMemoryTtl.TWENTY_FOUR_HOURS.hours,
+    val appStartDestination: AppStartDestination = AppStartDestination.RESUME,
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false
 ) {

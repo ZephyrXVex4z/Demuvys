@@ -72,6 +72,7 @@ import com.example.data.icons.IconPackData
 import com.example.data.repository.BulkLyricsProgress
 import com.example.experience.CapabilitySnapshot
 import com.example.experience.ExperienceSwitchResult
+import com.example.ui.components.rememberRestorableScrollState
 import com.example.model.AccentMode
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
@@ -89,6 +90,9 @@ import com.example.model.Song
 import com.example.model.SongSwipeAction
 import com.example.model.ThinkingOrbsMode
 import com.example.model.UiDensity
+import com.example.model.UiMemoryMode
+import com.example.model.UiMemoryTtl
+import com.example.model.AppStartDestination
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.WaveformStyle
@@ -134,7 +138,7 @@ internal enum class SettingsCategory(
     APPEARANCE(
         id = "appearance",
         title = "Temas y apariencia",
-        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque barra navegacion inferior menu lateral orbes animados thinking orbs",
+        keywords = "tema oscuro claro amoled acento portada color hex fuente tipografia rejilla densidad esquinas iconos svg pack vidrio glass haze desenfoque barra navegacion inferior menu lateral orbes animados thinking orbs memoria posicion desplazamiento recordar caducar inicio",
         icon = AppIcon.PALETTE
     ),
     PLAYER_ANIM(
@@ -519,6 +523,93 @@ internal fun AppearanceSettingsSubscreen(
                     modifier = Modifier.testTag("thinking_orbs_mode_${mode.key}")
                 )
             }
+        }
+    }
+
+    SettingsSectionCard(title = "Memoria de interfaz") {
+        var memoryClearedFeedback by remember { mutableStateOf(false) }
+        Text(
+            text = "Recuerda dónde estabas (scroll, pestaña, filtros, carpeta o detalle abierto) al volver entre pantallas o reabrir la app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text("Recordar mi posición", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            UiMemoryMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.uiMemoryMode == mode,
+                    onClick = {
+                        memoryClearedFeedback = false
+                        settingsViewModel.setUiMemoryMode(mode)
+                    },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("settings_ui_memory_mode_${mode.key}")
+                )
+            }
+        }
+
+        if (settings.uiMemoryMode != UiMemoryMode.OFF) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Caducar después de", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                UiMemoryTtl.entries.forEach { ttl ->
+                    FilterChip(
+                        selected = settings.uiMemoryTtlHours == ttl.hours,
+                        onClick = {
+                            memoryClearedFeedback = false
+                            settingsViewModel.setUiMemoryTtlHours(ttl.hours)
+                        },
+                        label = { Text(ttl.label) },
+                        modifier = Modifier.testTag("settings_ui_memory_ttl_${ttl.hours}")
+                    )
+                }
+            }
+
+            if (settings.uiMemoryMode == UiMemoryMode.ALWAYS) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Al abrir la app", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AppStartDestination.entries.forEach { dest ->
+                        FilterChip(
+                            selected = settings.appStartDestination == dest,
+                            onClick = { settingsViewModel.setAppStartDestination(dest) },
+                            label = { Text(dest.label) },
+                            modifier = Modifier.testTag("settings_ui_memory_start_${dest.key}")
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        OutlinedButton(
+            onClick = {
+                settingsViewModel.clearUiMemory()
+                memoryClearedFeedback = true
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_ui_memory_clear_button")
+        ) {
+            AppVectorIcon(icon = AppIcon.DELETE, contentDescription = null, size = 16.dp)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Borrar memoria de posición")
+        }
+        if (memoryClearedFeedback) {
+            Text(
+                text = "Memoria de posición borrada.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 
@@ -1186,7 +1277,7 @@ internal fun LyricsProvidersSubscreen(
     modifier: Modifier = Modifier
 ) {
     val providers by settingsViewModel.lyricsProvidersUiState.collectAsStateWithLifecycle()
-    val scrollState = rememberScrollState()
+    val scrollState = rememberRestorableScrollState("settings/lyrics-providers")
     val hazeState = rememberHazeState()
     val glassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled = scrollState.value > 8

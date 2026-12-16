@@ -58,6 +58,7 @@ import com.example.ui.components.OnlineLyricsSearchSheet
 import com.example.ui.components.SavedLyricsManagerSheet
 import com.example.ui.components.SingleMetadataEditorSheet
 import com.example.ui.components.SongArtwork
+import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.SongRatingPickerForSongDialog
 import com.example.ui.components.SongTechnicalInfoDialog
 import com.example.ui.icons.AppVectorIcon
@@ -427,7 +428,23 @@ private fun QueueBottomSheet(
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
-            LazyColumn(modifier = Modifier.height(340.dp)) {
+            val queueListState = rememberRestorableLazyListState(
+                screenKey = "queue",
+                itemCount = playbackState.queue.size,
+                findIndexByKey = { key ->
+                    val idx = key.substringAfterLast('_').toIntOrNull()
+                    if (idx != null && idx in playbackState.queue.indices && "${playbackState.queue[idx].id}_$idx" == key) {
+                        idx
+                    } else {
+                        val songId = key.substringBeforeLast('_').toLongOrNull()
+                        if (songId != null) playbackState.queue.indexOfFirst { it.id == songId }.takeIf { it >= 0 } else null
+                    }
+                }
+            )
+            LazyColumn(
+                state = queueListState,
+                modifier = Modifier.height(340.dp)
+            ) {
                 itemsIndexed(
                     items = playbackState.queue,
                     key = { idx, qSong -> "${qSong.id}_$idx" },

@@ -246,6 +246,7 @@ fun AlbumDetailScreen(
         onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true,
+        detailMemoryKey = "library/album-detail/${albumSummary.albumName}",
         extraHeaderContent = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -519,6 +520,7 @@ fun PlaylistDetailScreen(
         onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true,
+        detailMemoryKey = "library/playlist-detail/${playlist.id}",
         extraHeaderContent = if (canMixedPlaylists || canAutoMix) {
             {
                 PlaylistMixedControlsCard(
@@ -1067,7 +1069,8 @@ fun SmartPlaylistDetailScreen(
         ratingLookup = ratingLookup,
         onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
-        showCollectionRatingHeader = true
+        showCollectionRatingHeader = true,
+        detailMemoryKey = "library/smart-playlist-detail/${smartPlaylist.id}"
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -1229,6 +1232,7 @@ fun ArtistDetailScreen(
         onlineRatingLookup = onlineRatingLookup,
         onRateSong = { songToRate = it },
         showCollectionRatingHeader = true,
+        detailMemoryKey = "library/artist-detail/$artistName",
         extraHeaderContent = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1450,7 +1454,8 @@ fun GenreDetailScreen(
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, genreName) } },
         ratingLookup = ratingLookup,
         onlineRatingLookup = onlineRatingLookup,
-        onRateSong = { songToRate = it }
+        onRateSong = { songToRate = it },
+        detailMemoryKey = "library/genre-detail/$genreName"
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->
@@ -1567,7 +1572,8 @@ fun FolderDetailScreen(
         onDeleteCollectionFiles = onRequestDeleteSongs?.let { cb -> { list -> cb(list, folderTitle) } },
         ratingLookup = ratingLookup,
         onlineRatingLookup = onlineRatingLookup,
-        onRateSong = { songToRate = it }
+        onRateSong = { songToRate = it },
+        detailMemoryKey = "library/folder-detail/$folderPath"
     )
 
     showAddCollectionToPlaylist?.let { targetSongs ->

@@ -59,6 +59,7 @@ import com.example.model.AppIcon
 import com.example.model.LastFmPeriod
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.ThinkingOrb
+import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -99,7 +100,22 @@ fun LastFmActivityScreen(
         settingsViewModel.loadLastFmActivity(selectedPeriod, forceRefresh = true)
     }
 
-    val listState = rememberLazyListState()
+    val activityItemCount = remember(activityState) {
+        val data = activityState.data
+        1 + (if (activityState.error != null) 1 else 0) + when {
+            data == null && !activityState.loading -> 1
+            data != null -> 1 +
+                (if (data.recentTracks.isNotEmpty()) 1 + data.recentTracks.take(10).size else 0) +
+                (if (data.topArtists.isNotEmpty()) 1 + data.topArtists.take(10).size else 0) +
+                (if (data.topAlbums.isNotEmpty()) 1 + data.topAlbums.take(10).size else 0) +
+                (if (data.topTracks.isNotEmpty()) 1 + data.topTracks.take(10).size else 0)
+            else -> 0
+        }
+    }
+    val listState = rememberRestorableLazyListState(
+        screenKey = "lastfm/activity",
+        itemCount = activityItemCount
+    )
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled by remember {
@@ -390,7 +406,17 @@ fun LastFmDiscoverScreen(
         }
     }
 
-    val listState = rememberLazyListState()
+    val discoverItemCount = remember(discoverState) {
+        val data = discoverState.data
+        1 + (if (discoverState.error != null) 1 else 0) + if (data != null) {
+            (if (data.similarTracks.isNotEmpty()) 1 + data.similarTracks.size else 0) +
+                (if (data.similarArtists.isNotEmpty()) 1 + data.similarArtists.size else 0)
+        } else 0
+    }
+    val listState = rememberRestorableLazyListState(
+        screenKey = "lastfm/discover",
+        itemCount = discoverItemCount
+    )
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled by remember {

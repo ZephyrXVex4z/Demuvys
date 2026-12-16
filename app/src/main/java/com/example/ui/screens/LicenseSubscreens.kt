@@ -64,6 +64,8 @@ import com.example.R
 import com.example.model.AppIcon
 import com.example.model.LicenseCatalog
 import com.example.model.ThirdPartyNotice
+import com.example.ui.components.rememberRestorableLazyListState
+import com.example.ui.components.rememberRestorableScrollState
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -96,7 +98,7 @@ internal fun MuZicBitLicenseSubscreen(
         LicenseCatalog.loadProprietaryLicenseText(context)
     }
 
-    val scrollState = rememberScrollState()
+    val scrollState = rememberRestorableScrollState("settings/proprietary-license")
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled = scrollState.value > 8
@@ -232,7 +234,14 @@ internal fun ThirdPartyLicensesSubscreen(
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(
+        screenKey = "settings/third-party-licenses",
+        itemCount = 1 + visibleNotices.size,
+        findIndexByKey = { key ->
+            if (key == "header_controls") 0
+            else visibleNotices.indexOfFirst { it.id == key }.takeIf { it >= 0 }?.let { it + 1 }
+        }
+    )
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled by remember {

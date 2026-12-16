@@ -75,6 +75,7 @@ import com.example.model.BuiltInAiChatPresets
 import com.example.model.BuiltInFontCatalog
 import com.example.model.FontZone
 import com.example.model.UserSettings
+import com.example.ui.components.rememberRestorableScrollState
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.orbs.OrbState
 import com.example.ui.orbs.ThinkingOrb
@@ -181,11 +182,12 @@ fun AiChatAppearanceScreen(
             windowInsets = WindowInsets(0)
         )
 
+        val scrollState = rememberRestorableScrollState("settings/ai-chat-appearance")
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(top = 8.dp, bottom = bottomOverlayPadding + 20.dp)
         ) {

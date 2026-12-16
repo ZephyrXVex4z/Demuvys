@@ -909,7 +909,7 @@ fun HearingProtectionSubscreen(
     var showPinDialogMode by remember { mutableStateOf<String?>(null) } // "unlock", "set", "remove"
     var pinDialogError by remember { mutableStateOf<String?>(null) }
 
-    val scrollState = rememberScrollState()
+    val scrollState = rememberRestorableScrollState("settings/hearing-protection")
     val hazeState = rememberHazeState()
     val barPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
     val isScrolled = scrollState.value > 8

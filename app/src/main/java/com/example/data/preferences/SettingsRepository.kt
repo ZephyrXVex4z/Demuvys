@@ -86,6 +86,9 @@ import com.example.model.ThinkingOrbsMode
 import com.example.model.TypographySettingsCodec
 import com.example.model.TypographySystemSettings
 import com.example.model.UiDensity
+import com.example.model.UiMemoryMode
+import com.example.model.UiMemoryTtl
+import com.example.model.AppStartDestination
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.ZephyrLabSettings
@@ -271,6 +274,9 @@ class SettingsRepository(private val context: Context) {
         val TRANSITION_JSON = stringPreferencesKey("transition_settings_json")
         val AI_ASSISTANT_SETTINGS_JSON = stringPreferencesKey("ai_assistant_settings_json")
         val AI_USAGE_JSON = stringPreferencesKey("ai_usage_json")
+        val UI_MEMORY_MODE = stringPreferencesKey("ui_memory_mode")
+        val UI_MEMORY_TTL_HOURS = intPreferencesKey("ui_memory_ttl_hours")
+        val APP_START_DESTINATION = stringPreferencesKey("app_start_destination")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -460,6 +466,9 @@ class SettingsRepository(private val context: Context) {
             appUpdate = AppUpdateSettingsCodec.decode(prefs[Keys.APP_UPDATE_JSON]),
             transition = com.example.model.TransitionSettingsCodec.decode(prefs[Keys.TRANSITION_JSON]),
             aiAssistant = AiAssistantSettingsCodec.decode(prefs[Keys.AI_ASSISTANT_SETTINGS_JSON]),
+            uiMemoryMode = UiMemoryMode.fromKey(prefs[Keys.UI_MEMORY_MODE]) ?: UiMemoryMode.ALWAYS,
+            uiMemoryTtlHours = (prefs[Keys.UI_MEMORY_TTL_HOURS] ?: UiMemoryTtl.TWENTY_FOUR_HOURS.hours).coerceAtLeast(0),
+            appStartDestination = AppStartDestination.fromKey(prefs[Keys.APP_START_DESTINATION]) ?: AppStartDestination.RESUME,
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
@@ -1167,6 +1176,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.APP_UPDATE_JSON] = AppUpdateSettingsCodec.encode(s.appUpdate).toString()
             prefs[Keys.TRANSITION_JSON] = com.example.model.TransitionSettingsCodec.encode(s.transition)
             prefs[Keys.AI_ASSISTANT_SETTINGS_JSON] = AiAssistantSettingsCodec.encode(s.aiAssistant).toString()
+            prefs[Keys.UI_MEMORY_MODE] = s.uiMemoryMode.key
+            prefs[Keys.UI_MEMORY_TTL_HOURS] = s.uiMemoryTtlHours.coerceAtLeast(0)
+            prefs[Keys.APP_START_DESTINATION] = s.appStartDestination.key
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
@@ -1597,6 +1609,28 @@ class SettingsRepository(private val context: Context) {
             val current = AiAssistantSettingsCodec.decode(prefs[Keys.AI_ASSISTANT_SETTINGS_JSON])
             val next = transform(current).normalized()
             prefs[Keys.AI_ASSISTANT_SETTINGS_JSON] = AiAssistantSettingsCodec.encode(next).toString()
+        }
+    }
+
+    // ==========================================
+    // Memoria de interfaz
+    // ==========================================
+
+    suspend fun setUiMemoryMode(mode: UiMemoryMode) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.UI_MEMORY_MODE] = mode.key
+        }
+    }
+
+    suspend fun setUiMemoryTtlHours(hours: Int) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.UI_MEMORY_TTL_HOURS] = hours.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setAppStartDestination(destination: AppStartDestination) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.APP_START_DESTINATION] = destination.key
         }
     }
 }
