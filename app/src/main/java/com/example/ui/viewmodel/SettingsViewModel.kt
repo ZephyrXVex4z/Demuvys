@@ -172,6 +172,10 @@ class SettingsViewModel(
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
+    val settingsLoaded: StateFlow<Boolean> = settingsRepository.settingsFlow
+        .map { true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val capabilities: StateFlow<CapabilitySnapshot?> = capabilityManager.capabilitiesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 

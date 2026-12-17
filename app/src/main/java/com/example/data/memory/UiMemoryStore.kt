@@ -137,14 +137,41 @@ class UiMemoryStore private constructor(
 
         val prunedScrolls = decoded.scrolls.filterValues { !isTimestampExpired(it.updatedAtMs) }
         val cleaned = decoded.copy(scrolls = prunedScrolls)
+        val normalized = if (startDestination == AppStartDestination.LIBRARY_START) {
+            applyLibraryStartPolicy(cleaned)
+        } else {
+            cleaned
+        }
         synchronized(lock) {
             // Solo aplica datos del disco si en RAM todavía no hubo actividad más reciente.
             if (forceReload || snapshot.lastUpdatedMs == 0L) {
-                snapshot = cleaned
+                snapshot = normalized
             }
         }
         _revision.value++
     }
+
+    internal fun applyLibraryStartPolicy(source: UiMemorySnapshot): UiMemorySnapshot =
+        source.copy(
+            currentRoute = "library",
+            library = source.library.copy(
+                activeTabKey = "songs",
+                selectedAlbumName = null,
+                selectedArtistName = null,
+                selectedFolderPath = null,
+                selectedPlaylistId = null,
+                selectedSmartPlaylistId = null,
+                crossDetailStack = emptyList(),
+                searchQuery = "",
+                showSearchBar = false
+            ),
+            settings = source.settings.copy(
+                activeCategoryId = null,
+                subPage = null,
+                searchQuery = ""
+            ),
+            scrolls = source.scrolls - "library/songs"
+        )
 
     fun shouldRestoreOnColdStart(): Boolean {
         if (mode != UiMemoryMode.ALWAYS) return false

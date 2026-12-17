@@ -259,6 +259,7 @@ private fun ZephyrRootApp(
     val aiAssistantViewModel: AiAssistantViewModel = koinViewModel()
 
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val settingsLoaded by settingsViewModel.settingsLoaded.collectAsStateWithLifecycle()
     val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
     val capabilities by settingsViewModel.capabilities.collectAsStateWithLifecycle()
     val appUpdateUiState by settingsViewModel.appUpdateUiState.collectAsStateWithLifecycle()
@@ -301,12 +302,19 @@ private fun ZephyrRootApp(
     var memoryHydrated by remember { mutableStateOf(false) }
     var coldStartRestored by rememberSaveable { mutableStateOf(hasSavedInstanceState) }
 
-    LaunchedEffect(uiMemoryStore) {
+    LaunchedEffect(settingsLoaded) {
+        if (!settingsLoaded || memoryHydrated) return@LaunchedEffect
+        uiMemoryStore.configure(
+            mode = settings.uiMemoryMode,
+            ttlHours = settings.uiMemoryTtlHours,
+            startDestination = settings.appStartDestination
+        )
         uiMemoryStore.hydrateFromDiskIfNeeded()
         memoryHydrated = true
     }
 
-    LaunchedEffect(settings.uiMemoryMode, settings.uiMemoryTtlHours, settings.appStartDestination) {
+    LaunchedEffect(settingsLoaded, settings.uiMemoryMode, settings.uiMemoryTtlHours, settings.appStartDestination) {
+        if (!settingsLoaded) return@LaunchedEffect
         uiMemoryStore.configure(
             mode = settings.uiMemoryMode,
             ttlHours = settings.uiMemoryTtlHours,

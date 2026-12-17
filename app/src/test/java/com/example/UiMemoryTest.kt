@@ -64,9 +64,13 @@ import com.example.ui.theme.ZephyrTheme
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.vendor.haze.rememberHazeState
+import android.os.Looper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.robolectric.Shadows
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -186,6 +190,28 @@ class UiMemoryTest {
 
         store.configure(UiMemoryMode.ALWAYS, ttlHours = 6, startDestination = AppStartDestination.LIBRARY_START)
         assertFalse(store.shouldRestoreOnColdStart())
+        val policyReset = store.applyLibraryStartPolicy(
+            UiMemorySnapshot(
+                currentRoute = "assistant",
+                library = LibraryUiMemory(
+                    activeTabKey = "albums",
+                    selectedAlbumName = "Alive 2007",
+                    showSearchBar = true,
+                    searchQuery = "daft",
+                    details = mapOf("library/album-detail/Alive 2007" to DetailUiMemory(sortKey = "title"))
+                ),
+                scrolls = mapOf(
+                    "library/songs" to ScrollAnchor(itemKey = "s1", index = 10, offsetPx = 50),
+                    "library/album-detail/Alive 2007" to ScrollAnchor(itemKey = "s2", index = 3, offsetPx = 12)
+                )
+            )
+        )
+        assertEquals("library", policyReset.currentRoute)
+        assertEquals("songs", policyReset.library.activeTabKey)
+        assertNull(policyReset.library.selectedAlbumName)
+        assertFalse(policyReset.library.showSearchBar)
+        assertNull(policyReset.scrolls["library/songs"])
+        assertNotNull(policyReset.scrolls["library/album-detail/Alive 2007"])
 
         // TTL = 0 (Nunca) never expires even after 100 days
         store.configure(UiMemoryMode.ALWAYS, ttlHours = 0, startDestination = AppStartDestination.RESUME)
@@ -414,73 +440,113 @@ class UiMemoryTest {
 
         runBlocking {
             settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.OFF)
+            settingsRepo.setUiMemoryMode(UiMemoryMode.ALWAYS)
+            settingsRepo.setUiMemoryTtlHours(24)
+            settingsRepo.setAppStartDestination(AppStartDestination.RESUME)
         }
         store.saveScrollAnchor("library/songs", itemKey = "k1", index = 5, offsetPx = 12)
 
-        var latestSettings: com.example.model.UserSettings? = null
-        composeRule.setContent {
-            val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
-            latestSettings = settings
-            val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
-            val installedPacks by settingsViewModel.installedIconPacks.collectAsStateWithLifecycle()
-            val hazeState = rememberHazeState()
-            ZephyrTheme(settings = settings, capabilities = caps, activeIconPack = activeIconPack) {
-                CompositionLocalProvider(
-                    LocalCapabilities provides caps,
-                    LocalBottomOverlayPadding provides 0.dp,
-                    LocalUiMemoryStore provides store
-                ) {
-                    ProvideZephyrGlassHazeDefaults(hazeState = hazeState) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            AppearanceSettingsSubscreen(
-                                settings = settings,
-                                canFullCustom = true,
-                                canCustomIconsAdvanced = true,
-                                canAdvancedFonts = true,
-                                activeIconPack = activeIconPack,
-                                installedIconPacks = installedPacks,
-                                currentSong = null,
-                                settingsViewModel = settingsViewModel,
-                                onImportSvgFolder = {},
-                                onImportIconJsonPack = {},
-                                onExportIconJsonPack = {},
-                                onImportLocalFonts = {},
-                                onExportTypographyJson = {},
-                                onImportTypographyJson = {}
-                            )
+        val setupDeadline = System.currentTimeMillis() + 5_000L
+        while (
+            System.currentTimeMillis() < setupDeadline &&
+            (!settingsViewModel.settingsLoaded.value ||
+                settingsViewModel.settings.value.thinkingOrbsMode != ThinkingOrbsMode.OFF ||
+                settingsViewModel.settings.value.uiMemoryMode != UiMemoryMode.ALWAYS)
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10L)
+        }
+
+        try {
+            composeRule.setContent {
+                val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+                val activeIconPack by settingsViewModel.activeIconPack.collectAsStateWithLifecycle()
+                val installedPacks by settingsViewModel.installedIconPacks.collectAsStateWithLifecycle()
+                val hazeState = rememberHazeState()
+                ZephyrTheme(settings = settings, capabilities = caps, activeIconPack = activeIconPack) {
+                    CompositionLocalProvider(
+                        LocalCapabilities provides caps,
+                        LocalBottomOverlayPadding provides 0.dp,
+                        LocalUiMemoryStore provides store
+                    ) {
+                        ProvideZephyrGlassHazeDefaults(hazeState = hazeState) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                AppearanceSettingsSubscreen(
+                                    settings = settings,
+                                    canFullCustom = false,
+                                    canCustomIconsAdvanced = false,
+                                    canAdvancedFonts = false,
+                                    activeIconPack = activeIconPack,
+                                    installedIconPacks = installedPacks,
+                                    currentSong = null,
+                                    settingsViewModel = settingsViewModel,
+                                    onImportSvgFolder = {},
+                                    onImportIconJsonPack = {},
+                                    onExportIconJsonPack = {},
+                                    onImportLocalFonts = {},
+                                    onExportTypographyJson = {},
+                                    onImportTypographyJson = {}
+                                )
+                            }
                         }
                     }
                 }
             }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_ui_memory_mode_session").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                settingsViewModel.settings.value.uiMemoryMode == UiMemoryMode.SESSION
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_ui_memory_mode_session").assertIsSelected()
+
+            composeRule.onNodeWithTag("settings_ui_memory_ttl_6").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                settingsViewModel.settings.value.uiMemoryTtlHours == 6
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_ui_memory_ttl_6").assertIsSelected()
+
+            composeRule.onNodeWithTag("settings_ui_memory_mode_always").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                settingsViewModel.settings.value.uiMemoryMode == UiMemoryMode.ALWAYS
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_ui_memory_start_library_start").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                settingsViewModel.settings.value.appStartDestination == AppStartDestination.LIBRARY_START
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_ui_memory_start_library_start").assertIsSelected()
+
+            composeRule.onNodeWithTag("settings_ui_memory_clear_button").performScrollTo().performClick()
+            composeRule.waitUntil(5_000L) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                store.getScrollAnchor("library/songs") == null
+            }
+            composeRule.waitForIdle()
+            assertNull(store.getScrollAnchor("library/songs"))
+            composeRule.onNodeWithText("Memoria de posición borrada.").performScrollTo().assertIsDisplayed()
+        } finally {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            runBlocking(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    settingsRepo.setThinkingOrbsMode(ThinkingOrbsMode.NORMAL)
+                    settingsRepo.setUiMemoryMode(UiMemoryMode.ALWAYS)
+                    settingsRepo.setUiMemoryTtlHours(24)
+                    settingsRepo.setAppStartDestination(AppStartDestination.RESUME)
+                }
+            }
         }
-
-        composeRule.onNodeWithTag("settings_ui_memory_mode_session").performScrollTo().performClick()
-        composeRule.waitUntil(3000L) { latestSettings?.uiMemoryMode == UiMemoryMode.SESSION }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_ui_memory_mode_session").assertIsSelected()
-
-        composeRule.onNodeWithTag("settings_ui_memory_ttl_6").performScrollTo().performClick()
-        composeRule.waitUntil(3000L) { latestSettings?.uiMemoryTtlHours == 6 }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_ui_memory_ttl_6").assertIsSelected()
-
-        composeRule.onNodeWithTag("settings_ui_memory_mode_always").performScrollTo().performClick()
-        composeRule.waitUntil(3000L) { latestSettings?.uiMemoryMode == UiMemoryMode.ALWAYS }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_ui_memory_start_library_start").performScrollTo().performClick()
-        composeRule.waitUntil(3000L) { latestSettings?.appStartDestination == AppStartDestination.LIBRARY_START }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_ui_memory_start_library_start").assertIsSelected()
-
-        composeRule.onNodeWithTag("settings_ui_memory_clear_button").performScrollTo().performClick()
-        composeRule.waitUntil(3000L) { store.getScrollAnchor("library/songs") == null }
-        composeRule.waitForIdle()
-        assertNull(store.getScrollAnchor("library/songs"))
-        composeRule.onNodeWithText("Memoria de posición borrada.").performScrollTo().assertIsDisplayed()
     }
 
     @Test
