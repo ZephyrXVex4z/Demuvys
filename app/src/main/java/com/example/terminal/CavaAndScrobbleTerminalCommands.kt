@@ -14,8 +14,61 @@ import java.util.Locale
 object CavaAndScrobbleTerminalCommands {
 
     fun registerAll(registry: CommandRegistry) {
+        registry.register(VizCommand())
         registry.register(CavaCommand())
         registry.register(ScrobbleCommand())
+    }
+
+    private class VizCommand : TerminalCommand {
+        override val name = "viz"
+        override val syntax = "viz <on | off | status | quality <low|medium|high>>"
+        override val description =
+            "Interruptor general del visualizador de audio (CAVA, espectro, osciloscopio, radial, espejo, VU y carátula animada) y selector de calidad."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf("on", "off", "status", "quality").filter { it.startsWith(args[0].lowercase()) }
+            2 -> if (args[0].equals("quality", ignoreCase = true)) {
+                com.example.model.VisualizerQuality.entries.map { it.key }
+                    .filter { it.startsWith(args[1].lowercase()) }
+            } else emptyList()
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val s = ctx.settingsRepository.getCurrentSettings()
+            val sub = args.firstOrNull()?.lowercase() ?: "status"
+            return when (sub) {
+                "on", "true", "1" -> {
+                    ctx.settingsRepository.setVisualizerMasterEnabled(true)
+                    CommandResult("Visualizador de audio activado (calidad ${s.visualizerQuality.label}).")
+                }
+                "off", "false", "0" -> {
+                    ctx.settingsRepository.setVisualizerMasterEnabled(false)
+                    CommandResult("Visualizador de audio desactivado. El cálculo FFT se ha detenido por completo.")
+                }
+                "quality", "calidad" -> {
+                    val qArg = args.getOrNull(1)
+                        ?: return CommandResult("Usa: viz quality <low|medium|high>", isError = true)
+                    val quality = com.example.model.VisualizerQuality.fromKey(qArg)
+                        ?: return CommandResult("Calidad inválida '$qArg'. Opciones: low, medium, high.", isError = true)
+                    ctx.settingsRepository.setVisualizerQuality(quality)
+                    CommandResult("Calidad del visualizador: ${quality.label} (${quality.defaultBarCount} barras).")
+                }
+                "status", "info" -> {
+                    val cava = s.personalization.cava
+                    CommandResult(
+                        buildString {
+                            appendLine("=== Visualizador de audio ===")
+                            appendLine("Interruptor general: ${if (s.visualizerMasterEnabled) "ON" else "OFF"}")
+                            appendLine("Calidad: ${s.visualizerQuality.label} (${cava.barCount} barras máx. 30 fps)")
+                            appendLine("CAVA reproductor: ${if (cava.enabledInPlayer) "ON" else "OFF"} | CAVA fondo: ${if (cava.useAsPlayerBackground) "ON" else "OFF"}")
+                            append("Estilo experimental: ${s.zephyrLab.experimentalVisualizerStyle.label}")
+                        }
+                    )
+                }
+                else -> CommandResult("Uso: $syntax", isError = true)
+            }
+        }
     }
 
     private class CavaCommand : TerminalCommand {
@@ -64,7 +117,7 @@ object CavaAndScrobbleTerminalCommands {
 
             return when (args[0].lowercase()) {
                 "on" -> {
-                    ctx.settingsRepository.setShowVisualizer(true)
+                    ctx.settingsRepository.setVisualizerMasterEnabled(true)
                     ctx.settingsRepository.updatePersonalization { it.copy(cava = it.cava.copy(enabledInPlayer = true)) }
                     ctx.settingsRepository.updateZephyrLab { it.copy(experimentalVisualizerStyle = ExperimentalVisualizerStyle.CAVA) }
                     CommandResult("Visualizador CAVA activado en el reproductor.")

@@ -124,9 +124,7 @@ fun OnlineRatingsSectionCard(
                 } else {
                     IconButton(
                         onClick = onRefresh,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("online_ratings_refresh_button")
+                        modifier = Modifier.testTag("online_ratings_refresh_button")
                     ) {
                         AppVectorIcon(
                             icon = AppIcon.REFRESH,
@@ -155,17 +153,33 @@ fun OnlineRatingsSectionCard(
                         Text(
                             text = "Tu calificación",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (onUserRatingChange != null) {
                             StarRatingBar(
                                 rating = userRating,
                                 allowHalfStars = allowHalfStars,
                                 onRatingChange = onUserRatingChange,
-                                starSize = 18.dp,
-                                touchTargetSize = 30.dp,
-                                showNumericLabel = true,
+                                starSize = 16.dp,
+                                touchTargetSize = 26.dp,
+                                minTouchHeight = 40.dp,
+                                showNumericLabel = false,
                                 testTagPrefix = "online_compare_user"
+                            )
+                            Text(
+                                text = if (userRating > 0f) {
+                                    "${RatingKeyHelper.formatStars(userRating)} ★"
+                                } else {
+                                    "Sin calificar"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (userRating > 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         } else {
                             Text(
@@ -205,7 +219,10 @@ fun OnlineRatingsSectionCard(
                         Text(
                             text = "Comunidad",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (bestCommunity != null) {
@@ -216,6 +233,9 @@ fun OnlineRatingsSectionCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (bestCommunity != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("online_community_summary_value")
                         )
                         Text(
@@ -282,7 +302,15 @@ fun OnlineRatingsSectionCard(
                     tags.take(8).forEach { tag ->
                         AssistChip(
                             onClick = {},
-                            label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
+                            label = {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
                 }
@@ -311,7 +339,13 @@ fun OnlineRatingsSectionCard(
                     ) {
                         AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 14.dp)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Corregir coincidencia", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "Corregir coincidencia",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -372,7 +406,11 @@ private fun OnlineSourceRow(
             Text(
                 text = sourceLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
             )
             Text(
                 text = valueText,
@@ -382,7 +420,10 @@ private fun OnlineSourceRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.onSurface
-                }
+                },
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
         if (!subLabel.isNullOrBlank()) {
@@ -423,7 +464,10 @@ fun OnlineCommunityBadge(
                 text = String.format(Locale.US, "%.1f★", rating),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

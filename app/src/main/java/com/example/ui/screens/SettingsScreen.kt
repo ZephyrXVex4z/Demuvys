@@ -126,7 +126,8 @@ fun SettingsScreen(
     onOpenDjConsole: (() -> Unit)? = null,
     initialCategoryId: String? = null,
     initialCategoryTrigger: Int = 0,
-    onInitialCategoryConsumed: () -> Unit = {}
+    onInitialCategoryConsumed: () -> Unit = {},
+    onRouteChanged: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val caps = LocalCapabilities.current
@@ -285,6 +286,28 @@ fun SettingsScreen(
             aboutSubPage = AboutSubPage.NONE
         }
         onInitialCategoryConsumed()
+    }
+
+    LaunchedEffect(
+        activeCategoryId,
+        showHiddenSongsPage,
+        showLyricsProvidersPage,
+        showHearingProtectionPage,
+        showThinkingOrbsGalleryPage,
+        showAiChatAppearancePage,
+        aboutSubPage
+    ) {
+        val subRoute = when {
+            showHiddenSongsPage -> "hidden_songs"
+            showLyricsProvidersPage -> "lyrics_providers"
+            showHearingProtectionPage -> "hearing_protection"
+            showThinkingOrbsGalleryPage -> "thinking_orbs_gallery"
+            showAiChatAppearancePage -> "ai_chat_appearance"
+            aboutSubPage != AboutSubPage.NONE -> aboutSubPage.name.lowercase()
+            activeCategoryId != null -> activeCategoryId
+            else -> null
+        }
+        onRouteChanged(if (subRoute != null) "settings/$subRoute" else "settings")
     }
 
     val activeCategory = remember(activeCategoryId, availableCategories) {

@@ -843,6 +843,50 @@ enum class LibraryToolbarAction(
 }
 
 /**
+ * Modo de visibilidad del índice alfabético (A–Z) en Biblioteca.
+ */
+enum class AlphaIndexMode(
+    val key: String,
+    val label: String
+) {
+    NEVER("never", "Nunca"),
+    AUTO("auto", "Al desplazar rápido"),
+    ALWAYS("always", "Siempre");
+
+    companion object {
+        fun fromKey(raw: String?): AlphaIndexMode? = when (raw?.trim()?.lowercase()) {
+            "never", "nunca", "off", "false", "0" -> NEVER
+            "auto", "automatico", "automático", "fast", "rapido", "rápido" -> AUTO
+            "always", "siempre", "on", "true", "1" -> ALWAYS
+            else -> null
+        }
+    }
+}
+
+/**
+ * Calidad / resolución del cálculo y renderizado del visualizador de audio.
+ */
+enum class VisualizerQuality(
+    val key: String,
+    val label: String,
+    val defaultBarCount: Int,
+    val minIntervalMs: Long
+) {
+    LOW("low", "Baja", 20, 48L),
+    MEDIUM("medium", "Media", 32, 33L),
+    HIGH("high", "Alta", 48, 33L);
+
+    companion object {
+        fun fromKey(raw: String?): VisualizerQuality? = when (raw?.trim()?.lowercase()) {
+            "low", "baja" -> LOW
+            "medium", "media", "normal", "med" -> MEDIUM
+            "high", "alta" -> HIGH
+            else -> null
+        }
+    }
+}
+
+/**
  * Todas las preferencias persistidas en DataStore y sincronizadas en vivo entre UI y Terminal.
  */
 @Immutable
@@ -855,6 +899,7 @@ data class UserSettings(
     val showQualityBadges: Boolean = true,
     val showBottomNavBar: Boolean = false,
     val pinnedLibraryToolbarActions: List<LibraryToolbarAction> = emptyList(),
+    val alphaIndexMode: AlphaIndexMode = AlphaIndexMode.AUTO,
     val viewMode: ViewMode = ViewMode.LIST,
     val gridColumns: Int = 2,
     val uiDensity: UiDensity = UiDensity.COMFORTABLE,
@@ -876,6 +921,8 @@ data class UserSettings(
     val gaplessEnabled: Boolean = true,
     val autoScanOnLaunch: Boolean = true,
     val showVisualizer: Boolean = true,
+    val visualizerMasterEnabled: Boolean = true,
+    val visualizerQuality: VisualizerQuality = VisualizerQuality.MEDIUM,
     val startupScriptName: String = "startup.zx",
     val lyrics: LyricsSettings = LyricsSettings(),
     val customLyricsPresets: List<LyricsPreset> = emptyList(),

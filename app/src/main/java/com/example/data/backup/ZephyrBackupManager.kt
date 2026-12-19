@@ -717,7 +717,10 @@ class ZephyrBackupManager(
         put("crossfadeSeconds", s.crossfadeSeconds)
         put("gaplessEnabled", s.gaplessEnabled)
         put("autoScanOnLaunch", s.autoScanOnLaunch)
+        put("alphaIndexMode", s.alphaIndexMode.key)
         put("showVisualizer", s.showVisualizer)
+        put("visualizerMasterEnabled", s.visualizerMasterEnabled)
+        put("visualizerQuality", s.visualizerQuality.key)
         put("startupScriptName", s.startupScriptName)
         put("lyrics", encodeLyrics(s.lyrics))
         put("customLyricsPresets", JSONArray(LyricsPresetCodec.encodePresets(s.customLyricsPresets)))
@@ -845,7 +848,12 @@ class ZephyrBackupManager(
             crossfadeSeconds = obj.optInt("crossfadeSeconds", 0).coerceIn(0, 12),
             gaplessEnabled = obj.optBoolean("gaplessEnabled", true),
             autoScanOnLaunch = obj.optBoolean("autoScanOnLaunch", true),
+            alphaIndexMode = com.example.model.AlphaIndexMode.fromKey(obj.optString("alphaIndexMode"))
+                ?: com.example.model.AlphaIndexMode.AUTO,
             showVisualizer = obj.optBoolean("showVisualizer", true),
+            visualizerMasterEnabled = obj.optBoolean("visualizerMasterEnabled", obj.optBoolean("showVisualizer", true)),
+            visualizerQuality = com.example.model.VisualizerQuality.fromKey(obj.optString("visualizerQuality"))
+                ?: com.example.model.VisualizerQuality.MEDIUM,
             startupScriptName = obj.optString("startupScriptName", "startup.zx"),
             lyrics = lyrics,
             customLyricsPresets = customLyrics,

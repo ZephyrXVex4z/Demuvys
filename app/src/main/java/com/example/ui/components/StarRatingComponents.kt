@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +67,7 @@ fun StarRatingBar(
     modifier: Modifier = Modifier,
     starSize: Dp = 26.dp,
     touchTargetSize: Dp = 48.dp,
+    minTouchHeight: Dp = 48.dp,
     showNumericLabel: Boolean = true,
     testTagPrefix: String = "star_rating"
 ) {
@@ -83,7 +85,7 @@ fun StarRatingBar(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
         modifier = modifier
     ) {
         for (starIndex in 1..5) {
@@ -106,8 +108,9 @@ fun StarRatingBar(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(touchTargetSize)
-                    .clip(RoundedCornerShape(12.dp))
+                    .width(touchTargetSize)
+                    .height(minTouchHeight)
+                    .clip(RoundedCornerShape(10.dp))
                     .pointerInput(starIndex, rating, allowHalfStars) {
                         detectTapGestures { offset ->
                             val rawValue = if (allowHalfStars && offset.x < size.width / 2f) {
@@ -146,13 +149,15 @@ fun StarRatingBar(
         }
 
         if (showNumericLabel) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = if (rating > 0f) "${RatingKeyHelper.formatStars(rating)} ★" else "Sin calificar",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (rating > 0f) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (rating > 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -202,7 +207,10 @@ fun SongRatingBadge(
                         text = RatingKeyHelper.formatStars(rating),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -266,7 +274,10 @@ fun CollectionRatingHeaderPill(
                 text = summary.formattedSummary(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

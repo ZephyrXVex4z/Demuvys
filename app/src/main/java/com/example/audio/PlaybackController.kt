@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Solicitud interactiva al intentar reproducir una pista marcada como no reproducible.
@@ -174,6 +175,16 @@ class PlaybackController(
     private var consecutiveAudioTrackInitErrors = 0
     private var attemptedPureRetryForCurrentTrack = false
 
+    // Política y conteo de consumidores del visualizador/FFT (0 CPU cuando está apagado o inactivo)
+    private val visualizerConsumers = AtomicInteger(0)
+    @Volatile private var vizMasterEnabled: Boolean = true
+    @Volatile private var vizForeground: Boolean = true
+    @Volatile private var vizPowerSave: Boolean = false
+    @Volatile private var vizEffectsAllowed: Boolean = true
+    @Volatile private var vizMinIntervalMs: Long = 33L
+    @Volatile private var vizExternalPlaying: Boolean = false
+    @Volatile private var vizPlayerPlaying: Boolean = false
+
     init {
         if (autoConnectToService) {
             connectToService()
@@ -225,11 +236,60 @@ class PlaybackController(
             settingsRepository.settingsFlow.collect { settings ->
                 transitionSettings = settings.transition
                 crossfadeSeconds = settings.crossfadeSeconds
+                vizMasterEnabled = settings.visualizerMasterEnabled
+                vizMinIntervalMs = settings.visualizerQuality.minIntervalMs
+                syncSpectrumCaptureState()
                 _uiState.update {
                     it.copy(outputEncodingLabel = settings.audioDsp.outputEncodingPreference.label)
                 }
             }
         }
+    }
+
+    fun acquireVisualizer() {
+        visualizerConsumers.incrementAndGet()
+        syncSpectrumCaptureState()
+    }
+
+    fun releaseVisualizer() {
+        val next = visualizerConsumers.decrementAndGet()
+        if (next < 0) visualizerConsumers.set(0)
+        syncSpectrumCaptureState()
+    }
+
+    fun updateVisualizerPolicy(
+        masterEnabled: Boolean,
+        foreground: Boolean,
+        powerSave: Boolean,
+        effectsAllowed: Boolean,
+        minIntervalMs: Long
+    ) {
+        vizMasterEnabled = masterEnabled
+        vizForeground = foreground
+        vizPowerSave = powerSave
+        vizEffectsAllowed = effectsAllowed
+        vizMinIntervalMs = minIntervalMs.coerceAtLeast(33L)
+        syncSpectrumCaptureState()
+    }
+
+    fun setExternalVisualizerPlaying(playing: Boolean) {
+        if (vizExternalPlaying != playing) {
+            vizExternalPlaying = playing
+            syncSpectrumCaptureState()
+        }
+    }
+
+    private fun syncSpectrumCaptureState() {
+        val shouldCapture = visualizerConsumers.get() > 0 &&
+            vizMasterEnabled &&
+            vizForeground &&
+            !vizPowerSave &&
+            vizEffectsAllowed &&
+            (vizPlayerPlaying || vizExternalPlaying)
+        equalizerProcessor.setSpectrumCaptureConfig(
+            enabled = shouldCapture,
+            minIntervalMs = vizMinIntervalMs
+        )
     }
 
     private fun observeSampleRate() {
@@ -379,6 +439,8 @@ class PlaybackController(
                     flushPendingListeningTime()
                     persistSessionSnapshot()
                 }
+                vizPlayerPlaying = isPlaying
+                syncSpectrumCaptureState()
                 _uiState.update { it.copy(isPlaying = isPlaying) }
                 refreshWidgets(force = true)
             }

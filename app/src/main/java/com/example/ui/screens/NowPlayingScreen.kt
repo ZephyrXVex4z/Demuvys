@@ -50,6 +50,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import com.example.model.MixedPlaybackUiState
@@ -73,6 +75,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import android.content.Context
+import android.os.PowerManager
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -80,6 +89,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.CapabilityIds
 import com.example.model.AnimationLevel
@@ -183,9 +195,40 @@ fun NowPlayingScreen(
     val typographyConfig = LocalTypographyConfig.current
     val fontResolver = LocalFontResolver.current
 
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var isPowerSaveMode by remember(context) {
+        mutableStateOf(
+            runCatching {
+                (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+            }.getOrDefault(false)
+        )
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (isLifecycleResumed) {
+                isPowerSaveMode = runCatching {
+                    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+                }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val effectsAllowVisualizer = fxLevel != EffectsLevel.OFF && fxLevel != EffectsLevel.MIN
+    val canUseVisualizerNow = settings.visualizerMasterEnabled &&
+        !isPowerSaveMode &&
+        effectsAllowVisualizer &&
+        isLifecycleResumed
+
     val effectivePersonalization = if (canFullCustom) settings.personalization else PersonalizationSettings()
     val effectivePlayerStyle = if (canFullCustom) settings.playerStyle else PlayerStyle.MODERN
-    val effectiveShowVisualizer = if (canFullCustom) settings.showVisualizer else true
+    val effectiveShowVisualizer = canUseVisualizerNow && (if (canFullCustom) settings.showVisualizer else true)
     val effectiveVisualizerStyle = if (canLabVis) settings.zephyrLab.experimentalVisualizerStyle else ExperimentalVisualizerStyle.SPECTRUM
     val effectiveLyricsSettings = if (canFullCustom) settings.lyrics else LyricsSettings()
     val effectiveFontStyle = if (canFullCustom) settings.fontStyle else FontStyle.DEFAULT
@@ -275,6 +318,40 @@ fun NowPlayingScreen(
     val effectiveIsPlaying = if (isMixMode) mixedState.isPlaying else playbackState.isPlaying
     val effectiveDurationMs = if (isMixMode) mixedState.trackDurationMs.coerceAtLeast(1L) else playbackState.durationMs
     val activeDeviceType = activeDevice?.deviceType ?: AudioOutputDeviceType.SPEAKER
+
+    val visualizerActuallyVisible = song != null && !showLyricsMode && canUseVisualizerNow && (
+        effectivePersonalization.cava.useAsPlayerBackground ||
+            effectiveShowVisualizer ||
+            (effectivePlayerStyle != PlayerStyle.SKEUOMORPHIC && animLevel == AnimationLevel.NORMAL)
+        )
+    LaunchedEffect(
+        settings.visualizerMasterEnabled,
+        isLifecycleResumed,
+        isPowerSaveMode,
+        effectsAllowVisualizer,
+        settings.visualizerQuality,
+        isMixMode,
+        mixedState.isPlaying
+    ) {
+        playerViewModel.updateVisualizerPolicy(
+            masterEnabled = settings.visualizerMasterEnabled,
+            foreground = isLifecycleResumed,
+            powerSave = isPowerSaveMode,
+            effectsAllowed = effectsAllowVisualizer,
+            minIntervalMs = settings.visualizerQuality.minIntervalMs
+        )
+        playerViewModel.setExternalVisualizerPlaying(isMixMode && mixedState.isPlaying)
+    }
+    DisposableEffect(visualizerActuallyVisible) {
+        if (visualizerActuallyVisible) {
+            playerViewModel.acquireVisualizer()
+        }
+        onDispose {
+            if (visualizerActuallyVisible) {
+                playerViewModel.releaseVisualizer()
+            }
+        }
+    }
 
     LaunchedEffect(song?.id, onlineRatingSettings.enabled, canRatingsOnline) {
         if (song != null && canRatingsOnline && onlineRatingSettings.enabled) {
@@ -386,7 +463,7 @@ fun NowPlayingScreen(
             animLevel = animLevel,
             backdropHazeState = npBackdropHazeState
         )
-        if (effectivePersonalization.cava.useAsPlayerBackground && song != null) {
+        if (canUseVisualizerNow && effectivePersonalization.cava.useAsPlayerBackground && song != null) {
             LiveCavaVisualizer(
                 barsFlow = playerViewModel.visualizerBars,
                 config = effectivePersonalization.cava,
@@ -764,7 +841,9 @@ fun NowPlayingScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
                             ) {
                                 if (canRatings) {
                                     StarRatingBar(
@@ -772,7 +851,8 @@ fun NowPlayingScreen(
                                         allowHalfStars = ratingSettings.allowHalfStars,
                                         onRatingChange = { playerViewModel.rateCurrentSong(it) },
                                         starSize = 22.dp,
-                                        touchTargetSize = 42.dp,
+                                        touchTargetSize = 40.dp,
+                                        minTouchHeight = 48.dp,
                                         showNumericLabel = true,
                                         testTagPrefix = "now_playing_skeuo"
                                     )
@@ -786,7 +866,12 @@ fun NowPlayingScreen(
                                     ) {
                                         AppVectorIcon(AppIcon.EDIT, contentDescription = null, size = 16.dp)
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Editar")
+                                        Text(
+                                            text = "Editar",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -815,7 +900,8 @@ fun NowPlayingScreen(
                             onPrevTrack = { if (isMixMode) playerViewModel.prevMixedTrack() else playerViewModel.previous() },
                             onMinimize = onClose,
                             onOpenLyrics = { showLyricsMode = true },
-                            visualCoverTransitionEnabled = transitionSettings.visualCoverTransitionEnabled
+                            visualCoverTransitionEnabled = transitionSettings.visualCoverTransitionEnabled,
+                            visualizerEnabled = canUseVisualizerNow
                         )
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -943,38 +1029,71 @@ fun NowPlayingScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
                             ) {
                                 if (canRatings) {
                                     StarRatingBar(
                                         rating = currentSongRating,
                                         allowHalfStars = ratingSettings.allowHalfStars,
                                         onRatingChange = { playerViewModel.rateCurrentSong(it) },
-                                        starSize = 24.dp,
-                                        touchTargetSize = 48.dp,
+                                        starSize = 22.dp,
+                                        touchTargetSize = 40.dp,
+                                        minTouchHeight = 48.dp,
                                         showNumericLabel = true,
-                                        testTagPrefix = "now_playing"
+                                        testTagPrefix = "now_playing",
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.width(1.dp))
                                 }
                                 if (canRatingsOnline || currentSongOnlineRating != null) {
                                     val commRating = currentSongOnlineRating?.bestCommunityRating()
-                                    TextButton(
-                                        onClick = { showTechInfoDialog = true },
-                                        modifier = Modifier.testTag("now_playing_online_ratings_button")
+                                    val tooltipState = rememberTooltipState()
+                                    TooltipBox(
+                                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                                        tooltip = {
+                                            PlainTooltip {
+                                                Text(
+                                                    text = "Valoración de la comunidad",
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        },
+                                        state = tooltipState
                                     ) {
                                         if (commRating != null && commRating > 0f) {
-                                            OnlineCommunityBadge(rating = commRating)
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable(
+                                                        onClickLabel = "Valoración de la comunidad",
+                                                        onClick = { showTechInfoDialog = true }
+                                                    )
+                                                    .padding(horizontal = 4.dp)
+                                                    .testTag("now_playing_online_ratings_button")
+                                            ) {
+                                                OnlineCommunityBadge(rating = commRating)
+                                            }
                                         } else {
-                                            AppVectorIcon(AppIcon.PUBLIC, contentDescription = null, size = 15.dp)
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                            IconButton(
+                                                onClick = { showTechInfoDialog = true },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("now_playing_online_ratings_button")
+                                            ) {
+                                                AppVectorIcon(
+                                                    icon = AppIcon.PUBLIC,
+                                                    contentDescription = "Valoración de la comunidad",
+                                                    size = 20.dp
+                                                )
+                                            }
                                         }
-                                        Text(
-                                            text = "Comunidad",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
                                     }
                                 }
                             }
@@ -1146,6 +1265,27 @@ fun NowPlayingScreen(
                                     expanded = showMoreActionsMenu,
                                     onDismissRequest = { showMoreActionsMenu = false }
                                 ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (settings.visualizerMasterEnabled) {
+                                                    "Visualizador de audio: ON"
+                                                } else {
+                                                    "Visualizador de audio: OFF"
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            AppVectorIcon(AppIcon.GRAPHIC_EQ, contentDescription = null, size = 20.dp)
+                                        },
+                                        onClick = {
+                                            showMoreActionsMenu = false
+                                            settingsViewModel.setVisualizerMasterEnabled(!settings.visualizerMasterEnabled)
+                                        },
+                                        modifier = Modifier.testTag("now_playing_toggle_visualizer_menu_item")
+                                    )
                                     if (canSafeVolumeCore) {
                                         DropdownMenuItem(
                                             text = { Text("Volumen seguro (${hpState.activeCapPercent}%)") },

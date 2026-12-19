@@ -126,6 +126,24 @@ class PlayerViewModel(
     val visualizerBars: StateFlow<FloatArray> = playbackController.visualizerBars
     val waveformSamples: StateFlow<FloatArray> = playbackController.waveformSamples
     val lufsTelemetry: StateFlow<LufsTelemetry> = playbackController.lufsTelemetry
+
+    fun acquireVisualizer() = playbackController.acquireVisualizer()
+    fun releaseVisualizer() = playbackController.releaseVisualizer()
+    fun updateVisualizerPolicy(
+        masterEnabled: Boolean,
+        foreground: Boolean,
+        powerSave: Boolean,
+        effectsAllowed: Boolean,
+        minIntervalMs: Long
+    ) = playbackController.updateVisualizerPolicy(
+        masterEnabled = masterEnabled,
+        foreground = foreground,
+        powerSave = powerSave,
+        effectsAllowed = effectsAllowed,
+        minIntervalMs = minIntervalMs
+    )
+    fun setExternalVisualizerPlaying(playing: Boolean) =
+        playbackController.setExternalVisualizerPlaying(playing)
     val playbackEvents: SharedFlow<String> = playbackController.playbackEvents
     val playbackFailureNotices: SharedFlow<PlaybackFailureNotice> = playbackController.playbackFailureNotices
     val playabilityPromptRequests: SharedFlow<PlayabilityAttemptPrompt> = playbackController.playabilityPromptRequests

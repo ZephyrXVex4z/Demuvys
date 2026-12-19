@@ -49,6 +49,7 @@ import com.example.model.AiCredentialStatus
 import com.example.model.AiPricingConfig
 import com.example.model.AiProviderTestResult
 import com.example.model.AiUsageStats
+import com.example.model.AlphaIndexMode
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateManifest
@@ -118,6 +119,7 @@ import com.example.model.UiMemoryMode
 import com.example.model.AppStartDestination
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import com.example.model.VisualizerQuality
 import com.example.dj.model.MixTransitionCurve
 import com.example.model.AutoMixIntensity
 import com.example.model.ManualTransitionMode
@@ -581,7 +583,10 @@ class SettingsViewModel(
         settingsRepository.updateAudioDsp { it.copy(decoderPreference = pref) }
     }
     fun setAutoScanOnLaunch(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAutoScanOnLaunch(enabled) }
+    fun setAlphaIndexMode(mode: AlphaIndexMode) = viewModelScope.launch { settingsRepository.setAlphaIndexMode(mode) }
     fun setShowVisualizer(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowVisualizer(enabled) }
+    fun setVisualizerMasterEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepository.setVisualizerMasterEnabled(enabled) }
+    fun setVisualizerQuality(quality: VisualizerQuality) = viewModelScope.launch { settingsRepository.setVisualizerQuality(quality) }
     fun setStartupScriptName(name: String) = viewModelScope.launch { settingsRepository.setStartupScriptName(name) }
 
     // Personalización avanzada (forma de onda, gestos, swipe en filas, fondo, tema por portada)
@@ -834,6 +839,9 @@ class SettingsViewModel(
     fun resetAutoPerformanceDowngrade() {
         performanceMonitor?.resetAutoDowngrade()
     }
+
+    fun topSlowestRoutes(limit: Int = 10): List<com.example.performance.RoutePerfStat> =
+        performanceMonitor?.topSlowestRoutes(limit).orEmpty()
 
     // Gestor de letras guardadas, descarga masiva y mejora masiva de calidad
     fun startBulkLyricsDownload() {

@@ -1,7 +1,10 @@
 package com.example.ui.components
 
 import android.graphics.Color as AndroidColor
-import androidx.compose.foundation.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.graphics.Shader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,42 +33,34 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppIcon
 import com.example.model.CavaColorMode
 import com.example.model.CavaVisualizerConfig
 import com.example.ui.icons.AppVectorIcon
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
-private class CavaBrushCache {
-    var heightPx: Float = -1f
-    var mirrorMode: Boolean = false
-    var topColor: Color = Color.Unspecified
-    var bottomColor: Color = Color.Unspecified
-    var fullBrush: Brush? = null
-    var mirrorTopBrush: Brush? = null
-    var mirrorBottomBrush: Brush? = null
-}
+private val EMPTY_CAVA_BARS = FloatArray(0)
 
 /**
- * Contenedor aislado que recolecta el flujo de barras CAVA localmente para evitar recomposiciones en el padre.
+ * Contenedor aislado que recolecta el flujo de barras CAVA localmente solo cuando está reproduciendo.
  */
 @Composable
 fun LiveCavaVisualizer(
@@ -76,7 +71,12 @@ fun LiveCavaVisualizer(
     backgroundMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val bars by barsFlow.collectAsStateWithLifecycle()
+    val bars = if (isPlaying) {
+        val live by barsFlow.collectAsStateWithLifecycle()
+        live
+    } else {
+        EMPTY_CAVA_BARS
+    }
     CavaVisualizer(
         bars = bars,
         config = config,
@@ -89,7 +89,7 @@ fun LiveCavaVisualizer(
 
 /**
  * Visualizador estilo `cava` en tiempo real basado en bandas logarítmicas FFT.
- * Realiza suavizado y cacheo de gradientes estrictamente en fase de dibujo sin `SideEffect` ni asignaciones en bucle.
+ * Usa `drawWithCache` con un único `Path` y `Paint` reutilizados (cero asignaciones por frame).
  */
 @Composable
 fun CavaVisualizer(
@@ -107,9 +107,11 @@ fun CavaVisualizer(
     val smoothing = config.smoothing.coerceIn(0f, 0.95f)
     val sensitivity = config.sensitivity.coerceIn(0.3f, 3.0f)
 
-    // Búfer de niveles suavizados en fase de dibujo
     val smoothedBars = remember(count) { FloatArray(count) { 0.04f } }
-    val brushCache = remember { CavaBrushCache() }
+    val topPath = remember { AndroidPath() }
+    val mirrorPath = remember { AndroidPath() }
+    val topPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL } }
+    val mirrorPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL } }
 
     val solidColor = remember(config.solidColorHex, primary) {
         parseHexSafe(config.solidColorHex, primary)
@@ -148,116 +150,112 @@ fun CavaVisualizer(
     val renderedBottom = bottomColor.copy(alpha = bottomColor.alpha * alphaScale)
     val mirrorReflectionTop = renderedBottom.copy(alpha = renderedBottom.alpha * 0.72f)
     val mirrorReflectionBottom = renderedTop.copy(alpha = renderedTop.alpha * 0.48f)
+    val dividerColor = renderedBottom.copy(alpha = renderedBottom.alpha * 0.24f)
 
-    Canvas(modifier = modifier) {
-        val srcLen = bars.size.coerceAtLeast(1)
-        for (i in 0 until count) {
-            val mappedIdx = ((i.toFloat() / count.toFloat()) * srcLen).toInt().coerceIn(0, srcLen - 1)
-            val mappedNext = (mappedIdx + 1).coerceIn(0, srcLen - 1)
-            val rawSample = if (isPlaying) {
-                ((bars[mappedIdx] + bars[mappedNext]) * 0.5f * sensitivity).coerceIn(0.03f, 1.0f)
+    Box(
+        modifier = modifier.drawWithCache {
+            val h = size.height.coerceAtLeast(1f)
+            val w = size.width.coerceAtLeast(1f)
+            val midY = h * 0.5f
+
+            if (config.mirrorMode) {
+                topPaint.shader = LinearGradient(
+                    0f, 0f, 0f, midY.coerceAtLeast(1f),
+                    renderedTop.toArgb(), renderedBottom.toArgb(),
+                    Shader.TileMode.CLAMP
+                )
+                mirrorPaint.shader = LinearGradient(
+                    0f, midY, 0f, h.coerceAtLeast(midY + 1f),
+                    mirrorReflectionTop.toArgb(), mirrorReflectionBottom.toArgb(),
+                    Shader.TileMode.CLAMP
+                )
             } else {
-                0.03f
-            }
-            val prev = smoothedBars[i]
-            val factor = if (rawSample >= prev) {
-                (smoothing * 0.42f).coerceIn(0f, 0.85f)
-            } else {
-                smoothing
-            }
-            smoothedBars[i] = (prev * factor + rawSample * (1f - factor)).coerceIn(0.03f, 1.0f)
-        }
-
-        if (brushCache.heightPx != size.height ||
-            brushCache.mirrorMode != config.mirrorMode ||
-            brushCache.topColor != renderedTop ||
-            brushCache.bottomColor != renderedBottom
-        ) {
-            brushCache.heightPx = size.height
-            brushCache.mirrorMode = config.mirrorMode
-            brushCache.topColor = renderedTop
-            brushCache.bottomColor = renderedBottom
-            val midY = size.height * 0.5f
-            brushCache.fullBrush = Brush.verticalGradient(
-                colors = listOf(renderedTop, renderedBottom),
-                startY = 0f,
-                endY = size.height.coerceAtLeast(1f)
-            )
-            brushCache.mirrorTopBrush = Brush.verticalGradient(
-                colors = listOf(renderedTop, renderedBottom),
-                startY = 0f,
-                endY = midY.coerceAtLeast(1f)
-            )
-            brushCache.mirrorBottomBrush = Brush.verticalGradient(
-                colors = listOf(mirrorReflectionTop, mirrorReflectionBottom),
-                startY = midY,
-                endY = size.height.coerceAtLeast(midY + 1f)
-            )
-        }
-
-        val desiredBarPx = config.barThicknessDp.coerceIn(2f, 18f).dp.toPx()
-        val desiredGapPx = config.barSpacingDp.coerceIn(0f, 12f).dp.toPx()
-        val cornerPx = config.cornerRadiusDp.coerceIn(0f, 16f).dp.toPx()
-
-        val minPitch = desiredBarPx + desiredGapPx
-        val totalDesiredWidth = count * desiredBarPx + (count - 1).coerceAtLeast(0) * desiredGapPx
-
-        val scale = if (totalDesiredWidth > size.width && totalDesiredWidth > 0f) {
-            size.width / totalDesiredWidth
-        } else {
-            1f
-        }
-        val barW = (desiredBarPx * scale).coerceAtLeast(1.5f)
-        val gapW = if (minPitch > 0f) desiredGapPx * scale else 0f
-        val totalRenderedWidth = count * barW + (count - 1).coerceAtLeast(0) * gapW
-        val startX = ((size.width - totalRenderedWidth) / 2f).coerceAtLeast(0f)
-        val clampedCorner = cornerPx.coerceAtMost(barW / 2f)
-
-        if (config.mirrorMode) {
-            val midY = size.height / 2f
-            val topBrush = brushCache.mirrorTopBrush!!
-            val bottomBrush = brushCache.mirrorBottomBrush!!
-            drawLine(
-                color = renderedBottom.copy(alpha = renderedBottom.alpha * 0.24f),
-                start = Offset(startX, midY),
-                end = Offset(startX + totalRenderedWidth, midY),
-                strokeWidth = 1.dp.toPx()
-            )
-            for (i in 0 until count) {
-                val level = smoothedBars[i]
-                val halfH = (size.height * 0.47f * level).coerceAtLeast(2f)
-                val x = startX + i * (barW + gapW)
-
-                drawRoundRect(
-                    brush = topBrush,
-                    topLeft = Offset(x, midY - halfH),
-                    size = Size(barW, halfH),
-                    cornerRadius = CornerRadius(clampedCorner, clampedCorner)
+                topPaint.shader = LinearGradient(
+                    0f, 0f, 0f, h,
+                    renderedTop.toArgb(), renderedBottom.toArgb(),
+                    Shader.TileMode.CLAMP
                 )
-                drawRoundRect(
-                    brush = bottomBrush,
-                    topLeft = Offset(x, midY),
-                    size = Size(barW, halfH),
-                    cornerRadius = CornerRadius(clampedCorner, clampedCorner)
-                )
+                mirrorPaint.shader = null
             }
-        } else {
-            val barBrush = brushCache.fullBrush!!
-            for (i in 0 until count) {
-                val level = smoothedBars[i]
-                val barH = (size.height * level).coerceAtLeast(2.5f)
-                val x = startX + i * (barW + gapW)
-                val topY = size.height - barH
 
-                drawRoundRect(
-                    brush = barBrush,
-                    topLeft = Offset(x, topY),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(clampedCorner, clampedCorner)
-                )
+            val desiredBarPx = config.barThicknessDp.coerceIn(2f, 18f).dp.toPx()
+            val desiredGapPx = config.barSpacingDp.coerceIn(0f, 12f).dp.toPx()
+            val cornerPx = config.cornerRadiusDp.coerceIn(0f, 16f).dp.toPx()
+            val dividerStrokePx = 1.dp.toPx()
+
+            val minPitch = desiredBarPx + desiredGapPx
+            val totalDesiredWidth = count * desiredBarPx + (count - 1).coerceAtLeast(0) * desiredGapPx
+            val scale = if (totalDesiredWidth > w && totalDesiredWidth > 0f) w / totalDesiredWidth else 1f
+            val barW = (desiredBarPx * scale).coerceAtLeast(1.5f)
+            val gapW = if (minPitch > 0f) desiredGapPx * scale else 0f
+            val totalRenderedWidth = count * barW + (count - 1).coerceAtLeast(0) * gapW
+            val startX = ((w - totalRenderedWidth) / 2f).coerceAtLeast(0f)
+            val clampedCorner = cornerPx.coerceAtMost(barW / 2f)
+
+            onDrawBehind {
+                val srcLen = bars.size
+                for (i in 0 until count) {
+                    val rawSample = if (isPlaying && srcLen > 0) {
+                        val mappedIdx = ((i.toFloat() / count.toFloat()) * srcLen).toInt().coerceIn(0, srcLen - 1)
+                        val mappedNext = (mappedIdx + 1).coerceIn(0, srcLen - 1)
+                        ((bars[mappedIdx] + bars[mappedNext]) * 0.5f * sensitivity).coerceIn(0.03f, 1.0f)
+                    } else {
+                        0.03f
+                    }
+                    val prev = smoothedBars[i]
+                    val factor = if (rawSample >= prev) {
+                        (smoothing * 0.42f).coerceIn(0f, 0.85f)
+                    } else {
+                        smoothing
+                    }
+                    smoothedBars[i] = (prev * factor + rawSample * (1f - factor)).coerceIn(0.03f, 1.0f)
+                }
+
+                if (config.mirrorMode) {
+                    drawLine(
+                        color = dividerColor,
+                        start = Offset(startX, midY),
+                        end = Offset(startX + totalRenderedWidth, midY),
+                        strokeWidth = dividerStrokePx
+                    )
+                    topPath.rewind()
+                    mirrorPath.rewind()
+                    for (i in 0 until count) {
+                        val halfH = (h * 0.47f * smoothedBars[i]).coerceAtLeast(2f)
+                        val x = startX + i * (barW + gapW)
+                        topPath.addRoundRect(
+                            x, midY - halfH, x + barW, midY,
+                            clampedCorner, clampedCorner,
+                            AndroidPath.Direction.CW
+                        )
+                        mirrorPath.addRoundRect(
+                            x, midY, x + barW, midY + halfH,
+                            clampedCorner, clampedCorner,
+                            AndroidPath.Direction.CW
+                        )
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawPath(topPath, topPaint)
+                        canvas.nativeCanvas.drawPath(mirrorPath, mirrorPaint)
+                    }
+                } else {
+                    topPath.rewind()
+                    for (i in 0 until count) {
+                        val barH = (h * smoothedBars[i]).coerceAtLeast(2.5f)
+                        val x = startX + i * (barW + gapW)
+                        topPath.addRoundRect(
+                            x, h - barH, x + barW, h,
+                            clampedCorner, clampedCorner,
+                            AndroidPath.Direction.CW
+                        )
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawPath(topPath, topPaint)
+                    }
+                }
             }
         }
-    }
+    )
 }
 
 /**
@@ -320,7 +318,7 @@ fun CavaCustomizationSection(
             CavaVisualizer(
                 bars = if (isPlaying) liveBars else demoBars,
                 config = config,
-                isPlaying = true,
+                isPlaying = isPlaying,
                 albumAccentColor = albumAccentColor,
                 modifier = Modifier
                     .fillMaxWidth()

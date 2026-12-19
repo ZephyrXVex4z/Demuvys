@@ -63,6 +63,7 @@ import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
 import com.example.dj.model.MixTransitionCurve
 import com.example.model.ALLOWED_UPDATE_INTERVAL_HOURS
+import com.example.model.AlphaIndexMode
 import com.example.model.AppIcon
 import com.example.model.AppUpdateUiState
 import com.example.model.AutoMixIntensity
@@ -503,6 +504,7 @@ internal fun AudioEqSettingsSubscreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LibrarySettingsSubscreen(
     settings: UserSettings,
@@ -629,6 +631,30 @@ internal fun LibrarySettingsSubscreen(
             onCheckedChange = { settingsViewModel.setShowQualityBadges(it) },
             modifier = Modifier.testTag("show_quality_badges_switch")
         )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Índice alfabético (A–Z)",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "Superpuesto en el borde derecho sin restar espacio en listas largas (≥ 60 elementos).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            AlphaIndexMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.alphaIndexMode == mode,
+                    onClick = { settingsViewModel.setAlphaIndexMode(mode) },
+                    label = { Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("alpha_index_mode_${mode.key}_chip")
+                )
+            }
+        }
     }
 
     SettingsSectionCard(title = "Calificaciones con estrellas") {
@@ -1534,6 +1560,68 @@ private fun PerformanceDiagnosticsSectionCard(
                     }
                 }
             }
+        }
+        var showPerfReport by remember { mutableStateOf(false) }
+        OutlinedButton(
+            onClick = { showPerfReport = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lab_perf_report_button")
+        ) {
+            AppVectorIcon(AppIcon.SPEED, contentDescription = null, size = 18.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Informe de rendimiento (Top 10 rutas)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (showPerfReport) {
+            val report = remember(perfSnap.totalFrames) { settingsViewModel.topSlowestRoutes(10) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showPerfReport = false },
+                title = { Text("Informe de rendimiento") },
+                text = {
+                    if (report.isEmpty()) {
+                        Text("Aún no hay muestras suficientes por pantalla. Navega por la app y vuelve a abrir el informe.")
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            report.forEachIndexed { idx, stat ->
+                                val jankPct = if (stat.totalFrames > 0L) {
+                                    stat.jankFrames * 100f / stat.totalFrames.toFloat()
+                                } else 0f
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = "${idx + 1}. ${stat.route}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "Promedio %.1f ms • p95 %.1f ms • Jank %d/%d (%.1f%%)",
+                                                stat.avgFrameMs,
+                                                stat.p95FrameMs,
+                                                stat.jankFrames,
+                                                stat.totalFrames,
+                                                jankPct
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showPerfReport = false }) { Text("Cerrar") }
+                }
+            )
         }
     }
 }

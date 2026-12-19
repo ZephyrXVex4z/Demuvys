@@ -1,10 +1,15 @@
 // Copyright © 2026 Zephyr. Todos los derechos reservados.
 package com.example.ui.screens.nowplaying
 
+import android.graphics.LinearGradient
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,6 +31,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -89,7 +98,7 @@ internal fun NowPlayingSkeuomorphicContainer(
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bars = if (showVisualizer) {
+    val bars = if (showVisualizer && playbackState.isPlaying) {
         val collected by visualizerBarsFlow.collectAsStateWithLifecycle()
         collected
     } else {
@@ -172,31 +181,46 @@ private fun LiveAudioVisualizer(
 
     when (style) {
         ExperimentalVisualizerStyle.SPECTRUM, ExperimentalVisualizerStyle.CAVA -> {
-            val bars by barsFlow.collectAsStateWithLifecycle()
-            val verticalBrush = remember(primary, secondary) {
-                Brush.verticalGradient(listOf(primary, secondary))
-            }
-            Canvas(modifier = modifier) {
-                val count = bars.size.coerceAtLeast(1)
-                val gap = 4.dp.toPx()
-                val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
-                for (i in 0 until count) {
-                    val level = if (isPlaying) bars[i].coerceIn(0.06f, 1f) else 0.06f
-                    val h = size.height * level
-                    val x = i * (barWidth + gap)
-                    val y = size.height - h
-                    drawRoundRect(
-                        brush = verticalBrush,
-                        topLeft = Offset(x, y),
-                        size = Size(barWidth, h),
-                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val bars = if (isPlaying) {
+                val collected by barsFlow.collectAsStateWithLifecycle()
+                collected
+            } else EMPTY_FLOAT_ARRAY
+            val barPath = remember { AndroidPath() }
+            val barPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { setStyle(AndroidPaint.Style.FILL) } }
+            Box(
+                modifier = modifier.drawWithCache {
+                    val h = size.height.coerceAtLeast(1f)
+                    val w = size.width.coerceAtLeast(1f)
+                    barPaint.shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        primary.toArgb(), secondary.toArgb(),
+                        Shader.TileMode.CLAMP
                     )
+                    val gap = 4.dp.toPx()
+                    onDrawBehind {
+                        val count = if (bars.isNotEmpty()) bars.size else 24
+                        val barWidth = ((w - gap * (count - 1)) / count).coerceAtLeast(2f)
+                        val corner = barWidth / 2f
+                        barPath.rewind()
+                        for (i in 0 until count) {
+                            val level = if (isPlaying && i < bars.size) bars[i].coerceIn(0.06f, 1f) else 0.06f
+                            val barH = h * level
+                            val x = i * (barWidth + gap)
+                            barPath.addRoundRect(x, h - barH, x + barWidth, h, corner, corner, AndroidPath.Direction.CW)
+                        }
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawPath(barPath, barPaint)
+                        }
+                    }
                 }
-            }
+            )
         }
 
         ExperimentalVisualizerStyle.OSCILLOSCOPE -> {
-            val waveformSamples by waveformSamplesFlow.collectAsStateWithLifecycle()
+            val waveformSamples = if (isPlaying) {
+                val collected by waveformSamplesFlow.collectAsStateWithLifecycle()
+                collected
+            } else EMPTY_FLOAT_ARRAY
             val oscBrush = remember(secondary, primary, tertiary) {
                 Brush.horizontalGradient(listOf(secondary, primary, tertiary))
             }
@@ -226,9 +250,12 @@ private fun LiveAudioVisualizer(
         }
 
         ExperimentalVisualizerStyle.RADIAL -> {
-            val bars by barsFlow.collectAsStateWithLifecycle()
+            val bars = if (isPlaying) {
+                val collected by barsFlow.collectAsStateWithLifecycle()
+                collected
+            } else EMPTY_FLOAT_ARRAY
             Canvas(modifier = modifier) {
-                val count = bars.size.coerceAtLeast(1)
+                val count = if (bars.isNotEmpty()) bars.size else 24
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val baseR = size.minDimension * 0.24f
                 val maxExtend = size.minDimension * 0.25f
@@ -240,7 +267,7 @@ private fun LiveAudioVisualizer(
                 )
                 for (i in 0 until count) {
                     val ang = (2.0 * PI * i / count) - PI / 2.0
-                    val level = if (isPlaying) bars[i].coerceIn(0.08f, 1f) else 0.08f
+                    val level = if (isPlaying && i < bars.size) bars[i].coerceIn(0.08f, 1f) else 0.08f
                     val rOuter = baseR + maxExtend * level * 1.4f
                     val start = Offset(
                         (center.x + baseR * cos(ang)).toFloat(),
@@ -262,27 +289,41 @@ private fun LiveAudioVisualizer(
         }
 
         ExperimentalVisualizerStyle.DUAL_MIRROR -> {
-            val bars by barsFlow.collectAsStateWithLifecycle()
-            val mirrorBrush = remember(tertiary, primary, secondary) {
-                Brush.verticalGradient(listOf(tertiary, primary, secondary))
-            }
-            Canvas(modifier = modifier) {
-                val count = bars.size.coerceAtLeast(1)
-                val gap = 3.dp.toPx()
-                val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
-                val midY = size.height / 2f
-                for (i in 0 until count) {
-                    val level = if (isPlaying) bars[i].coerceIn(0.06f, 1f) else 0.06f
-                    val halfH = (size.height * 0.48f) * level
-                    val x = i * (barWidth + gap)
-                    drawRoundRect(
-                        brush = mirrorBrush,
-                        topLeft = Offset(x, midY - halfH),
-                        size = Size(barWidth, halfH * 2f),
-                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val bars = if (isPlaying) {
+                val collected by barsFlow.collectAsStateWithLifecycle()
+                collected
+            } else EMPTY_FLOAT_ARRAY
+            val mirrorPath = remember { AndroidPath() }
+            val mirrorPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { setStyle(AndroidPaint.Style.FILL) } }
+            Box(
+                modifier = modifier.drawWithCache {
+                    val h = size.height.coerceAtLeast(1f)
+                    val w = size.width.coerceAtLeast(1f)
+                    val midY = h / 2f
+                    mirrorPaint.shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        intArrayOf(tertiary.toArgb(), primary.toArgb(), secondary.toArgb()),
+                        null,
+                        Shader.TileMode.CLAMP
                     )
+                    val gap = 3.dp.toPx()
+                    onDrawBehind {
+                        val count = if (bars.isNotEmpty()) bars.size else 24
+                        val barWidth = ((w - gap * (count - 1)) / count).coerceAtLeast(2f)
+                        val corner = barWidth / 2f
+                        mirrorPath.rewind()
+                        for (i in 0 until count) {
+                            val level = if (isPlaying && i < bars.size) bars[i].coerceIn(0.06f, 1f) else 0.06f
+                            val halfH = (h * 0.48f) * level
+                            val x = i * (barWidth + gap)
+                            mirrorPath.addRoundRect(x, midY - halfH, x + barWidth, midY + halfH, corner, corner, AndroidPath.Direction.CW)
+                        }
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawPath(mirrorPath, mirrorPaint)
+                        }
+                    }
                 }
-            }
+            )
         }
 
         ExperimentalVisualizerStyle.VU_LUFS -> {

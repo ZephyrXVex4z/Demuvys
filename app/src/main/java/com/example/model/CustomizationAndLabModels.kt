@@ -76,7 +76,7 @@ enum class CavaColorMode(val key: String, val label: String) {
 data class CavaVisualizerConfig(
     val enabledInPlayer: Boolean = false,
     val useAsPlayerBackground: Boolean = false,
-    val barCount: Int = 28,
+    val barCount: Int = 32,
     val barThicknessDp: Float = 6f,
     val barSpacingDp: Float = 3f,
     val cornerRadiusDp: Float = 4f,
@@ -240,7 +240,7 @@ object CustomizationAndLabCodec {
             cava = CavaVisualizerConfig(
                 enabledInPlayer = obj.optBoolean("cavaEnabledInPlayer", false),
                 useAsPlayerBackground = obj.optBoolean("cavaAsBackground", false),
-                barCount = obj.optInt("cavaBarCount", 28).coerceIn(8, 64),
+                barCount = obj.optInt("cavaBarCount", 32).coerceIn(8, 64),
                 barThicknessDp = obj.optDouble("cavaBarThicknessDp", 6.0).toFloat().coerceIn(2f, 18f),
                 barSpacingDp = obj.optDouble("cavaBarSpacingDp", 3.0).toFloat().coerceIn(0f, 12f),
                 cornerRadiusDp = obj.optDouble("cavaCornerRadiusDp", 4.0).toFloat().coerceIn(0f, 16f),

@@ -308,11 +308,11 @@ object LabAndPersonalizationTerminalCommands {
 
     private class PerfCommand : TerminalCommand {
         override val name = "perf"
-        override val syntax = "perf <on|off|status|mode <auto|max|balanced|low>|reset>"
-        override val description = "Activa el HUD FPS/JankStats y configura el modo de rendimiento y degradado automático."
+        override val syntax = "perf <on|off|status|report|mode <auto|max|balanced|low>|reset>"
+        override val description = "Activa el HUD FPS/JankStats, muestra informe por pantalla y configura el modo de rendimiento."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("on", "off", "status", "mode", "reset")
+            1 -> listOf("on", "off", "status", "report", "mode", "reset")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> if (args[0].equals("mode", ignoreCase = true)) {
                 PerformanceMode.entries.map { it.key }.filter { it.startsWith(args[1].lowercase()) }
@@ -349,6 +349,38 @@ object LabAndPersonalizationTerminalCommands {
                 "reset" -> {
                     ctx.performanceMonitor?.resetAutoDowngrade()
                     CommandResult("Reducción automática de efectos reiniciada.")
+                }
+                "report" -> {
+                    val monitor = ctx.performanceMonitor
+                        ?: return CommandResult("Monitor de rendimiento no inicializado.", isError = true)
+                    val top = monitor.topSlowestRoutes(10)
+                    if (top.isEmpty()) {
+                        CommandResult("Aún no hay muestras suficientes por pantalla. Navega por la app e intenta de nuevo.")
+                    } else {
+                        CommandResult(
+                            buildString {
+                                appendLine("=== Informe de Rendimiento (Top ${top.size} rutas más lentas) ===")
+                                top.forEachIndexed { idx, stat ->
+                                    val jankPct = if (stat.totalFrames > 0L) {
+                                        (stat.jankFrames * 100f / stat.totalFrames.toFloat())
+                                    } else 0f
+                                    appendLine(
+                                        String.format(
+                                            java.util.Locale.US,
+                                            "%2d. %-22s avg %5.1f ms | p95 %5.1f ms | jank %d/%d (%.1f%%)",
+                                            idx + 1,
+                                            stat.route,
+                                            stat.avgFrameMs,
+                                            stat.p95FrameMs,
+                                            stat.jankFrames,
+                                            stat.totalFrames,
+                                            jankPct
+                                        )
+                                    )
+                                }
+                            }.trimEnd()
+                        )
+                    }
                 }
                 "status", "info" -> {
                     val snap = ctx.performanceMonitor?.snapshot?.value

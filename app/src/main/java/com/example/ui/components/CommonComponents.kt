@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -44,11 +45,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +77,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
+import com.example.model.AlphaIndexMode
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
@@ -80,6 +86,7 @@ import com.example.model.OnlineRatingSettings
 import com.example.model.PlaybackUiState
 import com.example.model.Song
 import com.example.model.SongSwipeAction
+import kotlinx.coroutines.delay
 import com.example.ui.icons.AppVectorIcon
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalEffectsLevel
@@ -121,7 +128,8 @@ fun SongArtwork(
     size: Dp? = null,
     targetDecodePx: Int? = null,
     seed: String = audioUri.orEmpty(),
-    fallbackIcon: AppIcon = AppIcon.MUSIC_NOTE
+    fallbackIcon: AppIcon = AppIcon.MUSIC_NOTE,
+    isScrolling: Boolean = false
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -132,7 +140,7 @@ fun SongArtwork(
     val decodePx = remember(size, targetDecodePx, density.density) {
         targetDecodePx ?: size?.let { with(density) { it.toPx().roundToInt().coerceIn(128, 900) } } ?: 640
     }
-    val useCrossfade = animLevel != AnimationLevel.OFF
+    val useCrossfade = animLevel != AnimationLevel.OFF && !isScrolling
     var isLoading by remember(audioUri) { mutableStateOf(!audioUri.isNullOrBlank()) }
     var loadFailed by remember(audioUri) { mutableStateOf(false) }
 
@@ -980,111 +988,223 @@ private fun MiniPlayerProgressLine(
 }
 
 /**
- * Scroll rápido alfabético vertical (A-Z / #) estilo Poweramp con burbuja flotante de vista previa.
+ * Scroll rápido alfabético vertical (A-Z / #) superpuesto en el borde derecho sin reservar espacio.
+ * Aparece suavemente al desplazar rápido, lejos del inicio o al tocar/arrastrar el borde derecho,
+ * y se oculta solo tras ~1.5 s de inactividad. No se muestra en listas cortas (< 60 elementos).
  */
 @Composable
 fun AlphabetFastScroller(
     letters: List<String>,
+    itemCount: Int,
+    mode: AlphaIndexMode,
+    isScrollInProgress: Boolean,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
     onLetterSelected: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewportItemsEstimate: Int = 8,
+    minItemsToShow: Int = 60,
+    onRequestIndex: () -> Unit = {}
 ) {
-    if (letters.size < 4) return
-    var activeLetter by remember { mutableStateOf<String?>(null) }
-    var railHeightPx by remember { mutableFloatStateOf(1f) }
+    if (mode == AlphaIndexMode.NEVER || itemCount < minItemsToShow) return
 
-    fun resolveLetterAtY(y: Float): String {
+    val animLevel = LocalAnimationLevel.current
+    var activeLetter by remember { mutableStateOf<String?>(null) }
+    var isDragging by remember { mutableStateOf(false) }
+    var isRevealed by remember(mode) { mutableStateOf(mode == AlphaIndexMode.ALWAYS) }
+    var railHeightPx by remember { mutableFloatStateOf(1f) }
+    var lastActivityMs by remember { mutableLongStateOf(0L) }
+    var prevIndex by remember { mutableIntStateOf(firstVisibleItemIndex) }
+    var prevOffset by remember { mutableIntStateOf(firstVisibleItemScrollOffset) }
+    var prevSampleMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(mode, itemCount) {
+        if (mode == AlphaIndexMode.ALWAYS && itemCount >= minItemsToShow) {
+            isRevealed = true
+            onRequestIndex()
+        }
+    }
+
+    LaunchedEffect(isRevealed, letters.isEmpty()) {
+        if (isRevealed && letters.isEmpty()) {
+            onRequestIndex()
+        }
+    }
+
+    // Detección de velocidad (> ~2.5 pantallas/seg) y profundidad (> ~4 pantallas desde inicio)
+    LaunchedEffect(mode, viewportItemsEstimate, minItemsToShow) {
+        if (mode != AlphaIndexMode.AUTO) return@LaunchedEffect
+        val safeViewport = viewportItemsEstimate.coerceAtLeast(4)
+        val velocityThresholdItemsPerSec = safeViewport * 2.5f
+        val depthThresholdItems = safeViewport * 4
+        snapshotFlow {
+            Triple(firstVisibleItemIndex, firstVisibleItemScrollOffset, isScrollInProgress)
+        }.collect { (idx, off, scrolling) ->
+            val nowMs = System.currentTimeMillis()
+            val dtSec = if (prevSampleMs > 0L) ((nowMs - prevSampleMs) / 1000f).coerceAtLeast(0.016f) else 0.05f
+            val deltaItems = abs((idx - prevIndex) + (off - prevOffset) / 220f)
+            val velocityItemsPerSec = deltaItems / dtSec
+            prevIndex = idx
+            prevOffset = off
+            prevSampleMs = nowMs
+
+            if (scrolling && (velocityItemsPerSec >= velocityThresholdItemsPerSec || idx >= depthThresholdItems)) {
+                isRevealed = true
+                lastActivityMs = nowMs
+                onRequestIndex()
+            } else if (isRevealed && scrolling) {
+                lastActivityMs = nowMs
+            }
+        }
+    }
+
+    // Auto-ocultado tras ~1.5 s sin movimiento ni toque
+    LaunchedEffect(mode, isRevealed, isDragging, isScrollInProgress, lastActivityMs) {
+        if (mode != AlphaIndexMode.AUTO || !isRevealed || isDragging || isScrollInProgress) return@LaunchedEffect
+        delay(1500L)
+        if (!isDragging && !isScrollInProgress) {
+            isRevealed = false
+            activeLetter = null
+        }
+    }
+
+    fun resolveLetterAtY(y: Float): String? {
+        if (letters.isEmpty()) return null
         val frac = (y / railHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.9999f)
         val idx = (frac * letters.size).toInt().coerceIn(0, letters.lastIndex)
         return letters[idx]
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        contentAlignment = Alignment.CenterEnd,
         modifier = modifier
+            .fillMaxHeight(0.76f)
+            .onSizeChanged { railHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+            .testTag("alphabet_fast_scroller_container")
     ) {
-        AnimatedVisibility(
-            visible = activeLetter != null,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .padding(end = 10.dp)
-                    .size(48.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = activeLetter.orEmpty(),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-            }
-        }
-
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(14.dp),
-            tonalElevation = 2.dp,
+        // Zona táctil invisible de ~24 dp en el borde derecho para invocar el índice sin bloquear el resto
+        Box(
             modifier = Modifier
                 .width(24.dp)
-                .fillMaxHeight(0.76f)
-                .onSizeChanged { railHeightPx = it.height.toFloat().coerceAtLeast(1f) }
-                .pointerInput(letters) {
+                .fillMaxHeight()
+                .pointerInput(letters, mode) {
                     detectTapGestures { offset ->
+                        onRequestIndex()
+                        isRevealed = true
+                        lastActivityMs = System.currentTimeMillis()
                         val letter = resolveLetterAtY(offset.y)
-                        activeLetter = letter
-                        onLetterSelected(letter)
-                        activeLetter = null
-                    }
-                }
-                .pointerInput(letters) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            val letter = resolveLetterAtY(offset.y)
+                        if (letter != null) {
                             activeLetter = letter
                             onLetterSelected(letter)
+                            activeLetter = null
+                        }
+                    }
+                }
+                .pointerInput(letters, mode) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            onRequestIndex()
+                            isDragging = true
+                            isRevealed = true
+                            lastActivityMs = System.currentTimeMillis()
+                            activeLetter = resolveLetterAtY(offset.y)
                         },
                         onVerticalDrag = { change, _ ->
                             change.consume()
+                            lastActivityMs = System.currentTimeMillis()
                             val letter = resolveLetterAtY(change.position.y)
-                            if (letter != activeLetter) {
+                            if (letter != null && letter != activeLetter) {
                                 activeLetter = letter
-                                onLetterSelected(letter)
                             }
                         },
-                        onDragEnd = { activeLetter = null },
-                        onDragCancel = { activeLetter = null }
+                        onDragEnd = {
+                            val jumpTarget = activeLetter
+                            isDragging = false
+                            lastActivityMs = System.currentTimeMillis()
+                            if (jumpTarget != null) {
+                                onLetterSelected(jumpTarget)
+                            }
+                            activeLetter = null
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            lastActivityMs = System.currentTimeMillis()
+                            activeLetter = null
+                        }
                     )
                 }
+                .testTag("alphabet_fast_scroller_touch_zone")
+        )
+
+        AnimatedVisibility(
+            visible = isRevealed && letters.size >= 2,
+            enter = if (animLevel == AnimationLevel.OFF) fadeIn(snap()) else fadeIn(tween(160)),
+            exit = if (animLevel == AnimationLevel.OFF) fadeOut(snap()) else fadeOut(tween(240))
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(vertical = 4.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                letters.forEach { letter ->
-                    val isCurrent = letter == activeLetter
-                    Text(
-                        text = letter,
-                        fontSize = 9.sp,
-                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1
-                    )
+                AnimatedVisibility(
+                    visible = activeLetter != null,
+                    enter = if (animLevel == AnimationLevel.OFF) fadeIn(snap()) else fadeIn(tween(120)),
+                    exit = if (animLevel == AnimationLevel.OFF) fadeOut(snap()) else fadeOut(tween(180))
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .size(48.dp)
+                            .testTag("alphabet_fast_scroller_bubble")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = activeLetter.orEmpty(),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+                    shape = RoundedCornerShape(14.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .width(22.dp)
+                        .fillMaxHeight()
+                        .testTag("alphabet_fast_scroller_rail")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        letters.forEach { letter ->
+                            val isCurrent = letter == activeLetter
+                            Text(
+                                text = letter,
+                                fontSize = 9.sp,
+                                fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
-

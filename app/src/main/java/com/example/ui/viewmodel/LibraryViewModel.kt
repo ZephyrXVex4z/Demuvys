@@ -67,7 +67,11 @@ import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
 import com.example.model.UiMemoryMode
+import com.example.ui.screens.AlphaIndexData
+import com.example.ui.screens.buildAlphaIndexData
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -237,7 +241,7 @@ class LibraryViewModel(
                 )
             }
         }
-    }.cachedIn(viewModelScope)
+    }.flowOn(Dispatchers.Default).cachedIn(viewModelScope)
 
     val allSongsForQueue: StateFlow<List<Song>> = combine(
         _searchQuery,
@@ -276,14 +280,36 @@ class LibraryViewModel(
                 )
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _songAlphaIndexRequested = MutableStateFlow(false)
+    val songAlphaIndex: StateFlow<AlphaIndexData> = combine(
+        _songAlphaIndexRequested,
+        allSongsForQueue
+    ) { requested, songs ->
+        if (!requested || songs.size < 60) {
+            AlphaIndexData()
+        } else {
+            val names = ArrayList<String>(songs.size)
+            for (i in songs.indices) {
+                names.add(songs[i].title)
+            }
+            buildAlphaIndexData(names)
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AlphaIndexData())
+
+    fun requestSongAlphaIndex() {
+        if (!_songAlphaIndexRequested.value) {
+            _songAlphaIndexRequested.value = true
+        }
+    }
 
     val ratingStats: StateFlow<RatingStatsSummary> = combine(
         libraryRepository.observeSongsSorted("", SortField.TITLE, SortOrder.ASC),
         libraryRepository.observeRatingLookup()
     ) { allSongs, lookup ->
         libraryRepository.buildRatingStats(allSongs, lookup)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingStatsSummary())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingStatsSummary())
 
     val albums: StateFlow<List<AlbumSummary>> = combine(
         _searchQuery.flatMapLatest { libraryRepository.observeAlbums(it) },
@@ -307,7 +333,7 @@ class LibraryViewModel(
                 }.thenBy { it.albumName.lowercase() }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val artists: StateFlow<List<ArtistSummary>> = combine(
         _searchQuery.flatMapLatest { libraryRepository.observeArtists(it) },
@@ -331,7 +357,7 @@ class LibraryViewModel(
                 }.thenBy { it.artistName.lowercase() }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val genres: StateFlow<List<GenreSummary>> = libraryRepository.observeGenres()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

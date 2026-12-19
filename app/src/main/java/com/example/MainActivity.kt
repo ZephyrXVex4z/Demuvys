@@ -533,10 +533,15 @@ private fun ZephyrRootApp(
         )
     }
 
-    LaunchedEffect(currentDest, showNowPlaying, performanceMonitor) {
-        performanceMonitor?.setRouteState(
-            if (showNowPlaying) "now_playing" else currentDest.route
-        )
+    LaunchedEffect(currentDest, showNowPlaying, activeLastFmPage, activeLibraryTab, drawerState.isOpen, performanceMonitor) {
+        val route = when {
+            drawerState.isOpen -> "drawer"
+            showNowPlaying -> "now_playing"
+            activeLastFmPage != null -> "lastfm/$activeLastFmPage"
+            currentDest == RootDestination.LIBRARY -> "library/${activeLibraryTab.key}"
+            else -> currentDest.route
+        }
+        performanceMonitor?.setRouteState(route)
     }
 
     LaunchedEffect(performanceMonitor) {
@@ -636,6 +641,9 @@ private fun ZephyrRootApp(
                         val layoutDirection = LocalLayoutDirection.current
 
                         ProvideZephyrGlassHazeDefaults(hazeState = rootHazeState) {
+                            CompositionLocalProvider(
+                                com.example.ui.theme.LocalSuppressGlassBlur provides drawerState.isAnimationRunning
+                            ) {
                             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                                 val isWideScreen = maxWidth >= 600.dp
 
@@ -798,7 +806,12 @@ private fun ZephyrRootApp(
                                                                 onOpenDrawer = openDrawerAction,
                                                                 requestedTab = libraryRequestedTab,
                                                                 requestedTabTrigger = libraryTabTrigger,
-                                                                onRequestedTabConsumed = { libraryRequestedTab = null }
+                                                                onRequestedTabConsumed = { libraryRequestedTab = null },
+                                                                onRouteChanged = { subRoute ->
+                                                                    if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.LIBRARY) {
+                                                                        performanceMonitor?.setRouteState(subRoute)
+                                                                    }
+                                                                }
                                                             )
                                                             RootDestination.EXPLORER -> FileExplorerScreen(
                                                                 viewModel = fileExplorerViewModel,
@@ -839,7 +852,12 @@ private fun ZephyrRootApp(
                                                                 onOpenDjConsole = { currentDest = RootDestination.DJ },
                                                                 initialCategoryId = settingsRequestedCategoryId,
                                                                 initialCategoryTrigger = settingsRequestedCategoryTrigger,
-                                                                onInitialCategoryConsumed = { settingsRequestedCategoryId = null }
+                                                                onInitialCategoryConsumed = { settingsRequestedCategoryId = null },
+                                                                onRouteChanged = { subRoute ->
+                                                                    if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.SETTINGS) {
+                                                                        performanceMonitor?.setRouteState(subRoute)
+                                                                    }
+                                                                }
                                                             )
                                                         }
                                                     }
@@ -910,34 +928,39 @@ private fun ZephyrRootApp(
                                 visible = showNowPlaying,
                                 enter = when (animLevel) {
                                     AnimationLevel.OFF -> fadeIn(snap())
-                                    AnimationLevel.REDUCED -> fadeIn(tween(150))
-                                    AnimationLevel.NORMAL -> slideInVertically(tween(260)) { it / 4 } + fadeIn(tween(220))
+                                    AnimationLevel.REDUCED -> fadeIn(tween(140))
+                                    AnimationLevel.NORMAL -> slideInVertically(tween(180)) { it / 4 } + fadeIn(tween(160))
                                 },
                                 exit = when (animLevel) {
                                     AnimationLevel.OFF -> fadeOut(snap())
-                                    AnimationLevel.REDUCED -> fadeOut(tween(130))
-                                    AnimationLevel.NORMAL -> slideOutVertically(tween(240)) { it / 3 } + fadeOut(tween(180))
+                                    AnimationLevel.REDUCED -> fadeOut(tween(120))
+                                    AnimationLevel.NORMAL -> slideOutVertically(tween(160)) { it / 3 } + fadeOut(tween(140))
                                 }
                             ) {
-                                Scaffold(
-                                    contentWindowInsets = WindowInsets.safeDrawing,
-                                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-                                ) { npPadding ->
-                                    NowPlayingScreen(
-                                        playerViewModel = playerViewModel,
-                                        settingsViewModel = settingsViewModel,
-                                        onClose = { showNowPlaying = false },
-                                        onOpenEqualizer = {
-                                            showNowPlaying = false
-                                            currentDest = RootDestination.EQUALIZER
-                                        },
-                                        modifier = Modifier.padding(npPadding),
-                                        launchMode = nowPlayingLaunchMode,
-                                        launchTrigger = nowPlayingLaunchTrigger,
-                                        sharedTransitionScope = this@SharedTransitionLayout,
-                                        animatedVisibilityScope = this@AnimatedVisibility
-                                    )
+                                CompositionLocalProvider(
+                                    com.example.ui.theme.LocalSuppressGlassBlur provides transition.isRunning
+                                ) {
+                                    Scaffold(
+                                        contentWindowInsets = WindowInsets.safeDrawing,
+                                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                                    ) { npPadding ->
+                                        NowPlayingScreen(
+                                            playerViewModel = playerViewModel,
+                                            settingsViewModel = settingsViewModel,
+                                            onClose = { showNowPlaying = false },
+                                            onOpenEqualizer = {
+                                                showNowPlaying = false
+                                                currentDest = RootDestination.EQUALIZER
+                                            },
+                                            modifier = Modifier.padding(npPadding),
+                                            launchMode = nowPlayingLaunchMode,
+                                            launchTrigger = nowPlayingLaunchTrigger,
+                                            sharedTransitionScope = this@SharedTransitionLayout,
+                                            animatedVisibilityScope = this@AnimatedVisibility
+                                        )
+                                    }
                                 }
+                            }
                             }
                             }
                         }

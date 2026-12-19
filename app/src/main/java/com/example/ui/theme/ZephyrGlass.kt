@@ -188,6 +188,8 @@ fun currentZephyrGlassPolicy(
     surfaceType = surfaceType
 )
 
+val LocalSuppressGlassBlur = androidx.compose.runtime.compositionLocalOf { false }
+
 fun Modifier.zephyrGlassSurface(
     hazeState: HazeState?,
     shape: Shape = RectangleShape,
@@ -203,6 +205,7 @@ fun Modifier.zephyrGlassSurface(
 ): Modifier = composed {
     val glassStyle = glassStyleOverride ?: LocalGlassStyle.current
     val effectsLevel = LocalEffectsLevel.current
+    val suppressBlur = LocalSuppressGlassBlur.current
     val policy = remember(glassStyle, effectsLevel, surfaceType) {
         resolveZephyrGlassPolicy(glassStyle, effectsLevel, surfaceType)
     }
@@ -235,7 +238,7 @@ fun Modifier.zephyrGlassSurface(
             .background(solidColor, shape)
     }
 
-    if (!policy.blurEnabled || hazeState == null) {
+    if (suppressBlur || !policy.blurEnabled || hazeState == null) {
         return@composed this
             .clip(shape)
             .background(resolvedFallback.copy(alpha = policy.fallbackAlpha), shape)

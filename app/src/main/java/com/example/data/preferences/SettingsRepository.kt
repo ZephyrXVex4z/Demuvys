@@ -20,6 +20,7 @@ import com.example.model.AiAssistantSettings
 import com.example.model.AiAssistantSettingsCodec
 import com.example.model.AiUsageStats
 import com.example.model.AiUsageStatsCodec
+import com.example.model.AlphaIndexMode
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateSettings
@@ -91,6 +92,7 @@ import com.example.model.UiMemoryTtl
 import com.example.model.AppStartDestination
 import com.example.model.UserSettings
 import com.example.model.ViewMode
+import com.example.model.VisualizerQuality
 import com.example.model.ZephyrLabSettings
 import com.example.model.ZephyrMacro
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +123,7 @@ class SettingsRepository(private val context: Context) {
         val SHOW_QUALITY_BADGES = booleanPreferencesKey("show_quality_badges")
         val SHOW_BOTTOM_NAV_BAR = booleanPreferencesKey("show_bottom_nav_bar")
         val PINNED_LIBRARY_TOOLBAR_ACTIONS = stringPreferencesKey("pinned_library_toolbar_actions")
+        val ALPHA_INDEX_MODE = stringPreferencesKey("alpha_index_mode")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -143,6 +146,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_SCAN_ON_LAUNCH = booleanPreferencesKey("auto_scan_on_launch")
         val LAST_RESCAN_APP_VERSION = intPreferencesKey("last_rescan_app_version")
         val SHOW_VISUALIZER = booleanPreferencesKey("show_visualizer")
+        val VISUALIZER_MASTER_ENABLED = booleanPreferencesKey("visualizer_master_enabled")
+        val VISUALIZER_QUALITY = stringPreferencesKey("visualizer_quality")
         val STARTUP_SCRIPT_NAME = stringPreferencesKey("startup_script_name")
 
         // Estado del ecualizador persistido
@@ -419,6 +424,7 @@ class SettingsRepository(private val context: Context) {
             showQualityBadges = prefs[Keys.SHOW_QUALITY_BADGES] ?: true,
             showBottomNavBar = prefs[Keys.SHOW_BOTTOM_NAV_BAR] ?: false,
             pinnedLibraryToolbarActions = LibraryToolbarAction.decodeList(prefs[Keys.PINNED_LIBRARY_TOOLBAR_ACTIONS]),
+            alphaIndexMode = AlphaIndexMode.fromKey(prefs[Keys.ALPHA_INDEX_MODE]) ?: AlphaIndexMode.AUTO,
             viewMode = ViewMode.fromKey(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.key),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
             uiDensity = UiDensity.fromKey(prefs[Keys.UI_DENSITY] ?: UiDensity.COMFORTABLE.key),
@@ -440,6 +446,12 @@ class SettingsRepository(private val context: Context) {
             gaplessEnabled = prefs[Keys.GAPLESS_ENABLED] ?: true,
             autoScanOnLaunch = prefs[Keys.AUTO_SCAN_ON_LAUNCH] ?: true,
             showVisualizer = prefs[Keys.SHOW_VISUALIZER] ?: true,
+            visualizerMasterEnabled = prefs[Keys.VISUALIZER_MASTER_ENABLED] ?: run {
+                val legacyShow = prefs[Keys.SHOW_VISUALIZER] ?: true
+                val legacyCavaOn = personalization.cava.enabledInPlayer || personalization.cava.useAsPlayerBackground
+                legacyShow || legacyCavaOn
+            },
+            visualizerQuality = VisualizerQuality.fromKey(prefs[Keys.VISUALIZER_QUALITY]) ?: VisualizerQuality.MEDIUM,
             startupScriptName = prefs[Keys.STARTUP_SCRIPT_NAME] ?: "startup.zx",
             lyrics = lyrics,
             customLyricsPresets = LyricsPresetCodec.decodePresets(prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON]),
@@ -711,8 +723,39 @@ class SettingsRepository(private val context: Context) {
         context.zephyrDataStore.edit { it[Keys.LAST_RESCAN_APP_VERSION] = versionCode }
     }
 
+    suspend fun setAlphaIndexMode(mode: AlphaIndexMode) {
+        context.zephyrDataStore.edit { it[Keys.ALPHA_INDEX_MODE] = mode.key }
+    }
+
     suspend fun setShowVisualizer(enabled: Boolean) {
-        context.zephyrDataStore.edit { it[Keys.SHOW_VISUALIZER] = enabled }
+        context.zephyrDataStore.edit {
+            it[Keys.SHOW_VISUALIZER] = enabled
+            if (enabled) {
+                it[Keys.VISUALIZER_MASTER_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun setVisualizerMasterEnabled(enabled: Boolean) {
+        context.zephyrDataStore.edit {
+            it[Keys.VISUALIZER_MASTER_ENABLED] = enabled
+            if (!enabled) {
+                it[Keys.SHOW_VISUALIZER] = false
+            } else {
+                it[Keys.SHOW_VISUALIZER] = true
+            }
+        }
+    }
+
+    suspend fun setVisualizerQuality(quality: VisualizerQuality) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.VISUALIZER_QUALITY] = quality.key
+            val currentPers = runCatching {
+                prefs[Keys.PERSONALIZATION_JSON]?.let { CustomizationAndLabCodec.decodePersonalization(JSONObject(it)) }
+            }.getOrNull() ?: PersonalizationSettings()
+            val updated = currentPers.copy(cava = currentPers.cava.copy(barCount = quality.defaultBarCount))
+            prefs[Keys.PERSONALIZATION_JSON] = CustomizationAndLabCodec.encodePersonalization(updated).toString()
+        }
     }
 
     suspend fun setStartupScriptName(name: String) {
@@ -1153,7 +1196,10 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CROSSFADE_SECONDS] = s.crossfadeSeconds.coerceIn(0, 12)
             prefs[Keys.GAPLESS_ENABLED] = s.gaplessEnabled
             prefs[Keys.AUTO_SCAN_ON_LAUNCH] = s.autoScanOnLaunch
+            prefs[Keys.ALPHA_INDEX_MODE] = s.alphaIndexMode.key
             prefs[Keys.SHOW_VISUALIZER] = s.showVisualizer
+            prefs[Keys.VISUALIZER_MASTER_ENABLED] = s.visualizerMasterEnabled
+            prefs[Keys.VISUALIZER_QUALITY] = s.visualizerQuality.key
             prefs[Keys.STARTUP_SCRIPT_NAME] = s.startupScriptName
             prefs[Keys.LYRICS_CUSTOM_PRESETS_JSON] = LyricsPresetCodec.encodePresets(s.customLyricsPresets)
             prefs[Keys.LYRICS_SONG_OFFSETS_JSON] = LyricsPresetCodec.encodeOffsets(s.lyricsSongOffsets)

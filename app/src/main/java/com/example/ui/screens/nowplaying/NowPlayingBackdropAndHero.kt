@@ -332,9 +332,10 @@ internal fun ArtworkBassPulseHero(
     onPrevTrack: () -> Unit,
     onMinimize: () -> Unit,
     onOpenLyrics: () -> Unit,
-    visualCoverTransitionEnabled: Boolean = true
+    visualCoverTransitionEnabled: Boolean = true,
+    visualizerEnabled: Boolean = true
 ) {
-    val bassEnergy = if (isPlaying && animLevel == AnimationLevel.NORMAL) {
+    val bassEnergy = if (visualizerEnabled && isPlaying && animLevel == AnimationLevel.NORMAL) {
         val visualizerBars by visualizerBarsFlow.collectAsStateWithLifecycle()
         remember(visualizerBars) {
             if (visualizerBars.isEmpty()) {
@@ -375,7 +376,8 @@ internal fun ArtworkBassPulseHero(
         onPrevTrack = onPrevTrack,
         onMinimize = onMinimize,
         onOpenLyrics = onOpenLyrics,
-        visualCoverTransitionEnabled = visualCoverTransitionEnabled
+        visualCoverTransitionEnabled = visualCoverTransitionEnabled,
+        visualizerEnabled = visualizerEnabled
     )
 }
 
@@ -395,9 +397,10 @@ private fun PlayerArtworkHero(
     onPrevTrack: () -> Unit,
     onMinimize: () -> Unit,
     onOpenLyrics: () -> Unit,
-    visualCoverTransitionEnabled: Boolean = true
+    visualCoverTransitionEnabled: Boolean = true,
+    visualizerEnabled: Boolean = true
 ) {
-    val spinActive = playerStyle == PlayerStyle.VINYL && isPlaying && animLevel != AnimationLevel.OFF
+    val spinActive = visualizerEnabled && playerStyle == PlayerStyle.VINYL && isPlaying && animLevel != AnimationLevel.OFF
     val angle = if (spinActive) {
         val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
         val a by infiniteTransition.animateFloat(
@@ -412,7 +415,7 @@ private fun PlayerArtworkHero(
         a
     } else 0f
 
-    val parallaxActive = fxLevel == EffectsLevel.MAX && isPlaying &&
+    val parallaxActive = visualizerEnabled && fxLevel == EffectsLevel.MAX && isPlaying &&
         playerStyle == PlayerStyle.MODERN && animLevel == AnimationLevel.NORMAL
     val parallaxPhase = if (parallaxActive) {
         val parallaxTransition = rememberInfiniteTransition(label = "cover_parallax")

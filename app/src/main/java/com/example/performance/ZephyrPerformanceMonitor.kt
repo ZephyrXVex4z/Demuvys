@@ -33,6 +33,15 @@ data class PerformanceTelemetrySnapshot(
     val isTracking: Boolean = false
 )
 
+@Immutable
+data class RoutePerfStat(
+    val route: String,
+    val totalFrames: Long,
+    val jankFrames: Long,
+    val avgFrameMs: Float,
+    val p95FrameMs: Float
+)
+
 /**
  * Monitor ligero de fluidez en tiempo real basado en AndroidX JankStats.
  *
@@ -61,6 +70,19 @@ class ZephyrPerformanceMonitor {
     private var downgradeReason: String? = null
     private var lastSnapshotEmitUptimeMs = 0L
     private var lastDowngradeUptimeMs = 0L
+
+    // Tabla de capacidad fija por ruta (cero asignaciones por fotograma)
+    private var activeRoute: String = "library"
+    private var activeRouteSlot: Int = 0
+    private val routeNames = arrayOfNulls<String>(MAX_TRACKED_ROUTES).apply { this[0] = "library" }
+    private var routeCount: Int = 1
+    private val routeTotalFrames = LongArray(MAX_TRACKED_ROUTES)
+    private val routeJankFrames = LongArray(MAX_TRACKED_ROUTES)
+    private val routeDurationSumMs = DoubleArray(MAX_TRACKED_ROUTES)
+    private val routeWindowMs = Array(MAX_TRACKED_ROUTES) { FloatArray(ROUTE_WINDOW_CAPACITY) }
+    private val routeWindowCursor = IntArray(MAX_TRACKED_ROUTES)
+    private val routeWindowCount = IntArray(MAX_TRACKED_ROUTES)
+    private val routeScratchMs = FloatArray(ROUTE_WINDOW_CAPACITY)
 
     private val _snapshot = MutableStateFlow(PerformanceTelemetrySnapshot())
     val snapshot: StateFlow<PerformanceTelemetrySnapshot> = _snapshot.asStateFlow()
@@ -91,8 +113,68 @@ class ZephyrPerformanceMonitor {
     }
 
     fun setRouteState(route: String) {
+        val clean = route.ifBlank { "unknown" }
         synchronized(lock) {
-            stateHolder?.state?.putState("Route", route)
+            activeRoute = clean
+            activeRouteSlot = findOrAllocRouteSlotLocked(clean)
+            stateHolder?.state?.putState("Route", clean)
+        }
+    }
+
+    private fun findOrAllocRouteSlotLocked(route: String): Int {
+        for (i in 0 until routeCount) {
+            if (routeNames[i] == route) return i
+        }
+        return if (routeCount < MAX_TRACKED_ROUTES) {
+            val slot = routeCount++
+            routeNames[slot] = route
+            slot
+        } else {
+            // Reutilizar el último slot si se excede capacidad
+            var minSlot = 0
+            var minFrames = routeTotalFrames[0]
+            for (i in 1 until MAX_TRACKED_ROUTES) {
+                if (routeTotalFrames[i] < minFrames) {
+                    minFrames = routeTotalFrames[i]
+                    minSlot = i
+                }
+            }
+            routeNames[minSlot] = route
+            routeTotalFrames[minSlot] = 0L
+            routeJankFrames[minSlot] = 0L
+            routeDurationSumMs[minSlot] = 0.0
+            routeWindowCursor[minSlot] = 0
+            routeWindowCount[minSlot] = 0
+            minSlot
+        }
+    }
+
+    fun topSlowestRoutes(limit: Int = 10): List<RoutePerfStat> {
+        synchronized(lock) {
+            val list = ArrayList<RoutePerfStat>(routeCount)
+            for (i in 0 until routeCount) {
+                val name = routeNames[i] ?: continue
+                val total = routeTotalFrames[i]
+                if (total <= 0L) continue
+                val avg = (routeDurationSumMs[i] / total.toDouble()).toFloat()
+                val wn = routeWindowCount[i]
+                val p95 = if (wn > 0) {
+                    System.arraycopy(routeWindowMs[i], 0, routeScratchMs, 0, wn)
+                    Arrays.sort(routeScratchMs, 0, wn)
+                    routeScratchMs[((wn - 1) * 0.95f).toInt().coerceIn(0, wn - 1)]
+                } else avg
+                list.add(
+                    RoutePerfStat(
+                        route = name,
+                        totalFrames = total,
+                        jankFrames = routeJankFrames[i],
+                        avgFrameMs = avg,
+                        p95FrameMs = p95
+                    )
+                )
+            }
+            list.sortWith(compareByDescending<RoutePerfStat> { it.p95FrameMs }.thenByDescending { it.avgFrameMs })
+            return if (list.size > limit) list.subList(0, limit.coerceAtLeast(0)) else list
         }
     }
 
@@ -166,6 +248,19 @@ class ZephyrPerformanceMonitor {
         synchronized(lock) {
             totalFrames++
             if (isJank) totalJankFrames++
+
+            val slot = activeRouteSlot
+            if (slot in 0 until routeCount) {
+                routeTotalFrames[slot]++
+                if (isJank) routeJankFrames[slot]++
+                routeDurationSumMs[slot] += frameMs.toDouble()
+                val wc = routeWindowCursor[slot]
+                routeWindowMs[slot][wc] = frameMs
+                routeWindowCursor[slot] = (wc + 1) % ROUTE_WINDOW_CAPACITY
+                if (routeWindowCount[slot] < ROUTE_WINDOW_CAPACITY) {
+                    routeWindowCount[slot]++
+                }
+            }
 
             windowDurationsMs[windowCursor] = frameMs
             windowJankFlags[windowCursor] = isJank
@@ -252,5 +347,7 @@ class ZephyrPerformanceMonitor {
         private const val SUSTAINED_JANK_THRESHOLD = 10
         private const val SNAPSHOT_THROTTLE_MS = 250L
         private const val DOWNGRADE_COOLDOWN_MS = 4_000L
+        private const val MAX_TRACKED_ROUTES = 32
+        private const val ROUTE_WINDOW_CAPACITY = 64
     }
 }

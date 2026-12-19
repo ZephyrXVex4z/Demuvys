@@ -831,7 +831,23 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
     settingsViewModel: SettingsViewModel,
     onPickCustomBackgroundPhoto: () -> Unit
 ) {
-    val visualizerBars by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
+    val canLivePreviewBars = settings.visualizerMasterEnabled && isPlaying
+    androidx.compose.runtime.DisposableEffect(canLivePreviewBars) {
+        if (canLivePreviewBars) {
+            playerViewModel.acquireVisualizer()
+        }
+        onDispose {
+            if (canLivePreviewBars) {
+                playerViewModel.releaseVisualizer()
+            }
+        }
+    }
+    val visualizerBars = if (canLivePreviewBars) {
+        val collected by playerViewModel.visualizerBars.collectAsStateWithLifecycle()
+        collected
+    } else {
+        EMPTY_SETTINGS_VISUALIZER_BARS
+    }
     val animLevel = LocalAnimationLevel.current
     var bgHexInput by remember(settings.personalization.playerBackgroundHex) {
         mutableStateOf(settings.personalization.playerBackgroundHex)
@@ -839,7 +855,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
 
     // Vista previa en vivo del estilo de reproductor, onda y nivel de animaciones
     SettingsSectionCard(title = "Vista previa en vivo") {
-        val phase = if (animLevel != AnimationLevel.OFF) {
+        val phase = if (settings.visualizerMasterEnabled && animLevel != AnimationLevel.OFF) {
             val infinite = rememberInfiniteTransition(label = "player_anim_preview")
             val durationMs = if (animLevel == AnimationLevel.REDUCED) 2800 else 1500
             val animPhase by infinite.animateFloat(
@@ -944,12 +960,47 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
             checked = settings.hapticsEnabled,
             onCheckedChange = { settingsViewModel.setHapticsEnabled(it) }
         )
+        val powerCtx = androidx.compose.ui.platform.LocalContext.current
+        val powerSaveActive = remember(powerCtx) {
+            runCatching {
+                (powerCtx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+            }.getOrDefault(false)
+        }
         SettingSwitchRow(
-            title = "Visualizador de espectro",
-            subtitle = "Barras y ondas en tiempo real en Reproduciendo ahora",
-            checked = settings.showVisualizer,
-            onCheckedChange = { settingsViewModel.setShowVisualizer(it) }
+            title = "Visualizador de audio",
+            subtitle = "Interruptor general para barras, ondas y cálculo FFT en tiempo real",
+            checked = settings.visualizerMasterEnabled,
+            onCheckedChange = { settingsViewModel.setVisualizerMasterEnabled(it) },
+            modifier = Modifier.testTag("settings_visualizer_master_switch")
         )
+        if (settings.visualizerMasterEnabled) {
+            Text(
+                text = "Calidad del visualizador",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.example.model.VisualizerQuality.entries.forEach { q ->
+                    FilterChip(
+                        selected = settings.visualizerQuality == q,
+                        onClick = { settingsViewModel.setVisualizerQuality(q) },
+                        label = { Text(q.label) },
+                        modifier = Modifier.testTag("visualizer_quality_${q.key}")
+                    )
+                }
+            }
+            if (powerSaveActive || effectiveFxLevel == EffectsLevel.OFF || effectiveFxLevel == EffectsLevel.MIN) {
+                val reason = if (powerSaveActive) {
+                    "ahorro de batería activo"
+                } else {
+                    "efectos en ${effectiveFxLevel.label}"
+                }
+                Text(
+                    text = "En pausa automática ($reason) para ahorrar energía.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+        }
     }
 
     if (canFullCustom) {
@@ -1093,7 +1144,7 @@ internal fun PlayerAndAnimationsSettingsSubscreen(
             CavaCustomizationSection(
                 config = p.cava,
                 liveBars = visualizerBars,
-                isPlaying = isPlaying,
+                isPlaying = canLivePreviewBars,
                 albumAccentColor = albumAccentColor,
                 onUpdate = { updatedCava ->
                     settingsViewModel.updatePersonalization { it.copy(cava = updatedCava) }
@@ -1345,3 +1396,6 @@ internal fun LyricsProvidersSubscreen(
         )
     }
 }
+
+private val EMPTY_SETTINGS_VISUALIZER_BARS = FloatArray(0)
+

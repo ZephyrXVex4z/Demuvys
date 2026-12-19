@@ -178,12 +178,96 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
     val liveDiagnostics: StateFlow<EqualizerLiveDiagnostics> = _liveDiagnostics.asStateFlow()
 
     private var visFrameCounter = 0
+    @Volatile
+    private var spectrumCaptureEnabled: Boolean = false
+    @Volatile
+    private var spectrumMinIntervalMs: Long = 33L
+    @Volatile
+    private var fftDataReady: Boolean = false
+    @Volatile
+    private var fftWorkerRunning: Boolean = false
+    @Volatile
+    private var lastFftSampleRate: Int = 44100
+    private val fftWorkerLock = Object()
+    private var fftWorkerThread: Thread? = null
+
     private val fftRingBuffer = FloatArray(FFT_SIZE)
+    @Volatile
     private var fftWriteIndex = 0
     private val fftReal = DoubleArray(FFT_SIZE)
     private val fftImag = DoubleArray(FFT_SIZE)
     private val fftMagnitudes = FloatArray(FFT_SIZE / 2)
     private val prevSpectrum = FloatArray(SPECTRUM_BAR_COUNT) { 0.03f }
+
+    fun setSpectrumCaptureConfig(enabled: Boolean, minIntervalMs: Long = 33L) {
+        val clampedInterval = minIntervalMs.coerceIn(33L, 100L)
+        spectrumMinIntervalMs = clampedInterval
+        val changed = spectrumCaptureEnabled != enabled
+        spectrumCaptureEnabled = enabled
+        activeDelegate?.setSpectrumCaptureConfig(enabled, clampedInterval)
+        if (enabled) {
+            ensureFftWorkerStarted()
+        } else if (changed) {
+            fftDataReady = false
+            prevSpectrum.fill(0.03f)
+            val outBars = if (visUseBufferA) visBarsA else visBarsB
+            visUseBufferA = !visUseBufferA
+            outBars.fill(0.03f)
+            _visualizerBars.value = outBars
+            mirrorHost?.receiveForwardedSpectrum(outBars, lastFftSampleRate)
+            synchronized(fftWorkerLock) {
+                fftWorkerLock.notifyAll()
+            }
+        }
+    }
+
+    private fun ensureFftWorkerStarted() {
+        synchronized(fftWorkerLock) {
+            if (fftWorkerRunning && fftWorkerThread?.isAlive == true) {
+                fftWorkerLock.notifyAll()
+                return
+            }
+            fftWorkerRunning = true
+            fftWorkerThread = Thread({
+                var lastComputeMs = 0L
+                while (fftWorkerRunning) {
+                    val waitForWork = !spectrumCaptureEnabled || !fftDataReady
+                    if (waitForWork) {
+                        synchronized(fftWorkerLock) {
+                            if (fftWorkerRunning && (!spectrumCaptureEnabled || !fftDataReady)) {
+                                try {
+                                    fftWorkerLock.wait(250L)
+                                } catch (_: InterruptedException) {
+                                    return@Thread
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    val elapsed = nowMs - lastComputeMs
+                    val minInterval = spectrumMinIntervalMs
+                    if (elapsed < minInterval) {
+                        try {
+                            Thread.sleep((minInterval - elapsed).coerceAtLeast(1L))
+                        } catch (_: InterruptedException) {
+                            return@Thread
+                        }
+                        continue
+                    }
+                    lastComputeMs = System.currentTimeMillis()
+                    fftDataReady = false
+                    if (spectrumCaptureEnabled) {
+                        computeSpectrumSnapshot(lastFftSampleRate)
+                    }
+                }
+            }, "ZephyrSpectrumFFT").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+                start()
+            }
+        }
+    }
 
     fun setActiveDelegate(delegate: ZephyrEqualizerAudioProcessor?) {
         activeDelegate = delegate
@@ -192,6 +276,7 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
             delegate.updateEqState(currentEqState)
             delegate.setTrackGenre(currentTrackGenre)
             delegate.setAdaptiveCapabilityEnabled(adaptiveCapabilityEnabled)
+            delegate.setSpectrumCaptureConfig(spectrumCaptureEnabled, spectrumMinIntervalMs)
         }
     }
 
@@ -619,16 +704,24 @@ class ZephyrEqualizerAudioProcessor : BaseAudioProcessor() {
                 output.putFloat(safeOut)
             }
 
-            fftRingBuffer[fftWriteIndex] = (postMonoSum * invChannels).toFloat()
-            fftWriteIndex = (fftWriteIndex + 1) and (FFT_SIZE - 1)
+            if (spectrumCaptureEnabled) {
+                fftRingBuffer[fftWriteIndex] = (postMonoSum * invChannels).toFloat()
+                fftWriteIndex = (fftWriteIndex + 1) and (FFT_SIZE - 1)
+            }
 
             adaptiveDiagFrameAccum++
         }
 
-        visFrameCounter++
-        if (visFrameCounter >= 2) {
-            visFrameCounter = 0
-            computeSpectrumSnapshot(sampleRate)
+        if (spectrumCaptureEnabled) {
+            lastFftSampleRate = sampleRate
+            fftDataReady = true
+            visFrameCounter++
+            if (visFrameCounter >= 2) {
+                visFrameCounter = 0
+                synchronized(fftWorkerLock) {
+                    fftWorkerLock.notifyAll()
+                }
+            }
         }
 
         // Publicar telemetría en vivo cada ~180 ms solo si cambió de forma apreciable
