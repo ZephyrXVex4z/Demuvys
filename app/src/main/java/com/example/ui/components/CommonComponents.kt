@@ -73,8 +73,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import com.example.data.coil.ArtworkCacheEngine
+import com.example.data.coil.ArtworkCacheMetrics
 import com.example.data.coil.AudioArtRequest
 import com.example.experience.CapabilityIds
 import com.example.model.AlphaIndexMode
@@ -135,14 +140,14 @@ fun SongArtwork(
     val density = LocalDensity.current
     val animLevel = LocalAnimationLevel.current
     val fxLevel = LocalEffectsLevel.current
+    val cacheGen by ArtworkCacheEngine.cacheGeneration.collectAsStateWithLifecycle()
     val shape = MaterialTheme.shapes.medium
     val sizedMod = if (size != null) modifier.size(size) else modifier
     val decodePx = remember(size, targetDecodePx, density.density) {
-        targetDecodePx ?: size?.let { with(density) { it.toPx().roundToInt().coerceIn(128, 900) } } ?: 640
+        val raw = targetDecodePx ?: size?.let { with(density) { it.toPx().roundToInt() } } ?: 640
+        ArtworkCacheEngine.normalizeBucketPx(raw)
     }
-    val useCrossfade = animLevel != AnimationLevel.OFF && !isScrolling
-    var isLoading by remember(audioUri) { mutableStateOf(!audioUri.isNullOrBlank()) }
-    var loadFailed by remember(audioUri) { mutableStateOf(false) }
+    val allowCrossfade = animLevel != AnimationLevel.OFF && fxLevel != EffectsLevel.OFF && !isScrolling
 
     Box(
         modifier = sizedMod
@@ -150,42 +155,73 @@ fun SongArtwork(
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        if (!audioUri.isNullOrBlank() && !loadFailed) {
-            val request = remember(context, audioUri, decodePx, useCrossfade) {
-                ImageRequest.Builder(context)
-                    .data(AudioArtRequest(audioUri))
-                    .size(decodePx)
-                    .crossfade(useCrossfade)
-                    .build()
+        if (!audioUri.isNullOrBlank()) {
+            val imageLoader = remember(context, cacheGen) { Coil.imageLoader(context) }
+            val prepared = remember(context, audioUri, decodePx, cacheGen, imageLoader) {
+                prepareAudioArtRequest(
+                    context = context,
+                    audioUri = audioUri,
+                    requestedPx = decodePx,
+                    allowCrossfadeOnMiss = allowCrossfade,
+                    imageLoader = imageLoader
+                )
             }
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                onLoading = { isLoading = true },
-                onSuccess = {
-                    isLoading = false
-                    loadFailed = false
-                },
-                onError = {
-                    isLoading = false
-                    loadFailed = true
-                },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+            LaunchedEffect(prepared.cacheKey) {
+                if (prepared.inMemoryCache) {
+                    ArtworkCacheMetrics.recordMemoryHit()
+                } else {
+                    ArtworkCacheMetrics.recordMemoryMiss()
+                }
+            }
+            val painter = rememberAsyncImagePainter(
+                model = prepared.request,
+                imageLoader = imageLoader,
+                contentScale = ContentScale.Crop
             )
-            if (isLoading && fxLevel != EffectsLevel.OFF) {
+            val painterState = painter.state
+            val isError = painterState is AsyncImagePainter.State.Error
+            val isLoadingState = painterState is AsyncImagePainter.State.Loading && !prepared.inMemoryCache
+
+            var showDelayedPlaceholder by remember(prepared.cacheKey, prepared.inMemoryCache) {
+                mutableStateOf(false)
+            }
+            LaunchedEffect(isLoadingState, prepared.cacheKey) {
+                if (isLoadingState) {
+                    delay(100L)
+                    showDelayedPlaceholder = true
+                } else {
+                    showDelayedPlaceholder = false
+                }
+            }
+
+            if (isError) {
                 ProceduralCover(
                     seed = seed,
                     categoryIcon = fallbackIcon,
-                    contentDescription = null,
-                    showInitial = false,
+                    contentDescription = contentDescription,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(shimmerBrush(enabled = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED))
+            } else {
+                androidx.compose.foundation.Image(
+                    painter = painter,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (showDelayedPlaceholder && isLoadingState && fxLevel != EffectsLevel.OFF) {
+                    ProceduralCover(
+                        seed = seed,
+                        categoryIcon = fallbackIcon,
+                        contentDescription = null,
+                        showInitial = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(shimmerBrush(enabled = fxLevel == EffectsLevel.MAX || fxLevel == EffectsLevel.BALANCED))
+                    )
+                }
             }
         } else {
             ProceduralCover(

@@ -67,7 +67,10 @@ import com.example.model.RatingFilter
 import com.example.model.RatingLookup
 import com.example.model.Song
 import com.example.model.ViewMode
+import com.example.data.coil.ArtworkCacheEngine
 import com.example.ui.components.AlphabetFastScroller
+import com.example.ui.components.ArtworkGridIdlePreloader
+import com.example.ui.components.ArtworkListIdlePreloader
 import com.example.ui.components.AudioQualityBadge
 import com.example.ui.components.ManualOnlineMatchDialog
 import com.example.ui.components.OnlineCommunityBadge
@@ -252,11 +255,22 @@ internal fun SongsTabContent(
             val cardDecodePx = remember(maxWidth, safeCols, density.density) {
                 val usableDp = (maxWidth - 24.dp - 10.dp * (safeCols - 1)).coerceAtLeast(80.dp)
                 val cardDp = (usableDp / safeCols) - 16.dp
-                with(density) { cardDp.toPx().roundToInt().coerceIn(140, 560) }
+                ArtworkCacheEngine.normalizeBucketPx(with(density) { cardDp.toPx().roundToInt() })
+            }
+            val listRowDecodePx = remember(settings.coverSize, density.density) {
+                ArtworkCacheEngine.normalizeBucketPx(with(density) { settings.coverSize.listDp.dp.toPx().roundToInt() })
             }
 
             if (viewMode == ViewMode.LIST) {
                 val isListScrolling = listState.isScrollInProgress
+                ArtworkListIdlePreloader(
+                    listState = listState,
+                    itemCount = pagedSongs.itemCount,
+                    decodePx = listRowDecodePx,
+                    headerOffset = headerOffset,
+                    windowMargin = 12,
+                    uriProvider = { idx -> pagedSongs.itemSnapshotList.items.getOrNull(idx)?.uri }
+                )
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(bottom = bottomClearance),
@@ -309,6 +323,13 @@ internal fun SongsTabContent(
                 }
             } else {
                 val isGridScrolling = gridState.isScrollInProgress
+                ArtworkGridIdlePreloader(
+                    gridState = gridState,
+                    itemCount = pagedSongs.itemCount,
+                    decodePx = cardDecodePx,
+                    windowMargin = 12,
+                    uriProvider = { idx -> pagedSongs.itemSnapshotList.items.getOrNull(idx)?.uri }
+                )
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(safeCols),

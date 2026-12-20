@@ -11,6 +11,7 @@ import androidx.palette.graphics.Palette
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import coil.decode.DataSource
+import coil.decode.ImageSource
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
@@ -19,9 +20,14 @@ import coil.request.Options
 import coil.size.Dimension
 import coil.size.Size
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okio.Buffer
+import okio.Path.Companion.toOkioPath
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 
 /**
@@ -42,8 +48,10 @@ data class AlbumThemePalette(
 
 /**
  * Fetcher optimizado de Coil para carátulas embebidas:
- * - Reduce automáticamente portadas gigantes (>900px) para ahorrar RAM y caché en disco.
- * - Mantiene caché LRU en memoria para colores extraídos con Palette.
+ * - Normaliza el tamaño a buckets estándar (128..900 px) para compartir caché entre vistas.
+ * - Consulta primero caché de miniaturas en disco (incluye caché negativa ".none").
+ * - Limita extracciones simultáneas con Semáforo (máx. 3) respetando cancelación al salir de pantalla.
+ * - Reduce y guarda miniaturas JPEG (~85%) con política LRU y métricas para Zephyr Lab.
  */
 class AudioArtworkFetcher(
     private val context: Context,
@@ -52,15 +60,88 @@ class AudioArtworkFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
-        val rawBytes = extractEmbeddedPicture(context, data.audioUri) ?: return@withContext null
-        val targetMaxPx = resolveMaxDimensionPx(options.size)
-        val optimizedBytes = downsampleArtworkIfNeeded(rawBytes, maxDimensionPx = targetMaxPx)
-        val buffer = Buffer().write(optimizedBytes)
-        SourceResult(
-            source = coil.decode.ImageSource(source = buffer, context = context),
-            mimeType = "image/jpeg",
-            dataSource = DataSource.DISK
-        )
+        val uri = data.audioUri
+        if (uri.isBlank()) return@withContext null
+
+        val bucketPx = ArtworkCacheEngine.resolveBucketFromSize(options.size)
+        val uriHash = ArtworkCacheEngine.hashUri(uri)
+        val signature = ArtworkCacheEngine.resolveSignature(context, uri)
+        val sigHash = ArtworkCacheEngine.hashSignature(signature)
+        val thumbCache = ArtworkCacheEngine.getDiskCache(context)
+
+        // 1. Caché de disco de miniaturas ya reducidas (incluye caché negativa)
+        when (val cached = thumbCache.lookup(uriHash, bucketPx, sigHash)) {
+            is ThumbnailCacheLookup.Hit -> {
+                ArtworkCacheMetrics.recordDiskHit(isNegative = false)
+                return@withContext SourceResult(
+                    source = ImageSource(file = cached.file.toOkioPath(), closeable = null),
+                    mimeType = "image/jpeg",
+                    dataSource = DataSource.DISK
+                )
+            }
+            ThumbnailCacheLookup.Negative -> {
+                ArtworkCacheMetrics.recordDiskHit(isNegative = true)
+                return@withContext null
+            }
+            ThumbnailCacheLookup.Miss -> {
+                ArtworkCacheMetrics.recordDiskMiss()
+            }
+        }
+
+        coroutineContext.ensureActive()
+
+        // 2. Extracción limitada por semáforo (3 en paralelo) para evitar saturar E/S y CPU
+        extractionSemaphore.withPermit {
+            coroutineContext.ensureActive()
+
+            // Doble comprobación por si otro hilo ya extrajo la misma portada mientras esperaba
+            when (val secondCheck = thumbCache.lookup(uriHash, bucketPx, sigHash)) {
+                is ThumbnailCacheLookup.Hit -> {
+                    ArtworkCacheMetrics.recordDiskHit(isNegative = false)
+                    return@withPermit SourceResult(
+                        source = ImageSource(file = secondCheck.file.toOkioPath(), closeable = null),
+                        mimeType = "image/jpeg",
+                        dataSource = DataSource.DISK
+                    )
+                }
+                ThumbnailCacheLookup.Negative -> {
+                    ArtworkCacheMetrics.recordDiskHit(isNegative = true)
+                    return@withPermit null
+                }
+                ThumbnailCacheLookup.Miss -> Unit
+            }
+
+            val startNs = System.nanoTime()
+            val rawBytes = extractEmbeddedPicture(context, uri)
+            if (rawBytes == null || rawBytes.isEmpty()) {
+                val elapsedNs = System.nanoTime() - startNs
+                ArtworkCacheMetrics.recordExtraction(elapsedNs)
+                thumbCache.putNegative(uriHash, bucketPx, sigHash)
+                return@withPermit null
+            }
+
+            coroutineContext.ensureActive()
+
+            val optimizedBytes = downsampleArtworkIfNeeded(rawBytes, maxDimensionPx = bucketPx, jpegQuality = 85)
+            val savedFile = thumbCache.putImage(uriHash, bucketPx, sigHash, optimizedBytes)
+            val elapsedNs = System.nanoTime() - startNs
+            ArtworkCacheMetrics.recordExtraction(elapsedNs)
+
+            if (savedFile != null && savedFile.exists()) {
+                SourceResult(
+                    source = ImageSource(file = savedFile.toOkioPath(), closeable = null),
+                    mimeType = "image/jpeg",
+                    dataSource = DataSource.DISK
+                )
+            } else {
+                val buffer = Buffer().write(optimizedBytes)
+                SourceResult(
+                    source = ImageSource(source = buffer, context = context),
+                    mimeType = "image/jpeg",
+                    dataSource = DataSource.DISK
+                )
+            }
+        }
     }
 
     class Factory(private val context: Context) : Fetcher.Factory<AudioArtRequest> {
@@ -68,12 +149,13 @@ class AudioArtworkFetcher(
             data: AudioArtRequest,
             options: Options,
             imageLoader: coil.ImageLoader
-        ): Fetcher = AudioArtworkFetcher(context, data, options)
+        ): Fetcher = AudioArtworkFetcher(context.applicationContext, data, options)
     }
 
     companion object {
         private val accentCache = LruCache<String, Int>(128)
         private val paletteCache = LruCache<String, AlbumThemePalette>(64)
+        private val extractionSemaphore = Semaphore(permits = 3)
 
         fun extractEmbeddedPicture(context: Context, audioUri: String): ByteArray? {
             if (audioUri.isBlank()) return null
@@ -258,29 +340,30 @@ class AudioArtworkFetcher(
             return -1
         }
 
-        fun resolveMaxDimensionPx(size: Size): Int {
-            val w = (size.width as? Dimension.Pixels)?.px
-            val h = (size.height as? Dimension.Pixels)?.px
-            val requested = maxOf(w ?: 0, h ?: 0)
-            return if (requested > 0) requested.coerceIn(128, 900) else 900
-        }
+        fun resolveMaxDimensionPx(size: Size): Int =
+            ArtworkCacheEngine.resolveBucketFromSize(size)
 
         /**
          * Reduce imágenes embebidas de muy alta resolución (ej. 3000x3000 en FLAC)
-         * a un máximo de [maxDimensionPx] para evitar picos de RAM y acelerar el scroll.
+         * al bucket máximo de [maxDimensionPx] para evitar picos de RAM y acelerar el scroll.
          */
-        fun downsampleArtworkIfNeeded(rawBytes: ByteArray, maxDimensionPx: Int = 900): ByteArray {
-            val minSizeThreshold = if (maxDimensionPx <= 320) 48 * 1024 else 160 * 1024
+        fun downsampleArtworkIfNeeded(
+            rawBytes: ByteArray,
+            maxDimensionPx: Int = 900,
+            jpegQuality: Int = 85
+        ): ByteArray {
+            val bucketPx = ArtworkCacheEngine.normalizeBucketPx(maxDimensionPx)
+            val minSizeThreshold = if (bucketPx <= 320) 32 * 1024 else 120 * 1024
             if (rawBytes.size <= minSizeThreshold) return rawBytes
             return runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
                 val maxSide = max(bounds.outWidth, bounds.outHeight)
-                if (maxSide <= 0 || maxSide <= maxDimensionPx) {
+                if (maxSide <= 0 || maxSide <= bucketPx) {
                     return rawBytes
                 }
                 var sample = 1
-                while (maxSide / (sample * 2) >= maxDimensionPx) {
+                while (maxSide / (sample * 2) >= bucketPx) {
                     sample *= 2
                 }
                 val decodeOpts = BitmapFactory.Options().apply {
@@ -290,7 +373,7 @@ class AudioArtworkFetcher(
                 val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
                     ?: return rawBytes
                 val out = ByteArrayOutputStream(minOf(rawBytes.size, 256 * 1024))
-                decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                decoded.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(70, 95), out)
                 decoded.recycle()
                 out.toByteArray()
             }.getOrDefault(rawBytes)
@@ -375,33 +458,63 @@ class AudioArtworkFetcher(
         }
 
         /**
-         * Invalida la caché de portada en RAM y disco para una pista editada.
+         * Invalida únicamente las entradas de caché (RAM, firma, disco y paleta) de la pista editada.
          */
         @OptIn(ExperimentalCoilApi::class)
         fun invalidateSongCache(context: Context, audioUri: String) {
             accentCache.remove(audioUri)
             paletteCache.remove(audioUri)
+            val oldSig = ArtworkCacheEngine.peekSignature(audioUri)
+            ArtworkCacheEngine.invalidateSignature(audioUri)
             val loader = Coil.imageLoader(context)
-            val req = AudioArtRequest(audioUri)
-            val keyStr = req.toString()
-            loader.memoryCache?.remove(MemoryCache.Key(keyStr))
-            loader.memoryCache?.clear()
-            loader.diskCache?.remove(keyStr)
+            val prefix = ArtworkCacheEngine.memoryKeyPrefixForUri(audioUri)
+            val memCache = loader.memoryCache
+            if (memCache != null) {
+                val toRemove = memCache.keys.filter { it.key.startsWith(prefix) }
+                toRemove.forEach { memCache.remove(it) }
+                ArtworkCacheEngine.BUCKETS.forEach { bucket ->
+                    memCache.remove(MemoryCache.Key(ArtworkCacheEngine.buildCacheKey(audioUri, bucket, oldSig ?: "nosig")))
+                }
+            }
+            val diskCache = loader.diskCache
+            if (diskCache != null) {
+                ArtworkCacheEngine.BUCKETS.forEach { bucket ->
+                    diskCache.remove(ArtworkCacheEngine.buildCacheKey(audioUri, bucket, oldSig ?: "nosig"))
+                    diskCache.remove(ArtworkCacheEngine.buildCacheKey(audioUri, bucket, "nosig"))
+                }
+            }
+            val uriHash = ArtworkCacheEngine.hashUri(audioUri)
+            ArtworkCacheEngine.getDiskCache(context).invalidateUri(uriHash)
+            ArtworkCacheEngine.bumpCacheGeneration()
+            ArtworkCacheMetrics.snapshot(context)
         }
 
         @OptIn(ExperimentalCoilApi::class)
         fun clearAllArtworkCache(context: Context) {
             accentCache.evictAll()
             paletteCache.evictAll()
+            ArtworkCacheEngine.clearSignatures()
             val loader = Coil.imageLoader(context)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()
+            ArtworkCacheEngine.getDiskCache(context).clearAll()
+            ArtworkCacheEngine.bumpCacheGeneration()
+            ArtworkCacheMetrics.reset(context)
+        }
+
+        fun setDiskCacheMaxBytes(context: Context, maxBytes: Long) {
+            val safeMb = (maxBytes / (1024L * 1024L)).toInt().coerceIn(20, 1024)
+            ArtworkCacheEngine.saveLimitsToPrefs(
+                context = context,
+                memoryPercent = ArtworkCacheEngine.readSavedMemoryPercent(context),
+                diskMaxMb = safeMb
+            )
+            ArtworkCacheEngine.getDiskCache(context).setMaxBytes(safeMb * 1024L * 1024L)
+            ArtworkCacheMetrics.snapshot(context)
         }
 
         fun getDiskCacheSizeBytes(context: Context): Long {
-            val dir = context.cacheDir.resolve("zephyr_art_cache")
-            if (!dir.exists()) return 0L
-            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            return ArtworkCacheEngine.computeDiskStats(context).totalBytes
         }
     }
 }

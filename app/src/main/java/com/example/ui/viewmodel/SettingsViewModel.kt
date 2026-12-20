@@ -15,6 +15,9 @@ import com.example.audio.PlaybackController
 import com.example.audio.ZephyrDspCoordinator
 import com.example.cast.ZephyrCastManager
 import com.example.data.backup.ZephyrBackupManager
+import com.example.ZephyrApp
+import com.example.data.coil.ArtworkCacheMetrics
+import com.example.data.coil.ArtworkCacheMetricsSnapshot
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.data.db.HiddenSongEntity
 import com.example.data.db.SavedLyricsEntity
@@ -50,6 +53,7 @@ import com.example.model.AiPricingConfig
 import com.example.model.AiProviderTestResult
 import com.example.model.AiUsageStats
 import com.example.model.AlphaIndexMode
+import com.example.model.ArtworkMemoryCacheMode
 import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateManifest
@@ -339,6 +343,8 @@ class SettingsViewModel(
     private val _artworkCacheSizeBytes = MutableStateFlow(0L)
     val artworkCacheSizeBytes: StateFlow<Long> = _artworkCacheSizeBytes.asStateFlow()
 
+    val artworkCacheMetrics: StateFlow<ArtworkCacheMetricsSnapshot> = ArtworkCacheMetrics.snapshotFlow
+
     private val _offlineLufsReport = MutableStateFlow<OfflineLufsReport?>(null)
     val offlineLufsReport: StateFlow<OfflineLufsReport?> = _offlineLufsReport.asStateFlow()
 
@@ -379,6 +385,7 @@ class SettingsViewModel(
             _localBackups.value = backupManager.listLocalBackups().map { it.name }
             _configSnapshots.value = backupManager.listConfigSnapshots()
             _artworkCacheSizeBytes.value = AudioArtworkFetcher.getDiskCacheSizeBytes(context)
+            ArtworkCacheMetrics.snapshot(context)
         }
     }
 
@@ -1085,6 +1092,33 @@ class SettingsViewModel(
     }
 
     // Caché de portadas y RAM
+    fun refreshArtworkCacheMetrics() {
+        viewModelScope.launch {
+            val snap = ArtworkCacheMetrics.snapshot(context)
+            _artworkCacheSizeBytes.value = snap.diskBytes
+        }
+    }
+
+    fun setArtworkMemoryCacheMode(mode: ArtworkMemoryCacheMode) {
+        viewModelScope.launch {
+            settingsRepository.setArtworkMemoryCacheMode(mode)
+            val diskMb = settings.value.artworkDiskCacheMb
+            ZephyrApp.rebuildImageLoader(context, mode.percent, diskMb)
+            _artworkCacheSizeBytes.value = ArtworkCacheMetrics.snapshot(context).diskBytes
+        }
+    }
+
+    fun setArtworkDiskCacheMb(maxMb: Int) {
+        viewModelScope.launch {
+            val safeMb = maxMb.coerceIn(20, 1024)
+            settingsRepository.setArtworkDiskCacheMb(safeMb)
+            val memPct = settings.value.artworkMemoryCacheMode.percent
+            ZephyrApp.rebuildImageLoader(context, memPct, safeMb)
+            AudioArtworkFetcher.setDiskCacheMaxBytes(context, safeMb * 1024L * 1024L)
+            _artworkCacheSizeBytes.value = ArtworkCacheMetrics.snapshot(context).diskBytes
+        }
+    }
+
     fun clearArtworkCache() {
         viewModelScope.launch {
             AudioArtworkFetcher.clearAllArtworkCache(context)

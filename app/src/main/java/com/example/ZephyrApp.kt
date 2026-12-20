@@ -5,11 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentCallbacks2
 import android.os.Build
+import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.coil.ArtworkCacheEngine
+import com.example.data.coil.ArtworkCacheMetrics
+import com.example.data.coil.AudioArtKeyer
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.di.appModule
 import com.example.experience.CapabilityIds
@@ -107,33 +111,65 @@ class ZephyrApp : Application(), ImageLoaderFactory {
     }
 
     /**
-     * Configura Coil con ahorro de RAM (RGB_565 en carátulas opacas, 15% RAM máx)
-     * y caché en disco acotada a 100 MB para fluidez en +10,000 carátulas.
+     * Configura Coil con Keyer determinista, ahorro de RAM (RGB_565, 20% por defecto configurable 10/20/30%)
+     * y caché en disco acotada (100 MB por defecto) para fluidez en bibliotecas grandes.
      */
     override fun newImageLoader(): ImageLoader {
-        return ImageLoader.Builder(this)
-            .components {
-                add(AudioArtworkFetcher.Factory(this@ZephyrApp))
-            }
-            .allowRgb565(true)
-            .respectCacheHeaders(false)
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.15)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("zephyr_art_cache"))
-                    .maxSizeBytes(100L * 1024L * 1024L)
-                    .build()
-            }
-            .crossfade(false)
-            .build()
+        val memPercent = ArtworkCacheEngine.readSavedMemoryPercent(this)
+        val diskMb = ArtworkCacheEngine.readSavedDiskMaxMb(this)
+        return buildImageLoader(this, memPercent, diskMb)
     }
 
     companion object {
         const val PLAYBACK_CHANNEL_ID = "zephyr_playback"
         const val UPDATES_CHANNEL_ID = "muzicbit_updates"
+
+        fun buildImageLoader(
+            context: Context,
+            memoryPercent: Int = ArtworkCacheEngine.DEFAULT_MEMORY_PERCENT,
+            diskMaxMb: Int = ArtworkCacheEngine.DEFAULT_DISK_CACHE_MB
+        ): ImageLoader {
+            val appCtx = context.applicationContext
+            val safeMemPercent = when (memoryPercent) {
+                10, 20, 30 -> memoryPercent
+                else -> ArtworkCacheEngine.DEFAULT_MEMORY_PERCENT
+            }
+            val safeDiskMb = diskMaxMb.coerceIn(20, 1024)
+            val maxDiskBytes = safeDiskMb * 1024L * 1024L
+            ArtworkCacheMetrics.setConfiguredLimits(safeMemPercent, maxDiskBytes)
+
+            return ImageLoader.Builder(appCtx)
+                .components {
+                    add(AudioArtKeyer(appCtx))
+                    add(AudioArtworkFetcher.Factory(appCtx))
+                }
+                .allowRgb565(true)
+                .respectCacheHeaders(false)
+                .memoryCache {
+                    MemoryCache.Builder(appCtx)
+                        .maxSizePercent(safeMemPercent / 100.0)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(appCtx.cacheDir.resolve(ArtworkCacheEngine.ROOT_CACHE_DIR))
+                        .maxSizeBytes(maxDiskBytes)
+                        .build()
+                }
+                .crossfade(false)
+                .build()
+        }
+
+        fun rebuildImageLoader(
+            context: Context,
+            memoryPercent: Int,
+            diskMaxMb: Int
+        ) {
+            val appCtx = context.applicationContext
+            ArtworkCacheEngine.saveLimitsToPrefs(appCtx, memoryPercent, diskMaxMb)
+            Coil.setImageLoader(buildImageLoader(appCtx, memoryPercent, diskMaxMb))
+            ArtworkCacheEngine.bumpCacheGeneration()
+            ArtworkCacheMetrics.snapshot(appCtx)
+        }
     }
 }

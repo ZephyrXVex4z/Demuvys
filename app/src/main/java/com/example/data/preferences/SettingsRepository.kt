@@ -126,6 +126,8 @@ class SettingsRepository(private val context: Context) {
         val SHOW_BOTTOM_NAV_BAR = booleanPreferencesKey("show_bottom_nav_bar")
         val PINNED_LIBRARY_TOOLBAR_ACTIONS = stringPreferencesKey("pinned_library_toolbar_actions")
         val ALPHA_INDEX_MODE = stringPreferencesKey("alpha_index_mode")
+        val ARTWORK_MEMORY_CACHE_MODE = stringPreferencesKey("artwork_memory_cache_mode")
+        val ARTWORK_DISK_CACHE_MB = intPreferencesKey("artwork_disk_cache_mb")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -492,7 +494,10 @@ class SettingsRepository(private val context: Context) {
                 ?: BackToExitMode.DOUBLE_TAP,
             backToInitialLibraryTab = prefs[Keys.BACK_TO_INITIAL_LIBRARY_TAB] ?: false,
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
-            hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
+            hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false,
+            artworkMemoryCacheMode = com.example.model.ArtworkMemoryCacheMode.fromKey(prefs[Keys.ARTWORK_MEMORY_CACHE_MODE])
+                ?: com.example.model.ArtworkMemoryCacheMode.NORMAL,
+            artworkDiskCacheMb = (prefs[Keys.ARTWORK_DISK_CACHE_MB] ?: 100).coerceIn(20, 1024)
         )
     }
 
@@ -735,6 +740,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAlphaIndexMode(mode: AlphaIndexMode) {
         context.zephyrDataStore.edit { it[Keys.ALPHA_INDEX_MODE] = mode.key }
+    }
+
+    suspend fun setArtworkMemoryCacheMode(mode: com.example.model.ArtworkMemoryCacheMode) {
+        context.zephyrDataStore.edit { it[Keys.ARTWORK_MEMORY_CACHE_MODE] = mode.key }
+    }
+
+    suspend fun setArtworkDiskCacheMb(maxMb: Int) {
+        context.zephyrDataStore.edit { it[Keys.ARTWORK_DISK_CACHE_MB] = maxMb.coerceIn(20, 1024) }
     }
 
     suspend fun setShowVisualizer(enabled: Boolean) {
@@ -1244,6 +1257,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.BACK_TO_INITIAL_LIBRARY_TAB] = s.backToInitialLibraryTab
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
+            prefs[Keys.ARTWORK_MEMORY_CACHE_MODE] = s.artworkMemoryCacheMode.key
+            prefs[Keys.ARTWORK_DISK_CACHE_MB] = s.artworkDiskCacheMb.coerceIn(20, 1024)
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)

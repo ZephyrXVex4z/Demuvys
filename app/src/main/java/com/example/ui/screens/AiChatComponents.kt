@@ -93,10 +93,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ai.AiChatMarkdown
+import com.example.data.coil.ArtworkCacheEngine
 import com.example.data.coil.AudioArtRequest
+import com.example.model.AnimationLevel
+import com.example.model.EffectsLevel
+import com.example.ui.components.prepareAudioArtRequest
+import com.example.ui.theme.LocalAnimationLevel
+import com.example.ui.theme.LocalEffectsLevel
 import com.example.model.AiChatAppearance
 import com.example.model.AiChatBackgroundType
 import com.example.model.AiChatDensity
@@ -154,12 +162,19 @@ internal fun AiChatBackgroundLayer(
                         .background(chatColors.backgroundColor)
                 )
                 if (!currentSongUri.isNullOrBlank()) {
-                    val req = remember(context, currentSongUri) {
-                        ImageRequest.Builder(context)
-                            .data(AudioArtRequest(currentSongUri))
-                            .size(512)
-                            .crossfade(true)
-                            .build()
+                    val cacheGen by ArtworkCacheEngine.cacheGeneration.collectAsStateWithLifecycle()
+                    val animLevel = LocalAnimationLevel.current
+                    val fxLevel = LocalEffectsLevel.current
+                    val allowCrossfade = animLevel != AnimationLevel.OFF && fxLevel != EffectsLevel.OFF
+                    val loader = remember(context, cacheGen) { Coil.imageLoader(context) }
+                    val prepared = remember(context, currentSongUri, allowCrossfade, cacheGen, loader) {
+                        prepareAudioArtRequest(
+                            context = context,
+                            audioUri = currentSongUri,
+                            requestedPx = 512,
+                            allowCrossfadeOnMiss = allowCrossfade,
+                            imageLoader = loader
+                        )
                     }
                     val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier.blur(26.dp)
@@ -167,7 +182,8 @@ internal fun AiChatBackgroundLayer(
                         Modifier
                     }
                     AsyncImage(
-                        model = req,
+                        model = prepared.request,
+                        imageLoader = loader,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

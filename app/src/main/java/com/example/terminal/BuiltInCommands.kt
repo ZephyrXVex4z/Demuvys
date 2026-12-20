@@ -81,6 +81,7 @@ object BuiltInCommands {
         AiTerminalCommand.register(registry)
         registry.register(MemoryTerminalCommand())
         registry.register(NavCommand())
+        registry.register(ArtCacheTerminalCommand())
     }
 
     private class HelpCommand : TerminalCommand {

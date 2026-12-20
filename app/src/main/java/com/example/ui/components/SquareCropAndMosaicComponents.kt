@@ -62,9 +62,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.coil.AlbumThemePalette
+import com.example.data.coil.ArtworkCacheEngine
 import com.example.data.coil.AudioArtRequest
 import com.example.data.coil.AudioArtworkFetcher
 import com.example.model.AnimationLevel
@@ -207,17 +210,22 @@ fun DetailArtworkHero(
 
             distinctUris.isNotEmpty() -> {
                 val singleUri = distinctUris.first()
-                var loadFailed by remember(singleUri) { mutableStateOf(false) }
+                val cacheGen by ArtworkCacheEngine.cacheGeneration.collectAsStateWithLifecycle()
+                var loadFailed by remember(singleUri, cacheGen) { mutableStateOf(false) }
                 if (!loadFailed) {
-                    val req = remember(context, singleUri, targetDecodePx, useCrossfade) {
-                        ImageRequest.Builder(context)
-                            .data(AudioArtRequest(singleUri))
-                            .size(targetDecodePx)
-                            .crossfade(useCrossfade)
-                            .build()
+                    val loader = remember(context, cacheGen) { Coil.imageLoader(context) }
+                    val prepared = remember(context, singleUri, targetDecodePx, useCrossfade, cacheGen, loader) {
+                        prepareAudioArtRequest(
+                            context = context,
+                            audioUri = singleUri,
+                            requestedPx = targetDecodePx,
+                            allowCrossfadeOnMiss = useCrossfade,
+                            imageLoader = loader
+                        )
                     }
                     AsyncImage(
-                        model = req,
+                        model = prepared.request,
+                        imageLoader = loader,
                         contentDescription = contentDescription,
                         onError = { loadFailed = true },
                         onSuccess = { loadFailed = false },
@@ -255,21 +263,26 @@ private fun MosaicCell(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var loadFailed by remember(audioUri) { mutableStateOf(false) }
+    val cacheGen by ArtworkCacheEngine.cacheGeneration.collectAsStateWithLifecycle()
+    var loadFailed by remember(audioUri, cacheGen) { mutableStateOf(false) }
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
         contentAlignment = Alignment.Center
     ) {
         if (!loadFailed) {
-            val req = remember(context, audioUri, decodePx, useCrossfade) {
-                ImageRequest.Builder(context)
-                    .data(AudioArtRequest(audioUri))
-                    .size(decodePx)
-                    .crossfade(useCrossfade)
-                    .build()
+            val loader = remember(context, cacheGen) { Coil.imageLoader(context) }
+            val prepared = remember(context, audioUri, decodePx, useCrossfade, cacheGen, loader) {
+                prepareAudioArtRequest(
+                    context = context,
+                    audioUri = audioUri,
+                    requestedPx = decodePx,
+                    allowCrossfadeOnMiss = useCrossfade,
+                    imageLoader = loader
+                )
             }
             AsyncImage(
-                model = req,
+                model = prepared.request,
+                imageLoader = loader,
                 contentDescription = null,
                 onError = { loadFailed = true },
                 onSuccess = { loadFailed = false },

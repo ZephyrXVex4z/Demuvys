@@ -57,10 +57,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.coil.AlbumThemePalette
+import com.example.data.coil.ArtworkCacheEngine
 import com.example.data.coil.AudioArtRequest
+import com.example.ui.components.prepareAudioArtRequest
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
 import com.example.model.EffectsLevel
@@ -154,12 +157,16 @@ internal fun NowPlayingBackdrop(
                 animLevel == AnimationLevel.NORMAL &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             if (useHardwareBlur && !songUri.isNullOrBlank()) {
-                val request = remember(context, songUri) {
-                    ImageRequest.Builder(context)
-                        .data(AudioArtRequest(songUri))
-                        .size(256)
-                        .crossfade(true)
-                        .build()
+                val cacheGen by ArtworkCacheEngine.cacheGeneration.collectAsStateWithLifecycle()
+                val loader = remember(context, cacheGen) { Coil.imageLoader(context) }
+                val prepared = remember(context, songUri, cacheGen, loader) {
+                    prepareAudioArtRequest(
+                        context = context,
+                        audioUri = songUri,
+                        requestedPx = 256,
+                        allowCrossfadeOnMiss = true,
+                        imageLoader = loader
+                    )
                 }
                 val coverHazeState = rememberHazeState()
                 val coverBlurStyle = remember {
@@ -170,7 +177,8 @@ internal fun NowPlayingBackdrop(
                     }
                 }
                 AsyncImage(
-                    model = request,
+                    model = prepared.request,
+                    imageLoader = loader,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

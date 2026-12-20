@@ -64,6 +64,7 @@ import com.example.experience.FeatureStability
 import com.example.dj.model.MixTransitionCurve
 import com.example.model.ALLOWED_UPDATE_INTERVAL_HOURS
 import com.example.model.AlphaIndexMode
+import com.example.model.ArtworkMemoryCacheMode
 import com.example.model.AppIcon
 import com.example.model.AppUpdateUiState
 import com.example.model.AutoMixIntensity
@@ -707,16 +708,40 @@ internal fun LibrarySettingsSubscreen(
     SettingsSectionCard(title = "Memoria y Caché de Portadas") {
         val cacheMb = String.format(Locale.US, "%.1f MB", artworkCacheBytes / (1024.0 * 1024.0))
         Text(
-            text = "Portadas decodificadas al tamaño exacto de cada vista (RGB_565 ≤900px) con caché LRU en RAM y disco.",
+            text = "Memoria de portadas",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "RAM asignada para portadas decodificadas en caché (RGB_565, buckets 128–900 px). Al deslizar sobre portadas ya vistas no se vuelve a abrir el audio.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ArtworkMemoryCacheMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.artworkMemoryCacheMode == mode,
+                    onClick = { settingsViewModel.setArtworkMemoryCacheMode(mode) },
+                    label = { Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("artwork_memory_cache_${mode.key}_chip")
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Caché en disco: $cacheMb", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                text = "Caché en disco: $cacheMb / ${settings.artworkDiskCacheMb} MB",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
             OutlinedButton(
                 onClick = { settingsViewModel.clearArtworkCache() },
                 modifier = Modifier.testTag("clear_artwork_cache_button")
@@ -1363,6 +1388,11 @@ internal fun BetaLabSettingsSubscreen(
         settingsViewModel = settingsViewModel
     )
 
+    ArtworkCacheDiagnosticsLabCard(
+        settings = settings,
+        settingsViewModel = settingsViewModel
+    )
+
     ThinkingOrbsLabEntryCard(
         onOpenGallery = onOpenThinkingOrbsGallery
     )
@@ -1389,6 +1419,101 @@ internal fun BetaLabSettingsSubscreen(
         SettingsSectionCard(title = "Visor de registros (Logs)") {
             OutlinedButton(onClick = onOpenLogsSheet, modifier = Modifier.fillMaxWidth()) {
                 Text("Abrir visor de logs en tiempo real")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtworkCacheDiagnosticsLabCard(
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel
+) {
+    val metrics by settingsViewModel.artworkCacheMetrics.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        settingsViewModel.refreshArtworkCacheMetrics()
+    }
+    val diskMb = String.format(Locale.US, "%.2f", metrics.diskBytes / (1024.0 * 1024.0))
+    val maxMb = String.format(Locale.US, "%.0f", metrics.maxDiskBytes / (1024.0 * 1024.0))
+
+    SettingsSectionCard(
+        title = "Caché de portadas",
+        modifier = Modifier.testTag("lab_artwork_cache_card")
+    ) {
+        Text(
+            text = "Métricas en vivo de memoria RAM (${settings.artworkMemoryCacheMode.percent}%), miniaturas en disco LRU y extracciones.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(10.dp)
+            ) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "RAM: %d aciertos • %d fallos (%.1f%%)",
+                        metrics.memoryHits,
+                        metrics.memoryMisses,
+                        metrics.memoryHitRatePercent
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Disco: %d aciertos (%d sin portada) • %d fallos (%.1f%%)",
+                        metrics.diskHits,
+                        metrics.negativeHits,
+                        metrics.diskMisses,
+                        metrics.diskHitRatePercent
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Extracción: %.1f ms prom • %.0f / min • %d total",
+                        metrics.avgExtractionMs,
+                        metrics.extractionsPerMinute,
+                        metrics.totalExtractions
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Tamaño en disco: $diskMb / $maxMb MB (${metrics.thumbnailFileCount} miniaturas, ${metrics.negativeEntryCount} negativas)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(
+                onClick = { settingsViewModel.refreshArtworkCacheMetrics() },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("lab_artwork_cache_refresh_button")
+            ) {
+                Text("Actualizar")
+            }
+            FilledTonalButton(
+                onClick = { settingsViewModel.clearArtworkCache() },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("lab_artwork_cache_clear_button")
+            ) {
+                Text("Vaciar caché")
             }
         }
     }

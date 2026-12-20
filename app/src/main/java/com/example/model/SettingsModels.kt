@@ -864,6 +864,28 @@ enum class AlphaIndexMode(
 }
 
 /**
+ * Porcentaje de memoria RAM asignado a la caché de portadas de Coil.
+ */
+enum class ArtworkMemoryCacheMode(
+    val percent: Int,
+    val key: String,
+    val label: String
+) {
+    LOW(10, "low", "Baja (10%)"),
+    NORMAL(20, "normal", "Normal (20%)"),
+    HIGH(30, "high", "Alta (30%)");
+
+    companion object {
+        fun fromKey(raw: String?): ArtworkMemoryCacheMode? = when (raw?.trim()?.lowercase()) {
+            "low", "baja", "10", "10%" -> LOW
+            "normal", "media", "default", "20", "20%" -> NORMAL
+            "high", "alta", "30", "30%" -> HIGH
+            else -> null
+        }
+    }
+}
+
+/**
  * Calidad / resolución del cálculo y renderizado del visualizador de audio.
  */
 enum class VisualizerQuality(
@@ -956,7 +978,9 @@ data class UserSettings(
     val backToExitMode: BackToExitMode = BackToExitMode.DOUBLE_TAP,
     val backToInitialLibraryTab: Boolean = false,
     val showLicenseOnFirstLaunch: Boolean = false,
-    val hasAcceptedLicense: Boolean = false
+    val hasAcceptedLicense: Boolean = false,
+    val artworkMemoryCacheMode: ArtworkMemoryCacheMode = ArtworkMemoryCacheMode.NORMAL,
+    val artworkDiskCacheMb: Int = 100
 ) {
     fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
         LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)

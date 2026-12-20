@@ -59,7 +59,10 @@ import com.example.model.AppIcon
 import com.example.model.ArtistSummary
 import com.example.model.CollectionCommunitySort
 import com.example.model.OnlineRatingLookup
+import com.example.data.coil.ArtworkCacheEngine
 import com.example.ui.components.AlphabetFastScroller
+import com.example.ui.components.ArtworkGridIdlePreloader
+import com.example.ui.components.ArtworkListIdlePreloader
 import com.example.ui.components.OnlineCommunityBadge
 import com.example.ui.components.SongArtwork
 import com.example.ui.icons.AppVectorIcon
@@ -147,8 +150,15 @@ internal fun AlbumsGridOrList(
             val cardDecodePx = remember(maxWidth, safeCols, density.density) {
                 val usableDp = (maxWidth - 24.dp - 12.dp * (safeCols - 1)).coerceAtLeast(80.dp)
                 val cardDp = (usableDp / safeCols) - 16.dp
-                with(density) { cardDp.toPx().roundToInt().coerceIn(160, 600) }
+                ArtworkCacheEngine.normalizeBucketPx(with(density) { cardDp.toPx().roundToInt() })
             }
+            ArtworkGridIdlePreloader(
+                gridState = gridState,
+                itemCount = albums.size,
+                decodePx = cardDecodePx,
+                windowMargin = 12,
+                uriProvider = { idx -> albums.getOrNull(idx)?.representativeUri }
+            )
 
             LazyVerticalGrid(
                 state = gridState,
@@ -336,6 +346,17 @@ internal fun ArtistsList(
         val isListScrolling = listState.isScrollInProgress
 
         val bottomClearance = LocalBottomOverlayPadding.current + 16.dp
+        val artistDensity = LocalDensity.current
+        val artistDecodePx = remember(artistDensity.density) {
+            ArtworkCacheEngine.normalizeBucketPx(with(artistDensity) { 52.dp.toPx().roundToInt() })
+        }
+        ArtworkListIdlePreloader(
+            listState = listState,
+            itemCount = artists.size,
+            decodePx = artistDecodePx,
+            windowMargin = 12,
+            uriProvider = { idx -> artists.getOrNull(idx)?.representativeUri }
+        )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
