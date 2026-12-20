@@ -92,6 +92,9 @@ import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.currentZephyrGlassPolicy
 import com.example.ui.theme.zephyrGlassSurface
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
+import com.example.ui.components.SectionBackButton
 import com.example.ui.viewmodel.EqualizerViewModel
 import com.example.vendor.haze.HazeProgressive
 import com.example.vendor.haze.hazeSource
@@ -182,6 +185,22 @@ fun EqualizerScreen(
     var renameTarget by remember { mutableStateOf<EqPreset?>(null) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
     var pendingBetaDialogDesc by remember { mutableStateOf<CapabilityDescriptor?>(null) }
+
+    RegisterBackConsumer(
+        key = "eq_save_dialog",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = showSaveDialog
+    ) { showSaveDialog = false }
+    RegisterBackConsumer(
+        key = "eq_rename_dialog",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = renameTarget != null
+    ) { renameTarget = null }
+    RegisterBackConsumer(
+        key = "eq_beta_dialog",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = pendingBetaDialogDesc != null
+    ) { pendingBetaDialogDesc = null }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -682,6 +701,7 @@ fun EqualizerScreen(
                     bottom = 10.dp
                 )
         ) {
+            SectionBackButton(testTag = "equalizer_back_button")
             if (onOpenDrawer != null) {
                 IconButton(
                     onClick = onOpenDrawer,

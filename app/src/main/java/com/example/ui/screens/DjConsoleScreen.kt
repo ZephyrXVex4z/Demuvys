@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
+import com.example.ui.components.SectionBackButton
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -123,6 +126,12 @@ fun DjConsoleScreen(
 
     var pendingBetaAction by remember { mutableStateOf<Pair<CapabilityDescriptor, () -> Unit>?>(null) }
 
+    RegisterBackConsumer(
+        key = "dj_beta_dialog",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = pendingBetaAction != null
+    ) { pendingBetaAction = null }
+
     val runWithBetaWarning: (String, () -> Unit) -> Unit = { capId, action ->
         if (caps.requiresWarning(capId)) {
             val desc = caps.descriptor(capId)
@@ -160,6 +169,7 @@ fun DjConsoleScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        SectionBackButton(testTag = "dj_gate_back_button")
                         AppVectorIcon(AppIcon.DJ, null, size = 28.dp, tint = MaterialTheme.colorScheme.primary)
                         Text(
                             text = "Modo DJ & Mezclas",
@@ -435,11 +445,14 @@ fun DjConsoleScreen(
                 }
             },
             navigationIcon = {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag("dj_open_drawer_button")
-                ) {
-                    AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionBackButton(testTag = "dj_back_button")
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("dj_open_drawer_button")
+                    ) {
+                        AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                    }
                 }
             },
             actions = {

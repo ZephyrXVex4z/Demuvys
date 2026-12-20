@@ -90,6 +90,8 @@ import com.example.model.UiDensity
 import com.example.model.UiMemoryMode
 import com.example.model.UiMemoryTtl
 import com.example.model.AppStartDestination
+import com.example.model.BackToExitMode
+import com.example.model.SectionTransitionMode
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.VisualizerQuality
@@ -282,6 +284,9 @@ class SettingsRepository(private val context: Context) {
         val UI_MEMORY_MODE = stringPreferencesKey("ui_memory_mode")
         val UI_MEMORY_TTL_HOURS = intPreferencesKey("ui_memory_ttl_hours")
         val APP_START_DESTINATION = stringPreferencesKey("app_start_destination")
+        val SECTION_TRANSITION_MODE = stringPreferencesKey("section_transition_mode")
+        val BACK_TO_EXIT_MODE = stringPreferencesKey("back_to_exit_mode")
+        val BACK_TO_INITIAL_LIBRARY_TAB = booleanPreferencesKey("back_to_initial_library_tab")
         val SHOW_LICENSE_ON_FIRST_LAUNCH = booleanPreferencesKey("show_license_on_first_launch")
         val HAS_ACCEPTED_LICENSE = booleanPreferencesKey("has_accepted_license")
     }
@@ -481,6 +486,11 @@ class SettingsRepository(private val context: Context) {
             uiMemoryMode = UiMemoryMode.fromKey(prefs[Keys.UI_MEMORY_MODE]) ?: UiMemoryMode.ALWAYS,
             uiMemoryTtlHours = (prefs[Keys.UI_MEMORY_TTL_HOURS] ?: UiMemoryTtl.TWENTY_FOUR_HOURS.hours).coerceAtLeast(0),
             appStartDestination = AppStartDestination.fromKey(prefs[Keys.APP_START_DESTINATION]) ?: AppStartDestination.RESUME,
+            sectionTransitionMode = SectionTransitionMode.fromKey(prefs[Keys.SECTION_TRANSITION_MODE])
+                ?: SectionTransitionMode.CROSSFADE,
+            backToExitMode = BackToExitMode.fromKey(prefs[Keys.BACK_TO_EXIT_MODE])
+                ?: BackToExitMode.DOUBLE_TAP,
+            backToInitialLibraryTab = prefs[Keys.BACK_TO_INITIAL_LIBRARY_TAB] ?: false,
             showLicenseOnFirstLaunch = prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] ?: false,
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false
         )
@@ -1229,12 +1239,33 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.UI_MEMORY_MODE] = s.uiMemoryMode.key
             prefs[Keys.UI_MEMORY_TTL_HOURS] = s.uiMemoryTtlHours.coerceAtLeast(0)
             prefs[Keys.APP_START_DESTINATION] = s.appStartDestination.key
+            prefs[Keys.SECTION_TRANSITION_MODE] = s.sectionTransitionMode.key
+            prefs[Keys.BACK_TO_EXIT_MODE] = s.backToExitMode.key
+            prefs[Keys.BACK_TO_INITIAL_LIBRARY_TAB] = s.backToInitialLibraryTab
             prefs[Keys.SHOW_LICENSE_ON_FIRST_LAUNCH] = s.showLicenseOnFirstLaunch
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun setSectionTransitionMode(mode: SectionTransitionMode) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.SECTION_TRANSITION_MODE] = mode.key
+        }
+    }
+
+    suspend fun setBackToExitMode(mode: BackToExitMode) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.BACK_TO_EXIT_MODE] = mode.key
+        }
+    }
+
+    suspend fun setBackToInitialLibraryTab(enabled: Boolean) {
+        context.zephyrDataStore.edit { prefs ->
+            prefs[Keys.BACK_TO_INITIAL_LIBRARY_TAB] = enabled
+        }
     }
 
     suspend fun setShowLicenseOnFirstLaunch(enabled: Boolean) {

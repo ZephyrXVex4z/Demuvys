@@ -3,7 +3,10 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -484,6 +487,94 @@ fun LibraryScreen(
     var smartBuilderTarget by remember { mutableStateOf<SmartPlaylist?>(null) }
     var showSmartBuilder by remember { mutableStateOf(false) }
     var pendingDeleteRequest by remember { mutableStateOf<Pair<List<Song>, String?>?>(null) }
+
+    val anyLibrarySheetOrDialogOpen = songForPlaylistDialog != null ||
+        showCreatePlaylistDialog ||
+        showOverflowMenu ||
+        showPinnedSortMenu ||
+        showStatsSheet ||
+        showToolsSheet ||
+        songForMetadataEditor != null ||
+        showBatchMetadataSheet ||
+        songToRate != null ||
+        showBatchRatingDialog ||
+        showSmartBuilder ||
+        pendingDeleteRequest != null
+
+    RegisterBackConsumer(
+        key = "library_sheet_dialog_menu",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = anyLibrarySheetOrDialogOpen
+    ) {
+        when {
+            showOverflowMenu -> showOverflowMenu = false
+            showPinnedSortMenu -> showPinnedSortMenu = false
+            pendingDeleteRequest != null -> pendingDeleteRequest = null
+            showBatchRatingDialog -> showBatchRatingDialog = false
+            songToRate != null -> songToRate = null
+            showSmartBuilder -> showSmartBuilder = false
+            showBatchMetadataSheet -> showBatchMetadataSheet = false
+            songForMetadataEditor != null -> songForMetadataEditor = null
+            showToolsSheet -> showToolsSheet = false
+            showStatsSheet -> showStatsSheet = false
+            showCreatePlaylistDialog -> showCreatePlaylistDialog = false
+            songForPlaylistDialog != null -> songForPlaylistDialog = null
+        }
+    }
+
+    RegisterBackConsumer(
+        key = "library_detail_open",
+        priority = BackPriority.SCREEN_INTERNAL,
+        enabled = isDetailOpen
+    ) {
+        when {
+            crossDetailTokens.isNotEmpty() -> crossDetailTokens = crossDetailTokens.dropLast(1)
+            activeTab == LibraryTab.ALBUMS && selectedAlbumName != null -> selectedAlbumName = null
+            activeTab == LibraryTab.ARTISTS && selectedArtist != null -> selectedArtist = null
+            activeTab == LibraryTab.FOLDERS && selectedFolderPath != null -> selectedFolderPath = null
+            activeTab == LibraryTab.PLAYLISTS && selectedPlaylistId != null -> selectedPlaylistId = null
+            activeTab == LibraryTab.PLAYLISTS && selectedSmartPlaylistId != null -> selectedSmartPlaylistId = null
+        }
+    }
+
+    val librarySearchOrSelectionActive = !isDetailOpen && (selectionMode || showSearchBar)
+    RegisterBackConsumer(
+        key = "library_search_or_selection",
+        priority = BackPriority.SCREEN_INTERNAL,
+        enabled = librarySearchOrSelectionActive
+    ) {
+        if (selectionMode) {
+            libraryViewModel.clearSelection()
+        } else {
+            showSearchBar = false
+            libraryViewModel.setSearchQuery("")
+        }
+    }
+    BackHandler(enabled = librarySearchOrSelectionActive && !anyLibrarySheetOrDialogOpen) {
+        if (selectionMode) {
+            libraryViewModel.clearSelection()
+        } else {
+            showSearchBar = false
+            libraryViewModel.setSearchQuery("")
+        }
+    }
+
+    val libraryCanBackToInitialTab = settings.backToInitialLibraryTab &&
+        !isDetailOpen &&
+        !selectionMode &&
+        !showSearchBar &&
+        tabs.isNotEmpty() &&
+        pagerState.currentPage != 0
+    RegisterBackConsumer(
+        key = "library_initial_tab",
+        priority = BackPriority.LIBRARY_TAB,
+        enabled = libraryCanBackToInitialTab
+    ) {
+        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+    }
+    BackHandler(enabled = libraryCanBackToInitialTab && !anyLibrarySheetOrDialogOpen) {
+        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()

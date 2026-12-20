@@ -28,6 +28,7 @@ import com.example.model.LyricsWordEffect
 import com.example.model.OnlineLyricsMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatMode
+import com.example.model.SectionTransitionMode
 import com.example.model.ThinkingOrbsMode
 import com.example.model.UiDensity
 import com.example.model.ViewMode
@@ -79,6 +80,7 @@ object BuiltInCommands {
         TransitionTerminalCommands.registerAll(registry)
         AiTerminalCommand.register(registry)
         registry.register(MemoryTerminalCommand())
+        registry.register(NavCommand())
     }
 
     private class HelpCommand : TerminalCommand {
@@ -918,11 +920,11 @@ object BuiltInCommands {
 
     private class UiCommand : TerminalCommand {
         override val name = "ui"
-        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | azindex <never|auto|always> | visualizer <on|off> | bottombar <on|off> | toolbar <pin <acciones>|reset>>"
-        override val description = "Personaliza el diseño, barra inferior, botones fijos de Biblioteca, índice alfabético A–Z, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
+        override val syntax = "ui <grid <2..4> | view <grid|list> | cover <small|medium|large> | detail <cover <large|compact>|badges <on|off>> | density <compact|comfortable|spacious> | font <default|geometric|editorial|mono> | corners <sharp|rounded|pill> | glass <off|subtle|normal|strong> | anim <normal|reduced|off> | effects <max|balanced|min|off> | haptics <on|off> | player <modern|vinyl|minimal|skeuomorphic> | azindex <never|auto|always> | visualizer <on|off> | bottombar <on|off> | transition <fade|slide|none> | toolbar <pin <acciones>|reset>>"
+        override val description = "Personaliza el diseño, transición entre secciones, barra inferior, botones fijos de Biblioteca, índice alfabético A–Z, estilo de vidrio, tipografía, densidad, portadas de detalle, nivel de efectos, háptica y estilo del reproductor."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
-            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "azindex", "visualizer", "bottombar", "toolbar")
+            1 -> listOf("grid", "view", "cover", "detail", "density", "font", "corners", "glass", "anim", "effects", "haptics", "player", "azindex", "visualizer", "bottombar", "transition", "toolbar")
                 .filter { it.startsWith(args[0].lowercase()) }
             2 -> when (args[0].lowercase()) {
                 "grid" -> listOf("2", "3", "4")
@@ -936,6 +938,7 @@ object BuiltInCommands {
                 "anim" -> listOf("normal", "reduced", "off")
                 "effects" -> listOf("max", "balanced", "min", "off")
                 "azindex" -> listOf("never", "auto", "always")
+                "transition" -> listOf("fade", "slide", "none")
                 "haptics", "visualizer", "bottombar" -> listOf("on", "off")
                 "player" -> listOf("modern", "vinyl", "minimal", "skeuomorphic")
                 "toolbar" -> listOf("pin", "reset")
@@ -1071,6 +1074,12 @@ object BuiltInCommands {
                     ctx.settingsRepository.setShowBottomNavBar(on)
                     CommandResult("Barra de navegación inferior ${if (on) "visible" else "oculta (por defecto)"}.")
                 }
+                "transition" -> {
+                    val mode = SectionTransitionMode.fromKey(valStr)
+                        ?: return CommandResult("Usa: ui transition <fade|slide|none>", isError = true)
+                    ctx.settingsRepository.setSectionTransitionMode(mode)
+                    CommandResult("Transición entre secciones: ${mode.label} (${mode.key}).")
+                }
                 "toolbar" -> {
                     when (valStr) {
                         "reset", "clear", "none" -> {
@@ -1102,6 +1111,31 @@ object BuiltInCommands {
                     }
                 }
                 else -> CommandResult("Opción UI desconocida '$sub'.", isError = true)
+            }
+        }
+    }
+
+    private class NavCommand : TerminalCommand {
+        override val name = "nav"
+        override val syntax = "nav <back|home|history|clear>"
+        override val description = "Controla el historial de secciones raíz: atrás, ir a Biblioteca, ver pila o limpiar."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf("back", "home", "history", "clear")
+                .filter { it.startsWith(args[0].lowercase()) }
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            val bridge = ctx.rootNavBridge
+                ?: return CommandResult("Navegación raíz no conectada aún.", isError = true)
+            val sub = args.firstOrNull()?.lowercase() ?: "history"
+            return when (sub) {
+                "back", "atras", "atrás" -> CommandResult(bridge.goBack())
+                "home", "library", "biblioteca" -> CommandResult(bridge.goHome())
+                "history", "stack", "pila" -> CommandResult(bridge.historyReport())
+                "clear", "limpiar" -> CommandResult(bridge.clearHistory())
+                else -> CommandResult("Uso: $syntax", isError = true)
             }
         }
     }

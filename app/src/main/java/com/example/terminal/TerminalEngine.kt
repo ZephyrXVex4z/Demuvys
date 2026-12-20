@@ -115,7 +115,8 @@ data class CommandExecutionContext(
     val mixedPlaylistPlaybackController: MixedPlaylistPlaybackController? = null,
     val orbPreviewSetter: ((OrbState?, String?) -> Unit)? = null,
     val aiAssistantRepository: AiAssistantRepository? = null,
-    val uiMemoryStore: UiMemoryStore? = null
+    val uiMemoryStore: UiMemoryStore? = null,
+    val rootNavBridge: com.example.navigation.RootNavBridge? = null
 )
 
 /**
@@ -309,8 +310,16 @@ class TerminalEngine(
             mixedPlaylistPlaybackController = mixedPlaylistPlaybackController,
             orbPreviewSetter = { state, stateKey -> setOrbPreview(state, stateKey) },
             aiAssistantRepository = aiAssistantRepository,
-            uiMemoryStore = uiMemoryStore
+            uiMemoryStore = uiMemoryStore,
+            rootNavBridge = rootNavBridge
         )
+    }
+
+    @Volatile
+    private var rootNavBridge: com.example.navigation.RootNavBridge? = null
+
+    fun setRootNavBridge(bridge: com.example.navigation.RootNavBridge?) {
+        rootNavBridge = bridge
     }
 
     val zxInterpreter = ZxScriptInterpreter { expandedLine, execCtx ->

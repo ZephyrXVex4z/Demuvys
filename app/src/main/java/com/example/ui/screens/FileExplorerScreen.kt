@@ -3,6 +3,9 @@ package com.example.ui.screens
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
+import com.example.ui.components.SectionBackButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -123,7 +126,19 @@ fun FileExplorerScreen(
         }
     }
 
-    BackHandler(enabled = uiState.isMultiSelectActive || uiState.showRecents || uiState.canGoUp) {
+    val explorerConsumesBack = uiState.isMultiSelectActive || uiState.showRecents || uiState.canGoUp
+    RegisterBackConsumer(
+        key = "explorer_internal",
+        priority = BackPriority.SCREEN_INTERNAL,
+        enabled = explorerConsumesBack
+    ) {
+        when {
+            uiState.isMultiSelectActive -> viewModel.clearSelection()
+            uiState.showRecents -> viewModel.setShowRecents(false)
+            else -> viewModel.navigateUp()
+        }
+    }
+    BackHandler(enabled = explorerConsumesBack) {
         when {
             uiState.isMultiSelectActive -> viewModel.clearSelection()
             uiState.showRecents -> viewModel.setShowRecents(false)
@@ -206,6 +221,7 @@ fun FileExplorerScreen(
                         bottom = 6.dp
                     )
             ) {
+                SectionBackButton(testTag = "explorer_back_button")
                 if (onOpenDrawer != null) {
                     IconButton(
                         onClick = onOpenDrawer,

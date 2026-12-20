@@ -16,7 +16,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -26,8 +30,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +91,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +104,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -118,13 +128,24 @@ import com.example.experience.ExperienceMode
 import com.example.experience.FeatureStability
 import com.example.model.AnimationLevel
 import com.example.model.AppIcon
+import com.example.model.BackToExitMode
 import com.example.model.EffectsLevel
 import com.example.model.LibraryTab
 import com.example.model.PerformanceMode
 import com.example.model.PlaybackUiState
+import com.example.model.SectionTransitionMode
+import com.example.navigation.BackCoordinator
+import com.example.navigation.BackPriority
+import com.example.navigation.LocalBackCoordinator
+import com.example.navigation.LocalSectionNavigation
+import com.example.navigation.RegisterBackConsumer
+import com.example.navigation.RootBackStack
+import com.example.navigation.RootNavBridge
+import com.example.navigation.SectionNavigationState
 import com.example.performance.ZephyrPerformanceMonitor
 import com.example.model.CapLimitPrompt
 import com.example.shortcut.ZephyrShortcutManager
+import com.example.terminal.TerminalEngine
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.CapLimitConfirmationDialog
 import com.example.ui.components.CastCompatibilityDialog
@@ -136,9 +157,12 @@ import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.UpdateConsentDialog
+import com.example.ui.orbs.LocalOrbMotion
+import com.example.ui.orbs.OrbMotion
 import com.example.ui.theme.InsetsDebugOverlay
 import com.example.ui.theme.InsetsDebugState
 import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.LocalEffectsLevel
 import com.example.ui.theme.LocalInsetsDebugState
 import com.example.ui.theme.ProvideZephyrGlassHazeDefaults
 import com.example.ui.theme.ZephyrGlassSurfaceType
@@ -190,6 +214,7 @@ class MainActivity : ComponentActivity() {
     private val latestIntent = MutableStateFlow<Intent?>(null)
     private val performanceMonitor: ZephyrPerformanceMonitor by inject()
     private val uiMemoryStore: UiMemoryStore by inject()
+    private val terminalEngine: TerminalEngine by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -202,6 +227,7 @@ class MainActivity : ComponentActivity() {
                 latestIntent = latestIntent,
                 performanceMonitor = performanceMonitor,
                 uiMemoryStore = uiMemoryStore,
+                terminalEngine = terminalEngine,
                 hasSavedInstanceState = hasSavedInstanceState
             ) {
                 latestIntent.value = null
@@ -257,6 +283,7 @@ private fun ZephyrRootApp(
     latestIntent: StateFlow<Intent?>,
     performanceMonitor: ZephyrPerformanceMonitor? = null,
     uiMemoryStore: UiMemoryStore,
+    terminalEngine: TerminalEngine? = null,
     hasSavedInstanceState: Boolean = false,
     onIntentConsumed: () -> Unit
 ) {
@@ -283,6 +310,11 @@ private fun ZephyrRootApp(
     val pendingIntent by latestIntent.collectAsStateWithLifecycle()
 
     var currentDest by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
+    val rootBackStack = rememberSaveable(saver = RootBackStack.Saver) { RootBackStack() }
+    val backCoordinator = remember { BackCoordinator() }
+    var lastTransitionDir by remember { mutableIntStateOf(1) }
+    var rootBackPreviewProgress by remember { mutableFloatStateOf(0f) }
+    var lastExitBackPressMs by remember { mutableLongStateOf(0L) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var nowPlayingLaunchMode by rememberSaveable { mutableStateOf(NowPlayingLaunchMode.PLAYER) }
     var nowPlayingLaunchTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -302,6 +334,24 @@ private fun ZephyrRootApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    val navigateToRoot: (RootDestination, Boolean, Boolean) -> Unit = remember(rootBackStack) {
+        { target: RootDestination, isBack: Boolean, clearHistory: Boolean ->
+            activeLastFmPage = null
+            showNowPlaying = false
+            rootBackPreviewProgress = 0f
+            if (clearHistory) {
+                rootBackStack.clear()
+                lastTransitionDir = -1
+            } else if (!isBack && target != currentDest) {
+                rootBackStack.push(previousRoute = currentDest.route, targetRoute = target.route)
+                lastTransitionDir = 1
+            } else if (isBack) {
+                lastTransitionDir = -1
+            }
+            currentDest = target
+        }
+    }
 
     val density = LocalDensity.current
     val rootView = LocalView.current
@@ -375,7 +425,57 @@ private fun ZephyrRootApp(
 
     LaunchedEffect(visibleDestinations) {
         if (visibleDestinations.isNotEmpty() && currentDest !in visibleDestinations) {
-            currentDest = RootDestination.SETTINGS
+            navigateToRoot(RootDestination.SETTINGS, true, false)
+        }
+    }
+
+    val performRootBack: () -> String = {
+        val poppedRoute = rootBackStack.pop()
+        val poppedDest = poppedRoute?.let { route ->
+            RootDestination.entries.find { it.route == route && (visibleDestinations.isEmpty() || it in visibleDestinations) }
+        }
+        when {
+            poppedDest != null -> {
+                navigateToRoot(poppedDest, true, false)
+                "Volviendo a ${poppedDest.label}."
+            }
+            currentDest != RootDestination.LIBRARY -> {
+                navigateToRoot(RootDestination.LIBRARY, true, false)
+                "Volviendo a Biblioteca."
+            }
+            else -> "Ya estás en Biblioteca sin historial previo."
+        }
+    }
+
+    val latestPerformRootBack by rememberUpdatedState(performRootBack)
+    val latestNavigateToRoot by rememberUpdatedState(navigateToRoot)
+    val latestCurrentDest by rememberUpdatedState(currentDest)
+
+    DisposableEffect(terminalEngine, rootBackStack) {
+        terminalEngine?.setRootNavBridge(object : RootNavBridge {
+            override fun goBack(): String = latestPerformRootBack()
+            override fun goHome(): String {
+                latestNavigateToRoot(RootDestination.LIBRARY, true, true)
+                return "Navegando a Biblioteca (historial limpiado)."
+            }
+            override fun historyReport(): String {
+                val items = rootBackStack.entries()
+                return if (items.isEmpty()) {
+                    "Actual: ${latestCurrentDest.label} (${latestCurrentDest.route}) | Historial vacío."
+                } else {
+                    val labels = items.joinToString(" → ") { route ->
+                        RootDestination.entries.find { it.route == route }?.label ?: route
+                    }
+                    "Historial (${items.size}/${RootBackStack.MAX_ENTRIES}): $labels → [${latestCurrentDest.label}]"
+                }
+            }
+            override fun clearHistory(): String {
+                rootBackStack.clear()
+                return "Historial de secciones limpiado."
+            }
+        })
+        onDispose {
+            terminalEngine?.setRootNavBridge(null)
         }
     }
 
@@ -385,20 +485,17 @@ private fun ZephyrRootApp(
         val action = pendingIntent?.action ?: return@LaunchedEffect
         when (action) {
             ZephyrShortcutManager.ACTION_SHORTCUT_EQUALIZER -> {
-                showNowPlaying = false
-                currentDest = RootDestination.EQUALIZER
+                navigateToRoot(RootDestination.EQUALIZER, false, false)
             }
             ZephyrShortcutManager.ACTION_SHORTCUT_TERMINAL -> {
                 if (caps.isEnabled(CapabilityIds.TERMINAL_SHELL)) {
-                    showNowPlaying = false
-                    currentDest = RootDestination.TERMINAL
+                    navigateToRoot(RootDestination.TERMINAL, false, false)
                 } else {
                     snackbarHostState.showSnackbar("Activa el modo Experimental y en BETA en Ajustes para usar la Terminal.")
                 }
             }
             ZephyrShortcutManager.ACTION_SHORTCUT_SEARCH -> {
-                showNowPlaying = false
-                currentDest = RootDestination.LIBRARY
+                navigateToRoot(RootDestination.LIBRARY, false, false)
                 libraryViewModel.setSearchQuery("")
                 snackbarHostState.showSnackbar("Escribe tu búsqueda en la biblioteca.")
             }
@@ -581,12 +678,57 @@ private fun ZephyrRootApp(
         activeIconPack = activeIconPack,
         performanceAutoDowngradeLevel = autoDowngradeLevel
     ) {
-        CompositionLocalProvider(LocalUiMemoryStore provides uiMemoryStore) {
+        val prevDestForBar = remember(rootBackStack.size, rootBackStack.peek(), currentDest) {
+            val peeked = rootBackStack.peek()
+            RootDestination.entries.find { it.route == peeked } ?: RootDestination.LIBRARY
+        }
+        val sectionNavState = remember(currentDest, prevDestForBar) {
+            SectionNavigationState(
+                showBackButton = currentDest != RootDestination.LIBRARY,
+                previousSectionLabel = prevDestForBar.label,
+                onBack = { performRootBack() },
+                onGoHome = { navigateToRoot(RootDestination.LIBRARY, true, true) }
+            )
+        }
+
+        CompositionLocalProvider(
+            LocalUiMemoryStore provides uiMemoryStore,
+            LocalBackCoordinator provides backCoordinator,
+            LocalSectionNavigation provides sectionNavState
+        ) {
         val resolvedCaps = capabilities
         val animLevel = LocalAnimationLevel.current
+        val effectsLevel = LocalEffectsLevel.current
+        val orbMotion = LocalOrbMotion.current
         val hapticsEnabled = LocalHapticsEnabled.current
         val haptic = LocalHapticFeedback.current
         val saveableStateHolder = rememberSaveableStateHolder()
+
+        RegisterBackConsumer(
+            key = "root_drawer",
+            priority = BackPriority.DRAWER,
+            enabled = drawerState.isOpen && !showNowPlaying
+        ) { scope.launch { drawerState.close() } }
+        RegisterBackConsumer(
+            key = "root_now_playing",
+            priority = BackPriority.NOW_PLAYING,
+            enabled = showNowPlaying
+        ) { showNowPlaying = false }
+        RegisterBackConsumer(
+            key = "root_lastfm_overlay",
+            priority = BackPriority.LASTFM_OVERLAY,
+            enabled = activeLastFmPage != null && !showNowPlaying
+        ) { activeLastFmPage = null }
+        RegisterBackConsumer(
+            key = "root_cast_sheet",
+            priority = BackPriority.SHEET_DIALOG_MENU,
+            enabled = showCastSheetInRoot && !showNowPlaying
+        ) { showCastSheetInRoot = false }
+        RegisterBackConsumer(
+            key = "root_cast_compat_dialog",
+            priority = BackPriority.SHEET_DIALOG_MENU,
+            enabled = !showNowPlaying && castUiState.compatibilityPrompt != null
+        ) { playerViewModel.dismissCastCompatibility() }
 
         when {
             resolvedCaps == null -> {
@@ -616,9 +758,7 @@ private fun ZephyrRootApp(
                             showLastFmLinks = resolvedCaps.isEnabled(CapabilityIds.LASTFM_SERVICES) && settings.lastFm.enabled,
                             onSelectDestination = { dest ->
                                 scope.launch { drawerState.close() }
-                                activeLastFmPage = null
-                                showNowPlaying = false
-                                currentDest = dest
+                                navigateToRoot(dest, false, false)
                                 if (dest == RootDestination.LIBRARY &&
                                     (activeLibraryTab == LibraryTab.PLAYLISTS || activeLibraryTab == LibraryTab.NOW_PLAYING)
                                 ) {
@@ -628,9 +768,7 @@ private fun ZephyrRootApp(
                             },
                             onOpenPlaylists = {
                                 scope.launch { drawerState.close() }
-                                activeLastFmPage = null
-                                showNowPlaying = false
-                                currentDest = RootDestination.LIBRARY
+                                navigateToRoot(RootDestination.LIBRARY, false, false)
                                 libraryRequestedTab = LibraryTab.PLAYLISTS
                                 libraryTabTrigger++
                             },
@@ -738,7 +876,7 @@ private fun ZephyrRootApp(
                                                                 selected = selected,
                                                                 onClick = {
                                                                     if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    currentDest = dest
+                                                                    navigateToRoot(dest, false, false)
                                                                 },
                                                                 colors = NavigationBarItemDefaults.colors(
                                                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer,
@@ -824,7 +962,7 @@ private fun ZephyrRootApp(
                                                             selected = selected,
                                                             onClick = {
                                                                 if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                currentDest = dest
+                                                                navigateToRoot(dest, false, false)
                                                             },
                                                             icon = {
                                                                 AppVectorIcon(
@@ -843,82 +981,160 @@ private fun ZephyrRootApp(
                                                     .weight(1f)
                                                     .fillMaxSize()
                                             ) {
+                                                val sectionMotionEnabled = animLevel != AnimationLevel.OFF &&
+                                                    effectsLevel != EffectsLevel.MIN &&
+                                                    effectsLevel != EffectsLevel.OFF &&
+                                                    orbMotion != OrbMotion.OFF &&
+                                                    settings.sectionTransitionMode != SectionTransitionMode.NONE
+                                                val shiftPx = with(density) { 12.dp.roundToPx() }
+                                                val backShiftPx = with(density) { 16.dp.toPx() }
+                                                val previewTargetDest = if (currentDest != RootDestination.LIBRARY) {
+                                                    prevDestForBar
+                                                } else null
+
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .hazeSource(state = rootHazeState, zIndex = 0f)
                                                 ) {
-                                                    saveableStateHolder.SaveableStateProvider(currentDest.route) {
-                                                        when (currentDest) {
-                                                            RootDestination.LIBRARY -> LibraryScreen(
-                                                                libraryViewModel = libraryViewModel,
-                                                                playerViewModel = playerViewModel,
-                                                                settingsViewModel = settingsViewModel,
-                                                                onOpenEqualizer = { currentDest = RootDestination.EQUALIZER },
-                                                                onOpenAssistant = {
-                                                                    activeLastFmPage = null
-                                                                    showNowPlaying = false
-                                                                    currentDest = RootDestination.ASSISTANT
-                                                                },
-                                                                onActiveTabChanged = { tab ->
-                                                                    activeLibraryTab = tab
-                                                                },
-                                                                onOpenDrawer = openDrawerAction,
-                                                                requestedTab = libraryRequestedTab,
-                                                                requestedTabTrigger = libraryTabTrigger,
-                                                                onRequestedTabConsumed = { libraryRequestedTab = null },
-                                                                onRouteChanged = { subRoute ->
-                                                                    if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.LIBRARY) {
-                                                                        performanceMonitor?.setRouteState(subRoute)
-                                                                    }
+                                                    if (sectionMotionEnabled && rootBackPreviewProgress > 0.01f && previewTargetDest != null) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .background(MaterialTheme.colorScheme.background)
+                                                                .graphicsLayer {
+                                                                    alpha = (0.35f + 0.65f * rootBackPreviewProgress).coerceIn(0f, 1f)
+                                                                    scaleX = 0.96f + 0.04f * rootBackPreviewProgress
+                                                                    scaleY = 0.96f + 0.04f * rootBackPreviewProgress
                                                                 }
-                                                            )
-                                                            RootDestination.EXPLORER -> FileExplorerScreen(
-                                                                viewModel = fileExplorerViewModel,
-                                                                onOpenDrawer = openDrawerAction
-                                                            )
-                                                            RootDestination.EQUALIZER -> EqualizerScreen(
-                                                                equalizerViewModel = equalizerViewModel,
-                                                                onOpenDrawer = openDrawerAction
-                                                            )
-                                                            RootDestination.ASSISTANT -> com.example.ui.screens.AiAssistantScreen(
-                                                                viewModel = aiAssistantViewModel,
-                                                                onOpenDrawer = openDrawerAction,
-                                                                onOpenSettings = {
-                                                                    settingsRequestedCategoryId = "services"
-                                                                    settingsRequestedCategoryTrigger++
-                                                                    currentDest = RootDestination.SETTINGS
+                                                        ) {
+                                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                                AppVectorIcon(
+                                                                    icon = previewTargetDest.icon,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                                                    size = 42.dp
+                                                                )
+                                                                Spacer(modifier = Modifier.height(6.dp))
+                                                                Text(
+                                                                    text = previewTargetDest.label,
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    AnimatedContent(
+                                                        targetState = currentDest,
+                                                        transitionSpec = {
+                                                            if (!sectionMotionEnabled) {
+                                                                EnterTransition.None togetherWith ExitTransition.None
+                                                            } else if (settings.sectionTransitionMode == SectionTransitionMode.SLIDE) {
+                                                                val dir = lastTransitionDir
+                                                                (slideInHorizontally(tween(210)) { full -> dir * (full / 4) } +
+                                                                    fadeIn(tween(180))) togetherWith
+                                                                    (slideOutHorizontally(tween(180)) { full -> -dir * (full / 5) } +
+                                                                        fadeOut(tween(150)))
+                                                            } else {
+                                                                val dir = lastTransitionDir
+                                                                (fadeIn(tween(200)) +
+                                                                    slideInHorizontally(tween(200)) { dir * shiftPx }) togetherWith
+                                                                    (fadeOut(tween(180)) +
+                                                                        slideOutHorizontally(tween(180)) { -dir * shiftPx })
+                                                            }
+                                                        },
+                                                        label = "root_section_transition",
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .graphicsLayer {
+                                                                if (sectionMotionEnabled && rootBackPreviewProgress > 0f) {
+                                                                    val p = rootBackPreviewProgress.coerceIn(0f, 1f)
+                                                                    val scale = 1f - (0.06f * p)
+                                                                    scaleX = scale
+                                                                    scaleY = scale
+                                                                    alpha = 1f - (0.15f * p)
+                                                                    translationX = p * backShiftPx
                                                                 }
-                                                            )
-                                                            RootDestination.DJ -> DjConsoleScreen(
-                                                                djViewModel = djViewModel,
-                                                                settingsViewModel = settingsViewModel,
-                                                                onOpenDrawer = openDrawerAction
-                                                            )
-                                                            RootDestination.TERMINAL -> TerminalScreen(
-                                                                terminalViewModel = terminalViewModel,
-                                                                onAcknowledgeBetaWarning = {
-                                                                    settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
-                                                                },
-                                                                onOpenDrawer = openDrawerAction,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            )
-                                                            RootDestination.SETTINGS -> SettingsScreen(
-                                                                settingsViewModel = settingsViewModel,
-                                                                playerViewModel = playerViewModel,
-                                                                onOpenDrawer = openDrawerAction,
-                                                                onOpenLastFmActivity = { activeLastFmPage = "activity" },
-                                                                onOpenLastFmDiscover = { activeLastFmPage = "discover" },
-                                                                onOpenDjConsole = { currentDest = RootDestination.DJ },
-                                                                initialCategoryId = settingsRequestedCategoryId,
-                                                                initialCategoryTrigger = settingsRequestedCategoryTrigger,
-                                                                onInitialCategoryConsumed = { settingsRequestedCategoryId = null },
-                                                                onRouteChanged = { subRoute ->
-                                                                    if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.SETTINGS) {
-                                                                        performanceMonitor?.setRouteState(subRoute)
-                                                                    }
+                                                            }
+                                                    ) { targetDest ->
+                                                        CompositionLocalProvider(
+                                                            com.example.ui.theme.LocalSuppressGlassBlur provides (
+                                                                drawerState.isAnimationRunning ||
+                                                                    transition.isRunning ||
+                                                                    rootBackPreviewProgress > 0f
+                                                                )
+                                                        ) {
+                                                            saveableStateHolder.SaveableStateProvider(targetDest.route) {
+                                                                when (targetDest) {
+                                                                    RootDestination.LIBRARY -> LibraryScreen(
+                                                                        libraryViewModel = libraryViewModel,
+                                                                        playerViewModel = playerViewModel,
+                                                                        settingsViewModel = settingsViewModel,
+                                                                        onOpenEqualizer = { navigateToRoot(RootDestination.EQUALIZER, false, false) },
+                                                                        onOpenAssistant = { navigateToRoot(RootDestination.ASSISTANT, false, false) },
+                                                                        onActiveTabChanged = { tab ->
+                                                                            activeLibraryTab = tab
+                                                                        },
+                                                                        onOpenDrawer = openDrawerAction,
+                                                                        requestedTab = libraryRequestedTab,
+                                                                        requestedTabTrigger = libraryTabTrigger,
+                                                                        onRequestedTabConsumed = { libraryRequestedTab = null },
+                                                                        onRouteChanged = { subRoute ->
+                                                                            if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.LIBRARY) {
+                                                                                performanceMonitor?.setRouteState(subRoute)
+                                                                            }
+                                                                        }
+                                                                    )
+                                                                    RootDestination.EXPLORER -> FileExplorerScreen(
+                                                                        viewModel = fileExplorerViewModel,
+                                                                        onOpenDrawer = openDrawerAction
+                                                                    )
+                                                                    RootDestination.EQUALIZER -> EqualizerScreen(
+                                                                        equalizerViewModel = equalizerViewModel,
+                                                                        onOpenDrawer = openDrawerAction
+                                                                    )
+                                                                    RootDestination.ASSISTANT -> com.example.ui.screens.AiAssistantScreen(
+                                                                        viewModel = aiAssistantViewModel,
+                                                                        onOpenDrawer = openDrawerAction,
+                                                                        onOpenSettings = {
+                                                                            settingsRequestedCategoryId = "services"
+                                                                            settingsRequestedCategoryTrigger++
+                                                                            navigateToRoot(RootDestination.SETTINGS, false, false)
+                                                                        }
+                                                                    )
+                                                                    RootDestination.DJ -> DjConsoleScreen(
+                                                                        djViewModel = djViewModel,
+                                                                        settingsViewModel = settingsViewModel,
+                                                                        onOpenDrawer = openDrawerAction
+                                                                    )
+                                                                    RootDestination.TERMINAL -> TerminalScreen(
+                                                                        terminalViewModel = terminalViewModel,
+                                                                        onAcknowledgeBetaWarning = {
+                                                                            settingsViewModel.acknowledgeBetaWarning(CapabilityIds.TERMINAL_SHELL)
+                                                                        },
+                                                                        onOpenDrawer = openDrawerAction,
+                                                                        modifier = Modifier.fillMaxSize()
+                                                                    )
+                                                                    RootDestination.SETTINGS -> SettingsScreen(
+                                                                        settingsViewModel = settingsViewModel,
+                                                                        playerViewModel = playerViewModel,
+                                                                        onOpenDrawer = openDrawerAction,
+                                                                        onOpenLastFmActivity = { activeLastFmPage = "activity" },
+                                                                        onOpenLastFmDiscover = { activeLastFmPage = "discover" },
+                                                                        onOpenDjConsole = { navigateToRoot(RootDestination.DJ, false, false) },
+                                                                        initialCategoryId = settingsRequestedCategoryId,
+                                                                        initialCategoryTrigger = settingsRequestedCategoryTrigger,
+                                                                        onInitialCategoryConsumed = { settingsRequestedCategoryId = null },
+                                                                        onRouteChanged = { subRoute ->
+                                                                            if (!showNowPlaying && !drawerState.isOpen && activeLastFmPage == null && currentDest == RootDestination.SETTINGS) {
+                                                                                performanceMonitor?.setRouteState(subRoute)
+                                                                            }
+                                                                        }
+                                                                    )
                                                                 }
-                                                            )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1024,8 +1240,7 @@ private fun ZephyrRootApp(
                                             settingsViewModel = settingsViewModel,
                                             onClose = { showNowPlaying = false },
                                             onOpenEqualizer = {
-                                                showNowPlaying = false
-                                                currentDest = RootDestination.EQUALIZER
+                                                navigateToRoot(RootDestination.EQUALIZER, false, false)
                                             },
                                             modifier = Modifier.padding(npPadding),
                                             launchMode = nowPlayingLaunchMode,
@@ -1065,6 +1280,40 @@ private fun ZephyrRootApp(
                                     },
                                     onCancel = { playerViewModel.dismissCastCompatibility() }
                                 )
+                            }
+                        }
+
+                        // Prioridad raíz: solo se activa cuando ningún consumidor superior (diálogos, drawer, NowPlaying, Last.fm, subpantallas internas) está activo.
+                        val rootBackEnabled = !backCoordinator.hasActiveConsumerAbove(BackPriority.ROOT_STACK)
+                        PredictiveBackHandler(enabled = rootBackEnabled) { progress ->
+                            try {
+                                progress.collect { backEvent ->
+                                    if (currentDest != RootDestination.LIBRARY || !rootBackStack.isEmpty) {
+                                        rootBackPreviewProgress = backEvent.progress
+                                    }
+                                }
+                                rootBackPreviewProgress = 0f
+                                if (!rootBackStack.isEmpty || currentDest != RootDestination.LIBRARY) {
+                                    performRootBack()
+                                } else {
+                                    val nowMs = System.currentTimeMillis()
+                                    if (settings.backToExitMode == BackToExitMode.SINGLE_TAP ||
+                                        nowMs - lastExitBackPressMs < 2_000L
+                                    ) {
+                                        (rootContext as? Activity)?.finish()
+                                    } else {
+                                        lastExitBackPressMs = nowMs
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                message = "Presiona de nuevo para salir",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                rootBackPreviewProgress = 0f
+                                throw e
                             }
                         }
 
@@ -1525,15 +1774,66 @@ internal fun ZephyrNavigationDrawerSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            NavigationDrawerItem(
-                label = { Text("Biblioteca") },
-                selected = isLibrarySelected,
-                onClick = { onSelectDestination(RootDestination.LIBRARY) },
-                icon = { AppVectorIcon(AppIcon.LIBRARY_MUSIC, contentDescription = null) },
+            // Acceso rápido destacado a Biblioteca en la parte superior del menú
+            Surface(
+                color = if (isLibrarySelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                },
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clickable { onSelectDestination(RootDestination.LIBRARY) }
                     .testTag("drawer_library")
-            )
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    AppVectorIcon(
+                        icon = AppIcon.LIBRARY_MUSIC,
+                        contentDescription = null,
+                        tint = if (isLibrarySelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Biblioteca",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isLibrarySelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
+                        )
+                        Text(
+                            text = "Acceso rápido principal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLibrarySelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                            }
+                        )
+                    }
+                    if (!isLibrarySelected) {
+                        AppVectorIcon(
+                            icon = AppIcon.ARROW_BACK,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                            size = 18.dp
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             NavigationDrawerItem(
                 label = { Text("Reproduciendo ahora") },
                 selected = isNowPlayingSelected,

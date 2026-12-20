@@ -93,6 +93,8 @@ import com.example.model.UiDensity
 import com.example.model.UiMemoryMode
 import com.example.model.UiMemoryTtl
 import com.example.model.AppStartDestination
+import com.example.model.BackToExitMode
+import com.example.model.SectionTransitionMode
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.WaveformStyle
@@ -611,6 +613,51 @@ internal fun AppearanceSettingsSubscreen(
                 color = MaterialTheme.colorScheme.primary
             )
         }
+    }
+
+    SettingsSectionCard(title = "Navegación y botón Atrás") {
+        Text("Transición entre secciones", style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = "Respeta «Nivel de efectos», reducción de movimiento y «Orbes animados» en Desactivado. En terminal: ui transition fade|slide|none.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SectionTransitionMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.sectionTransitionMode == mode,
+                    onClick = { settingsViewModel.setSectionTransitionMode(mode) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("settings_section_transition_${mode.key}")
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text("Salir con atrás", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            BackToExitMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.backToExitMode == mode,
+                    onClick = { settingsViewModel.setBackToExitMode(mode) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("settings_back_to_exit_${mode.key}")
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingSwitchRow(
+            title = "Atrás en pestañas de la Biblioteca",
+            subtitle = "Al estar en otra pestaña distinta de la inicial, Atrás vuelve primero a la pestaña inicial antes de salir",
+            checked = settings.backToInitialLibraryTab,
+            onCheckedChange = { settingsViewModel.setBackToInitialLibraryTab(it) },
+            modifier = Modifier.testTag("settings_back_library_tab_switch")
+        )
     }
 
     SettingsSectionCard(title = "Tema y Color") {

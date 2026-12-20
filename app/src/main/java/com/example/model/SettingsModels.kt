@@ -952,9 +952,33 @@ data class UserSettings(
     val uiMemoryMode: UiMemoryMode = UiMemoryMode.ALWAYS,
     val uiMemoryTtlHours: Int = UiMemoryTtl.TWENTY_FOUR_HOURS.hours,
     val appStartDestination: AppStartDestination = AppStartDestination.RESUME,
+    val sectionTransitionMode: SectionTransitionMode = SectionTransitionMode.CROSSFADE,
+    val backToExitMode: BackToExitMode = BackToExitMode.DOUBLE_TAP,
+    val backToInitialLibraryTab: Boolean = false,
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false
 ) {
     fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
         LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)
+}
+
+enum class SectionTransitionMode(val key: String, val label: String) {
+    CROSSFADE("fade", "Crossfade"),
+    SLIDE("slide", "Deslizar"),
+    NONE("none", "Ninguna");
+
+    companion object {
+        fun fromKey(key: String?): SectionTransitionMode? =
+            entries.find { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
+}
+
+enum class BackToExitMode(val key: String, val label: String) {
+    DOUBLE_TAP("double", "Doble toque"),
+    SINGLE_TAP("single", "Un toque");
+
+    companion object {
+        fun fromKey(key: String?): BackToExitMode? =
+            entries.find { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
 }

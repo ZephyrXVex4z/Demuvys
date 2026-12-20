@@ -117,6 +117,8 @@ import com.example.model.RatingDisplayMode
 import com.example.model.UiDensity
 import com.example.model.UiMemoryMode
 import com.example.model.AppStartDestination
+import com.example.model.BackToExitMode
+import com.example.model.SectionTransitionMode
 import com.example.model.UserSettings
 import com.example.model.ViewMode
 import com.example.model.VisualizerQuality
@@ -506,6 +508,15 @@ class SettingsViewModel(
     fun clearUiMemory() = viewModelScope.launch {
         uiMemoryStore?.clearAll()
         _backupStatus.value = "Memoria de posición borrada."
+    }
+    fun setSectionTransitionMode(mode: SectionTransitionMode) = viewModelScope.launch {
+        settingsRepository.setSectionTransitionMode(mode)
+    }
+    fun setBackToExitMode(mode: BackToExitMode) = viewModelScope.launch {
+        settingsRepository.setBackToExitMode(mode)
+    }
+    fun setBackToInitialLibraryTab(enabled: Boolean) = viewModelScope.launch {
+        settingsRepository.setBackToInitialLibraryTab(enabled)
     }
     fun setVisibleTabs(tabs: List<LibraryTab>) = viewModelScope.launch { settingsRepository.setVisibleTabs(tabs) }
     fun setCrossfadeSeconds(seconds: Int) = viewModelScope.launch {

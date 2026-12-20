@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.PredictiveBackHandler
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
+import com.example.ui.components.SectionBackButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -376,14 +379,33 @@ fun SettingsScreen(
         }
     }
 
+    val settingsConsumesInternalBack = showHiddenSongsPage ||
+        showLyricsProvidersPage ||
+        showHearingProtectionPage ||
+        showThinkingOrbsGalleryPage ||
+        showAiChatAppearancePage ||
+        aboutSubPage != AboutSubPage.NONE ||
+        activeCategory != null
+
+    RegisterBackConsumer(
+        key = "settings_internal",
+        priority = BackPriority.SCREEN_INTERNAL,
+        enabled = settingsConsumesInternalBack
+    ) {
+        userInteractedSettings = true
+        when {
+            showHiddenSongsPage -> showHiddenSongsPage = false
+            showLyricsProvidersPage -> showLyricsProvidersPage = false
+            showHearingProtectionPage -> showHearingProtectionPage = false
+            showThinkingOrbsGalleryPage -> showThinkingOrbsGalleryPage = false
+            showAiChatAppearancePage -> showAiChatAppearancePage = false
+            aboutSubPage != AboutSubPage.NONE -> aboutSubPage = AboutSubPage.NONE
+            else -> activeCategoryId = null
+        }
+    }
+
     PredictiveBackHandler(
-        enabled = showHiddenSongsPage ||
-            showLyricsProvidersPage ||
-            showHearingProtectionPage ||
-            showThinkingOrbsGalleryPage ||
-            showAiChatAppearancePage ||
-            aboutSubPage != AboutSubPage.NONE ||
-            activeCategory != null
+        enabled = settingsConsumesInternalBack
     ) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
@@ -612,12 +634,15 @@ fun SettingsScreen(
                         )
                     },
                     navigationIcon = {
-                        if (onOpenDrawer != null) {
-                            IconButton(
-                                onClick = onOpenDrawer,
-                                modifier = Modifier.testTag("settings_open_drawer_button")
-                            ) {
-                                AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SectionBackButton(testTag = "settings_back_button")
+                            if (onOpenDrawer != null) {
+                                IconButton(
+                                    onClick = onOpenDrawer,
+                                    modifier = Modifier.testTag("settings_open_drawer_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                                }
                             }
                         }
                     },

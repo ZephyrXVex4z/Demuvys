@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.border
+import com.example.ui.components.SectionBackButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -185,6 +186,7 @@ fun TerminalScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
+            SectionBackButton(testTag = "terminal_back_button")
             if (onOpenDrawer != null) {
                 IconButton(
                     onClick = onOpenDrawer,

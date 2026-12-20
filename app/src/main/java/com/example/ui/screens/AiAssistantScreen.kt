@@ -100,6 +100,9 @@ import com.example.ui.theme.LocalAiChatColors
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
 import com.example.ui.theme.LocalInsetsDebugState
+import com.example.navigation.BackPriority
+import com.example.navigation.RegisterBackConsumer
+import com.example.ui.components.SectionBackButton
 import com.example.ui.viewmodel.AiAssistantViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -170,6 +173,17 @@ fun AiAssistantScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var showWizardOverride by rememberSaveable { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+
+    RegisterBackConsumer(
+        key = "assistant_clear_dialog",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = showClearConfirmDialog
+    ) { showClearConfirmDialog = false }
+    RegisterBackConsumer(
+        key = "assistant_prompt_preview",
+        priority = BackPriority.SHEET_DIALOG_MENU,
+        enabled = promptPreview != null
+    ) { viewModel.dismissPromptPreview() }
 
     LaunchedEffect(feedback) {
         val msg = feedback
@@ -332,12 +346,18 @@ fun AiAssistantScreen(
                         }
                     },
                     navigationIcon = {
-                        if (onOpenDrawer != null) {
-                            IconButton(
-                                onClick = onOpenDrawer,
-                                modifier = Modifier.testTag("assistant_open_drawer_button")
-                            ) {
-                                AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SectionBackButton(
+                                tint = chatColors.barsContent,
+                                testTag = "assistant_back_button"
+                            )
+                            if (onOpenDrawer != null) {
+                                IconButton(
+                                    onClick = onOpenDrawer,
+                                    modifier = Modifier.testTag("assistant_open_drawer_button")
+                                ) {
+                                    AppVectorIcon(AppIcon.MENU, contentDescription = "Abrir menú")
+                                }
                             }
                         }
                     },
