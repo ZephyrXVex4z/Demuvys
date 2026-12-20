@@ -147,7 +147,8 @@ data class ZephyrLabSettings(
     val lyricsFpsMeterEnabled: Boolean = false,
     val lyricsDebugOverlayEnabled: Boolean = false,
     val perfMonitorEnabled: Boolean = false,
-    val performanceMode: PerformanceMode = PerformanceMode.AUTO
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO,
+    val debugInsetsOverlayEnabled: Boolean = false
 )
 
 data class LufsTelemetry(
@@ -267,6 +268,7 @@ object CustomizationAndLabCodec {
         put("lyricsDebugOverlayEnabled", l.lyricsDebugOverlayEnabled)
         put("perfMonitorEnabled", l.perfMonitorEnabled)
         put("performanceMode", l.performanceMode.key)
+        put("debugInsetsOverlayEnabled", l.debugInsetsOverlayEnabled)
     }
 
     fun decodeLab(obj: JSONObject?): ZephyrLabSettings {
@@ -284,7 +286,8 @@ object CustomizationAndLabCodec {
             lyricsFpsMeterEnabled = obj.optBoolean("lyricsFpsMeterEnabled", false),
             lyricsDebugOverlayEnabled = obj.optBoolean("lyricsDebugOverlayEnabled", false),
             perfMonitorEnabled = obj.optBoolean("perfMonitorEnabled", false),
-            performanceMode = PerformanceMode.fromKey(obj.optString("performanceMode", "auto"))
+            performanceMode = PerformanceMode.fromKey(obj.optString("performanceMode", "auto")),
+            debugInsetsOverlayEnabled = obj.optBoolean("debugInsetsOverlayEnabled", false)
         )
     }
 

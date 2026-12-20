@@ -15,6 +15,7 @@ object LabAndPersonalizationTerminalCommands {
     fun registerAll(registry: CommandRegistry) {
         registry.register(LabCommand())
         registry.register(PerfCommand())
+        registry.register(DebugCommand())
         registry.register(PersonalizeCommand())
     }
 
@@ -403,6 +404,49 @@ object LabAndPersonalizationTerminalCommands {
                             }
                         }
                     )
+                }
+                else -> CommandResult("Uso: $syntax", isError = true)
+            }
+        }
+    }
+
+    private class DebugCommand : TerminalCommand {
+        override val name = "debug"
+        override val syntax = "debug insets <on|off|status>"
+        override val description = "Activa o consulta la superposición de diagnóstico de insets (solo visible en modo Experimental)."
+
+        override fun autocomplete(args: List<String>): List<String> = when (args.size) {
+            1 -> listOf("insets").filter { it.startsWith(args[0].lowercase()) }
+            2 -> if (args[0].equals("insets", ignoreCase = true)) {
+                listOf("on", "off", "status").filter { it.startsWith(args[1].lowercase()) }
+            } else emptyList()
+            else -> emptyList()
+        }
+
+        override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {
+            if (args.isEmpty() || !args[0].equals("insets", ignoreCase = true)) {
+                return CommandResult("Uso: $syntax", isError = true)
+            }
+            val sub = args.getOrNull(1)?.lowercase() ?: "status"
+            val isExperimental = ctx.capabilityManager?.getCurrentMode() ==
+                com.example.experience.ExperienceMode.EXPERIMENTAL
+            val current = ctx.settingsRepository.getCurrentSettings().zephyrLab.debugInsetsOverlayEnabled
+            return when (sub) {
+                "on", "true", "1" -> {
+                    ctx.settingsRepository.setDebugInsetsOverlayEnabled(true)
+                    if (isExperimental) {
+                        CommandResult("Superposición \"Depurar insets\" activada.")
+                    } else {
+                        CommandResult("Superposición \"Depurar insets\" guardada en ON (solo se muestra al activar modo Experimental).")
+                    }
+                }
+                "off", "false", "0" -> {
+                    ctx.settingsRepository.setDebugInsetsOverlayEnabled(false)
+                    CommandResult("Superposición \"Depurar insets\" desactivada.")
+                }
+                "status", "info" -> {
+                    val modeNote = if (isExperimental) "visible en Experimental" else "oculta (requiere modo Experimental)"
+                    CommandResult("Depurar insets: ${if (current) "ON" else "OFF"} ($modeNote).")
                 }
                 else -> CommandResult("Uso: $syntax", isError = true)
             }

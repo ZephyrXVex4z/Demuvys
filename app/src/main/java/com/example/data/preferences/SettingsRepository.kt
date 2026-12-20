@@ -1023,6 +1023,10 @@ class SettingsRepository(private val context: Context) {
         updateZephyrLab { it.copy(perfMonitorEnabled = enabled) }
     }
 
+    suspend fun setDebugInsetsOverlayEnabled(enabled: Boolean) {
+        updateZephyrLab { it.copy(debugInsetsOverlayEnabled = enabled) }
+    }
+
     suspend fun resetLyricsSettings() {
         writeLyricsSettings(LyricsSettings())
     }

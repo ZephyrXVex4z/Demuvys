@@ -1517,6 +1517,16 @@ private fun PerformanceDiagnosticsSectionCard(
             onCheckedChange = { settingsViewModel.setPerfMonitorEnabled(it) },
             modifier = Modifier.testTag("lab_perf_hud_switch")
         )
+        val caps = LocalCapabilities.current
+        if (caps.mode.includes(ExperienceMode.EXPERIMENTAL)) {
+            SettingSwitchRow(
+                title = "Depurar insets",
+                subtitle = "Superposición con valores en vivo de teclado, barras y margen del compositor del Asistente (solo Experimental)",
+                checked = lab.debugInsetsOverlayEnabled,
+                onCheckedChange = { settingsViewModel.setDebugInsetsOverlayEnabled(it) },
+                modifier = Modifier.testTag("lab_debug_insets_switch")
+            )
+        }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = MaterialTheme.shapes.small,

@@ -23,8 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -63,11 +67,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.experience.FeatureStability
 import com.example.model.AI_CONSENT_DISCLOSURE
@@ -93,6 +99,7 @@ import com.example.ui.theme.AiChatColorUtils
 import com.example.ui.theme.LocalAiChatColors
 import com.example.ui.theme.LocalAnimationLevel
 import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.LocalInsetsDebugState
 import com.example.ui.viewmodel.AiAssistantViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -141,9 +148,23 @@ fun AiAssistantScreen(
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val insetsDebugState = LocalInsetsDebugState.current
     val density = LocalDensity.current
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val bottomReserve = if (isImeVisible) 0.dp else bottomOverlayPadding
+    val hostView = LocalView.current
+    val isImeVisible = WindowInsets.isImeVisible
+    if (insetsDebugState != null) {
+        val effectiveBottomMarginDp = if (isImeVisible) {
+            val imePx = WindowInsets.ime.getBottom(density)
+            val navPx = WindowInsets.navigationBars.getBottom(density)
+            with(density) { maxOf(imePx, navPx).toDp().value }
+        } else {
+            bottomOverlayPadding.value
+        }
+        insetsDebugState.assistantInputBottomMarginDp = effectiveBottomMarginDp
+    }
+    DisposableEffect(insetsDebugState) {
+        onDispose { insetsDebugState?.assistantInputBottomMarginDp = 0f }
+    }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -252,6 +273,7 @@ fun AiAssistantScreen(
     }
 
     LaunchedEffect(isImeVisible) {
+        ViewCompat.requestApplyInsets(hostView)
         if (isImeVisible && (messages.isNotEmpty() || showTurnProgress)) {
             val targetIdx = (messages.size + (if (showTurnProgress) 1 else 0) - 1).coerceAtLeast(0)
             listState.animateScrollToItem(targetIdx)
@@ -266,11 +288,15 @@ fun AiAssistantScreen(
         messages.lastOrNull { it.role == AiChatRole.USER }?.id
     }
 
+    val singleBottomInsetModifier = if (isImeVisible) {
+        Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+    } else {
+        Modifier.padding(bottom = bottomOverlayPadding)
+    }
+
     CompositionLocalProvider(LocalAiChatColors provides chatColors) {
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(bottom = bottomReserve)
+            modifier = modifier.fillMaxSize()
         ) {
             AiChatBackgroundLayer(
                 chatColors = chatColors,
@@ -281,7 +307,7 @@ fun AiAssistantScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .imePadding()
+                    .then(singleBottomInsetModifier)
             ) {
                 TopAppBar(
                     title = {

@@ -46,6 +46,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -78,12 +80,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -91,15 +96,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.PlayabilityAttemptPrompt
 import com.example.data.memory.UiMemoryStore
@@ -128,7 +136,10 @@ import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SongArtwork
 import com.example.ui.components.StabilityBadge
 import com.example.ui.components.UpdateConsentDialog
+import com.example.ui.theme.InsetsDebugOverlay
+import com.example.ui.theme.InsetsDebugState
 import com.example.ui.theme.LocalBottomOverlayPadding
+import com.example.ui.theme.LocalInsetsDebugState
 import com.example.ui.theme.ProvideZephyrGlassHazeDefaults
 import com.example.ui.theme.ZephyrGlassSurfaceType
 import com.example.ui.theme.currentZephyrGlassPolicy
@@ -293,11 +304,21 @@ private fun ZephyrRootApp(
     val scope = rememberCoroutineScope()
 
     val density = LocalDensity.current
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val rootView = LocalView.current
+    val isImeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(isImeVisible) {
+        ViewCompat.requestApplyInsets(rootView)
+    }
+    var miniPlayerMeasuredHeightPx by remember { mutableIntStateOf(0) }
     val isEmbeddedNowPlayingTabActive = activeLibraryTab == LibraryTab.NOW_PLAYING
     val hideMiniPlayer = showNowPlaying ||
         isImeVisible ||
         (currentDest == RootDestination.LIBRARY && isEmbeddedNowPlayingTabActive)
+    LaunchedEffect(isImeVisible, hideMiniPlayer) {
+        if (isImeVisible || hideMiniPlayer) {
+            miniPlayerMeasuredHeightPx = 0
+        }
+    }
 
     var memoryHydrated by remember { mutableStateOf(false) }
     var coldStartRestored by rememberSaveable { mutableStateOf(hasSavedInstanceState) }
@@ -640,9 +661,16 @@ private fun ZephyrRootApp(
                         val navGlassPolicy = currentZephyrGlassPolicy(ZephyrGlassSurfaceType.BAR)
                         val layoutDirection = LocalLayoutDirection.current
 
+                        val isExperimentalMode = capabilities?.mode?.includes(ExperienceMode.EXPERIMENTAL) == true
+                        val showInsetsDebugOverlay = settings.zephyrLab.debugInsetsOverlayEnabled && isExperimentalMode
+                        val insetsDebugState = remember(showInsetsDebugOverlay) {
+                            if (showInsetsDebugOverlay) InsetsDebugState() else null
+                        }
+
                         ProvideZephyrGlassHazeDefaults(hazeState = rootHazeState) {
                             CompositionLocalProvider(
-                                com.example.ui.theme.LocalSuppressGlassBlur provides drawerState.isAnimationRunning
+                                com.example.ui.theme.LocalSuppressGlassBlur provides drawerState.isAnimationRunning,
+                                LocalInsetsDebugState provides insetsDebugState
                             ) {
                             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                                 val isWideScreen = maxWidth >= 600.dp
@@ -652,6 +680,9 @@ private fun ZephyrRootApp(
                                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                                     bottomBar = {
                                         if (!isWideScreen && !isImeVisible) {
+                                            DisposableEffect(Unit) {
+                                                onDispose { miniPlayerMeasuredHeightPx = 0 }
+                                            }
                                             Column(modifier = Modifier.navigationBarsPadding()) {
                                                 MiniPlayerTransitionHost(
                                                     visible = !hideMiniPlayer && playbackMeta.currentSong != null,
@@ -659,6 +690,7 @@ private fun ZephyrRootApp(
                                                     positionMsFlow = playerViewModel.playbackPositionMs,
                                                     animLevel = animLevel,
                                                     sharedTransitionScope = this@SharedTransitionLayout,
+                                                    onHeightChanged = { miniPlayerMeasuredHeightPx = it },
                                                     onOpenNowPlaying = {
                                                         nowPlayingLaunchMode = NowPlayingLaunchMode.PLAYER
                                                         nowPlayingLaunchTrigger++
@@ -676,7 +708,7 @@ private fun ZephyrRootApp(
                                                     }
                                                 )
                                                 AnimatedVisibility(
-                                                    visible = settings.showBottomNavBar && !showNowPlaying && !isImeVisible,
+                                                    visible = settings.showBottomNavBar && !showNowPlaying,
                                                     enter = fadeIn(tween(180)),
                                                     exit = fadeOut(tween(150))
                                                 ) {
@@ -736,13 +768,41 @@ private fun ZephyrRootApp(
                                         }
                                     }
                                 ) { innerPadding ->
-                                    val bottomOverlayPadding = when {
-                                        isImeVisible -> 0.dp
-                                        isWideScreen -> {
-                                            val miniReserve = if (!hideMiniPlayer && playbackMeta.currentSong != null) 96.dp else 0.dp
-                                            maxOf(innerPadding.calculateBottomPadding(), miniReserve)
+                                    val innerBottomPadding = innerPadding.calculateBottomPadding()
+                                    val imeVisibleState = rememberUpdatedState(isImeVisible)
+                                    val isWideScreenState = rememberUpdatedState(isWideScreen)
+                                    val innerBottomState = rememberUpdatedState(innerBottomPadding)
+                                    val wideMiniReserveState = rememberUpdatedState(
+                                        if (!hideMiniPlayer && playbackMeta.currentSong != null) {
+                                            val measuredDp = with(density) { miniPlayerMeasuredHeightPx.toDp() }
+                                            if (measuredDp > 0.dp) measuredDp + 20.dp else 96.dp
+                                        } else {
+                                            0.dp
                                         }
-                                        else -> innerPadding.calculateBottomPadding()
+                                    )
+                                    val bottomOverlayPadding by remember {
+                                        derivedStateOf {
+                                            when {
+                                                imeVisibleState.value -> 0.dp
+                                                isWideScreenState.value -> wideMiniReserveState.value
+                                                else -> innerBottomState.value
+                                            }
+                                        }
+                                    }
+
+                                    if (insetsDebugState != null) {
+                                        val imeBottomPx = WindowInsets.ime.getBottom(density)
+                                        val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+                                        insetsDebugState.isImeVisible = isImeVisible
+                                        insetsDebugState.imeBottomDp = with(density) { imeBottomPx.toDp().value }
+                                        insetsDebugState.navBarBottomDp = with(density) { navBottomPx.toDp().value }
+                                        insetsDebugState.scaffoldInnerBottomDp = innerBottomPadding.value
+                                        insetsDebugState.bottomOverlayPaddingDp = bottomOverlayPadding.value
+                                        insetsDebugState.miniPlayerHeightDp = if (isImeVisible || hideMiniPlayer) {
+                                            0f
+                                        } else {
+                                            with(density) { miniPlayerMeasuredHeightPx.toDp().value }
+                                        }
                                     }
 
                                     CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayPadding) {
@@ -753,7 +813,7 @@ private fun ZephyrRootApp(
                                                     start = innerPadding.calculateStartPadding(layoutDirection),
                                                     top = innerPadding.calculateTopPadding(),
                                                     end = innerPadding.calculateEndPadding(layoutDirection),
-                                                    bottom = if (isWideScreen) innerPadding.calculateBottomPadding() else 0.dp
+                                                    bottom = if (isWideScreen && !isImeVisible) innerBottomPadding else 0.dp
                                                 )
                                         ) {
                                             if (isWideScreen && !showNowPlaying) {
@@ -875,6 +935,7 @@ private fun ZephyrRootApp(
                                                             positionMsFlow = playerViewModel.playbackPositionMs,
                                                             animLevel = animLevel,
                                                             sharedTransitionScope = this@SharedTransitionLayout,
+                                                            onHeightChanged = { miniPlayerMeasuredHeightPx = it },
                                                             onOpenNowPlaying = {
                                                                 nowPlayingLaunchMode = NowPlayingLaunchMode.PLAYER
                                                                 nowPlayingLaunchTrigger++
@@ -895,6 +956,20 @@ private fun ZephyrRootApp(
                                                 }
                                             }
                                         }
+                                    }
+                                }
+
+                                if (insetsDebugState != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                            .padding(top = 6.dp, start = 8.dp)
+                                    ) {
+                                        InsetsDebugOverlay(
+                                            state = insetsDebugState,
+                                            modifier = Modifier.align(Alignment.TopStart)
+                                        )
                                     }
                                 }
 
@@ -1307,6 +1382,7 @@ private fun MiniPlayerTransitionHost(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    onHeightChanged: ((Int) -> Unit)? = null,
     castButton: (@Composable () -> Unit)? = null
 ) {
     AnimatedVisibility(
@@ -1322,6 +1398,11 @@ private fun MiniPlayerTransitionHost(
             AnimationLevel.NORMAL -> fadeOut(tween(200))
         }
     ) {
+        if (onHeightChanged != null) {
+            DisposableEffect(Unit) {
+                onDispose { onHeightChanged(0) }
+            }
+        }
         val currentSong = playbackMeta.currentSong
         val artworkMod = if (currentSong != null && animLevel != AnimationLevel.OFF) {
             with(sharedTransitionScope) {
@@ -1343,7 +1424,12 @@ private fun MiniPlayerTransitionHost(
             onPrevious = onPrevious,
             positionMsFlow = positionMsFlow,
             artworkModifier = artworkMod,
-            castButton = castButton
+            castButton = castButton,
+            modifier = if (onHeightChanged != null) {
+                Modifier.onSizeChanged { onHeightChanged(it.height) }
+            } else {
+                Modifier
+            }
         )
     }
 }

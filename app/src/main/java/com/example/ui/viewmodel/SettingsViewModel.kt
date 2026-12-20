@@ -836,6 +836,10 @@ class SettingsViewModel(
         performanceMonitor?.setMonitoring(enabled, settings.value.zephyrLab.performanceMode)
     }
 
+    fun setDebugInsetsOverlayEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsRepository.setDebugInsetsOverlayEnabled(enabled)
+    }
+
     fun resetAutoPerformanceDowngrade() {
         performanceMonitor?.resetAutoDowngrade()
     }
