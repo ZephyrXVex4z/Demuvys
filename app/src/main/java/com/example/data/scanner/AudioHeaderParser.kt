@@ -190,19 +190,19 @@ object AudioHeaderParser {
                 retriever.setDataSource(context, uri)
                 if (deep.title.isNullOrBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (deep.artist.isNullOrBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (deep.album.isNullOrBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (deep.albumArtist.isNullOrBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (year <= 0) {
                     year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
@@ -210,11 +210,11 @@ object AudioHeaderParser {
                 }
                 if (genre.isBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (composer.isBlank()) {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
-                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = it }
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 }
                 if (durationMs <= 0L) {
                     durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -297,21 +297,21 @@ object AudioHeaderParser {
             runCatching {
                 retriever.setDataSource(context, uri)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 if (year <= 0) {
                     year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
                         ?.take(4)?.toIntOrNull() ?: 0
                 }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { genre = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = it }
+                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { composer = com.example.text.TextEncodingFixer.repairMojibake(it) }
                 if (trackNumber <= 0) {
                     trackNumber = parseLeadingInt(
                         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
@@ -341,6 +341,21 @@ object AudioHeaderParser {
                 }
             }
             runCatching { retriever.release() }
+
+            // Rellena campos vacíos usando ID3v1 (últimos 128 bytes) si está presente
+            if (title == baseName || artist == "Artista desconocido" || album == "Álbum desconocido" || genre.isBlank() || year <= 0) {
+                val tail = readTailBytes(context, uri, 128)
+                if (tail != null && tail.size == 128) {
+                    val v1 = SimpleTagMap()
+                    parseId3v1Tail(tail, v1)
+                    if (title == baseName && !v1.title.isNullOrBlank()) title = v1.title!!
+                    if (artist == "Artista desconocido" && !v1.artist.isNullOrBlank()) artist = v1.artist!!
+                    if (album == "Álbum desconocido" && !v1.album.isNullOrBlank()) album = v1.album!!
+                    if (genre.isBlank() && !v1.genre.isNullOrBlank()) genre = v1.genre!!
+                    if (year <= 0 && v1.year > 0) year = v1.year
+                    if (trackNumber <= 0 && v1.trackNumber > 0) trackNumber = v1.trackNumber
+                }
+            }
 
             if (sampleRate <= 0 || formatLabel == "M4A" || formatLabel == "MP4" || formatLabel == "MKA" || formatLabel == "WEBM") {
                 val extractor = MediaExtractor()
@@ -566,12 +581,12 @@ object AudioHeaderParser {
             }
         }
 
-        val latin1 = String(bytes, Charsets.ISO_8859_1)
+        val headerText = com.example.text.TextEncodingFixer.decodeGenericTagBytes(bytes)
         val kvPattern = Regex(
             "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)[\\u0000=:\\s\\u0000-\\u0020]{1,12}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
             RegexOption.IGNORE_CASE
         )
-        kvPattern.findAll(latin1).forEach { m ->
+        kvPattern.findAll(headerText).forEach { m ->
             ingestTag(m.groupValues[1], m.groupValues[2])
         }
 
@@ -580,7 +595,7 @@ object AudioHeaderParser {
                 "(REPLAYGAIN_TRACK_GAIN|REPLAYGAIN_TRACK_PEAK|REPLAYGAIN_ALBUM_GAIN|REPLAYGAIN_ALBUM_PEAK|R128_TRACK_GAIN|R128_ALBUM_GAIN)[\\u0000-\\u001F\\s\\uFFFE\\uFEFFdata]{1,16}([+\\-]?[0-9]+(?:\\.[0-9]+)?(?:\\s*dB)?)",
                 RegexOption.IGNORE_CASE
             )
-            id3OrAtomPattern.findAll(latin1).forEach { m ->
+            id3OrAtomPattern.findAll(headerText).forEach { m ->
                 ingestTag(m.groupValues[1], m.groupValues[2])
             }
         }
@@ -991,7 +1006,8 @@ object AudioHeaderParser {
                         val subId = String(bytes, infoPos, 4, Charsets.ISO_8859_1)
                         val subSz = bb.getInt(infoPos + 4)
                         if (subSz <= 0 || infoPos + 8 + subSz > infoEnd) break
-                        val txt = String(bytes, infoPos + 8, subSz, Charsets.UTF_8).trimEnd('\u0000', ' ')
+                        val subBytes = bytes.copyOfRange(infoPos + 8, infoPos + 8 + subSz)
+                        val txt = com.example.text.TextEncodingFixer.decodeGenericTagBytes(subBytes)
                         tags.putTag(subId, txt)
                         infoPos += 8 + subSz + (subSz and 1)
                     }
@@ -1073,8 +1089,8 @@ object AudioHeaderParser {
                         compId = String(bytes, payloadPos + 18, 4, Charsets.ISO_8859_1)
                     }
                 }
-                "NAME" -> if (cappedChunk > 0) tags.putTag("NAME", String(bytes, payloadPos, cappedChunk, Charsets.ISO_8859_1))
-                "AUTH" -> if (cappedChunk > 0) tags.putTag("AUTH", String(bytes, payloadPos, cappedChunk, Charsets.ISO_8859_1))
+                "NAME" -> if (cappedChunk > 0) tags.putTag("NAME", com.example.text.TextEncodingFixer.decodeGenericTagBytes(bytes.copyOfRange(payloadPos, payloadPos + cappedChunk)))
+                "AUTH" -> if (cappedChunk > 0) tags.putTag("AUTH", com.example.text.TextEncodingFixer.decodeGenericTagBytes(bytes.copyOfRange(payloadPos, payloadPos + cappedChunk)))
                 "ID3 ", "id3 " -> if (cappedChunk >= 10) parseId3v2Tags(bytes, payloadPos, tags)
             }
             if (payloadPos + chunkSize > bytes.size) break
@@ -1296,7 +1312,13 @@ object AudioHeaderParser {
                     val dsc = bb.getShort(payStart + 2).toInt() and 0xFFFF
                     if (dsc > 0 && tags.discNumber <= 1) tags.discNumber = dsc
                 } else if (payLen > 0) {
-                    val text = String(bytes, payStart, payLen, Charsets.UTF_8).trimEnd('\u0000')
+                    val dataType = bb.getInt(pos + 8)
+                    val valueBytes = bytes.copyOfRange(payStart, payStart + payLen)
+                    val text = when (dataType) {
+                        2 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 2)
+                        1 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 3)
+                        else -> com.example.text.TextEncodingFixer.decodeGenericTagBytes(valueBytes)
+                    }
                     tags.putTag(atomKey, text)
                 }
                 break
@@ -1486,7 +1508,9 @@ object AudioHeaderParser {
                         lastSimpleTagName = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000')
                     }
                     0x4487 -> if (payloadLen in 1..512 && lastSimpleTagName.isNotEmpty()) { // TagString
-                        val tagVal = String(bytes, pos, payloadLen, Charsets.UTF_8).trimEnd('\u0000')
+                        val tagVal = com.example.text.TextEncodingFixer.decodeGenericTagBytes(
+                            bytes.copyOfRange(pos, pos + payloadLen)
+                        )
                         tags.putTag(lastSimpleTagName, tagVal)
                     }
                 }
@@ -1686,10 +1710,14 @@ object AudioHeaderParser {
             val len = bb.getInt(pos)
             pos += 4
             if (len < 0 || pos + len > end) return
-            val comment = String(bytes, pos, len, Charsets.UTF_8)
-            val eqIdx = comment.indexOf('=')
-            if (eqIdx > 0) {
-                tags.putTag(comment.substring(0, eqIdx), comment.substring(eqIdx + 1))
+            val commentBytes = bytes.copyOfRange(pos, pos + len)
+            val eqByteIdx = commentBytes.indexOf('='.code.toByte())
+            if (eqByteIdx > 0) {
+                val key = String(commentBytes, 0, eqByteIdx, Charsets.ISO_8859_1)
+                val value = com.example.text.TextEncodingFixer.decodeGenericTagBytes(
+                    commentBytes.copyOfRange(eqByteIdx + 1, commentBytes.size)
+                )
+                tags.putTag(key, value)
             }
             pos += len
         }
@@ -1721,6 +1749,9 @@ object AudioHeaderParser {
             if (frameId.startsWith("T") && frameId != "TXXX" && frameSize >= 2) {
                 val decoded = decodeId3TextFrame(bytes, payloadPos, frameSize)
                 tags.putTag(frameId, decoded)
+            } else if (frameId == "COMM" && frameSize >= 5) {
+                val decoded = decodeId3CommFrame(bytes, payloadPos, frameSize)
+                if (decoded.isNotBlank()) tags.putTag("COMM", decoded)
             }
             pos = payloadPos + frameSize
         }
@@ -1731,12 +1762,257 @@ object AudioHeaderParser {
         val txtStart = start + 1
         val txtLen = (len - 1).coerceAtLeast(0)
         if (txtLen == 0) return ""
-        return when (encoding) {
-            0 -> String(bytes, txtStart, txtLen, Charsets.ISO_8859_1)
-            1 -> String(bytes, txtStart, txtLen, Charsets.UTF_16)
-            2 -> String(bytes, txtStart, txtLen, Charsets.UTF_16BE)
-            else -> String(bytes, txtStart, txtLen, Charsets.UTF_8)
-        }.trimEnd('\u0000')
+        val raw = bytes.copyOfRange(txtStart, txtStart + txtLen)
+        return com.example.text.TextEncodingFixer.decodeTagBytes(raw, declaredEncoding = encoding)
+    }
+
+    private fun decodeId3CommFrame(bytes: ByteArray, start: Int, len: Int): String {
+        if (len < 5) return ""
+        val encoding = bytes[start].toInt() and 0xFF
+        var pos = start + 4 // encoding (1) + language (3)
+        val end = start + len
+        if (encoding == 1 || encoding == 2) {
+            while (pos + 1 < end && !(bytes[pos] == 0.toByte() && bytes[pos + 1] == 0.toByte())) pos += 2
+            pos += 2
+        } else {
+            while (pos < end && bytes[pos] != 0.toByte()) pos++
+            pos++
+        }
+        if (pos >= end) return ""
+        return com.example.text.TextEncodingFixer.decodeTagBytes(bytes.copyOfRange(pos, end), declaredEncoding = encoding)
+    }
+
+    internal fun parseId3v1Tail(tail: ByteArray, tags: SimpleTagMap) {
+        if (tail.size != 128) return
+        if (tail[0] != 'T'.code.toByte() || tail[1] != 'A'.code.toByte() || tail[2] != 'G'.code.toByte()) return
+        val title = com.example.text.TextEncodingFixer.decodeGenericTagBytes(tail.copyOfRange(3, 33))
+        val artist = com.example.text.TextEncodingFixer.decodeGenericTagBytes(tail.copyOfRange(33, 63))
+        val album = com.example.text.TextEncodingFixer.decodeGenericTagBytes(tail.copyOfRange(63, 93))
+        val yearStr = com.example.text.TextEncodingFixer.decodeGenericTagBytes(tail.copyOfRange(93, 97))
+        if (title.isNotBlank()) tags.putTag("TITLE", title)
+        if (artist.isNotBlank()) tags.putTag("ARTIST", artist)
+        if (album.isNotBlank()) tags.putTag("ALBUM", album)
+        if (yearStr.isNotBlank()) tags.putTag("YEAR", yearStr)
+        // ID3v1.1: byte 125 == 0 y byte 126 != 0 -> número de pista
+        if (tail[125] == 0.toByte() && tail[126] != 0.toByte()) {
+            val trk = tail[126].toInt() and 0xFF
+            if (trk > 0) tags.putTag("TRACKNUMBER", trk.toString())
+        }
+        val genreIdx = tail[127].toInt() and 0xFF
+        id3v1GenreName(genreIdx)?.let { tags.putTag("GENRE", it) }
+    }
+
+    private fun readTailBytes(context: Context, uri: Uri, count: Int): ByteArray? = runCatching {
+        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+            val len = afd.length
+            if (len < count) return null
+            afd.createInputStream().use { stream ->
+                val toSkip = len - count
+                var skipped = 0L
+                while (skipped < toSkip) {
+                    val s = stream.skip(toSkip - skipped)
+                    if (s <= 0) break
+                    skipped += s
+                }
+                val buf = ByteArray(count)
+                var readTotal = 0
+                while (readTotal < count) {
+                    val r = stream.read(buf, readTotal, count - readTotal)
+                    if (r <= 0) break
+                    readTotal += r
+                }
+                if (readTotal == count) buf else null
+            }
+        }
+    }.getOrNull()
+
+    private fun id3v1GenreName(index: Int): String? = when (index) {
+        0 -> "Blues"; 1 -> "Classic Rock"; 2 -> "Country"; 3 -> "Dance"; 4 -> "Disco"
+        5 -> "Funk"; 6 -> "Grunge"; 7 -> "Hip-Hop"; 8 -> "Jazz"; 9 -> "Metal"
+        10 -> "New Age"; 11 -> "Oldies"; 12 -> "Other"; 13 -> "Pop"; 14 -> "R&B"
+        15 -> "Rap"; 16 -> "Reggae"; 17 -> "Rock"; 18 -> "Techno"; 19 -> "Industrial"
+        20 -> "Alternative"; 21 -> "Ska"; 22 -> "Death Metal"; 23 -> "Pranks"; 24 -> "Soundtrack"
+        31 -> "Trance"; 32 -> "Classical"; 33 -> "Instrumental"; 34 -> "Acid"; 35 -> "House"
+        37 -> "Sound Clip"; 40 -> "AlternRock"; 41 -> "Bass"; 42 -> "Soul"; 43 -> "Punk"
+        47 -> "Instrumental Rock"; 52 -> "Electronic"; 57 -> "Comedy"; 62 -> "Pop/Folk"
+        79 -> "Hard Rock"; 80 -> "Folk"; 86 -> "Latin"; 101 -> "Speech"; 129 -> "Hardcore"
+        else -> null
+    }
+
+    /**
+     * Genera el diagnóstico de codificación por campo directamente desde los bytes del archivo
+     * (ID3v2.3/2.4, ID3v1, Vorbis, MP4, WAV INFO, AIFF NAME/AUTH) para el diálogo "Diagnóstico de texto".
+     */
+    fun inspectTagDiagnostics(context: Context, uri: Uri, fileName: String): List<com.example.model.TagFieldDiagnostic> {
+        val out = mutableListOf<com.example.model.TagFieldDiagnostic>()
+        val head = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                readHeadBytes(stream, MAX_HEADER_PROBE_BYTES)
+            }
+        }.getOrNull() ?: ByteArray(0)
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+
+        fun addId3v2Diagnostics(bytes: ByteArray, start: Int) {
+            if (start + 10 > bytes.size || !matchesAscii(bytes, start, "ID3")) return
+            val major = bytes[start + 3].toInt() and 0xFF
+            val src = "ID3v2.$major"
+            val flags = bytes[start + 5].toInt() and 0xFF
+            val tagSize = decodeSyncsafeInt(bytes, start + 6)
+            var pos = start + 10
+            if ((flags and 0x40) != 0 && pos + 4 <= bytes.size) {
+                val extSize = if (major >= 4) decodeSyncsafeInt(bytes, pos) else ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.BIG_ENDIAN).int
+                pos += extSize.coerceAtLeast(0)
+            }
+            val end = minOf(bytes.size, start + 10 + tagSize)
+            if (major < 3) return
+            val interesting = mapOf(
+                "TIT2" to "Título",
+                "TPE1" to "Artista",
+                "TALB" to "Álbum",
+                "TPE2" to "Artista del álbum",
+                "TCON" to "Género",
+                "TCOM" to "Compositor",
+                "COMM" to "Comentario"
+            )
+            while (pos + 10 <= end) {
+                if (bytes[pos] == 0.toByte()) break
+                val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+                val sz = if (major >= 4) decodeSyncsafeInt(bytes, pos + 4) else ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.BIG_ENDIAN).int
+                val pay = pos + 10
+                if (sz <= 0 || pay + sz > end) break
+                val label = interesting[id]
+                if (label != null && sz >= 2) {
+                    val enc = bytes[pay].toInt() and 0xFF
+                    val txtBytes = if (id == "COMM" && sz >= 5) {
+                        var p = pay + 4
+                        if (enc == 1 || enc == 2) {
+                            while (p + 1 < pay + sz && !(bytes[p] == 0.toByte() && bytes[p + 1] == 0.toByte())) p += 2
+                            p += 2
+                        } else {
+                            while (p < pay + sz && bytes[p] != 0.toByte()) p++
+                            p++
+                        }
+                        if (p < pay + sz) bytes.copyOfRange(p, pay + sz) else ByteArray(0)
+                    } else {
+                        bytes.copyOfRange(pay + 1, pay + sz)
+                    }
+                    val res = com.example.text.TextEncodingFixer.decodeTagBytesDetailed(txtBytes, enc)
+                    out += com.example.model.TagFieldDiagnostic(
+                        fieldLabel = "$label ($id)",
+                        sourceTag = src,
+                        declaredEncoding = res.declaredEncoding,
+                        detectedEncoding = res.detectedEncoding,
+                        rawHex = res.rawHex,
+                        decodedValue = res.text,
+                        hasWarning = res.wasMojibakeRepaired || res.hasUnrecoverableReplacement
+                    )
+                }
+                pos = pay + sz
+            }
+        }
+
+        if (head.size >= 10 && matchesAscii(head, 0, "ID3")) {
+            addId3v2Diagnostics(head, 0)
+        } else if (head.size >= 12 && matchesAscii(head, 0, "RIFF") && matchesAscii(head, 8, "WAVE")) {
+            val bb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
+            var pos = 12
+            while (pos + 8 <= head.size) {
+                val cid = String(head, pos, 4, Charsets.ISO_8859_1)
+                val csz = bb.getInt(pos + 4).toLong() and 0xFFFFFFFFL
+                val pay = pos + 8
+                if (cid == "LIST" && pay + 4 <= head.size && matchesAscii(head, pay, "INFO")) {
+                    var ip = pay + 4
+                    val iend = minOf(head.size, pay + csz.toInt())
+                    while (ip + 8 <= iend) {
+                        val sid = String(head, ip, 4, Charsets.ISO_8859_1)
+                        val ssz = bb.getInt(ip + 4)
+                        if (ssz <= 0 || ip + 8 + ssz > iend) break
+                        val res = com.example.text.TextEncodingFixer.decodeGenericTagBytesDetailed(head.copyOfRange(ip + 8, ip + 8 + ssz))
+                        out += com.example.model.TagFieldDiagnostic(sid, "INFO", res.declaredEncoding, res.detectedEncoding, res.rawHex, res.text, res.wasMojibakeRepaired || res.hasUnrecoverableReplacement)
+                        ip += 8 + ssz + (ssz and 1)
+                    }
+                } else if (cid == "ID3 " || cid == "id3 ") {
+                    addId3v2Diagnostics(head, pay)
+                }
+                if (csz < 0 || pay + csz > head.size) break
+                pos = pay + csz.toInt() + (csz.toInt() and 1)
+            }
+        } else if (head.size >= 12 && matchesAscii(head, 0, "FORM") && (matchesAscii(head, 8, "AIFF") || matchesAscii(head, 8, "AIFC"))) {
+            val bb = ByteBuffer.wrap(head).order(ByteOrder.BIG_ENDIAN)
+            var pos = 12
+            while (pos + 8 <= head.size) {
+                val cid = String(head, pos, 4, Charsets.ISO_8859_1)
+                val csz = bb.getInt(pos + 4).toLong() and 0xFFFFFFFFL
+                val pay = pos + 8
+                val capped = minOf(csz, (head.size - pay).coerceAtLeast(0).toLong()).toInt()
+                when (cid) {
+                    "NAME", "AUTH" -> if (capped > 0) {
+                        val res = com.example.text.TextEncodingFixer.decodeGenericTagBytesDetailed(head.copyOfRange(pay, pay + capped))
+                        out += com.example.model.TagFieldDiagnostic(cid, "AIFF", res.declaredEncoding, res.detectedEncoding, res.rawHex, res.text, res.wasMojibakeRepaired || res.hasUnrecoverableReplacement)
+                    }
+                    "ID3 ", "id3 " -> if (capped >= 10) addId3v2Diagnostics(head, pay)
+                }
+                if (pay + csz > head.size) break
+                pos = pay + csz.toInt() + (csz.toInt() and 1)
+            }
+        } else if (head.size >= 4 && matchesAscii(head, 0, "fLaC")) {
+            var pos = 4
+            while (pos + 4 <= head.size) {
+                val hdr = head[pos].toInt() and 0xFF
+                val isLast = (hdr and 0x80) != 0
+                val type = hdr and 0x7F
+                val sz = ((head[pos + 1].toInt() and 0xFF) shl 16) or ((head[pos + 2].toInt() and 0xFF) shl 8) or (head[pos + 3].toInt() and 0xFF)
+                val pay = pos + 4
+                if (pay + sz > head.size) break
+                if (type == 4 && sz >= 8) {
+                    val bb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
+                    val vlen = bb.getInt(pay)
+                    var p = pay + 4 + vlen
+                    if (vlen >= 0 && p + 4 <= pay + sz) {
+                        val cnt = bb.getInt(p).coerceIn(0, 128)
+                        p += 4
+                        repeat(cnt) {
+                            if (p + 4 > pay + sz) return@repeat
+                            val clen = bb.getInt(p)
+                            p += 4
+                            if (clen < 0 || p + clen > pay + sz) return@repeat
+                            val cb = head.copyOfRange(p, p + clen)
+                            val eq = cb.indexOf('='.code.toByte())
+                            if (eq > 0) {
+                                val k = String(cb, 0, eq, Charsets.ISO_8859_1)
+                                val res = com.example.text.TextEncodingFixer.decodeGenericTagBytesDetailed(cb.copyOfRange(eq + 1, cb.size))
+                                if (k.uppercase() in setOf("TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "COMPOSER", "COMMENT")) {
+                                    out += com.example.model.TagFieldDiagnostic(k, "Vorbis", "UTF-8", res.detectedEncoding, res.rawHex, res.text, res.wasMojibakeRepaired || res.hasUnrecoverableReplacement)
+                                }
+                            }
+                            p += clen
+                        }
+                    }
+                }
+                if (isLast) break
+                pos = pay + sz
+            }
+        } else if (ext in setOf("m4a", "mp4", "m4b", "alac")) {
+            out += M4aDiagnostics.inspectAtomDiagnostics(context, uri)
+        }
+
+        // Revisar siempre ID3v1 en los últimos 128 bytes
+        val tail = readTailBytes(context, uri, 128)
+        if (tail != null && tail.size == 128 && tail[0] == 'T'.code.toByte() && tail[1] == 'A'.code.toByte() && tail[2] == 'G'.code.toByte()) {
+            listOf(
+                Triple("Título", 3, 33),
+                Triple("Artista", 33, 63),
+                Triple("Álbum", 63, 93),
+                Triple("Año", 93, 97)
+            ).forEach { (label, s, e) ->
+                val slice = tail.copyOfRange(s, e)
+                val res = com.example.text.TextEncodingFixer.decodeGenericTagBytesDetailed(slice)
+                if (res.text.isNotBlank()) {
+                    out += com.example.model.TagFieldDiagnostic(label, "ID3v1", "Sin declarar", res.detectedEncoding, res.rawHex, res.text, res.wasMojibakeRepaired || res.hasUnrecoverableReplacement)
+                }
+            }
+        }
+        return out
     }
 
     private fun readEbmlId(bytes: ByteArray, pos: Int, end: Int): Pair<Int, Int>? {

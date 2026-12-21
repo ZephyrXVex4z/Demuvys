@@ -554,6 +554,7 @@ fun LibraryToolsSheet(
 ) {
     val summary by libraryViewModel.healthSummary.collectAsStateWithLifecycle()
     val isAnalyzing by libraryViewModel.isAnalyzingHealth.collectAsStateWithLifecycle()
+    val accentState = rememberAccentRepairState(libraryViewModel)
     var selectedToolTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -601,13 +602,15 @@ fun LibraryToolsSheet(
                     "Duplicados (${summary.duplicateGroups.size})",
                     "Álbumes (${summary.incompleteAlbums.size})",
                     "Metadatos (${summary.missingMetadata.size})",
-                    "Dañados (${summary.brokenFiles.size})"
+                    "Dañados (${summary.brokenFiles.size})",
+                    "Acentos (${accentState.reports.size})"
                 )
                 tabs.forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedToolTab == idx,
                         onClick = { selectedToolTab = idx },
-                        label = { Text(label) }
+                        label = { Text(label) },
+                        modifier = if (idx == 5) Modifier.testTag("tools_tab_accents") else Modifier
                     )
                 }
             }
@@ -813,10 +816,14 @@ fun LibraryToolsSheet(
                             }
                         }
                     }
+                    5 -> {
+                        accentRepairItems(accentState)
+                    }
                 }
             }
         }
     }
+    AccentRewriteConfirmDialog(accentState)
 }
 
 /**

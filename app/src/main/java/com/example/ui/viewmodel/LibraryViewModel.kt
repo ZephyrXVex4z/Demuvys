@@ -66,7 +66,11 @@ import com.example.model.SortField
 import com.example.model.SortOrder
 import com.example.model.TopAlbumStat
 import com.example.model.TopArtistStat
+import com.example.model.TagRewriteSummary
+import com.example.model.TagTextIssueReport
 import com.example.model.UiMemoryMode
+import com.example.text.Id3WriteVersion
+import com.example.text.TextEncodingFixer
 import com.example.ui.screens.AlphaIndexData
 import com.example.ui.screens.buildAlphaIndexData
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +149,33 @@ class LibraryViewModel(
     private val _isAnalyzingHealth = MutableStateFlow(false)
     val isAnalyzingHealth: StateFlow<Boolean> = _isAnalyzingHealth.asStateFlow()
 
+    private val _encodingIssues = MutableStateFlow<List<TagTextIssueReport>>(emptyList())
+    val encodingIssues: StateFlow<List<TagTextIssueReport>> = _encodingIssues.asStateFlow()
+
+    private val _isScanningEncoding = MutableStateFlow(false)
+    val isScanningEncoding: StateFlow<Boolean> = _isScanningEncoding.asStateFlow()
+
+    private val _isRewritingTags = MutableStateFlow(false)
+    val isRewritingTags: StateFlow<Boolean> = _isRewritingTags.asStateFlow()
+
+    private val _tagRewriteProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val tagRewriteProgress: StateFlow<Pair<Int, Int>?> = _tagRewriteProgress.asStateFlow()
+
+    private val _tagRewriteSummary = MutableStateFlow<TagRewriteSummary?>(null)
+    val tagRewriteSummary: StateFlow<TagRewriteSummary?> = _tagRewriteSummary.asStateFlow()
+
+    val appliedTagFixCount: StateFlow<Int> = libraryRepository.observeAppliedTagFixes()
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val tagTextReviewPending: StateFlow<Boolean> = settingsRepository.settingsFlow
+        .map { it.tagTextReviewPending }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val id3WriteVersion: StateFlow<Id3WriteVersion> = settingsRepository.settingsFlow
+        .map { it.id3WriteVersion }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Id3WriteVersion.V2_3_UTF16)
+
     private val _ratingFilter = MutableStateFlow(RatingFilter.ALL)
     val ratingFilter: StateFlow<RatingFilter> = _ratingFilter.asStateFlow()
 
@@ -215,7 +246,9 @@ class LibraryViewModel(
             params.sortField == SortField.COMMUNITY_RATING ||
             params.ratingFilter != RatingFilter.ALL ||
             params.communityFilter != CommunityRatingFilter.ALL
-        if (!needsInMemoryRatings) {
+        val needsSpanishTextHandling = params.query.isNotBlank() ||
+            params.sortField in setOf(SortField.TITLE, SortField.ARTIST, SortField.ALBUM)
+        if (!needsInMemoryRatings && !needsSpanishTextHandling) {
             libraryRepository.pagingSongs(params.query, params.sortField, params.sortOrder)
         } else {
             val baseField = if (params.sortField == SortField.RATING || params.sortField == SortField.COMMUNITY_RATING) {
@@ -224,13 +257,19 @@ class LibraryViewModel(
                 params.sortField
             }
             combine(
-                libraryRepository.observeSongsSorted(params.query, baseField, params.sortOrder),
+                libraryRepository.observeSongsSorted("", baseField, params.sortOrder),
                 libraryRepository.observeRatingLookup(),
                 onlineRatingLookup
             ) { list, lookup, onlineLookup ->
+                val textFiltered = applySpanishSearchAndSort(
+                    songs = list,
+                    query = params.query,
+                    sortField = params.sortField,
+                    sortOrder = params.sortOrder
+                )
                 PagingData.from(
                     filterAndSortSongsCombined(
-                        songs = list,
+                        songs = textFiltered,
                         sortField = params.sortField,
                         sortOrder = params.sortOrder,
                         ratingFilter = params.ratingFilter,
@@ -252,35 +291,91 @@ class LibraryViewModel(
     ) { q, f, o, rf, cf ->
         SongQueryParams(q, f, o, rf, cf)
     }.flatMapLatest { params ->
-        val needsInMemoryRatings = params.sortField == SortField.RATING ||
-            params.sortField == SortField.COMMUNITY_RATING ||
-            params.ratingFilter != RatingFilter.ALL ||
-            params.communityFilter != CommunityRatingFilter.ALL
-        if (!needsInMemoryRatings) {
-            libraryRepository.observeSongsSorted(params.query, params.sortField, params.sortOrder)
+        val baseField = if (params.sortField == SortField.RATING || params.sortField == SortField.COMMUNITY_RATING) {
+            SortField.TITLE
         } else {
-            val baseField = if (params.sortField == SortField.RATING || params.sortField == SortField.COMMUNITY_RATING) {
-                SortField.TITLE
-            } else {
-                params.sortField
-            }
-            combine(
-                libraryRepository.observeSongsSorted(params.query, baseField, params.sortOrder),
-                libraryRepository.observeRatingLookup(),
-                onlineRatingLookup
-            ) { list, lookup, onlineLookup ->
-                filterAndSortSongsCombined(
-                    songs = list,
-                    sortField = params.sortField,
-                    sortOrder = params.sortOrder,
-                    ratingFilter = params.ratingFilter,
-                    communityFilter = params.communityFilter,
-                    ratingLookup = lookup,
-                    onlineLookup = onlineLookup
-                )
-            }
+            params.sortField
+        }
+        combine(
+            libraryRepository.observeSongsSorted("", baseField, params.sortOrder),
+            libraryRepository.observeRatingLookup(),
+            onlineRatingLookup
+        ) { list, lookup, onlineLookup ->
+            val textFiltered = applySpanishSearchAndSort(
+                songs = list,
+                query = params.query,
+                sortField = params.sortField,
+                sortOrder = params.sortOrder
+            )
+            filterAndSortSongsCombined(
+                songs = textFiltered,
+                sortField = params.sortField,
+                sortOrder = params.sortOrder,
+                ratingFilter = params.ratingFilter,
+                communityFilter = params.communityFilter,
+                ratingLookup = lookup,
+                onlineLookup = onlineLookup
+            )
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private fun applySpanishSearchAndSort(
+        songs: List<Song>,
+        query: String,
+        sortField: SortField,
+        sortOrder: SortOrder
+    ): List<Song> {
+        val normQuery = TextEncodingFixer.normalizeForSearch(query)
+        val filtered = if (normQuery.isEmpty()) {
+            songs
+        } else {
+            songs.filter { song ->
+                TextEncodingFixer.normalizeForSearch(song.title).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.artist).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.album).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.genre).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.composer).contains(normQuery) ||
+                    song.format.contains(query.trim(), ignoreCase = true)
+            }
+        }
+        val collator = TextEncodingFixer.spanishCollator()
+        return when (sortField) {
+            SortField.TITLE -> if (sortOrder == SortOrder.ASC) {
+                filtered.sortedWith { a, b -> collator.compare(a.title, b.title) }
+            } else {
+                filtered.sortedWith { a, b -> collator.compare(b.title, a.title) }
+            }
+            SortField.ARTIST -> if (sortOrder == SortOrder.ASC) {
+                filtered.sortedWith { a, b ->
+                    val c = collator.compare(a.artist, b.artist)
+                    if (c != 0) c else {
+                        val c2 = collator.compare(a.album, b.album)
+                        if (c2 != 0) c2 else a.trackNumber.compareTo(b.trackNumber)
+                    }
+                }
+            } else {
+                filtered.sortedWith { a, b ->
+                    val c = collator.compare(b.artist, a.artist)
+                    if (c != 0) c else collator.compare(a.album, b.album)
+                }
+            }
+            SortField.ALBUM -> if (sortOrder == SortOrder.ASC) {
+                filtered.sortedWith { a, b ->
+                    val c = collator.compare(a.album, b.album)
+                    if (c != 0) c else {
+                        val d = a.discNumber.compareTo(b.discNumber)
+                        if (d != 0) d else a.trackNumber.compareTo(b.trackNumber)
+                    }
+                }
+            } else {
+                filtered.sortedWith { a, b ->
+                    val c = collator.compare(b.album, a.album)
+                    if (c != 0) c else a.trackNumber.compareTo(b.trackNumber)
+                }
+            }
+            else -> filtered
+        }
+    }
 
     private val _songAlphaIndexRequested = MutableStateFlow(false)
     val songAlphaIndex: StateFlow<AlphaIndexData> = combine(
@@ -312,63 +407,89 @@ class LibraryViewModel(
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingStatsSummary())
 
     val albums: StateFlow<List<AlbumSummary>> = combine(
-        _searchQuery.flatMapLatest { libraryRepository.observeAlbums(it) },
+        libraryRepository.observeAlbums(""),
+        _searchQuery,
         _albumCollectionSort,
         _communityRatingFilter,
         onlineRatingLookup
-    ) { list, sort, filter, onlineLookup ->
-        val filtered = if (filter == CommunityRatingFilter.ALL) list else list.filter { alb ->
-            filter.matches(onlineLookup.forAlbum(alb.albumArtist, alb.albumName))
+    ) { list, query, sort, filter, onlineLookup ->
+        val normQuery = TextEncodingFixer.normalizeForSearch(query)
+        val collator = TextEncodingFixer.spanishCollator()
+        val filtered = list.filter { alb ->
+            val matchesQuery = normQuery.isEmpty() ||
+                TextEncodingFixer.normalizeForSearch(alb.albumName).contains(normQuery) ||
+                TextEncodingFixer.normalizeForSearch(alb.albumArtist).contains(normQuery)
+            val matchesCommunity = filter == CommunityRatingFilter.ALL ||
+                filter.matches(onlineLookup.forAlbum(alb.albumArtist, alb.albumName))
+            matchesQuery && matchesCommunity
         }
         when (sort) {
-            CollectionCommunitySort.NAME -> filtered
-            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith(
-                compareByDescending<AlbumSummary> {
-                    onlineLookup.communityRatingForAlbum(it.albumArtist, it.albumName)
-                }.thenBy { it.albumName.lowercase() }
-            )
-            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith(
-                compareByDescending<AlbumSummary> {
-                    onlineLookup.popularityForAlbum(it.albumArtist, it.albumName)
-                }.thenBy { it.albumName.lowercase() }
-            )
+            CollectionCommunitySort.NAME -> filtered.sortedWith { a, b -> collator.compare(a.albumName, b.albumName) }
+            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.communityRatingForAlbum(b.albumArtist, b.albumName)
+                    .compareTo(onlineLookup.communityRatingForAlbum(a.albumArtist, a.albumName))
+                if (c != 0) c else collator.compare(a.albumName, b.albumName)
+            }
+            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.popularityForAlbum(b.albumArtist, b.albumName)
+                    .compareTo(onlineLookup.popularityForAlbum(a.albumArtist, a.albumName))
+                if (c != 0) c else collator.compare(a.albumName, b.albumName)
+            }
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val artists: StateFlow<List<ArtistSummary>> = combine(
-        _searchQuery.flatMapLatest { libraryRepository.observeArtists(it) },
+        libraryRepository.observeArtists(""),
+        _searchQuery,
         _artistCollectionSort,
         _communityRatingFilter,
         onlineRatingLookup
-    ) { list, sort, filter, onlineLookup ->
-        val filtered = if (filter == CommunityRatingFilter.ALL) list else list.filter { art ->
-            filter.matches(onlineLookup.forArtist(art.artistName))
+    ) { list, query, sort, filter, onlineLookup ->
+        val normQuery = TextEncodingFixer.normalizeForSearch(query)
+        val collator = TextEncodingFixer.spanishCollator()
+        val filtered = list.filter { art ->
+            val matchesQuery = normQuery.isEmpty() ||
+                TextEncodingFixer.normalizeForSearch(art.artistName).contains(normQuery)
+            val matchesCommunity = filter == CommunityRatingFilter.ALL ||
+                filter.matches(onlineLookup.forArtist(art.artistName))
+            matchesQuery && matchesCommunity
         }
         when (sort) {
-            CollectionCommunitySort.NAME -> filtered
-            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith(
-                compareByDescending<ArtistSummary> {
-                    onlineLookup.communityRatingForArtist(it.artistName)
-                }.thenBy { it.artistName.lowercase() }
-            )
-            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith(
-                compareByDescending<ArtistSummary> {
-                    onlineLookup.popularityForArtist(it.artistName)
-                }.thenBy { it.artistName.lowercase() }
-            )
+            CollectionCommunitySort.NAME -> filtered.sortedWith { a, b -> collator.compare(a.artistName, b.artistName) }
+            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.communityRatingForArtist(b.artistName)
+                    .compareTo(onlineLookup.communityRatingForArtist(a.artistName))
+                if (c != 0) c else collator.compare(a.artistName, b.artistName)
+            }
+            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.popularityForArtist(b.artistName)
+                    .compareTo(onlineLookup.popularityForArtist(a.artistName))
+                if (c != 0) c else collator.compare(a.artistName, b.artistName)
+            }
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val genres: StateFlow<List<GenreSummary>> = libraryRepository.observeGenres()
+        .map { list ->
+            val collator = TextEncodingFixer.spanishCollator()
+            list.sortedWith { a, b -> collator.compare(a.genreName, b.genreName) }
+        }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val singles: StateFlow<List<Song>> = _searchQuery
-        .flatMapLatest { libraryRepository.observeSingles(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val singles: StateFlow<List<Song>> = combine(
+        libraryRepository.observeSingles(""),
+        _searchQuery
+    ) { list, query ->
+        applySpanishSearchAndSort(list, query, SortField.TITLE, SortOrder.ASC)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val favorites: StateFlow<List<Song>> = _searchQuery
-        .flatMapLatest { libraryRepository.observeFavorites(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val favorites: StateFlow<List<Song>> = combine(
+        libraryRepository.observeFavorites(""),
+        _searchQuery
+    ) { list, query ->
+        applySpanishSearchAndSort(list, query, SortField.TITLE, SortOrder.ASC)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folders: StateFlow<List<MusicFolder>> = libraryRepository.observeFolders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1287,4 +1408,98 @@ class LibraryViewModel(
             hideSongs(failedSongs)
         }
     }
+
+    // ==========================================
+    // Reparación de acentos / codificación de etiquetas
+    // ==========================================
+
+    fun scanEncodingIssues() {
+        if (_isScanningEncoding.value) return
+        viewModelScope.launch {
+            _isScanningEncoding.value = true
+            try {
+                _encodingIssues.value = toolsAnalyzer.findEncodingIssuesFromDb()
+            } finally {
+                _isScanningEncoding.value = false
+            }
+        }
+    }
+
+    fun applyAppOnlyTagFixes(selectedReports: List<TagTextIssueReport>) {
+        if (selectedReports.isEmpty() || _isRewritingTags.value) return
+        viewModelScope.launch {
+            _isRewritingTags.value = true
+            _tagRewriteProgress.value = 0 to selectedReports.size
+            try {
+                val summary = libraryRepository.applyAppOnlyTagFixes(selectedReports)
+                _tagRewriteSummary.value = summary
+                _statusMessages.tryEmit(
+                    "Reparadas ${summary.repairedCount} canciones solo en la app (puedes deshacer)."
+                )
+                _encodingIssues.value = toolsAnalyzer.findEncodingIssuesFromDb()
+            } finally {
+                _isRewritingTags.value = false
+                _tagRewriteProgress.value = null
+            }
+        }
+    }
+
+    fun undoAppOnlyTagFixes() {
+        if (_isRewritingTags.value) return
+        viewModelScope.launch {
+            val restored = libraryRepository.undoAppOnlyTagFixes()
+            if (restored > 0) {
+                _statusMessages.tryEmit("Se revirtieron los arreglos de texto en $restored canciones.")
+            } else {
+                _statusMessages.tryEmit("No hay arreglos 'solo en la app' para deshacer.")
+            }
+            _encodingIssues.value = toolsAnalyzer.findEncodingIssuesFromDb()
+        }
+    }
+
+    fun rewriteSelectedTagFiles(selectedReports: List<TagTextIssueReport>, createBackup: Boolean) {
+        if (selectedReports.isEmpty() || _isRewritingTags.value) return
+        viewModelScope.launch {
+            _isRewritingTags.value = true
+            _tagRewriteProgress.value = 0 to selectedReports.size
+            try {
+                val summary = libraryRepository.rewriteFixedTagsToFiles(
+                    reports = selectedReports,
+                    createBackup = createBackup
+                ) { cur, total, _ ->
+                    _tagRewriteProgress.value = cur to total
+                }
+                _tagRewriteSummary.value = summary
+                _statusMessages.tryEmit(
+                    "Reescritura lista: ${summary.repairedCount} reparadas, ${summary.unchangedCount} sin cambios, ${summary.failedCount} fallidas."
+                )
+                _encodingIssues.value = toolsAnalyzer.findEncodingIssuesFromDb()
+            } finally {
+                _isRewritingTags.value = false
+                _tagRewriteProgress.value = null
+            }
+        }
+    }
+
+    fun reanalyzeLibraryTagsForEncoding() {
+        if (_isRewritingTags.value) return
+        viewModelScope.launch {
+            _isRewritingTags.value = true
+            _tagRewriteProgress.value = null
+            try {
+                val summary = libraryRepository.reanalyzeLibraryTagsForEncoding { cur, total ->
+                    _tagRewriteProgress.value = cur to total
+                }
+                _tagRewriteSummary.value = summary
+                _statusMessages.tryEmit(
+                    "Reanálisis completado: ${summary.repairedCount} actualizadas, ${summary.unchangedCount} sin cambios."
+                )
+                _encodingIssues.value = toolsAnalyzer.findEncodingIssuesFromDb()
+            } finally {
+                _isRewritingTags.value = false
+                _tagRewriteProgress.value = null
+            }
+        }
+    }
 }
+

@@ -706,7 +706,13 @@ object M4aDiagnostics {
                                         discNumber = (bb.getShort(ps + 2).toInt() and 0xFFFF)
                                     }
                                     else -> if (pl > 0) {
-                                        val txt = String(moovBytes, ps, pl, Charsets.UTF_8).trimEnd('\u0000').trim()
+                                        val dataType = bb.getInt(ip + 8)
+                                        val valueBytes = moovBytes.copyOfRange(ps, ps + pl)
+                                        val txt = when (dataType) {
+                                            2 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 2)
+                                            1 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 3)
+                                            else -> com.example.text.TextEncodingFixer.decodeGenericTagBytes(valueBytes)
+                                        }.trim()
                                         if (txt.isNotEmpty()) {
                                             when (type) {
                                                 "\u00A9nam" -> if (title == null) title = txt
@@ -1063,15 +1069,150 @@ object M4aDiagnostics {
             if (sz < 8 || pos + sz > end) break
             when (t) {
                 "name" -> if (sz > 12) {
-                    name = String(bytes, pos + 12, sz - 12, Charsets.UTF_8).trimEnd('\u0000')
+                    name = com.example.text.TextEncodingFixer.decodeGenericTagBytes(
+                        bytes.copyOfRange(pos + 12, pos + sz)
+                    ).trim()
                 }
                 "data" -> if (sz > 16) {
-                    value = String(bytes, pos + 16, sz - 16, Charsets.UTF_8).trimEnd('\u0000')
+                    val dataType = bb.getInt(pos + 8)
+                    val valueBytes = bytes.copyOfRange(pos + 16, pos + sz)
+                    value = when (dataType) {
+                        2 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 2)
+                        1 -> com.example.text.TextEncodingFixer.decodeTagBytes(valueBytes, declaredEncoding = 3)
+                        else -> com.example.text.TextEncodingFixer.decodeGenericTagBytes(valueBytes)
+                    }.trim()
                 }
             }
             pos += sz
         }
         return if (!name.isNullOrBlank() && !value.isNullOrBlank()) name to value else null
+    }
+
+    /**
+     * Extrae diagnósticos reales (dataType, codificación detectada y bytes hex) de los átomos MP4/M4A.
+     */
+    fun inspectAtomDiagnostics(context: Context, uri: Uri): List<com.example.model.TagFieldDiagnostic> {
+        val out = mutableListOf<com.example.model.TagFieldDiagnostic>()
+        val moovBytes = runCatching {
+            val fileReader: RandomReader? = if (uri.scheme.equals("file", ignoreCase = true)) {
+                uri.path?.let { File(it) }?.takeIf { it.exists() && it.canRead() }?.let { f ->
+                    FileInputStream(f).channel.use { ch ->
+                        extractMoovBytes(FileChannelReader(ch, ch.size()))
+                    }?.let { ByteArrayReader(it) }
+                }
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                        extractMoovBytes(FileChannelReader(ch, ch.size()))
+                    }?.let { ByteArrayReader(it) }
+                }
+            }
+            if (fileReader != null) {
+                fileReader.readAt(0L, fileReader.totalSize.toInt())
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    extractMoovBytes(ByteArrayReader(stream.readBytes()))
+                }
+            }
+        }.getOrNull() ?: return out
+
+        val bb = ByteBuffer.wrap(moovBytes).order(ByteOrder.BIG_ENDIAN)
+        val labels = mapOf(
+            "\u00A9nam" to "Título (©nam)",
+            "\u00A9ART" to "Artista (©ART)",
+            "\u00A9alb" to "Álbum (©alb)",
+            "aART" to "Artista álbum (aART)",
+            "\u00A9gen" to "Género (©gen)",
+            "\u00A9wrt" to "Compositor (©wrt)",
+            "\u00A9cmt" to "Comentario (©cmt)"
+        )
+
+        fun walk(start: Int, end: Int) {
+            var p = start
+            while (p + 8 <= end) {
+                val sz32 = bb.getInt(p).toLong() and 0xFFFFFFFFL
+                val type = String(moovBytes, p + 4, 4, Charsets.ISO_8859_1)
+                val headerLen = if (sz32 == 1L && p + 16 <= end) 16 else 8
+                val size = when {
+                    sz32 == 0L -> (end - p).toLong()
+                    sz32 == 1L && p + 16 <= end -> bb.getLong(p + 8)
+                    else -> sz32
+                }
+                if (size < headerLen || p + size > end) break
+                val payloadStart = p + headerLen
+                val atomEnd = (p + size).toInt()
+                when (type) {
+                    "moov", "udta", "ilst" -> walk(payloadStart, atomEnd)
+                    "meta" -> if (payloadStart + 4 <= atomEnd) walk(payloadStart + 4, atomEnd)
+                    in labels.keys -> {
+                        var ip = payloadStart
+                        while (ip + 16 <= atomEnd) {
+                            val dsz = bb.getInt(ip)
+                            val dt = String(moovBytes, ip + 4, 4, Charsets.ISO_8859_1)
+                            if (dsz < 16 || ip + dsz > atomEnd) break
+                            if (dt == "data") {
+                                val dataType = bb.getInt(ip + 8)
+                                val pl = dsz - 16
+                                if (pl > 0) {
+                                    val valueBytes = moovBytes.copyOfRange(ip + 16, ip + 16 + pl)
+                                    val res = when (dataType) {
+                                        2 -> com.example.text.TextEncodingFixer.decodeTagBytesDetailed(valueBytes, declaredEncoding = 2)
+                                        1 -> com.example.text.TextEncodingFixer.decodeTagBytesDetailed(valueBytes, declaredEncoding = 3)
+                                        else -> com.example.text.TextEncodingFixer.decodeGenericTagBytesDetailed(valueBytes)
+                                    }
+                                    val declared = when (dataType) {
+                                        1 -> "MP4 type 1 (UTF-8)"
+                                        2 -> "MP4 type 2 (UTF-16BE)"
+                                        else -> "MP4 type $dataType"
+                                    }
+                                    out += com.example.model.TagFieldDiagnostic(
+                                        fieldLabel = labels[type] ?: type,
+                                        sourceTag = "MP4",
+                                        declaredEncoding = declared,
+                                        detectedEncoding = res.detectedEncoding,
+                                        rawHex = res.rawHex,
+                                        decodedValue = res.text,
+                                        hasWarning = res.wasMojibakeRepaired || res.hasUnrecoverableReplacement
+                                    )
+                                }
+                                break
+                            }
+                            ip += dsz
+                        }
+                    }
+                }
+                p = atomEnd
+            }
+        }
+        walk(0, moovBytes.size)
+        return out
+    }
+
+    private fun extractMoovBytes(reader: RandomReader): ByteArray? {
+        val totalLen = reader.totalSize
+        var pos = 0L
+        while (pos + 8L <= totalLen) {
+            val hdr = reader.readAt(pos, 8) ?: break
+            val bb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
+            val size32 = bb.getInt(0).toLong() and 0xFFFFFFFFL
+            val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
+            var headerLen = 8L
+            val actualSize = when (size32) {
+                0L -> totalLen - pos
+                1L -> {
+                    val extHdr = reader.readAt(pos + 8L, 8) ?: break
+                    headerLen = 16L
+                    ByteBuffer.wrap(extHdr).order(ByteOrder.BIG_ENDIAN).getLong()
+                }
+                else -> size32
+            }
+            if (actualSize < headerLen || pos + actualSize > totalLen) break
+            if (type == "moov" && actualSize <= MAX_MOOV_BYTES) {
+                return reader.readAt(pos, actualSize.toInt())
+            }
+            pos += actualSize
+        }
+        return null
     }
 
     private fun parseReplayGainDb(raw: String): Float? {

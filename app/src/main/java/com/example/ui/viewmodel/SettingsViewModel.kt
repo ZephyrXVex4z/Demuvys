@@ -1119,6 +1119,18 @@ class SettingsViewModel(
         }
     }
 
+    fun setTextFallbackEncoding(encoding: com.example.text.TextFallbackEncoding) {
+        viewModelScope.launch {
+            settingsRepository.setTextFallbackEncoding(encoding)
+        }
+    }
+
+    fun setId3WriteVersion(version: com.example.text.Id3WriteVersion) {
+        viewModelScope.launch {
+            settingsRepository.setId3WriteVersion(version)
+        }
+    }
+
     fun clearArtworkCache() {
         viewModelScope.launch {
             AudioArtworkFetcher.clearAllArtworkCache(context)

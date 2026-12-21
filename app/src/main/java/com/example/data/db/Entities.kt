@@ -1359,3 +1359,26 @@ data class OnlineRatingCacheEntity(
     }
 }
 
+/**
+ * Registro persistente de reparaciones de acentos/codificación aplicadas "solo en la app".
+ * Permite conservar el texto reparado tras reescaneos y deshacer cada cambio de forma segura.
+ */
+@Entity(
+    tableName = "tag_text_fixes",
+    indices = [
+        Index(value = ["songId", "fieldName"], unique = true),
+        Index(value = ["isApplied"]),
+        Index(value = ["fixedAtMs"])
+    ]
+)
+data class TagTextFixEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val songId: Long,
+    val fieldName: String,
+    val originalValue: String,
+    val fixedValue: String,
+    val fixedAtMs: Long = System.currentTimeMillis(),
+    val isApplied: Boolean = true
+)
+
+

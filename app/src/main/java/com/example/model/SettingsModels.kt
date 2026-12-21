@@ -980,7 +980,10 @@ data class UserSettings(
     val showLicenseOnFirstLaunch: Boolean = false,
     val hasAcceptedLicense: Boolean = false,
     val artworkMemoryCacheMode: ArtworkMemoryCacheMode = ArtworkMemoryCacheMode.NORMAL,
-    val artworkDiskCacheMb: Int = 100
+    val artworkDiskCacheMb: Int = 100,
+    val textFallbackEncoding: com.example.text.TextFallbackEncoding = com.example.text.TextFallbackEncoding.AUTO,
+    val id3WriteVersion: com.example.text.Id3WriteVersion = com.example.text.Id3WriteVersion.V2_3_UTF16,
+    val tagTextReviewPending: Boolean = true
 ) {
     fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
         LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)

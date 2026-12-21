@@ -991,3 +991,34 @@ interface PlaylistTransitionDao {
         }
     }
 }
+
+@Dao
+interface TagTextFixDao {
+    @Query("SELECT * FROM tag_text_fixes ORDER BY fixedAtMs DESC")
+    fun observeAll(): Flow<List<TagTextFixEntity>>
+
+    @Query("SELECT * FROM tag_text_fixes WHERE isApplied = 1 ORDER BY fixedAtMs DESC")
+    fun observeApplied(): Flow<List<TagTextFixEntity>>
+
+    @Query("SELECT * FROM tag_text_fixes ORDER BY fixedAtMs DESC")
+    suspend fun getAllSnapshot(): List<TagTextFixEntity>
+
+    @Query("SELECT * FROM tag_text_fixes WHERE isApplied = 1")
+    suspend fun getAppliedSnapshot(): List<TagTextFixEntity>
+
+    @Query("SELECT * FROM tag_text_fixes WHERE songId = :songId")
+    suspend fun getForSong(songId: Long): List<TagTextFixEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<TagTextFixEntity>)
+
+    @Query("DELETE FROM tag_text_fixes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM tag_text_fixes WHERE songId = :songId")
+    suspend fun deleteForSong(songId: Long)
+
+    @Query("DELETE FROM tag_text_fixes")
+    suspend fun deleteAll()
+}
+

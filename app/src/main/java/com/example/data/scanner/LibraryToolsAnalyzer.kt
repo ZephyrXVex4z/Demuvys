@@ -186,6 +186,40 @@ class LibraryToolsAnalyzer(
         return reports.sortedByDescending { it.missingFields.size }
     }
 
+    /**
+     * Escanea los metadatos de texto de la biblioteca buscando mojibake recuperable,
+     * caracteres  (U+FFFD) o signos '?' sospechosos dentro de palabras.
+     */
+    fun findEncodingIssues(songsInput: List<Song>): List<com.example.model.TagTextIssueReport> {
+        val reports = mutableListOf<com.example.model.TagTextIssueReport>()
+        for (song in songsInput) {
+            val fields = listOf(
+                Triple("title", "Título", song.title),
+                Triple("artist", "Artista", song.artist),
+                Triple("album", "Álbum", song.album),
+                Triple("albumArtist", "Artista del álbum", song.albumArtist),
+                Triple("genre", "Género", song.genre),
+                Triple("composer", "Compositor", song.composer)
+            )
+            val issues = fields.mapNotNull { (key, label, value) ->
+                com.example.text.TextEncodingFixer.analyzeFieldIssue(key, label, value)
+            }
+            if (issues.isNotEmpty()) {
+                reports += com.example.model.TagTextIssueReport(song = song, issues = issues)
+            }
+        }
+        return reports.sortedWith(
+            compareByDescending<com.example.model.TagTextIssueReport> { it.hasRecoverable }
+                .thenBy { com.example.text.TextEncodingFixer.normalizeForSearch(it.song.title) }
+        )
+    }
+
+    suspend fun findEncodingIssuesFromDb(): List<com.example.model.TagTextIssueReport> =
+        withContext(Dispatchers.IO) {
+            val songs = songDao.getAllSongsSnapshot().map { it.toDomain() }
+            findEncodingIssues(songs)
+        }
+
     fun analyzeQualityDistribution(songs: List<Song>): QualityDistributionReport {
         val total = songs.size
         if (total == 0) return QualityDistributionReport()

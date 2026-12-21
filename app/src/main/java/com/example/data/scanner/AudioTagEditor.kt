@@ -17,6 +17,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import com.example.text.Id3WriteVersion
 import kotlin.math.abs
 
 sealed class CoverArtUpdate {
@@ -90,7 +91,8 @@ class AudioTagEditor(private val context: Context) {
         format: String,
         edit: AudioMetadataEdit,
         folderUri: String? = null,
-        createBackup: Boolean = edit.createBackup
+        createBackup: Boolean = edit.createBackup,
+        id3WriteVersion: Id3WriteVersion = Id3WriteVersion.V2_3_UTF16
     ): TagEditOutcome = withContext(Dispatchers.IO) {
         if (!isEditableFormat(format, fileName)) {
             return@withContext TagEditOutcome(
@@ -116,7 +118,7 @@ class AudioTagEditor(private val context: Context) {
             val ext = detectFormat(inputTmp, fileName, format)
             val transformed = when (ext) {
                 "FLAC" -> editFlacFile(inputTmp, outputTmp, edit)
-                "MP3" -> editMp3File(inputTmp, outputTmp, edit)
+                "MP3" -> editMp3File(inputTmp, outputTmp, edit, id3WriteVersion)
                 "M4A" -> editMp4File(inputTmp, outputTmp, edit)
                 else -> false
             }
@@ -144,6 +146,22 @@ class AudioTagEditor(private val context: Context) {
                         message = "Validación M4A fallida; archivo original intacto: ${validation.error ?: "estructura inválida"}."
                     )
                 }
+            }
+
+            // Validar el archivo reescrito antes de reemplazar el original
+            val postValidation = AudioHeaderParser.validateAudioFile(
+                context = context,
+                uri = Uri.fromFile(outputTmp),
+                fileName = fileName,
+                sizeBytes = outputTmp.length()
+            )
+            if (postValidation != null) {
+                return@withContext TagEditOutcome(
+                    fileUpdated = false,
+                    formatSupported = true,
+                    validationFailed = true,
+                    message = "Validación posterior fallida; archivo original intacto (${postValidation.second})."
+                )
             }
 
             val backupPath = if (createBackup) {
@@ -619,7 +637,7 @@ class AudioTagEditor(private val context: Context) {
             if (len < 0 || len > bb.remaining()) break
             val bytes = ByteArray(len)
             bb.get(bytes)
-            val entry = String(bytes, Charsets.UTF_8)
+            val entry = com.example.text.TextEncodingFixer.decodeGenericTagBytes(bytes)
             val eqIdx = entry.indexOf('=')
             if (eqIdx > 0) {
                 val key = entry.substring(0, eqIdx).uppercase()
@@ -664,10 +682,16 @@ class AudioTagEditor(private val context: Context) {
     }
 
     // =========================================================================
-    // 2. MP3 (ID3v2.3)
+    // 2. MP3 (ID3v2.3 UTF-16LE o ID3v2.4 UTF-8)
     // =========================================================================
 
-    fun editMp3File(inputFile: File, outputFile: File, edit: AudioMetadataEdit): Boolean {
+    fun editMp3File(
+        inputFile: File,
+        outputFile: File,
+        edit: AudioMetadataEdit,
+        id3WriteVersion: Id3WriteVersion = Id3WriteVersion.V2_3_UTF16
+    ): Boolean {
+        val writeV24 = id3WriteVersion == Id3WriteVersion.V2_4_UTF8
         val managedFrameIds = setOf("TIT2", "TPE1", "TALB", "TPE2", "TCON", "TCOM", "TRCK", "TPOS", "TYER", "TDRC")
         data class Id3Frame(val id: String, val flags: ByteArray, val data: ByteArray)
 
@@ -717,15 +741,32 @@ class AudioTagEditor(private val context: Context) {
             }
 
             val framesOut = ByteArrayOutputStream()
+            fun writeFrame(id: String, flags: ByteArray, payload: ByteArray) {
+                if (writeV24) {
+                    writeId3v24Frame(framesOut, id, flags, payload)
+                } else {
+                    writeId3v23Frame(framesOut, id, flags, payload)
+                }
+            }
+
             fun writeTextFrame(id: String, value: String) {
                 if (value.isBlank()) return
-                val utf16 = value.toByteArray(Charsets.UTF_16LE)
-                val payload = ByteArray(3 + utf16.size)
-                payload[0] = 0x01 // UTF-16 con BOM
-                payload[1] = 0xFF.toByte()
-                payload[2] = 0xFE.toByte()
-                System.arraycopy(utf16, 0, payload, 3, utf16.size)
-                writeId3v23Frame(framesOut, id, byteArrayOf(0, 0), payload)
+                val payload = if (writeV24) {
+                    val utf8 = value.toByteArray(Charsets.UTF_8)
+                    ByteArray(1 + utf8.size).apply {
+                        this[0] = 0x03 // UTF-8 sin BOM (ID3v2.4)
+                        System.arraycopy(utf8, 0, this, 1, utf8.size)
+                    }
+                } else {
+                    val utf16 = value.toByteArray(Charsets.UTF_16LE)
+                    ByteArray(3 + utf16.size).apply {
+                        this[0] = 0x01 // UTF-16 con BOM (ID3v2.3)
+                        this[1] = 0xFF.toByte()
+                        this[2] = 0xFE.toByte()
+                        System.arraycopy(utf16, 0, this, 3, utf16.size)
+                    }
+                }
+                writeFrame(id, byteArrayOf(0, 0), payload)
             }
 
             writeTextFrame("TIT2", edit.title)
@@ -736,10 +777,12 @@ class AudioTagEditor(private val context: Context) {
             writeTextFrame("TCOM", edit.composer)
             if (edit.trackNumber > 0) writeTextFrame("TRCK", edit.trackNumber.toString())
             if (edit.discNumber > 0) writeTextFrame("TPOS", edit.discNumber.toString())
-            if (edit.year > 0) writeTextFrame("TYER", edit.year.toString())
+            if (edit.year > 0) {
+                writeTextFrame(if (writeV24) "TDRC" else "TYER", edit.year.toString())
+            }
 
             preservedFrames.forEach { frame ->
-                writeId3v23Frame(framesOut, frame.id, frame.flags, frame.data)
+                writeFrame(frame.id, frame.flags, frame.data)
             }
 
             if (edit.coverArt is CoverArtUpdate.Replace) {
@@ -751,12 +794,13 @@ class AudioTagEditor(private val context: Context) {
                 apic.write(0x03) // Front cover
                 apic.write(0x00) // empty description
                 apic.write(edit.coverArt.bytes)
-                writeId3v23Frame(framesOut, "APIC", byteArrayOf(0, 0), apic.toByteArray())
+                writeFrame("APIC", byteArrayOf(0, 0), apic.toByteArray())
             }
 
             val allFramesBytes = framesOut.toByteArray()
+            val versionMajor: Byte = if (writeV24) 4 else 3
             FileOutputStream(outputFile).use { out ->
-                out.write(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0))
+                out.write(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), versionMajor, 0, 0))
                 out.write(encodeSynchsafe(allFramesBytes.size))
                 out.write(allFramesBytes)
 
@@ -776,6 +820,13 @@ class AudioTagEditor(private val context: Context) {
     private fun writeId3v23Frame(out: ByteArrayOutputStream, id: String, flags: ByteArray, payload: ByteArray) {
         out.write(id.toByteArray(Charsets.ISO_8859_1), 0, 4)
         writeIntBE(out, payload.size)
+        out.write(flags, 0, 2)
+        out.write(payload)
+    }
+
+    private fun writeId3v24Frame(out: ByteArrayOutputStream, id: String, flags: ByteArray, payload: ByteArray) {
+        out.write(id.toByteArray(Charsets.ISO_8859_1), 0, 4)
+        out.write(encodeSynchsafe(payload.size))
         out.write(flags, 0, 2)
         out.write(payload)
     }

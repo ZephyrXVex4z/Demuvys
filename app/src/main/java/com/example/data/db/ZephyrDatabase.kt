@@ -35,9 +35,10 @@ import com.example.model.DefaultSmartPlaylists
         FontVariantEntity::class,
         SongRatingEntity::class,
         OnlineRatingCacheEntity::class,
-        PlaylistTransitionEntity::class
+        PlaylistTransitionEntity::class,
+        TagTextFixEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -57,6 +58,7 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun songRatingDao(): SongRatingDao
     abstract fun onlineRatingCacheDao(): OnlineRatingCacheDao
     abstract fun playlistTransitionDao(): PlaylistTransitionDao
+    abstract fun tagTextFixDao(): TagTextFixDao
 
     companion object {
         /**
@@ -667,6 +669,32 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración segura de v17 a v18:
+         * - Crea tabla `tag_text_fixes` para recordar reparaciones de acentos "solo en la app"
+         *   tras reescaneos y permitir deshacerlas.
+         */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tag_text_fixes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `songId` INTEGER NOT NULL,
+                        `fieldName` TEXT NOT NULL,
+                        `originalValue` TEXT NOT NULL,
+                        `fixedValue` TEXT NOT NULL,
+                        `fixedAtMs` INTEGER NOT NULL,
+                        `isApplied` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tag_text_fixes_songId_fieldName` ON `tag_text_fixes` (`songId`, `fieldName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tag_text_fixes_isApplied` ON `tag_text_fixes` (`isApplied`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tag_text_fixes_fixedAtMs` ON `tag_text_fixes` (`fixedAtMs`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -689,7 +717,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
-                    MIGRATION_16_17
+                    MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
                 .build()
         }

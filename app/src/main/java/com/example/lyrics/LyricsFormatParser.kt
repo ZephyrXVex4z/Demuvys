@@ -656,14 +656,8 @@ object LyricsFormatParser {
         return merged
     }
 
-    private fun decodeBytesToString(bytes: ByteArray): String {
-        val charset: Charset = when {
-            bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xFE -> Charsets.UTF_16LE
-            bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFE && (bytes[1].toInt() and 0xFF) == 0xFF -> Charsets.UTF_16BE
-            else -> Charsets.UTF_8
-        }
-        return stripBom(String(bytes, charset))
-    }
+    private fun decodeBytesToString(bytes: ByteArray): String =
+        com.example.text.TextEncodingFixer.decodeTextFileBytes(bytes)
 
     private fun stripBom(text: String): String =
         if (text.isNotEmpty() && text[0] == '\uFEFF') text.substring(1) else text

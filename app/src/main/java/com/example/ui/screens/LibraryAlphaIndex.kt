@@ -19,20 +19,15 @@ data class AlphaIndexData(
 
 fun initialLetterFor(text: String): String {
     val ch = text.trim().firstOrNull()?.uppercaseChar() ?: return "#"
-    val normalized = when (ch) {
-        'Á', 'À', 'Ä', 'Â' -> 'A'
-        'É', 'È', 'Ë', 'Ê' -> 'E'
-        'Í', 'Ì', 'Ï', 'Î' -> 'I'
-        'Ó', 'Ò', 'Ö', 'Ô' -> 'O'
-        'Ú', 'Ù', 'Ü', 'Û' -> 'U'
-        else -> ch
-    }
+    if (ch == 'Ñ') return "Ñ"
+    val normalized = com.example.text.TextEncodingFixer.normalizeForSearch(ch.toString())
+        .firstOrNull()?.uppercaseChar() ?: ch
     return if (normalized in 'A'..'Z') normalized.toString() else "#"
 }
 
 fun buildAlphaIndexData(names: List<String>): AlphaIndexData {
     if (names.isEmpty()) return AlphaIndexData()
-    val map = LinkedHashMap<String, Int>(28)
+    val map = LinkedHashMap<String, Int>(29)
     for (i in names.indices) {
         val letter = initialLetterFor(names[i])
         if (!map.containsKey(letter)) {
@@ -44,7 +39,11 @@ fun buildAlphaIndexData(names: List<String>): AlphaIndexData {
             a == b -> 0
             a == "#" -> 1
             b == "#" -> -1
-            else -> a.compareTo(b)
+            a == "Ñ" && b == "N" -> 1
+            a == "N" && b == "Ñ" -> -1
+            a == "Ñ" -> if (b <= "N") 1 else -1
+            b == "Ñ" -> if (a <= "N") -1 else 1
+            else -> com.example.text.TextEncodingFixer.spanishCollator().compare(a, b)
         }
     }
     return AlphaIndexData(letters = orderedLetters, offsets = map)

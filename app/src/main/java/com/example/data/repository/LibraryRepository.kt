@@ -37,7 +37,13 @@ import com.example.data.db.SongEntity
 import com.example.data.db.SongQueryBuilder
 import com.example.data.db.SongRatingDao
 import com.example.data.db.SongRatingEntity
+import com.example.data.db.TagTextFixDao
+import com.example.data.db.TagTextFixEntity
 import com.example.data.db.ZephyrDatabase
+import com.example.model.TagRewriteSummary
+import com.example.model.TagTextIssueReport
+import com.example.text.Id3WriteVersion
+import com.example.text.TextEncodingFixer
 import com.example.model.ScrobbleEntry
 import com.example.model.ScrobblerLogFormatter
 import com.example.data.scanner.AudioHeaderParser
@@ -181,7 +187,8 @@ class LibraryRepository(
     private val pendingLyricsDao: PendingLyricsDao? = null,
     private val songRatingDao: SongRatingDao? = null,
     private val playlistTransitionDao: PlaylistTransitionDao? = null,
-    private val uiMemoryStore: UiMemoryStore? = null
+    private val uiMemoryStore: UiMemoryStore? = null,
+    private val tagTextFixDao: TagTextFixDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -508,13 +515,15 @@ class LibraryRepository(
             year = safeYear
         )
 
+        val id3Version = settingsRepository?.getCurrentSettings()?.id3WriteVersion ?: Id3WriteVersion.V2_3_UTF16
         val outcome = tagEditor.writeTagsToUri(
             uri = Uri.parse(song.uri),
             fileName = song.fileName,
             format = song.format,
             edit = normalizedEdit,
             folderUri = song.folderUri,
-            createBackup = normalizedEdit.createBackup
+            createBackup = normalizedEdit.createBackup,
+            id3WriteVersion = id3Version
         )
 
         if (outcome.validationFailed) {
@@ -618,8 +627,27 @@ class LibraryRepository(
     }
 
     suspend fun searchSongs(query: String, limit: Int = 100): List<Song> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) songDao.getAllSongsSnapshot().take(limit).map { it.toDomain() }
-        else songDao.searchSongs(query.trim(), limit).map { it.toDomain() }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext songDao.getAllSongsSnapshot().take(limit).map { it.toDomain() }
+        }
+        val normQuery = TextEncodingFixer.normalizeForSearch(trimmed)
+        if (normQuery.isEmpty()) return@withContext emptyList()
+        val collator = TextEncodingFixer.spanishCollator()
+        songDao.getAllSongsSnapshot()
+            .asSequence()
+            .map { it.toDomain() }
+            .filter { song ->
+                TextEncodingFixer.normalizeForSearch(song.title).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.artist).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.album).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.genre).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.composer).contains(normQuery) ||
+                    song.format.contains(trimmed, ignoreCase = true)
+            }
+            .sortedWith { a, b -> collator.compare(a.title, b.title) }
+            .take(limit)
+            .toList()
     }
 
     suspend fun resolveSongsByUris(uris: List<String>): List<Song> = withContext(Dispatchers.IO) {
@@ -1408,7 +1436,8 @@ class LibraryRepository(
         if (lrcUriStr.isBlank()) return null
         return runCatching {
             context.contentResolver.openInputStream(Uri.parse(lrcUriStr))?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+                val rawBytes = stream.readBytes()
+                com.example.text.TextEncodingFixer.decodeTextFileBytes(rawBytes)
             }
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
@@ -1974,7 +2003,7 @@ class LibraryRepository(
                 ?: error("Permiso SAF insuficiente para crear $lrcFileName en la carpeta.")
 
             context.contentResolver.openOutputStream(lrcDoc.uri, "wt")?.use { out ->
-                out.write(rawLrc.toByteArray(Charsets.UTF_8))
+                out.write(TextEncodingFixer.encodeUtf8NoBom(rawLrc))
                 out.flush()
             } ?: error("No se pudo escribir $lrcFileName.")
 
@@ -2178,4 +2207,393 @@ class LibraryRepository(
         }
         root.toString(2)
     }
+
+    // ==========================================
+    // Reparación de acentos / codificación de etiquetas
+    // ==========================================
+
+    fun observeAppliedTagFixes(): Flow<List<TagTextFixEntity>> =
+        tagTextFixDao?.observeApplied() ?: flowOf(emptyList())
+
+    suspend fun getAppliedTagFixesSnapshot(): List<TagTextFixEntity> = withContext(Dispatchers.IO) {
+        tagTextFixDao?.getAppliedSnapshot().orEmpty()
+    }
+
+    /**
+     * Aplica reparaciones recuperables únicamente en Room y las registra en `tag_text_fixes`
+     * para que no se reviertan en reescaneos y puedan deshacerse.
+     */
+    suspend fun applyAppOnlyTagFixes(reports: List<TagTextIssueReport>): TagRewriteSummary =
+        withContext(Dispatchers.IO) {
+            if (reports.isEmpty()) return@withContext TagRewriteSummary()
+            var repaired = 0
+            var unchanged = 0
+            var failed = 0
+            val details = mutableListOf<String>()
+            val fixEntities = mutableListOf<TagTextFixEntity>()
+            val now = System.currentTimeMillis()
+
+            for (report in reports) {
+                val song = songDao.getSongById(report.song.id)?.toDomain() ?: report.song
+                val recoverable = report.issues.filter { it.isRecoverable && it.before != it.after }
+                if (recoverable.isEmpty()) {
+                    unchanged++
+                    continue
+                }
+                var title = song.title
+                var artist = song.artist
+                var album = song.album
+                var albumArtist = song.albumArtist
+                var genre = song.genre
+                var composer = song.composer
+
+                recoverable.forEach { issue ->
+                    when (issue.fieldKey) {
+                        "title" -> title = issue.after
+                        "artist" -> artist = issue.after
+                        "album" -> album = issue.after
+                        "albumArtist" -> albumArtist = issue.after
+                        "genre" -> genre = issue.after
+                        "composer" -> composer = issue.after
+                    }
+                    fixEntities += TagTextFixEntity(
+                        songId = song.id,
+                        fieldName = issue.fieldKey,
+                        originalValue = issue.before,
+                        fixedValue = issue.after,
+                        fixedAtMs = now,
+                        isApplied = true
+                    )
+                }
+
+                runCatching {
+                    songDao.updateSongMetadata(
+                        songId = song.id,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        albumArtist = albumArtist,
+                        genre = genre,
+                        composer = composer,
+                        trackNumber = song.trackNumber,
+                        discNumber = song.discNumber,
+                        year = song.year,
+                        modifiedAt = song.dateModified
+                    )
+                    repaired++
+                }.onFailure { err ->
+                    failed++
+                    details += "${song.fileName}: ${err.message ?: "error al guardar"}"
+                }
+            }
+
+            if (fixEntities.isNotEmpty()) {
+                tagTextFixDao?.upsertAll(fixEntities)
+            }
+            TagRewriteSummary(
+                repairedCount = repaired,
+                unchangedCount = unchanged,
+                failedCount = failed,
+                details = details
+            )
+        }
+
+    /**
+     * Revierte reparaciones aplicadas "solo en la app" restaurando los valores originales.
+     */
+    suspend fun undoAppOnlyTagFixes(songId: Long? = null): Int = withContext(Dispatchers.IO) {
+        val dao = tagTextFixDao ?: return@withContext 0
+        val entries = if (songId != null) {
+            dao.getForSong(songId).filter { it.isApplied }
+        } else {
+            dao.getAppliedSnapshot()
+        }
+        if (entries.isEmpty()) return@withContext 0
+
+        var restoredSongs = 0
+        entries.groupBy { it.songId }.forEach { (sid, fixes) ->
+            val entity = songDao.getSongById(sid) ?: return@forEach
+            var title = entity.title
+            var artist = entity.artist
+            var album = entity.album
+            var albumArtist = entity.albumArtist
+            var genre = entity.genre
+            var composer = entity.composer
+            fixes.forEach { fix ->
+                when (fix.fieldName) {
+                    "title" -> title = fix.originalValue
+                    "artist" -> artist = fix.originalValue
+                    "album" -> album = fix.originalValue
+                    "albumArtist" -> albumArtist = fix.originalValue
+                    "genre" -> genre = fix.originalValue
+                    "composer" -> composer = fix.originalValue
+                }
+            }
+            songDao.updateSongMetadata(
+                songId = entity.id,
+                title = title,
+                artist = artist,
+                album = album,
+                albumArtist = albumArtist,
+                genre = genre,
+                composer = composer,
+                trackNumber = entity.trackNumber,
+                discNumber = entity.discNumber,
+                year = entity.year,
+                modifiedAt = entity.dateModified
+            )
+            restoredSongs++
+        }
+
+        if (songId != null) {
+            dao.deleteForSong(songId)
+        } else {
+            dao.deleteAll()
+        }
+        restoredSongs
+    }
+
+    /**
+     * Reaplica reparaciones guardadas en `tag_text_fixes` para garantizar que ningún reescaneo las revierta.
+     */
+    suspend fun reapplySavedTagFixes(): Int = withContext(Dispatchers.IO) {
+        val fixes = tagTextFixDao?.getAppliedSnapshot().orEmpty()
+        if (fixes.isEmpty()) return@withContext 0
+        var count = 0
+        fixes.groupBy { it.songId }.forEach { (sid, songFixes) ->
+            val entity = songDao.getSongById(sid) ?: return@forEach
+            var title = entity.title
+            var artist = entity.artist
+            var album = entity.album
+            var albumArtist = entity.albumArtist
+            var genre = entity.genre
+            var composer = entity.composer
+            var changed = false
+            songFixes.forEach { fix ->
+                when (fix.fieldName) {
+                    "title" -> if (title != fix.fixedValue) { title = fix.fixedValue; changed = true }
+                    "artist" -> if (artist != fix.fixedValue) { artist = fix.fixedValue; changed = true }
+                    "album" -> if (album != fix.fixedValue) { album = fix.fixedValue; changed = true }
+                    "albumArtist" -> if (albumArtist != fix.fixedValue) { albumArtist = fix.fixedValue; changed = true }
+                    "genre" -> if (genre != fix.fixedValue) { genre = fix.fixedValue; changed = true }
+                    "composer" -> if (composer != fix.fixedValue) { composer = fix.fixedValue; changed = true }
+                }
+            }
+            if (changed) {
+                songDao.updateSongMetadata(
+                    songId = entity.id,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    albumArtist = albumArtist,
+                    genre = genre,
+                    composer = composer,
+                    trackNumber = entity.trackNumber,
+                    discNumber = entity.discNumber,
+                    year = entity.year,
+                    modifiedAt = entity.dateModified
+                )
+                count++
+            }
+        }
+        count
+    }
+
+    /**
+     * Reescribe físicamente en archivo las etiquetas reparadas de las canciones seleccionadas,
+     * usando la versión ID3 configurada (ID3v2.3 UTF-16 o ID3v2.4 UTF-8), validación previa
+     * y respaldo `.bak` opcional.
+     */
+    suspend fun rewriteFixedTagsToFiles(
+        reports: List<TagTextIssueReport>,
+        createBackup: Boolean,
+        onProgress: ((current: Int, total: Int, title: String) -> Unit)? = null
+    ): TagRewriteSummary = withContext(Dispatchers.IO) {
+        if (reports.isEmpty()) return@withContext TagRewriteSummary()
+        val id3Version = settingsRepository?.getCurrentSettings()?.id3WriteVersion ?: Id3WriteVersion.V2_3_UTF16
+        var repaired = 0
+        var unchanged = 0
+        var failed = 0
+        val details = mutableListOf<String>()
+
+        reports.forEachIndexed { idx, report ->
+            val song = songDao.getSongById(report.song.id)?.toDomain() ?: report.song
+            onProgress?.invoke(idx + 1, reports.size, song.title)
+            val recoverable = report.issues.filter { it.isRecoverable && it.before != it.after }
+            if (recoverable.isEmpty()) {
+                unchanged++
+                return@forEachIndexed
+            }
+
+            var title = song.title
+            var artist = song.artist
+            var album = song.album
+            var albumArtist = song.albumArtist
+            var genre = song.genre
+            var composer = song.composer
+            recoverable.forEach { issue ->
+                when (issue.fieldKey) {
+                    "title" -> title = issue.after
+                    "artist" -> artist = issue.after
+                    "album" -> album = issue.after
+                    "albumArtist" -> albumArtist = issue.after
+                    "genre" -> genre = issue.after
+                    "composer" -> composer = issue.after
+                }
+            }
+
+            val edit = AudioMetadataEdit(
+                title = title,
+                artist = artist,
+                album = album,
+                albumArtist = albumArtist,
+                genre = genre,
+                composer = composer,
+                trackNumber = song.trackNumber,
+                discNumber = song.discNumber,
+                year = song.year,
+                coverArt = CoverArtUpdate.Keep,
+                createBackup = createBackup
+            )
+
+            val outcome = tagEditor.writeTagsToUri(
+                uri = Uri.parse(song.uri),
+                fileName = song.fileName,
+                format = song.format,
+                edit = edit,
+                folderUri = song.folderUri,
+                createBackup = createBackup,
+                id3WriteVersion = id3Version
+            )
+
+            if (outcome.fileUpdated) {
+                songDao.updateSongMetadata(
+                    songId = song.id,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    albumArtist = albumArtist,
+                    genre = genre,
+                    composer = composer,
+                    trackNumber = song.trackNumber,
+                    discNumber = song.discNumber,
+                    year = song.year
+                )
+                tagTextFixDao?.deleteForSong(song.id)
+                repaired++
+            } else {
+                failed++
+                details += "${song.fileName}: ${outcome.message}"
+            }
+        }
+
+        TagRewriteSummary(
+            repairedCount = repaired,
+            unchangedCount = unchanged,
+            failedCount = failed,
+            details = details
+        )
+    }
+
+    /**
+     * Migración única en segundo plano: vuelve a leer las cabeceras de texto de cada canción con el
+     * nuevo decodificador respetando los arreglos guardados en `tag_text_fixes`, sin bloquear la UI.
+     */
+    suspend fun reanalyzeLibraryTagsForEncoding(
+        onProgress: ((current: Int, total: Int) -> Unit)? = null
+    ): TagRewriteSummary = withContext(Dispatchers.IO) {
+        val entities = songDao.getAllSongsSnapshot()
+        val total = entities.size
+        val existingFixes = tagTextFixDao?.getAppliedSnapshot()
+            ?.groupBy { it.songId }
+            .orEmpty()
+        val decoderPref = settingsRepository?.getCurrentSettings()?.audioDsp?.decoderPreference
+            ?: DecoderPreference.AUTO
+        var repaired = 0
+        var unchanged = 0
+        var failed = 0
+        val details = mutableListOf<String>()
+
+        entities.forEachIndexed { idx, entity ->
+            if (idx % 10 == 0 || idx == total - 1) {
+                onProgress?.invoke(idx + 1, total)
+            }
+            val fixedFields = existingFixes[entity.id]?.map { it.fieldName }?.toSet().orEmpty()
+            val parsed = runCatching {
+                AudioHeaderParser.parse(
+                    context = context,
+                    uri = Uri.parse(entity.uri),
+                    fileName = entity.fileName,
+                    sizeBytes = entity.sizeBytes,
+                    decoderPreference = decoderPref
+                )
+            }.getOrNull()
+
+            if (parsed == null) {
+                failed++
+                return@forEachIndexed
+            }
+
+            val baseName = entity.fileName.substringBeforeLast('.').ifBlank { entity.fileName }
+            fun pick(field: String, current: String, fresh: String, defaultPlaceholder: String? = null): String {
+                if (field in fixedFields) return current
+                val isSuspicious = TextEncodingFixer.isSuspiciousText(current)
+                val isPlaceholder = current.isBlank() || (defaultPlaceholder != null && current == defaultPlaceholder)
+                if (!isSuspicious && !isPlaceholder) {
+                    // Respeta ediciones manuales limpias hechas desde el editor de metadatos
+                    return current
+                }
+                val candidate = if (fresh.isNotBlank() && (!isSuspicious || !TextEncodingFixer.isSuspiciousText(fresh))) {
+                    fresh
+                } else {
+                    TextEncodingFixer.repairMojibake(current)
+                }
+                return if (candidate.isNotBlank()) candidate else current
+            }
+
+            val newTitle = pick("title", entity.title, parsed.title, defaultPlaceholder = baseName)
+            val newArtist = pick("artist", entity.artist, parsed.artist, defaultPlaceholder = "Artista desconocido")
+            val newAlbum = pick("album", entity.album, parsed.album, defaultPlaceholder = "Álbum desconocido")
+            val newAlbumArtist = pick("albumArtist", entity.albumArtist, parsed.albumArtist, defaultPlaceholder = "Artista desconocido")
+            val newGenre = pick("genre", entity.genre, parsed.genre)
+            val newComposer = pick("composer", entity.composer, parsed.composer)
+
+            val changed = newTitle != entity.title ||
+                newArtist != entity.artist ||
+                newAlbum != entity.album ||
+                newAlbumArtist != entity.albumArtist ||
+                newGenre != entity.genre ||
+                newComposer != entity.composer
+
+            if (changed) {
+                songDao.updateSongMetadata(
+                    songId = entity.id,
+                    title = newTitle,
+                    artist = newArtist,
+                    album = newAlbum,
+                    albumArtist = newAlbumArtist,
+                    genre = newGenre,
+                    composer = newComposer,
+                    trackNumber = entity.trackNumber,
+                    discNumber = entity.discNumber,
+                    year = entity.year,
+                    modifiedAt = entity.dateModified
+                )
+                repaired++
+            } else {
+                unchanged++
+            }
+        }
+
+        reapplySavedTagFixes()
+        settingsRepository?.setTagTextReviewPending(false)
+
+        TagRewriteSummary(
+            repairedCount = repaired,
+            unchangedCount = unchanged,
+            failedCount = failed,
+            details = details
+        )
+    }
 }
+

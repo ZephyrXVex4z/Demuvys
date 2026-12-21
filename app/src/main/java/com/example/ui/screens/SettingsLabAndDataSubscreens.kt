@@ -752,6 +752,56 @@ internal fun LibrarySettingsSubscreen(
             }
         }
     }
+
+    SettingsSectionCard(title = "Codificación de etiquetas y letras") {
+        Text(
+            text = "Codificación de respaldo para etiquetas y letras antiguas",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "Se usa cuando un archivo ID3, Vorbis, WAV, AIFF o .lrc no es UTF-8 válido ni tiene BOM.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            com.example.text.TextFallbackEncoding.entries.forEach { enc ->
+                FilterChip(
+                    selected = settings.textFallbackEncoding == enc,
+                    onClick = { settingsViewModel.setTextFallbackEncoding(enc) },
+                    label = { Text(enc.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("text_fallback_${enc.key}_chip")
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Versión ID3 al reescribir MP3",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "ID3v2.3 (UTF-16) ofrece máxima compatibilidad; ID3v2.4 (UTF-8) es más moderno.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            com.example.text.Id3WriteVersion.entries.forEach { ver ->
+                FilterChip(
+                    selected = settings.id3WriteVersion == ver,
+                    onClick = { settingsViewModel.setId3WriteVersion(ver) },
+                    label = { Text(ver.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("id3_write_version_${ver.key}_chip")
+                )
+            }
+        }
+    }
 }
 
 @Composable

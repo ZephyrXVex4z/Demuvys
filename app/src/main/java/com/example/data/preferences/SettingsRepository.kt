@@ -128,6 +128,9 @@ class SettingsRepository(private val context: Context) {
         val ALPHA_INDEX_MODE = stringPreferencesKey("alpha_index_mode")
         val ARTWORK_MEMORY_CACHE_MODE = stringPreferencesKey("artwork_memory_cache_mode")
         val ARTWORK_DISK_CACHE_MB = intPreferencesKey("artwork_disk_cache_mb")
+        val TEXT_FALLBACK_ENCODING = stringPreferencesKey("text_fallback_encoding")
+        val ID3_WRITE_VERSION = stringPreferencesKey("id3_write_version")
+        val TAG_TEXT_REVIEW_PENDING = booleanPreferencesKey("tag_text_review_pending")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -497,7 +500,14 @@ class SettingsRepository(private val context: Context) {
             hasAcceptedLicense = prefs[Keys.HAS_ACCEPTED_LICENSE] ?: false,
             artworkMemoryCacheMode = com.example.model.ArtworkMemoryCacheMode.fromKey(prefs[Keys.ARTWORK_MEMORY_CACHE_MODE])
                 ?: com.example.model.ArtworkMemoryCacheMode.NORMAL,
-            artworkDiskCacheMb = (prefs[Keys.ARTWORK_DISK_CACHE_MB] ?: 100).coerceIn(20, 1024)
+            artworkDiskCacheMb = (prefs[Keys.ARTWORK_DISK_CACHE_MB] ?: 100).coerceIn(20, 1024),
+            textFallbackEncoding = (com.example.text.TextFallbackEncoding.fromKey(prefs[Keys.TEXT_FALLBACK_ENCODING])
+                ?: com.example.text.TextFallbackEncoding.AUTO).also {
+                com.example.text.TextEncodingFixer.activeFallbackEncoding = it
+            },
+            id3WriteVersion = com.example.text.Id3WriteVersion.fromKey(prefs[Keys.ID3_WRITE_VERSION])
+                ?: com.example.text.Id3WriteVersion.V2_3_UTF16,
+            tagTextReviewPending = prefs[Keys.TAG_TEXT_REVIEW_PENDING] ?: true
         )
     }
 
@@ -748,6 +758,19 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setArtworkDiskCacheMb(maxMb: Int) {
         context.zephyrDataStore.edit { it[Keys.ARTWORK_DISK_CACHE_MB] = maxMb.coerceIn(20, 1024) }
+    }
+
+    suspend fun setTextFallbackEncoding(encoding: com.example.text.TextFallbackEncoding) {
+        com.example.text.TextEncodingFixer.activeFallbackEncoding = encoding
+        context.zephyrDataStore.edit { it[Keys.TEXT_FALLBACK_ENCODING] = encoding.key }
+    }
+
+    suspend fun setId3WriteVersion(version: com.example.text.Id3WriteVersion) {
+        context.zephyrDataStore.edit { it[Keys.ID3_WRITE_VERSION] = version.key }
+    }
+
+    suspend fun setTagTextReviewPending(pending: Boolean) {
+        context.zephyrDataStore.edit { it[Keys.TAG_TEXT_REVIEW_PENDING] = pending }
     }
 
     suspend fun setShowVisualizer(enabled: Boolean) {
@@ -1259,6 +1282,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HAS_ACCEPTED_LICENSE] = s.hasAcceptedLicense
             prefs[Keys.ARTWORK_MEMORY_CACHE_MODE] = s.artworkMemoryCacheMode.key
             prefs[Keys.ARTWORK_DISK_CACHE_MB] = s.artworkDiskCacheMb.coerceIn(20, 1024)
+            prefs[Keys.TEXT_FALLBACK_ENCODING] = s.textFallbackEncoding.key
+            prefs[Keys.ID3_WRITE_VERSION] = s.id3WriteVersion.key
+            prefs[Keys.TAG_TEXT_REVIEW_PENDING] = s.tagTextReviewPending
         }
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)

@@ -84,3 +84,41 @@ data class LibraryHealthSummary(
     val quality: QualityDistributionReport = QualityDistributionReport(),
     val lastAnalyzedAt: Long = 0L
 )
+
+/**
+ * Diagnóstico de codificación de un campo individual leído desde los bytes de una pista.
+ */
+data class TagFieldDiagnostic(
+    val fieldLabel: String,
+    val sourceTag: String,
+    val declaredEncoding: String,
+    val detectedEncoding: String,
+    val rawHex: String,
+    val decodedValue: String,
+    val hasWarning: Boolean = false
+)
+
+/**
+ * Reporte de problemas de codificación detectados en los metadatos de una canción.
+ */
+data class TagTextIssueReport(
+    val song: Song,
+    val issues: List<com.example.text.FieldTextIssue>
+) {
+    val hasRecoverable: Boolean
+        get() = issues.any { it.isRecoverable }
+
+    val hasUnrecoverable: Boolean
+        get() = issues.any { !it.isRecoverable }
+}
+
+/**
+ * Resumen de una operación de reescritura de etiquetas o reparación en biblioteca.
+ */
+data class TagRewriteSummary(
+    val repairedCount: Int = 0,
+    val unchangedCount: Int = 0,
+    val failedCount: Int = 0,
+    val details: List<String> = emptyList()
+)
+

@@ -62,10 +62,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -707,6 +710,22 @@ fun SongTechnicalInfoDialog(
     val sizeMb = song.sizeBytes / (1024.0 * 1024.0)
     val sizeLabel = if (song.sizeBytes > 0L) String.format("%.2f MB", sizeMb) else "Desconocido"
     val showRatingsBlock = onRefreshOnlineRating != null || onlineRating != null || userRating > 0f || onRateSong != null
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var showTextDiagDialog by remember { mutableStateOf(false) }
+    var diagItems by remember(song.uri) { mutableStateOf<List<com.example.model.TagFieldDiagnostic>?>(null) }
+
+    LaunchedEffect(showTextDiagDialog, song.uri) {
+        if (showTextDiagDialog && diagItems == null) {
+            diagItems = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.data.scanner.AudioHeaderParser.inspectTagDiagnostics(
+                    context = context,
+                    uri = android.net.Uri.parse(song.uri),
+                    fileName = song.fileName
+                )
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -808,12 +827,129 @@ fun SongTechnicalInfoDialog(
                 }
             }
         },
+        dismissButton = {
+            TextButton(
+                onClick = { showTextDiagDialog = true },
+                modifier = Modifier.testTag("song_text_diag_button")
+            ) {
+                Text("Diagnóstico de texto")
+            }
+        },
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cerrar")
             }
         }
     )
+
+    if (showTextDiagDialog) {
+        val loaded = diagItems
+        val copyPayload = remember(loaded, song.fileName) {
+            buildString {
+                appendLine("Diagnóstico de texto • ${song.fileName}")
+                loaded?.forEach { d ->
+                    appendLine("[${d.sourceTag}] ${d.fieldLabel}")
+                    appendLine("  Declarada: ${d.declaredEncoding} | Detectada: ${d.detectedEncoding}")
+                    if (d.rawHex.isNotBlank()) appendLine("  Hex: ${d.rawHex}")
+                    appendLine("  Valor: ${d.decodedValue}")
+                }
+            }.trim()
+        }
+        AlertDialog(
+            onDismissRequest = { showTextDiagDialog = false },
+            title = {
+                Text(
+                    text = "Diagnóstico de texto",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    when {
+                        loaded == null -> {
+                            Text(
+                                text = "Leyendo bytes de etiquetas…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        loaded.isEmpty() -> {
+                            Text(
+                                text = "No se detectaron etiquetas de texto crudas en la cabecera o cola del archivo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> {
+                            loaded.forEach { d ->
+                                Surface(
+                                    color = if (d.hasWarning) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "[${d.sourceTag}] ${d.fieldLabel}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Declarada: ${d.declaredEncoding} • Detectada: ${d.detectedEncoding}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (d.rawHex.isNotBlank()) {
+                                            Text(
+                                                text = d.rawHex,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Text(
+                                            text = d.decodedValue,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        if (copyPayload.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(copyPayload))
+                        }
+                    },
+                    enabled = !loaded.isNullOrEmpty(),
+                    modifier = Modifier.testTag("song_text_diag_copy_button")
+                ) {
+                    Text("Copiar")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTextDiagDialog = false }) {
+                    Text("Cerrar")
+                }
+            }
+        )
+    }
 }
 
 @Composable

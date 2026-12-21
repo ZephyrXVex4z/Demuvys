@@ -85,6 +85,7 @@ val appModule = module {
     single { get<ZephyrDatabase>().songRatingDao() }
     single { get<ZephyrDatabase>().onlineRatingCacheDao() }
     single { get<ZephyrDatabase>().playlistTransitionDao() }
+    single { get<ZephyrDatabase>().tagTextFixDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { ZephyrPerformanceMonitor() }
@@ -154,7 +155,8 @@ val appModule = module {
             pendingLyricsDao = get(),
             songRatingDao = get(),
             playlistTransitionDao = get(),
-            uiMemoryStore = get()
+            uiMemoryStore = get(),
+            tagTextFixDao = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }

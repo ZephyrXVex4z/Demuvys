@@ -913,7 +913,7 @@ class OnlineLyricsRepository(
         val lrcUriStr = song.lrcUri ?: return null
         return runCatching {
             context.contentResolver.openInputStream(android.net.Uri.parse(lrcUriStr))?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+                com.example.text.TextEncodingFixer.decodeTextFileBytes(stream.readBytes())
             }
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
