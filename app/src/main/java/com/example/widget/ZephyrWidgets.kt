@@ -138,7 +138,7 @@ object ZephyrWidgetUpdater {
                 durationMs = 0L
             )
         }
-        val baseSub = "${song.artist} — ${song.album}"
+        val baseSub = "${song.displayArtist()} — ${song.album}"
         val deviceSuffix = if (!activeDeviceLabel.isNullOrBlank()) " • $activeDeviceLabel" else ""
         return WidgetPlaybackSnapshot(
             title = song.title,

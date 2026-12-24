@@ -802,6 +802,18 @@ internal fun LibrarySettingsSubscreen(
             }
         }
     }
+
+    com.example.ui.components.MultiArtistSettingsCard(
+        artistSettings = settings.artistSettings,
+        onUpdateArtistSettings = { transform -> settingsViewModel.updateArtistSettings(transform) },
+        onResetExceptions = { settingsViewModel.resetArtistExceptions() },
+        onReanalyzeArtists = { settingsViewModel.reanalyzeMultiArtists() }
+    )
+
+    com.example.ui.components.EpSettingsCard(
+        epSettings = settings.epSettings,
+        onUpdateEpSettings = { transform -> settingsViewModel.updateEpSettings(transform) }
+    )
 }
 
 @Composable

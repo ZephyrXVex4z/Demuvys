@@ -2176,4 +2176,37 @@ class SettingsViewModel(
             }
         }
     }
+
+    // ==========================================
+    // Artistas múltiples y EP
+    // ==========================================
+
+    fun updateArtistSettings(transform: (com.example.model.ArtistSettings) -> com.example.model.ArtistSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateArtistSettings(transform)
+        }
+    }
+
+    fun resetArtistExceptions() {
+        viewModelScope.launch {
+            settingsRepository.updateArtistSettings {
+                it.copy(exceptions = com.example.model.ArtistParser.DEFAULT_EXCEPTIONS)
+            }
+            _backupStatus.value = "Excepciones de artistas restablecidas."
+        }
+    }
+
+    fun updateEpSettings(transform: (com.example.model.EpSettings) -> com.example.model.EpSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateEpSettings(transform)
+        }
+    }
+
+    fun reanalyzeMultiArtists() {
+        viewModelScope.launch {
+            val updated = libraryRepository.reanalyzeMultiArtistsAndEps(recomputeEpTags = true)
+            _backupStatus.value = "Reanálisis completado: $updated pista(s) actualizada(s)."
+        }
+    }
 }
+

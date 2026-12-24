@@ -86,6 +86,8 @@ val appModule = module {
     single { get<ZephyrDatabase>().onlineRatingCacheDao() }
     single { get<ZephyrDatabase>().playlistTransitionDao() }
     single { get<ZephyrDatabase>().tagTextFixDao() }
+    single { get<ZephyrDatabase>().songArtistDao() }
+    single { get<ZephyrDatabase>().albumReleaseTypeDao() }
 
     single { ZephyrLogManager(androidContext()) }
     single { ZephyrPerformanceMonitor() }
@@ -121,7 +123,7 @@ val appModule = module {
 
     single { ZephyrEqualizerAudioProcessor() }
     single { ZephyrDspCoordinator(get(), androidContext(), get()) }
-    single { LibraryScanner(androidContext(), get(), get(), get(), get()) }
+    single { LibraryScanner(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { AudioTagEditor(androidContext()) }
     single { LibraryToolsAnalyzer(androidContext(), get()) }
 
@@ -156,7 +158,9 @@ val appModule = module {
             songRatingDao = get(),
             playlistTransitionDao = get(),
             uiMemoryStore = get(),
-            tagTextFixDao = get()
+            tagTextFixDao = get(),
+            songArtistDao = get(),
+            albumReleaseTypeDao = get()
         )
     }
     single { FileExplorerRepository(androidContext(), get(), get()) }
@@ -167,7 +171,7 @@ val appModule = module {
     single { CastAudioTranscoder(androidContext()) }
     single { ZephyrCastManager(androidContext(), get(), get(), get(), get(), get()) }
     single { PlaybackController(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { ZephyrBackupManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     // Motor DJ BETA completamente aislado del reproductor principal
     single { DjAudioRecorder(androidContext(), get(), get()) }
@@ -179,7 +183,7 @@ val appModule = module {
 
     // Asistente IA conversacional (BETA • BYOK sin claves integradas)
     single { AiCredentialStore(androidContext()) }
-    single { AiCatalogBuilder(get()) }
+    single { AiCatalogBuilder(get(), get()) }
     single { AiCatalogStore(androidContext(), get(), get()) }
     single { AiAssistantClient() }
     single { AiAssistantRepository(androidContext(), get(), get(), get(), get(), get(), get()) }

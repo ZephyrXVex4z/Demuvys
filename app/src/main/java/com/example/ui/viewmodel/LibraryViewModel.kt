@@ -208,6 +208,22 @@ class LibraryViewModel(
         .map { it.ratingSettings }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RatingSettings())
 
+    val artistSettings: StateFlow<com.example.model.ArtistSettings> = settingsRepository.settingsFlow
+        .map { it.artistSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.model.ArtistSettings())
+
+    val epSettings: StateFlow<com.example.model.EpSettings> = settingsRepository.settingsFlow
+        .map { it.epSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.model.EpSettings())
+
+    val albumReleaseTypes: StateFlow<Map<String, Pair<com.example.model.ReleaseType, com.example.model.ReleaseTypeSource>>> =
+        libraryRepository.observeAlbumReleaseTypes()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val epSuggestions: StateFlow<List<com.example.model.EpSuggestion>> =
+        libraryRepository.observeEpSuggestions()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val onlineRatingSettings: StateFlow<OnlineRatingSettings> = settingsRepository.settingsFlow
         .map { it.onlineRatingSettings }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineRatingSettings())
@@ -332,6 +348,8 @@ class LibraryViewModel(
             songs.filter { song ->
                 TextEncodingFixer.normalizeForSearch(song.title).contains(normQuery) ||
                     TextEncodingFixer.normalizeForSearch(song.artist).contains(normQuery) ||
+                    TextEncodingFixer.normalizeForSearch(song.displayArtist()).contains(normQuery) ||
+                    song.artists.any { TextEncodingFixer.normalizeForSearch(it).contains(normQuery) } ||
                     TextEncodingFixer.normalizeForSearch(song.album).contains(normQuery) ||
                     TextEncodingFixer.normalizeForSearch(song.genre).contains(normQuery) ||
                     TextEncodingFixer.normalizeForSearch(song.composer).contains(normQuery) ||
@@ -418,7 +436,43 @@ class LibraryViewModel(
         val filtered = list.filter { alb ->
             val matchesQuery = normQuery.isEmpty() ||
                 TextEncodingFixer.normalizeForSearch(alb.albumName).contains(normQuery) ||
-                TextEncodingFixer.normalizeForSearch(alb.albumArtist).contains(normQuery)
+                TextEncodingFixer.normalizeForSearch(alb.albumArtist).contains(normQuery) ||
+                TextEncodingFixer.normalizeForSearch(alb.displayArtist()).contains(normQuery) ||
+                alb.distinctArtistNames.any { TextEncodingFixer.normalizeForSearch(it).contains(normQuery) }
+            val matchesCommunity = filter == CommunityRatingFilter.ALL ||
+                filter.matches(onlineLookup.forAlbum(alb.albumArtist, alb.albumName))
+            matchesQuery && matchesCommunity
+        }
+        when (sort) {
+            CollectionCommunitySort.NAME -> filtered.sortedWith { a, b -> collator.compare(a.albumName, b.albumName) }
+            CollectionCommunitySort.COMMUNITY_RATING_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.communityRatingForAlbum(b.albumArtist, b.albumName)
+                    .compareTo(onlineLookup.communityRatingForAlbum(a.albumArtist, a.albumName))
+                if (c != 0) c else collator.compare(a.albumName, b.albumName)
+            }
+            CollectionCommunitySort.POPULARITY_DESC -> filtered.sortedWith { a, b ->
+                val c = onlineLookup.popularityForAlbum(b.albumArtist, b.albumName)
+                    .compareTo(onlineLookup.popularityForAlbum(a.albumArtist, a.albumName))
+                if (c != 0) c else collator.compare(a.albumName, b.albumName)
+            }
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val eps: StateFlow<List<AlbumSummary>> = combine(
+        libraryRepository.observeEps(""),
+        _searchQuery,
+        _albumCollectionSort,
+        _communityRatingFilter,
+        onlineRatingLookup
+    ) { list, query, sort, filter, onlineLookup ->
+        val normQuery = TextEncodingFixer.normalizeForSearch(query)
+        val collator = TextEncodingFixer.spanishCollator()
+        val filtered = list.filter { alb ->
+            val matchesQuery = normQuery.isEmpty() ||
+                TextEncodingFixer.normalizeForSearch(alb.albumName).contains(normQuery) ||
+                TextEncodingFixer.normalizeForSearch(alb.albumArtist).contains(normQuery) ||
+                TextEncodingFixer.normalizeForSearch(alb.displayArtist()).contains(normQuery) ||
+                alb.distinctArtistNames.any { TextEncodingFixer.normalizeForSearch(it).contains(normQuery) }
             val matchesCommunity = filter == CommunityRatingFilter.ALL ||
                 filter.matches(onlineLookup.forAlbum(alb.albumArtist, alb.albumName))
             matchesQuery && matchesCommunity
@@ -1501,5 +1555,45 @@ class LibraryViewModel(
             }
         }
     }
-}
 
+    // ==========================================
+    // EP y artistas múltiples
+    // ==========================================
+
+    fun moveAlbumToEp(albumName: String, albumArtist: String) {
+        viewModelScope.launch {
+            libraryRepository.moveAlbumToEp(albumName, albumArtist)
+            _statusMessages.tryEmit("'$albumName' movido a EP.")
+        }
+    }
+
+    fun removeAlbumFromEp(albumName: String, albumArtist: String) {
+        viewModelScope.launch {
+            libraryRepository.removeAlbumFromEp(albumName, albumArtist)
+            _statusMessages.tryEmit("'$albumName' quitado de EP.")
+        }
+    }
+
+    fun dismissEpSuggestion(albumKey: String) {
+        viewModelScope.launch {
+            libraryRepository.dismissEpSuggestion(albumKey)
+            _statusMessages.tryEmit("Sugerencia de EP descartada.")
+        }
+    }
+
+    fun enableEpDurationDetection() {
+        viewModelScope.launch {
+            settingsRepository.updateEpSettings {
+                it.copy(autoDetectMode = com.example.model.EpAutoDetectMode.DURATION)
+            }
+            _statusMessages.tryEmit("Detección de sugerencias de EP por duración activada.")
+        }
+    }
+
+    fun reanalyzeMultiArtists() {
+        viewModelScope.launch {
+            val updated = libraryRepository.reanalyzeMultiArtistsAndEps(recomputeEpTags = true)
+            _statusMessages.tryEmit("Reanálisis completado: $updated pista(s) actualizada(s).")
+        }
+    }
+}

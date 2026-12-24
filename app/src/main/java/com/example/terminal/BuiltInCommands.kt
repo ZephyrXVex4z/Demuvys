@@ -83,6 +83,7 @@ object BuiltInCommands {
         registry.register(NavCommand())
         registry.register(ArtCacheTerminalCommand())
         registry.register(TextEncodingTerminalCommand())
+        ArtistAndEpTerminalCommands.registerAll(registry)
     }
 
     private class HelpCommand : TerminalCommand {
@@ -95,7 +96,7 @@ object BuiltInCommands {
                 "ai", "about", "license", "update", "transition", "mix", "cast", "safevolume", "font", "dj", "icons", "lastfm", "rate", "rating", "ratings", "cava", "scrobble", "macro", "cmd", "logs", "plugin", "snapshot",
                 "lab", "perf", "personalize", "audio", "device", "library", "song", "hidden", "find", "album",
                 "artist", "playlist", "export", "backup", "restore", "theme", "accent",
-                "eq", "lyrics", "ui", "orb", "memory", "tabs", "crossfade", "script", "scan", "text"
+                "eq", "lyrics", "ui", "orb", "memory", "tabs", "crossfade", "script", "scan", "text", "artists", "ep"
             )
 
         override suspend fun execute(args: List<String>, ctx: CommandExecutionContext): CommandResult {

@@ -78,7 +78,7 @@ class MixedPlaylistSessionPlayer(
             }
             val meta = MediaMetadata.Builder()
                 .setTitle(song.title)
-                .setArtist(song.artist)
+                .setArtist(song.displayArtist())
                 .setAlbumTitle(song.album)
                 .setGenre(song.genre)
                 .setIsBrowsable(false)

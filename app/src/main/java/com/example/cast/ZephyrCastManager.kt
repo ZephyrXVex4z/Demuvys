@@ -856,9 +856,9 @@ class ZephyrCastManager(
         }
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(song.title)
-            .setArtist(song.artist)
+            .setArtist(song.displayArtist())
             .setAlbumTitle(song.album)
-            .setAlbumArtist(song.albumArtist)
+            .setAlbumArtist(song.displayArtist(preferAlbumArtist = true))
             .setTrackNumber(song.trackNumber)
             .setDiscNumber(song.discNumber)
             .setGenre(song.genre)

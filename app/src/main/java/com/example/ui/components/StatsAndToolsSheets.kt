@@ -215,7 +215,7 @@ fun StatsAndHistorySheet(
                             ) { idx, song ->
                                 CompactPlayableRow(
                                     title = song.title,
-                                    subtitle = "${song.artist} • ${song.playCount} rep.",
+                                    subtitle = "${song.displayArtist()} • ${song.playCount} rep.",
                                     uri = song.uri,
                                     onClick = { libraryViewModel.playSongFromList(recentSongs, idx) }
                                 )
@@ -319,7 +319,7 @@ fun StatsAndHistorySheet(
                             ) { idx, song ->
                                 CompactPlayableRow(
                                     title = "${idx + 1}. ${song.title}",
-                                    subtitle = "${song.artist} • ${song.playCount} rep. (${formatStatsDuration(song.totalPlayedMs)})",
+                                    subtitle = "${song.displayArtist()} • ${song.playCount} rep. (${formatStatsDuration(song.totalPlayedMs)})",
                                     uri = song.uri,
                                     onClick = { libraryViewModel.playSongFromList(topSongs, idx) }
                                 )
@@ -343,7 +343,7 @@ fun StatsAndHistorySheet(
                                 val extra = if (entry.listenedMs > 1000L) " • ${formatStatsDuration(entry.listenedMs)}" else ""
                                 CompactPlayableRow(
                                     title = entry.song.title,
-                                    subtitle = "${entry.song.artist} • $stamp$extra",
+                                    subtitle = "${entry.song.displayArtist()} • $stamp$extra",
                                     uri = entry.song.uri,
                                     onClick = { libraryViewModel.playSongSoloOrWithLibrary(entry.song) }
                                 )
@@ -554,6 +554,8 @@ fun LibraryToolsSheet(
 ) {
     val summary by libraryViewModel.healthSummary.collectAsStateWithLifecycle()
     val isAnalyzing by libraryViewModel.isAnalyzingHealth.collectAsStateWithLifecycle()
+    val epSuggestions by libraryViewModel.epSuggestions.collectAsStateWithLifecycle()
+    val epSettings by libraryViewModel.epSettings.collectAsStateWithLifecycle()
     val accentState = rememberAccentRepairState(libraryViewModel)
     var selectedToolTab by remember { mutableIntStateOf(0) }
 
@@ -603,14 +605,19 @@ fun LibraryToolsSheet(
                     "Álbumes (${summary.incompleteAlbums.size})",
                     "Metadatos (${summary.missingMetadata.size})",
                     "Dañados (${summary.brokenFiles.size})",
-                    "Acentos (${accentState.reports.size})"
+                    "Acentos (${accentState.reports.size})",
+                    "Sugerencias EP (${epSuggestions.size})"
                 )
                 tabs.forEachIndexed { idx, label ->
                     FilterChip(
                         selected = selectedToolTab == idx,
                         onClick = { selectedToolTab = idx },
                         label = { Text(label) },
-                        modifier = if (idx == 5) Modifier.testTag("tools_tab_accents") else Modifier
+                        modifier = when (idx) {
+                            5 -> Modifier.testTag("tools_tab_accents")
+                            6 -> Modifier.testTag("tools_tab_ep_suggestions")
+                            else -> Modifier
+                        }
                     )
                 }
             }
@@ -818,6 +825,21 @@ fun LibraryToolsSheet(
                     }
                     5 -> {
                         accentRepairItems(accentState)
+                    }
+                    6 -> {
+                        item(key = "ep_suggestions_section") {
+                            EpSuggestionsSection(
+                                suggestions = epSuggestions,
+                                autoDetectMode = epSettings.autoDetectMode,
+                                onEnableDurationMode = { libraryViewModel.enableEpDurationDetection() },
+                                onApplySuggestion = { s ->
+                                    libraryViewModel.moveAlbumToEp(s.albumName, s.albumArtist)
+                                },
+                                onDismissSuggestion = { s ->
+                                    libraryViewModel.dismissEpSuggestion(s.albumKey)
+                                }
+                            )
+                        }
                     }
                 }
             }

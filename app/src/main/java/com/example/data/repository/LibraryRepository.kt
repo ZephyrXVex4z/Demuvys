@@ -37,9 +37,20 @@ import com.example.data.db.SongEntity
 import com.example.data.db.SongQueryBuilder
 import com.example.data.db.SongRatingDao
 import com.example.data.db.SongRatingEntity
+import com.example.data.db.AlbumReleaseTypeDao
+import com.example.data.db.AlbumReleaseTypeEntity
+import com.example.data.db.SongArtistDao
+import com.example.data.db.SongArtistEntity
 import com.example.data.db.TagTextFixDao
 import com.example.data.db.TagTextFixEntity
 import com.example.data.db.ZephyrDatabase
+import com.example.model.ArtistGroupingMode
+import com.example.model.ArtistParser
+import com.example.model.EpAutoDetectMode
+import com.example.model.EpSuggestion
+import com.example.model.ReleaseType
+import com.example.model.ReleaseTypeDetector
+import com.example.model.ReleaseTypeSource
 import com.example.model.TagRewriteSummary
 import com.example.model.TagTextIssueReport
 import com.example.text.Id3WriteVersion
@@ -99,9 +110,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -188,7 +202,9 @@ class LibraryRepository(
     private val songRatingDao: SongRatingDao? = null,
     private val playlistTransitionDao: PlaylistTransitionDao? = null,
     private val uiMemoryStore: UiMemoryStore? = null,
-    private val tagTextFixDao: TagTextFixDao? = null
+    private val tagTextFixDao: TagTextFixDao? = null,
+    private val songArtistDao: SongArtistDao? = null,
+    private val albumReleaseTypeDao: AlbumReleaseTypeDao? = null
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -267,17 +283,324 @@ class LibraryRepository(
         }
     }
 
-    fun observeAlbums(searchQuery: String): Flow<List<AlbumSummary>> =
-        songDao.observeAlbums(searchQuery).map { list -> list.map { it.toDomain() } }
+    fun observeAlbums(searchQuery: String): Flow<List<AlbumSummary>> {
+        val releaseTypesFlow = albumReleaseTypeDao?.observeAll() ?: flowOf(emptyList())
+        val epSettingsFlow = settingsRepository?.settingsFlow
+            ?.map { it.epSettings }
+            ?.distinctUntilChanged()
+            ?: flowOf(com.example.model.EpSettings())
+        return combine(
+            songDao.observeAllSongs(),
+            releaseTypesFlow,
+            epSettingsFlow
+        ) { allSongs, releaseRows, epSettings ->
+            buildReleaseSummaries(
+                allSongs = allSongs,
+                releaseRows = releaseRows,
+                searchQuery = searchQuery,
+                onlyEps = false,
+                includeEpsInAlbums = epSettings.showEpsInAlbums,
+                autoMode = epSettings.autoDetectMode
+            )
+        }
+    }
+
+    fun observeEps(searchQuery: String): Flow<List<AlbumSummary>> {
+        val releaseTypesFlow = albumReleaseTypeDao?.observeAll() ?: flowOf(emptyList())
+        val epSettingsFlow = settingsRepository?.settingsFlow
+            ?.map { it.epSettings }
+            ?.distinctUntilChanged()
+            ?: flowOf(com.example.model.EpSettings())
+        return combine(
+            songDao.observeAllSongs(),
+            releaseTypesFlow,
+            epSettingsFlow
+        ) { allSongs, releaseRows, epSettings ->
+            buildReleaseSummaries(
+                allSongs = allSongs,
+                releaseRows = releaseRows,
+                searchQuery = searchQuery,
+                onlyEps = true,
+                includeEpsInAlbums = true,
+                autoMode = epSettings.autoDetectMode
+            )
+        }
+    }
+
+    fun observeAlbumReleaseTypes(): Flow<Map<String, Pair<ReleaseType, ReleaseTypeSource>>> =
+        (albumReleaseTypeDao?.observeAll() ?: flowOf(emptyList())).map { rows ->
+            rows.associate { row ->
+                row.albumKey to (ReleaseType.fromId(row.type) to ReleaseTypeSource.fromId(row.source))
+            }
+        }
+
+    fun observeEpSuggestions(): Flow<List<EpSuggestion>> {
+        val releaseTypesFlow = albumReleaseTypeDao?.observeAll() ?: flowOf(emptyList())
+        val epSettingsFlow = settingsRepository?.settingsFlow
+            ?.map { it.epSettings }
+            ?.distinctUntilChanged()
+            ?: flowOf(com.example.model.EpSettings())
+        return combine(
+            songDao.observeAllSongs(),
+            releaseTypesFlow,
+            epSettingsFlow
+        ) { allSongs, releaseRows, epSettings ->
+            if (epSettings.autoDetectMode != EpAutoDetectMode.DURATION) {
+                return@combine emptyList()
+            }
+            val existingByKey = releaseRows.associateBy { it.albumKey }
+            allSongs
+                .filter { !it.isSingle }
+                .groupBy { it.album }
+                .mapNotNull { (albumName, tracks) ->
+                    if (tracks.isEmpty()) return@mapNotNull null
+                    val albumArtistRaw = tracks.firstOrNull { ArtistParser.isMeaningfulArtist(it.albumArtist) }?.albumArtist
+                        ?: tracks.firstOrNull()?.artist.orEmpty()
+                    val key = ReleaseTypeDetector.buildAlbumKey(albumArtistRaw, albumName)
+                    if (key in epSettings.dismissedSuggestionKeys) return@mapNotNull null
+                    val existing = existingByKey[key]
+                    if (existing != null && ReleaseType.fromId(existing.type) == ReleaseType.EP) return@mapNotNull null
+                    if (existing != null && ReleaseTypeSource.fromId(existing.source) == ReleaseTypeSource.MANUAL) return@mapNotNull null
+                    val totalDur = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                    if (!ReleaseTypeDetector.isDurationSuggestion(tracks.size, totalDur, epSettings.autoDetectMode)) {
+                        return@mapNotNull null
+                    }
+                    val displayArtist = ArtistParser.resolveAlbumDisplayArtist(
+                        albumArtist = tracks.firstOrNull { ArtistParser.isMeaningfulArtist(it.albumArtist) }?.albumArtist,
+                        distinctSongArtists = tracks.flatMap {
+                            ArtistParser.decodeArtistsJson(it.artistsJson).ifEmpty { listOf(it.artistDisplay.ifBlank { it.artist }) }
+                        },
+                        fallbackSongArtist = albumArtistRaw,
+                        fileName = tracks.first().fileName,
+                        folderPath = tracks.first().folderPath
+                    )
+                    EpSuggestion(
+                        albumKey = key,
+                        albumName = albumName,
+                        albumArtist = displayArtist,
+                        trackCount = tracks.size,
+                        totalDurationMs = totalDur,
+                        reason = "${tracks.size} canciones · ${ReleaseTypeDetector.formatDurationSummary(totalDur)}",
+                        artworkUri = tracks.minByOrNull { it.trackNumber }?.uri
+                    )
+                }
+                .sortedBy { it.albumName.lowercase() }
+        }
+    }
+
+    suspend fun moveAlbumToEp(albumName: String, albumArtist: String) = withContext(Dispatchers.IO) {
+        val dao = albumReleaseTypeDao ?: return@withContext
+        val key = ReleaseTypeDetector.buildAlbumKey(albumArtist, albumName)
+        dao.upsert(
+            AlbumReleaseTypeEntity(
+                albumKey = key,
+                albumName = albumName.trim(),
+                albumArtist = albumArtist.trim(),
+                type = ReleaseType.EP.id,
+                source = ReleaseTypeSource.MANUAL.id,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeAlbumFromEp(albumName: String, albumArtist: String) = withContext(Dispatchers.IO) {
+        val dao = albumReleaseTypeDao ?: return@withContext
+        val key = ReleaseTypeDetector.buildAlbumKey(albumArtist, albumName)
+        dao.upsert(
+            AlbumReleaseTypeEntity(
+                albumKey = key,
+                albumName = albumName.trim(),
+                albumArtist = albumArtist.trim(),
+                type = ReleaseType.ALBUM.id,
+                source = ReleaseTypeSource.MANUAL.id,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun dismissEpSuggestion(albumKey: String) {
+        settingsRepository?.updateEpSettings { current ->
+            current.copy(dismissedSuggestionKeys = current.dismissedSuggestionKeys + albumKey)
+        }
+    }
+
+    private fun buildReleaseSummaries(
+        allSongs: List<SongEntity>,
+        releaseRows: List<AlbumReleaseTypeEntity>,
+        searchQuery: String,
+        onlyEps: Boolean,
+        includeEpsInAlbums: Boolean,
+        autoMode: EpAutoDetectMode = EpAutoDetectMode.TAG_OR_NAME
+    ): List<AlbumSummary> {
+        val releaseByKey = releaseRows.associateBy { it.albumKey }
+        val q = searchQuery.trim().lowercase()
+        return allSongs
+            .filter { !it.isSingle }
+            .groupBy { it.album }
+            .mapNotNull { (albumName, tracks) ->
+                if (tracks.isEmpty()) return@mapNotNull null
+                val rawAlbumArtist = tracks.firstOrNull { ArtistParser.isMeaningfulArtist(it.albumArtist) }?.albumArtist.orEmpty()
+                val keyWithAlbumArtist = ReleaseTypeDetector.buildAlbumKey(rawAlbumArtist, albumName)
+                val fallbackArtist = tracks.firstOrNull { ArtistParser.isMeaningfulArtist(it.artist) }?.artist.orEmpty()
+                val keyFallback = ReleaseTypeDetector.buildAlbumKey(fallbackArtist, albumName)
+                val row = releaseByKey[keyWithAlbumArtist]
+                    ?: releaseByKey[keyFallback]
+                    ?: releaseRows.firstOrNull { it.albumName.equals(albumName, ignoreCase = true) }
+
+                val detectedByName = if (row == null && ReleaseTypeDetector.hasEpNameSuffix(albumName) && autoMode != EpAutoDetectMode.NEVER) {
+                    ReleaseType.EP to ReleaseTypeSource.AUTO
+                } else null
+
+                val releaseType = when {
+                    row != null -> ReleaseType.fromId(row.type)
+                    detectedByName != null -> detectedByName.first
+                    else -> ReleaseType.ALBUM
+                }
+                val releaseSource = when {
+                    row != null -> ReleaseTypeSource.fromId(row.source)
+                    detectedByName != null -> detectedByName.second
+                    else -> ReleaseTypeSource.AUTO
+                }
+
+                if (onlyEps && releaseType != ReleaseType.EP) return@mapNotNull null
+                if (!onlyEps && !includeEpsInAlbums && releaseType == ReleaseType.EP) return@mapNotNull null
+
+                val distinctArtists = tracks.flatMap { entity ->
+                    ArtistParser.decodeArtistsJson(entity.artistsJson)
+                        .ifEmpty { listOf(entity.artistDisplay.ifBlank { entity.artist }) }
+                }.map { it.trim() }.filter { ArtistParser.isMeaningfulArtist(it) }.distinctBy { it.lowercase() }
+
+                val resolvedAlbumArtist = ArtistParser.resolveAlbumDisplayArtist(
+                    albumArtist = rawAlbumArtist.ifBlank { null },
+                    distinctSongArtists = distinctArtists,
+                    fallbackSongArtist = fallbackArtist,
+                    fileName = tracks.first().fileName,
+                    folderPath = tracks.first().folderPath
+                )
+
+                if (q.isNotEmpty()) {
+                    val matches = albumName.lowercase().contains(q) ||
+                        resolvedAlbumArtist.lowercase().contains(q) ||
+                        distinctArtists.any { it.lowercase().contains(q) }
+                    if (!matches) return@mapNotNull null
+                }
+
+                AlbumSummary(
+                    albumName = albumName,
+                    albumArtist = resolvedAlbumArtist,
+                    year = tracks.maxOfOrNull { it.year } ?: 0,
+                    trackCount = tracks.size,
+                    representativeUri = tracks.minOfOrNull { it.uri } ?: tracks.first().uri,
+                    totalDurationMs = tracks.sumOf { it.durationMs.coerceAtLeast(0L) },
+                    releaseType = releaseType,
+                    releaseTypeSource = releaseSource,
+                    distinctArtistNames = distinctArtists
+                )
+            }
+            .sortedBy { it.albumName.lowercase() }
+    }
 
     fun observeAlbumSongs(albumName: String): Flow<List<Song>> =
         songDao.observeAlbumSongs(albumName).map { list -> list.map { it.toDomain() } }
 
-    fun observeArtists(searchQuery: String): Flow<List<ArtistSummary>> =
-        songDao.observeArtists(searchQuery).map { list -> list.map { it.toDomain() } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeArtists(searchQuery: String): Flow<List<ArtistSummary>> {
+        val groupingFlow = settingsRepository?.settingsFlow
+            ?.map { it.artistSettings.groupingMode }
+            ?.distinctUntilChanged()
+            ?: flowOf(ArtistGroupingMode.SEPARATE)
+        return groupingFlow.flatMapLatest { mode ->
+            val dao = songArtistDao
+            if (mode == ArtistGroupingMode.SEPARATE && dao != null) {
+                dao.observeSeparateArtists(searchQuery).map { list ->
+                    if (list.isNotEmpty()) {
+                        list.map { it.toDomain() }
+                    } else {
+                        emptyList()
+                    }
+                }.combine(songDao.observeArtists(searchQuery)) { separate, legacy ->
+                    if (separate.isNotEmpty()) separate else legacy.map { it.toDomain() }
+                }
+            } else {
+                songDao.observeArtists(searchQuery).map { list -> list.map { it.toDomain() } }
+            }
+        }
+    }
 
-    fun observeArtistSongs(artistName: String): Flow<List<Song>> =
-        songDao.observeArtistSongs(artistName).map { list -> list.map { it.toDomain() } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeArtistSongs(artistName: String): Flow<List<Song>> {
+        val groupingFlow = settingsRepository?.settingsFlow
+            ?.map { it.artistSettings.groupingMode }
+            ?.distinctUntilChanged()
+            ?: flowOf(ArtistGroupingMode.SEPARATE)
+        return groupingFlow.flatMapLatest { mode ->
+            val dao = songArtistDao
+            if (mode == ArtistGroupingMode.SEPARATE && dao != null) {
+                dao.observeSongsForArtist(artistName).combine(songDao.observeArtistSongs(artistName)) { separate, legacy ->
+                    val merged = if (separate.isNotEmpty()) separate else legacy
+                    merged.map { it.toDomain() }
+                }
+            } else {
+                songDao.observeArtistSongs(artistName).map { list -> list.map { it.toDomain() } }
+            }
+        }
+    }
+
+    suspend fun reanalyzeMultiArtistsAndEps(
+        recomputeEpTags: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
+        val settings = settingsRepository?.getCurrentSettings()
+        val artistSettings = settings?.artistSettings ?: ArtistParser.activeSettings
+        ArtistParser.activeSettings = artistSettings
+        val epMode = settings?.epSettings?.autoDetectMode ?: EpAutoDetectMode.TAG_OR_NAME
+        val allSongs = songDao.getAllSongsSnapshot()
+        var updatedCount = 0
+        val saDao = songArtistDao
+        val epDao = albumReleaseTypeDao
+        allSongs.forEach { entity ->
+            val rawSource = ArtistParser.decodeArtistsJson(entity.artistsJson)
+                .ifEmpty { listOf(entity.artistDisplay.ifBlank { entity.artist }) }
+            val credits = ArtistParser.parse(rawSource, artistSettings)
+            val display = credits.display.ifBlank { entity.artist }
+            val json = ArtistParser.encodeArtistsJson(credits.artists)
+            if (entity.artistsJson != json || entity.artistDisplay != display || entity.artist != display) {
+                songDao.updateSongArtists(
+                    songId = entity.id,
+                    artist = display,
+                    artistsJson = json,
+                    artistDisplay = display
+                )
+                updatedCount++
+            }
+            if (saDao != null) {
+                val rows = ArtistParser.parseWithRoles(rawSource, artistSettings).map { (name, role) ->
+                    SongArtistEntity(songId = entity.id, artistName = name, role = role)
+                }
+                saDao.replaceForSong(entity.id, rows)
+            }
+            if (recomputeEpTags && epDao != null && !entity.isSingle && epMode != EpAutoDetectMode.NEVER) {
+                val detected = ReleaseTypeDetector.detectAutoType(entity.album, emptyList(), epMode)
+                if (detected != null) {
+                    val key = ReleaseTypeDetector.buildAlbumKey(entity.albumArtist.ifBlank { credits.primary }, entity.album)
+                    val existing = epDao.getByKey(key)
+                    val existingSource = existing?.let { ReleaseTypeSource.fromId(it.source) }
+                    if (ReleaseTypeDetector.shouldOverwriteExisting(existingSource, detected.second)) {
+                        epDao.upsert(
+                            AlbumReleaseTypeEntity(
+                                albumKey = key,
+                                albumName = entity.album.trim(),
+                                albumArtist = entity.albumArtist.ifBlank { credits.primary }.trim(),
+                                type = detected.first.id,
+                                source = detected.second.id,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        updatedCount
+    }
 
     fun observeGenres(): Flow<List<GenreSummary>> =
         songDao.observeGenres().map { list -> list.map { it.toDomain() } }
@@ -319,8 +642,23 @@ class LibraryRepository(
     fun observeTopSongs(limit: Int = 30): Flow<List<Song>> =
         songDao.observeTopSongs(limit).map { list -> list.map { it.toDomain() } }
 
-    fun observeTopArtists(limit: Int = 20): Flow<List<TopArtistStat>> =
-        songDao.observeTopArtists(limit).map { list -> list.map { it.toDomain() } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeTopArtists(limit: Int = 20): Flow<List<TopArtistStat>> {
+        val groupingFlow = settingsRepository?.settingsFlow
+            ?.map { it.artistSettings.groupingMode }
+            ?.distinctUntilChanged()
+            ?: flowOf(ArtistGroupingMode.SEPARATE)
+        return groupingFlow.flatMapLatest { mode ->
+            val dao = songArtistDao
+            if (mode == ArtistGroupingMode.SEPARATE && dao != null) {
+                dao.observeTopArtistsSeparate(limit).combine(songDao.observeTopArtists(limit)) { separate, legacy ->
+                    if (separate.isNotEmpty()) separate.map { it.toDomain() } else legacy.map { it.toDomain() }
+                }
+            } else {
+                songDao.observeTopArtists(limit).map { list -> list.map { it.toDomain() } }
+            }
+        }
+    }
 
     fun observeTopAlbums(limit: Int = 20): Flow<List<TopAlbumStat>> =
         songDao.observeTopAlbums(limit).map { list -> list.map { it.toDomain() } }
@@ -543,6 +881,20 @@ class LibraryRepository(
             trackNumber = safeTrack,
             discNumber = safeDisc,
             year = safeYear
+        )
+        val parsedCredits = ArtistParser.parse(normalizedEdit.artists.ifEmpty { listOf(cleanArtist) })
+        val finalDisplay = parsedCredits.display.ifBlank { cleanArtist }
+        songDao.updateSongArtists(
+            songId = song.id,
+            artist = finalDisplay,
+            artistsJson = ArtistParser.encodeArtistsJson(parsedCredits.artists),
+            artistDisplay = finalDisplay
+        )
+        songArtistDao?.replaceForSong(
+            song.id,
+            ArtistParser.parseWithRoles(normalizedEdit.artists.ifEmpty { listOf(cleanArtist) }).map { (name, role) ->
+                SongArtistEntity(songId = song.id, artistName = name, role = role)
+            }
         )
 
         if (edit.coverArt !is CoverArtUpdate.Keep) {

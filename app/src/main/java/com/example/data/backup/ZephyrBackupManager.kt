@@ -14,6 +14,8 @@ import com.example.data.db.PlaylistTransitionEntity
 import com.example.data.db.SmartPlaylistDao
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.SongDao
+import com.example.data.db.AlbumReleaseTypeDao
+import com.example.data.db.AlbumReleaseTypeEntity
 import com.example.data.db.SongRatingDao
 import com.example.data.db.SongRatingEntity
 import com.example.data.preferences.SettingsRepository
@@ -109,7 +111,8 @@ class ZephyrBackupManager(
     private val songDao: SongDao,
     private val logManager: ZephyrLogManager? = null,
     private val songRatingDao: SongRatingDao? = null,
-    private val playlistTransitionDao: PlaylistTransitionDao? = null
+    private val playlistTransitionDao: PlaylistTransitionDao? = null,
+    private val albumReleaseTypeDao: AlbumReleaseTypeDao? = null
 ) {
 
     private val backupsDir: File
@@ -229,6 +232,20 @@ class ZephyrBackupManager(
                             .put("artist", r.artist)
                             .put("album", r.album)
                             .put("durationMs", r.durationMs)
+                    )
+                }
+            })
+            val releaseTypes = albumReleaseTypeDao?.getAllSnapshot().orEmpty()
+            put("albumReleaseTypes", JSONArray().apply {
+                releaseTypes.forEach { rt ->
+                    put(
+                        JSONObject()
+                            .put("albumKey", rt.albumKey)
+                            .put("albumName", rt.albumName)
+                            .put("albumArtist", rt.albumArtist)
+                            .put("type", rt.type)
+                            .put("source", rt.source)
+                            .put("updatedAtMs", rt.updatedAtMs)
                     )
                 }
             })
@@ -486,6 +503,30 @@ class ZephyrBackupManager(
                         }
                         ratingsMerged++
                     }
+                }
+            }
+        }
+        root.optJSONArray("albumReleaseTypes")?.let { arr ->
+            val rtDao = albumReleaseTypeDao
+            if (rtDao != null) {
+                val restored = mutableListOf<AlbumReleaseTypeEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val key = obj.optString("albumKey", "").trim()
+                    if (key.isEmpty()) continue
+                    restored.add(
+                        AlbumReleaseTypeEntity(
+                            albumKey = key,
+                            albumName = obj.optString("albumName", ""),
+                            albumArtist = obj.optString("albumArtist", ""),
+                            type = obj.optString("type", "ALBUM"),
+                            source = obj.optString("source", "MANUAL"),
+                            updatedAtMs = obj.optLong("updatedAtMs", System.currentTimeMillis())
+                        )
+                    )
+                }
+                if (restored.isNotEmpty()) {
+                    rtDao.upsertAll(restored)
                 }
             }
         }

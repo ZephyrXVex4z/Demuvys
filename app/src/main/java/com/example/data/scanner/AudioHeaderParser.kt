@@ -35,7 +35,10 @@ data class ParsedAudioMetadata(
     val containerFormat: String = format,
     val codecName: String = format,
     val isPlayable: Boolean = true,
-    val unsupportedReason: String? = null
+    val unsupportedReason: String? = null,
+    val rawArtists: List<String> = emptyList(),
+    val rawAlbumArtists: List<String> = emptyList(),
+    val releaseTypes: List<String> = emptyList()
 )
 
 /**
@@ -232,11 +235,17 @@ object AudioHeaderParser {
         if (bitrateKbps <= 0 && durationMs > 0L && sizeBytes > 0L) {
             bitrateKbps = ((sizeBytes * 8L) / durationMs).toInt()
         }
+        val effectiveArtistRaw = if (deep.rawArtists.isNotEmpty()) deep.rawArtists else listOfNotNull(artist.takeIf { it.isNotBlank() && it != "Artista desconocido" })
+        val artistCredits = com.example.model.ArtistParser.parse(effectiveArtistRaw)
+        val finalArtist = artistCredits.display.ifBlank { artist.replace("\u0000", "").trim() }
+        val finalAlbumArtistRaw = if (deep.rawAlbumArtists.isNotEmpty()) deep.rawAlbumArtists else listOfNotNull(albumArtist.takeIf { it.isNotBlank() })
+        val albumArtistCredits = com.example.model.ArtistParser.parse(finalAlbumArtistRaw)
+        val finalAlbumArtist = albumArtistCredits.display.ifBlank { finalArtist }
         return ParsedAudioMetadata(
-            title = title,
-            artist = artist,
-            album = album,
-            albumArtist = albumArtist.ifBlank { artist },
+            title = title.replace("\u0000", "").trim(),
+            artist = finalArtist,
+            album = album.replace("\u0000", "").trim(),
+            albumArtist = finalAlbumArtist,
             year = year,
             genre = genre,
             composer = composer,
@@ -251,7 +260,10 @@ object AudioHeaderParser {
             containerFormat = deep.containerFormat,
             codecName = deep.codecName,
             isPlayable = deep.isPlayable,
-            unsupportedReason = deep.failureReason
+            unsupportedReason = deep.failureReason,
+            rawArtists = artistCredits.artists,
+            rawAlbumArtists = albumArtistCredits.artists,
+            releaseTypes = deep.releaseTypes
         )
     }
 
@@ -298,12 +310,16 @@ object AudioHeaderParser {
                 retriever.setDataSource(context, uri)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                     ?.trim()?.takeIf { it.isNotEmpty() }?.let { title = com.example.text.TextEncodingFixer.repairMojibake(it) }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = com.example.text.TextEncodingFixer.repairMojibake(it) }
+                if (artist == "Artista desconocido") {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = com.example.text.TextEncodingFixer.repairMojibake(it) }
+                }
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                     ?.trim()?.takeIf { it.isNotEmpty() }?.let { album = com.example.text.TextEncodingFixer.repairMojibake(it) }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                    ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = com.example.text.TextEncodingFixer.repairMojibake(it) }
+                if (albumArtist.isBlank()) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                        ?.trim()?.takeIf { it.isNotEmpty() }?.let { albumArtist = com.example.text.TextEncodingFixer.repairMojibake(it) }
+                }
                 if (year <= 0) {
                     year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
                         ?.take(4)?.toIntOrNull() ?: 0
@@ -435,11 +451,27 @@ object AudioHeaderParser {
         if (sampleRate <= 0 && isPlayable) sampleRate = 44100
         if (bitDepth <= 0 && formatLabel in setOf("FLAC", "WAV", "AIFF", "ALAC")) bitDepth = 16
 
+        val rawArtistInputs = when {
+            headerInfo != null && headerInfo.rawArtists.isNotEmpty() -> headerInfo.rawArtists
+            artist.isNotBlank() && artist != "Artista desconocido" -> listOf(artist)
+            else -> emptyList()
+        }
+        val artistCredits = com.example.model.ArtistParser.parse(rawArtistInputs)
+        val finalArtist = artistCredits.display.ifBlank { artist.replace("\u0000", "").trim() }
+
+        val rawAlbumArtistInputs = when {
+            headerInfo != null && headerInfo.rawAlbumArtists.isNotEmpty() -> headerInfo.rawAlbumArtists
+            albumArtist.isNotBlank() -> listOf(albumArtist)
+            else -> emptyList()
+        }
+        val albumArtistCredits = com.example.model.ArtistParser.parse(rawAlbumArtistInputs)
+        val finalAlbumArtist = albumArtistCredits.display.ifBlank { finalArtist }
+
         return ParsedAudioMetadata(
-            title = title,
-            artist = artist,
-            album = album,
-            albumArtist = albumArtist.ifBlank { artist },
+            title = title.replace("\u0000", "").trim(),
+            artist = finalArtist,
+            album = album.replace("\u0000", "").trim(),
+            albumArtist = finalAlbumArtist,
             year = year,
             genre = genre,
             composer = composer,
@@ -454,7 +486,10 @@ object AudioHeaderParser {
             containerFormat = containerFormat,
             codecName = codecName,
             isPlayable = isPlayable,
-            unsupportedReason = unsupportedReason
+            unsupportedReason = unsupportedReason,
+            rawArtists = artistCredits.artists,
+            rawAlbumArtists = albumArtistCredits.artists,
+            releaseTypes = headerInfo?.releaseTypes.orEmpty()
         )
     }
 
@@ -637,7 +672,10 @@ object AudioHeaderParser {
         val genre: String? = null,
         val composer: String? = null,
         val trackNumber: Int = 0,
-        val discNumber: Int = 1
+        val discNumber: Int = 1,
+        val rawArtists: List<String> = emptyList(),
+        val rawAlbumArtists: List<String> = emptyList(),
+        val releaseTypes: List<String> = emptyList()
     )
 
     internal data class SimpleTagMap(
@@ -649,16 +687,28 @@ object AudioHeaderParser {
         var genre: String? = null,
         var composer: String? = null,
         var trackNumber: Int = 0,
-        var discNumber: Int = 1
+        var discNumber: Int = 1,
+        val artists: MutableList<String> = mutableListOf(),
+        val albumArtists: MutableList<String> = mutableListOf(),
+        val releaseTypes: MutableList<String> = mutableListOf()
     ) {
         fun putTag(rawKey: String, rawValue: String) {
-            val v = rawValue.trim()
+            val v = rawValue.replace("\u0000", "").trim()
             if (v.isEmpty()) return
             when (rawKey.trim().uppercase()) {
                 "TITLE", "TIT2", "©NAM", "INAM", "NAME" -> if (title == null) title = v
-                "ARTIST", "TPE1", "©ART", "IART", "AUTH" -> if (artist == null) artist = v
+                "ARTIST", "ARTISTS", "TPE1", "©ART", "IART", "AUTH" -> {
+                    artists.add(v)
+                    artist = artists.joinToString("\u0000")
+                }
                 "ALBUM", "TALB", "©ALB", "IPRD" -> if (album == null) album = v
-                "ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART" -> if (albumArtist == null) albumArtist = v
+                "ALBUMARTIST", "ALBUMARTISTS", "ALBUM ARTIST", "TPE2", "AART" -> {
+                    albumArtists.add(v)
+                    albumArtist = albumArtists.joinToString("\u0000")
+                }
+                "RELEASETYPE", "RELEASE TYPE", "MUSICBRAINZ ALBUM TYPE" -> {
+                    releaseTypes.add(v)
+                }
                 "GENRE", "TCON", "©GEN", "GNRE" -> if (genre == null) genre = v
                 "COMPOSER", "TCOM", "©WRT" -> if (composer == null) composer = v
                 "DATE", "YEAR", "TYER", "TDRC", "©DAY", "ICRD" -> if (year <= 0) {
@@ -675,9 +725,22 @@ object AudioHeaderParser {
 
         fun mergeMissingFrom(other: SimpleTagMap) {
             if (title == null) title = other.title
-            if (artist == null) artist = other.artist
+            if (artists.isEmpty() && other.artists.isNotEmpty()) {
+                artists.addAll(other.artists)
+                artist = artists.joinToString("\u0000")
+            } else if (artist == null) {
+                artist = other.artist
+            }
             if (album == null) album = other.album
-            if (albumArtist == null) albumArtist = other.albumArtist
+            if (albumArtists.isEmpty() && other.albumArtists.isNotEmpty()) {
+                albumArtists.addAll(other.albumArtists)
+                albumArtist = albumArtists.joinToString("\u0000")
+            } else if (albumArtist == null) {
+                albumArtist = other.albumArtist
+            }
+            if (releaseTypes.isEmpty() && other.releaseTypes.isNotEmpty()) {
+                releaseTypes.addAll(other.releaseTypes)
+            }
             if (year <= 0) year = other.year
             if (genre == null) genre = other.genre
             if (composer == null) composer = other.composer
@@ -957,7 +1020,10 @@ object AudioHeaderParser {
             genre = tags.genre,
             composer = tags.composer,
             trackNumber = tags.trackNumber,
-            discNumber = tags.discNumber
+            discNumber = tags.discNumber,
+            rawArtists = tags.artists.toList(),
+            rawAlbumArtists = tags.albumArtists.toList(),
+            releaseTypes = tags.releaseTypes.toList()
         )
     }
 
@@ -1747,8 +1813,13 @@ object AudioHeaderParser {
             val payloadPos = pos + 10
             if (frameSize <= 0 || payloadPos + frameSize > tagEnd) break
             if (frameId.startsWith("T") && frameId != "TXXX" && frameSize >= 2) {
-                val decoded = decodeId3TextFrame(bytes, payloadPos, frameSize)
-                tags.putTag(frameId, decoded)
+                val values = decodeId3TextFrameValues(bytes, payloadPos, frameSize)
+                values.forEach { tags.putTag(frameId, it) }
+            } else if (frameId == "TXXX" && frameSize >= 3) {
+                val txxx = decodeId3TxxxFrame(bytes, payloadPos, frameSize)
+                if (txxx != null) {
+                    tags.putTag(txxx.first, txxx.second)
+                }
             } else if (frameId == "COMM" && frameSize >= 5) {
                 val decoded = decodeId3CommFrame(bytes, payloadPos, frameSize)
                 if (decoded.isNotBlank()) tags.putTag("COMM", decoded)
@@ -1757,13 +1828,67 @@ object AudioHeaderParser {
         }
     }
 
-    private fun decodeId3TextFrame(bytes: ByteArray, start: Int, len: Int): String {
+    private fun decodeId3TextFrameValues(bytes: ByteArray, start: Int, len: Int): List<String> {
         val encoding = bytes[start].toInt() and 0xFF
         val txtStart = start + 1
         val txtLen = (len - 1).coerceAtLeast(0)
-        if (txtLen == 0) return ""
+        if (txtLen == 0) return emptyList()
         val raw = bytes.copyOfRange(txtStart, txtStart + txtLen)
-        return com.example.text.TextEncodingFixer.decodeTagBytes(raw, declaredEncoding = encoding)
+        val chunks = splitId3NullChunks(raw, encoding)
+        return chunks.mapNotNull { chunk ->
+            if (chunk.isEmpty()) return@mapNotNull null
+            com.example.text.TextEncodingFixer.decodeTagBytes(chunk, declaredEncoding = encoding)
+                .replace("\u0000", "")
+                .trim()
+                .takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private fun splitId3NullChunks(raw: ByteArray, encoding: Int): List<ByteArray> {
+        val out = mutableListOf<ByteArray>()
+        if (encoding == 1 || encoding == 2) {
+            var start = 0
+            var i = 0
+            while (i + 1 < raw.size) {
+                if (raw[i] == 0.toByte() && raw[i + 1] == 0.toByte()) {
+                    if (i > start) out.add(raw.copyOfRange(start, i))
+                    start = i + 2
+                    i += 2
+                } else {
+                    i += 2
+                }
+            }
+            if (start < raw.size) out.add(raw.copyOfRange(start, raw.size))
+        } else {
+            var start = 0
+            var i = 0
+            while (i < raw.size) {
+                if (raw[i] == 0.toByte()) {
+                    if (i > start) out.add(raw.copyOfRange(start, i))
+                    start = i + 1
+                }
+                i++
+            }
+            if (start < raw.size) out.add(raw.copyOfRange(start, raw.size))
+        }
+        return out
+    }
+
+    private fun decodeId3TxxxFrame(bytes: ByteArray, start: Int, len: Int): Pair<String, String>? {
+        val encoding = bytes[start].toInt() and 0xFF
+        val raw = bytes.copyOfRange(start + 1, start + len)
+        val chunks = splitId3NullChunks(raw, encoding)
+        if (chunks.size < 2) return null
+        val key = com.example.text.TextEncodingFixer.decodeTagBytes(chunks[0], declaredEncoding = encoding)
+            .replace("\u0000", "").trim()
+        val value = chunks.drop(1)
+            .map {
+                com.example.text.TextEncodingFixer.decodeTagBytes(it, declaredEncoding = encoding)
+                    .replace("\u0000", "").trim()
+            }
+            .filter { it.isNotEmpty() }
+            .joinToString("\u0000")
+        return if (key.isNotEmpty() && value.isNotEmpty()) key to value else null
     }
 
     private fun decodeId3CommFrame(bytes: ByteArray, start: Int, len: Int): String {

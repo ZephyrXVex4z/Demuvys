@@ -551,7 +551,8 @@ data class AiCatalogAlbum(
     val albumArtist: String,
     val year: Int,
     val tracks: Int,
-    val songIds: List<Long>
+    val songIds: List<Long>,
+    val releaseType: String = "ALBUM"
 )
 
 @Immutable

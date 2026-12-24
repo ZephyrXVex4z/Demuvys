@@ -248,6 +248,22 @@ interface SongDao {
         modifiedAt: Long = System.currentTimeMillis()
     )
 
+    @Query(
+        """
+        UPDATE songs SET
+            artist = :artist,
+            artistsJson = :artistsJson,
+            artistDisplay = :artistDisplay
+        WHERE id = :songId
+        """
+    )
+    suspend fun updateSongArtists(
+        songId: Long,
+        artist: String,
+        artistsJson: String,
+        artistDisplay: String
+    )
+
     @Query("UPDATE songs SET fileHash = :hash WHERE id = :songId")
     suspend fun updateSongHash(songId: Long, hash: String)
 
@@ -410,7 +426,8 @@ interface PlaybackHistoryDao {
                s.albumArtist, s.year, s.genre, s.composer, s.trackNumber, s.discNumber,
                s.durationMs, s.sizeBytes, s.format, s.containerFormat, s.codecName, s.bitDepth, s.sampleRate, s.bitrateKbps,
                s.channels, s.lrcUri, s.isSingle, s.isFavorite, s.dateAdded, s.dateModified,
-               s.playCount, s.lastPlayedAt, s.totalPlayedMs, s.fileHash, s.isPlayable, s.unsupportedReason
+               s.playCount, s.lastPlayedAt, s.totalPlayedMs, s.fileHash, s.isPlayable, s.unsupportedReason,
+               s.artistsJson, s.artistDisplay
         FROM playback_history h
         INNER JOIN songs s ON s.id = h.songId
         ORDER BY h.playedAt DESC
@@ -1022,3 +1039,99 @@ interface TagTextFixDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface SongArtistDao {
+    @Query("DELETE FROM song_artists WHERE songId = :songId")
+    suspend fun deleteForSong(songId: Long)
+
+    @Query("DELETE FROM song_artists")
+    suspend fun clearAll()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<SongArtistEntity>)
+
+    @Transaction
+    suspend fun replaceForSong(songId: Long, entries: List<SongArtistEntity>) {
+        deleteForSong(songId)
+        if (entries.isNotEmpty()) {
+            upsertAll(entries)
+        }
+    }
+
+    @Query(
+        """
+        SELECT sa.artistName AS artistName,
+               COUNT(DISTINCT sa.songId) AS trackCount,
+               COUNT(DISTINCT CASE WHEN s.isSingle = 0 THEN s.album END) AS albumCount,
+               MIN(s.uri) AS representativeUri
+        FROM song_artists sa
+        INNER JOIN songs s ON s.id = sa.songId
+        WHERE (:searchQuery = '' OR sa.artistName LIKE '%' || :searchQuery || '%')
+        GROUP BY LOWER(sa.artistName)
+        ORDER BY sa.artistName COLLATE NOCASE ASC
+        """
+    )
+    fun observeSeparateArtists(searchQuery: String): Flow<List<ArtistProjection>>
+
+    @Query(
+        """
+        SELECT s.*
+        FROM songs s
+        INNER JOIN song_artists sa ON sa.songId = s.id
+        WHERE LOWER(sa.artistName) = LOWER(:artistName)
+        GROUP BY s.id
+        ORDER BY s.album COLLATE NOCASE ASC, s.discNumber ASC, s.trackNumber ASC, s.title COLLATE NOCASE ASC
+        """
+    )
+    fun observeSongsForArtist(artistName: String): Flow<List<SongEntity>>
+
+    @Query(
+        """
+        SELECT sa.artistName AS artistName,
+               SUM(s.playCount) AS totalPlays,
+               SUM(s.totalPlayedMs) AS totalListenedMs,
+               COUNT(DISTINCT s.id) AS trackCount,
+               MIN(s.uri) AS representativeUri
+        FROM song_artists sa
+        INNER JOIN songs s ON s.id = sa.songId
+        WHERE s.playCount > 0
+        GROUP BY LOWER(sa.artistName)
+        ORDER BY totalPlays DESC, totalListenedMs DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTopArtistsSeparate(limit: Int = 25): Flow<List<TopArtistProjection>>
+
+    @Query("SELECT COUNT(*) FROM song_artists")
+    suspend fun getCount(): Int
+}
+
+@Dao
+interface AlbumReleaseTypeDao {
+    @Query("SELECT * FROM album_release_types ORDER BY albumName COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<AlbumReleaseTypeEntity>>
+
+    @Query("SELECT * FROM album_release_types ORDER BY albumName COLLATE NOCASE ASC")
+    suspend fun getAllSnapshot(): List<AlbumReleaseTypeEntity>
+
+    @Query("SELECT * FROM album_release_types WHERE albumKey = :albumKey LIMIT 1")
+    suspend fun getByKey(albumKey: String): AlbumReleaseTypeEntity?
+
+    @Query("SELECT * FROM album_release_types WHERE type = :type ORDER BY albumName COLLATE NOCASE ASC")
+    fun observeByType(type: String): Flow<List<AlbumReleaseTypeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: AlbumReleaseTypeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<AlbumReleaseTypeEntity>)
+
+    @Query("DELETE FROM album_release_types WHERE albumKey = :albumKey")
+    suspend fun deleteByKey(albumKey: String)
+
+    @Query("DELETE FROM album_release_types WHERE source != 'MANUAL'")
+    suspend fun clearNonManual()
+
+    @Query("DELETE FROM album_release_types")
+    suspend fun clearAll()
+}

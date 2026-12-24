@@ -84,10 +84,15 @@ internal fun AlbumsGridOrList(
     onlineRatingLookup: OnlineRatingLookup,
     collectionSort: CollectionCommunitySort,
     scrollToTopTrigger: Int = 0,
+    memoryKey: String = "library/albums",
+    emptyMessage: String = "No hay álbumes disponibles (los Sencillos se muestran en su propia pestaña).",
+    stripEpSuffix: Boolean = false,
     onCollectionSortChange: (CollectionCommunitySort) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onAlbumClick: (AlbumSummary) -> Unit,
+    onMoveToEp: ((AlbumSummary) -> Unit)? = null,
+    onRemoveFromEp: ((AlbumSummary) -> Unit)? = null,
     onHideAlbum: (AlbumSummary) -> Unit,
     onDeleteAlbumFiles: (AlbumSummary) -> Unit
 ) {
@@ -112,7 +117,7 @@ internal fun AlbumsGridOrList(
         if (albums.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "No hay álbumes disponibles (los Sencillos se muestran en su propia pestaña).",
+                    text = emptyMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp)
@@ -123,13 +128,13 @@ internal fun AlbumsGridOrList(
         val memoryStore = LocalUiMemoryStore.current
         val animLevel = LocalAnimationLevel.current
         val gridState = rememberRestorableLazyGridState(
-            screenKey = "library/albums",
+            screenKey = memoryKey,
             itemCount = albums.size,
             findIndexByKey = { key -> albums.indexOfFirst { it.albumName == key }.takeIf { it >= 0 } }
         )
         LaunchedEffect(scrollToTopTrigger) {
             if (scrollToTopTrigger > 0) {
-                scrollToTopAndClearMemory(gridState, memoryStore, "library/albums", animLevel != AnimationLevel.OFF)
+                scrollToTopAndClearMemory(gridState, memoryStore, memoryKey, animLevel != AnimationLevel.OFF)
             }
         }
         val scope = rememberCoroutineScope()
@@ -209,16 +214,20 @@ internal fun AlbumsGridOrList(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                val shownTitle = album.displayTitle(stripEpSuffix)
+                                val shownArtist = album.displayArtist()
+                                val isEp = album.releaseType == com.example.model.ReleaseType.EP
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = album.albumName,
+                                        text = shownTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${album.albumArtist} • ${album.trackCount} pistas",
+                                        text = if (isEp) "EP · $shownArtist • ${album.trackCount} pistas"
+                                        else "$shownArtist • ${album.trackCount} pistas",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -233,7 +242,7 @@ internal fun AlbumsGridOrList(
                                     IconButton(onClick = { albumMenuExpanded = true }) {
                                         AppVectorIcon(
                                             icon = AppIcon.MORE_VERT,
-                                            contentDescription = "Opciones de ${album.albumName}",
+                                            contentDescription = "Opciones de $shownTitle",
                                             size = 18.dp
                                         )
                                     }
@@ -241,6 +250,25 @@ internal fun AlbumsGridOrList(
                                         expanded = albumMenuExpanded,
                                         onDismissRequest = { albumMenuExpanded = false }
                                     ) {
+                                        if (isEp && onRemoveFromEp != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Quitar de EP") },
+                                                leadingIcon = { AppVectorIcon(AppIcon.ALBUM, null, size = 20.dp) },
+                                                onClick = {
+                                                    albumMenuExpanded = false
+                                                    onRemoveFromEp(album)
+                                                }
+                                            )
+                                        } else if (!isEp && onMoveToEp != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Mover a EP") },
+                                                leadingIcon = { AppVectorIcon(AppIcon.ALBUM, null, size = 20.dp) },
+                                                onClick = {
+                                                    albumMenuExpanded = false
+                                                    onMoveToEp(album)
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Quitar de la app") },
                                             leadingIcon = { AppVectorIcon(AppIcon.VISIBILITY_OFF, null, size = 20.dp) },

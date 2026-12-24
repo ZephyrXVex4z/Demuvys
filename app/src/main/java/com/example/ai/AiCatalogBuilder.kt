@@ -2,6 +2,7 @@
 package com.example.ai
 
 import android.util.JsonWriter
+import com.example.data.db.AlbumReleaseTypeDao
 import com.example.data.db.SongDao
 import com.example.model.AiCatalogAlbum
 import com.example.model.AiCatalogArtist
@@ -10,6 +11,8 @@ import com.example.model.AiCatalogGenre
 import com.example.model.AiCatalogIndex
 import com.example.model.AiCatalogSong
 import com.example.model.RatingLookup
+import com.example.model.ReleaseType
+import com.example.model.ReleaseTypeDetector
 import com.example.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,7 +28,8 @@ import java.util.Locale
  * Utiliza JsonWriter en streaming + archivo temporal y renameTo atómico para bibliotecas grandes.
  */
 class AiCatalogBuilder(
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    private val albumReleaseTypeDao: AlbumReleaseTypeDao? = null
 ) {
     data class BuildOutput(
         val index: AiCatalogIndex,
@@ -38,12 +42,16 @@ class AiCatalogBuilder(
         onProgress: ((processed: Int, total: Int) -> Unit)? = null
     ): BuildOutput = withContext(Dispatchers.IO) {
         val entities = songDao.getAllSongsSnapshot()
+        val releaseTypeMap = albumReleaseTypeDao?.getAllSnapshot()
+            ?.associate { it.albumKey to it.type }
+            .orEmpty()
         val songs = entities.map { it.toDomain() }
         buildFromSongsAndWrite(
             songs = songs,
             targetFile = targetFile,
             ratingLookup = ratingLookup,
-            onProgress = onProgress
+            onProgress = onProgress,
+            releaseTypeMap = releaseTypeMap
         )
     }
 
@@ -51,7 +59,8 @@ class AiCatalogBuilder(
         songs: List<Song>,
         ratingLookup: RatingLookup = RatingLookup(),
         generatedAtMs: Long = System.currentTimeMillis(),
-        onProgress: ((processed: Int, total: Int) -> Unit)? = null
+        onProgress: ((processed: Int, total: Int) -> Unit)? = null,
+        releaseTypeMap: Map<String, String> = emptyMap()
     ): AiCatalogIndex {
         val total = songs.size
         onProgress?.invoke(0, total)
@@ -151,6 +160,9 @@ class AiCatalogBuilder(
             val orderedAlbumSongs = agg.songs.sortedWith(
                 compareBy<Song>({ it.discNumber.coerceAtLeast(1) }, { it.trackNumber.coerceAtLeast(0) }, { it.id })
             )
+            val rKey = ReleaseTypeDetector.buildAlbumKey(agg.albumArtist, agg.displayName)
+            val rType = releaseTypeMap[rKey]
+                ?: if (ReleaseTypeDetector.hasEpNameSuffix(agg.displayName)) ReleaseType.EP.id else ReleaseType.ALBUM.id
             AiCatalogAlbum(
                 id = bId,
                 name = agg.displayName,
@@ -159,7 +171,8 @@ class AiCatalogBuilder(
                 albumArtist = agg.albumArtist,
                 year = agg.year,
                 tracks = orderedAlbumSongs.size,
-                songIds = orderedAlbumSongs.map { it.id }
+                songIds = orderedAlbumSongs.map { it.id },
+                releaseType = rType
             )
         }
 
@@ -212,9 +225,10 @@ class AiCatalogBuilder(
         targetFile: File,
         ratingLookup: RatingLookup = RatingLookup(),
         generatedAtMs: Long = System.currentTimeMillis(),
-        onProgress: ((processed: Int, total: Int) -> Unit)? = null
+        onProgress: ((processed: Int, total: Int) -> Unit)? = null,
+        releaseTypeMap: Map<String, String> = emptyMap()
     ): BuildOutput {
-        val index = buildIndexInMemory(songs, ratingLookup, generatedAtMs, onProgress)
+        val index = buildIndexInMemory(songs, ratingLookup, generatedAtMs, onProgress, releaseTypeMap)
         targetFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         if (tmpFile.exists()) tmpFile.delete()
@@ -295,6 +309,7 @@ class AiCatalogBuilder(
             jw.name("albumArtist").value(b.albumArtist)
             jw.name("year").value(b.year)
             jw.name("tracks").value(b.tracks)
+            jw.name("releaseType").value(b.releaseType)
             jw.name("songIds")
             jw.beginArray()
             b.songIds.forEach { jw.value(it) }
@@ -347,7 +362,7 @@ class AiCatalogBuilder(
     }
 
     private fun effectiveArtistName(song: Song): String =
-        song.albumArtist.trim().ifBlank { song.artist.trim() }.ifBlank { "Artista desconocido" }
+        song.displayArtist(preferAlbumArtist = true)
 
     private fun effectiveAlbumName(song: Song): String =
         song.album.trim().ifBlank { "Álbum desconocido" }

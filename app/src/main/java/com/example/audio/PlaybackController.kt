@@ -1564,9 +1564,9 @@ class PlaybackController(
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
-            .setArtist(artist)
+            .setArtist(displayArtist())
             .setAlbumTitle(album)
-            .setAlbumArtist(albumArtist)
+            .setAlbumArtist(displayArtist(preferAlbumArtist = true))
             .setComposer(composer)
             .setTrackNumber(trackNumber)
             .setDiscNumber(discNumber)

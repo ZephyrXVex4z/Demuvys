@@ -252,7 +252,8 @@ class LastFmRepository(
         if (sessionKey.isBlank()) return@withContext
 
         val cleanTitle = LastFmTitleCleaner.clean(song.title.ifBlank { song.fileName }, settings.cleanFeaturing)
-        val cleanArtist = LastFmTitleCleaner.clean(song.artist.ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
+        val rawScrobbleArtist = song.scrobbleArtist()
+        val cleanArtist = LastFmTitleCleaner.clean(rawScrobbleArtist.ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
         val album = if (song.isSingle) "" else song.album.trim()
         val albumArtist = LastFmTitleCleaner.clean(song.albumArtist, settings.cleanFeaturing)
         val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(0)
@@ -293,10 +294,11 @@ class LastFmRepository(
         } else {
             song.title.ifBlank { song.fileName }
         }
+        val rawScrobbleArtist = song.scrobbleArtist()
         val cleanArtist = if (eligibleForLastFm) {
-            LastFmTitleCleaner.clean(song.artist.ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
+            LastFmTitleCleaner.clean(rawScrobbleArtist.ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
         } else {
-            song.artist.ifBlank { "Unknown Artist" }
+            rawScrobbleArtist.ifBlank { "Unknown Artist" }
         }
         val durSec = (song.durationMs / 1000L).toInt().coerceAtLeast(30)
         val insertedId = scrobbleDao.insertScrobble(
@@ -337,7 +339,7 @@ class LastFmRepository(
         val nowSec = System.currentTimeMillis() / 1000L
 
         songs.forEach { song ->
-            val artist = LastFmTitleCleaner.clean(song.artist.ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
+            val artist = LastFmTitleCleaner.clean(song.scrobbleArtist().ifBlank { "Unknown Artist" }, settings.cleanFeaturing)
             val title = LastFmTitleCleaner.clean(song.title.ifBlank { song.fileName }, settings.cleanFeaturing)
             if (artist.isBlank() || title.isBlank()) return@forEach
 

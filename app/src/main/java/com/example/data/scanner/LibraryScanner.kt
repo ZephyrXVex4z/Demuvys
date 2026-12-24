@@ -5,14 +5,21 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.BuildConfig
+import com.example.data.db.AlbumReleaseTypeDao
+import com.example.data.db.AlbumReleaseTypeEntity
 import com.example.data.db.FolderDao
 import com.example.data.db.FolderEntity
 import com.example.data.db.HiddenSongDao
+import com.example.data.db.SongArtistDao
+import com.example.data.db.SongArtistEntity
 import com.example.data.db.SongDao
 import com.example.data.db.SongEntity
 import com.example.data.db.SongScanMetadataProjection
 import com.example.data.preferences.SettingsRepository
+import com.example.model.ArtistParser
 import com.example.model.DecoderPreference
+import com.example.model.EpAutoDetectMode
+import com.example.model.ReleaseTypeDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +48,9 @@ class LibraryScanner(
     private val songDao: SongDao,
     private val folderDao: FolderDao,
     private val hiddenSongDao: HiddenSongDao? = null,
-    private val settingsRepository: SettingsRepository? = null
+    private val settingsRepository: SettingsRepository? = null,
+    private val songArtistDao: SongArtistDao? = null,
+    private val albumReleaseTypeDao: AlbumReleaseTypeDao? = null
 ) {
     private val _scanState = MutableStateFlow(ScanProgressState())
     val scanState: StateFlow<ScanProgressState> = _scanState.asStateFlow()
@@ -340,6 +349,8 @@ class LibraryScanner(
                         sizeBytes = entry.size,
                         decoderPreference = decoderPreference
                     )
+                    val credits = ArtistParser.parse(parsed.rawArtists.ifEmpty { listOf(parsed.artist) })
+                    val artistDisplayText = credits.display.ifBlank { parsed.artist }
                     songDao.updateRescannedSongInfo(
                         songId = existing.id,
                         fileName = entry.name,
@@ -358,6 +369,16 @@ class LibraryScanner(
                         isPlayable = parsed.isPlayable,
                         unsupportedReason = parsed.unsupportedReason
                     )
+                    if (credits.artists.isNotEmpty()) {
+                        songDao.updateSongArtists(
+                            songId = existing.id,
+                            artist = artistDisplayText,
+                            artistsJson = ArtistParser.encodeArtistsJson(credits.artists),
+                            artistDisplay = artistDisplayText
+                        )
+                        syncSongArtistsForSong(existing.id, parsed.rawArtists.ifEmpty { listOf(parsed.artist) })
+                    }
+                    detectAndPersistEp(parsed.album, parsed.albumArtist, parsed.releaseTypes)
                     val updatedProjection = existing.copy(
                         sizeBytes = entry.size,
                         dateModified = entry.modified,
@@ -398,13 +419,16 @@ class LibraryScanner(
                 existingByUri[uriStr] = insertedStub
                 existingByDocId[entry.docId] = insertedStub
 
+                val parsedCredits = ArtistParser.parse(parsed.rawArtists.ifEmpty { listOf(parsed.artist) })
+                val finalArtistDisplay = parsedCredits.display.ifBlank { parsed.artist }
+                val finalArtistsJson = ArtistParser.encodeArtistsJson(parsedCredits.artists)
                 batchBuffer += SongEntity(
                     uri = uriStr,
                     fileName = entry.name,
                     folderPath = currentPath,
                     folderUri = treeUriString,
                     title = parsed.title,
-                    artist = parsed.artist,
+                    artist = finalArtistDisplay,
                     album = parsed.album,
                     albumArtist = parsed.albumArtist,
                     year = parsed.year,
@@ -427,12 +451,17 @@ class LibraryScanner(
                     dateAdded = System.currentTimeMillis(),
                     dateModified = entry.modified,
                     isPlayable = parsed.isPlayable,
-                    unsupportedReason = parsed.unsupportedReason
+                    unsupportedReason = parsed.unsupportedReason,
+                    artistsJson = finalArtistsJson,
+                    artistDisplay = finalArtistDisplay
                 )
+                detectAndPersistEp(parsed.album, parsed.albumArtist, parsed.releaseTypes)
 
                 newFilesCount++
                 if (batchBuffer.size >= 250) {
-                    songDao.insertSongsIgnore(batchBuffer.toList())
+                    val toInsert = batchBuffer.toList()
+                    songDao.insertSongsIgnore(toInsert)
+                    syncSongArtistsForBatch(toInsert)
                     batchBuffer.clear()
                     _scanState.value = _scanState.value.copy(
                         scannedFiles = newFilesCount,
@@ -443,7 +472,9 @@ class LibraryScanner(
         }
 
         if (batchBuffer.isNotEmpty()) {
-            songDao.insertSongsIgnore(batchBuffer.toList())
+            val toInsert = batchBuffer.toList()
+            songDao.insertSongsIgnore(toInsert)
+            syncSongArtistsForBatch(toInsert)
             batchBuffer.clear()
         }
 
@@ -489,5 +520,59 @@ class LibraryScanner(
             }
         }
         return result
+    }
+
+    private suspend fun syncSongArtistsForSong(songId: Long, rawArtists: List<String>) {
+        val dao = songArtistDao ?: return
+        val rolePairs = ArtistParser.parseWithRoles(rawArtists)
+        val rows = rolePairs.map { (name, role) ->
+            SongArtistEntity(songId = songId, artistName = name, role = role)
+        }
+        dao.replaceForSong(songId, rows)
+    }
+
+    private suspend fun syncSongArtistsForBatch(entities: List<SongEntity>) {
+        val dao = songArtistDao ?: return
+        if (entities.isEmpty()) return
+        val uris = entities.map { it.uri }
+        val persisted = uris.chunked(400).flatMap { songDao.getSongsByUris(it) }
+        persisted.forEach { entity ->
+            val raw = ArtistParser.decodeArtistsJson(entity.artistsJson)
+                .ifEmpty { listOf(entity.artistDisplay.ifBlank { entity.artist }) }
+            val rows = ArtistParser.parseWithRoles(raw).map { (name, role) ->
+                SongArtistEntity(songId = entity.id, artistName = name, role = role)
+            }
+            if (rows.isNotEmpty()) {
+                dao.replaceForSong(entity.id, rows)
+            }
+        }
+    }
+
+    private suspend fun detectAndPersistEp(
+        albumName: String,
+        albumArtist: String,
+        releaseTypes: List<String>
+    ) {
+        val dao = albumReleaseTypeDao ?: return
+        val mode = settingsRepository?.getCurrentSettings()?.epSettings?.autoDetectMode
+            ?: EpAutoDetectMode.TAG_OR_NAME
+        val detected = ReleaseTypeDetector.detectAutoType(albumName, releaseTypes, mode) ?: return
+        val key = ReleaseTypeDetector.buildAlbumKey(albumArtist, albumName)
+        if (key == "::") return
+        val existing = dao.getByKey(key)
+        val existingSource = existing?.let { com.example.model.ReleaseTypeSource.fromId(it.source) }
+        if (!ReleaseTypeDetector.shouldOverwriteExisting(existingSource, detected.second)) {
+            return
+        }
+        dao.upsert(
+            AlbumReleaseTypeEntity(
+                albumKey = key,
+                albumName = albumName.trim(),
+                albumArtist = albumArtist.trim(),
+                type = detected.first.id,
+                source = detected.second.id,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
     }
 }

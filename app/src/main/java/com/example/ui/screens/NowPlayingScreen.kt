@@ -958,9 +958,9 @@ fun NowPlayingScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     val subtitleBase = if (canSingles && animSong.isSingle) {
-                                        "${animSong.artist} • Sencillo"
+                                        "${animSong.displayArtist()} • Sencillo"
                                     } else {
-                                        "${animSong.artist} — ${animSong.album}"
+                                        "${animSong.displayArtist()} — ${animSong.album}"
                                     }
                                     Text(
                                         text = subtitleBase,

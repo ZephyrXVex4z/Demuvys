@@ -124,10 +124,31 @@ fun AlbumDetailScreen(
     var songToRate by remember { mutableStateOf<Song?>(null) }
     var showManualMatchDialog by remember { mutableStateOf(false) }
 
+    val epSettings by libraryViewModel.epSettings.collectAsStateWithLifecycle()
+    val albumReleaseTypes by libraryViewModel.albumReleaseTypes.collectAsStateWithLifecycle()
     val resolvedArtist = remember(songs, albumSummary) {
-        albumSummary.albumArtist.ifBlank {
-            songs.firstOrNull()?.albumArtist?.ifBlank { songs.firstOrNull()?.artist } ?: "Artista desconocido"
+        albumSummary.displayArtist().takeIf { it.isNotBlank() && it != "Artista desconocido" }
+            ?: songs.firstOrNull()?.displayArtist(preferAlbumArtist = true)
+            ?: "Artista desconocido"
+    }
+    val releaseKey = remember(albumSummary, resolvedArtist) {
+        com.example.model.ReleaseTypeDetector.buildAlbumKey(
+            albumSummary.albumArtist.ifBlank { resolvedArtist },
+            albumSummary.albumName
+        )
+    }
+    val isEp = remember(albumSummary, albumReleaseTypes, releaseKey, epSettings.autoDetectMode) {
+        val dbEntry = albumReleaseTypes[releaseKey]?.first
+        when {
+            dbEntry != null -> dbEntry == com.example.model.ReleaseType.EP
+            albumSummary.releaseType == com.example.model.ReleaseType.EP -> true
+            epSettings.autoDetectMode != com.example.model.EpAutoDetectMode.NEVER ->
+                com.example.model.ReleaseTypeDetector.hasEpNameSuffix(albumSummary.albumName)
+            else -> false
         }
+    }
+    val shownTitle = remember(albumSummary.albumName, epSettings.stripEpSuffixFromTitle) {
+        albumSummary.displayTitle(epSettings.stripEpSuffixFromTitle)
     }
     val resolvedYear = remember(songs, albumSummary) {
         if (albumSummary.year > 0) albumSummary.year else songs.firstOrNull { it.year > 0 }?.year
@@ -156,16 +177,17 @@ fun AlbumDetailScreen(
         }
     } else Modifier
 
-    val config = remember(albumSummary.albumName, resolvedArtist, resolvedYear, songs.size, totalDurationMs, genres, coverUri, sharedMod) {
+    val config = remember(shownTitle, isEp, resolvedArtist, resolvedYear, songs.size, totalDurationMs, genres, coverUri, sharedMod) {
+        val baseStats = buildDetailStatsLine(
+            year = resolvedYear,
+            songCount = if (songs.isNotEmpty()) songs.size else albumSummary.trackCount,
+            totalDurationMs = totalDurationMs
+        )
         MediaDetailHeaderConfig(
-            title = albumSummary.albumName,
+            title = shownTitle,
             primarySubtitle = resolvedArtist,
             isPrimarySubtitleClickable = true,
-            statsLine = buildDetailStatsLine(
-                year = resolvedYear,
-                songCount = if (songs.isNotEmpty()) songs.size else albumSummary.trackCount,
-                totalDurationMs = totalDurationMs
-            ),
+            statsLine = if (isEp) "EP · $baseStats" else baseStats,
             genreTags = genres,
             artworkUris = listOfNotNull(coverUri.takeIf { it.isNotBlank() }),
             paletteSeedUri = coverUri,
@@ -252,6 +274,31 @@ fun AlbumDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            if (isEp) {
+                                libraryViewModel.removeAlbumFromEp(
+                                    albumName = albumSummary.albumName,
+                                    albumArtist = albumSummary.albumArtist.ifBlank { resolvedArtist }
+                                )
+                            } else {
+                                libraryViewModel.moveAlbumToEp(
+                                    albumName = albumSummary.albumName,
+                                    albumArtist = albumSummary.albumArtist.ifBlank { resolvedArtist }
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag(if (isEp) "detail_remove_from_ep_button" else "detail_move_to_ep_button")
+                    ) {
+                        AppVectorIcon(AppIcon.ALBUM, contentDescription = null, size = 16.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isEp) "Quitar de EP" else "Mover a EP")
+                    }
+                }
                 OnlineRatingsSectionCard(
                     title = "Valoraciones del álbum",
                     userRating = albumUserSummary.averageRating,
@@ -1123,23 +1170,46 @@ fun ArtistDetailScreen(
     var songToRate by remember { mutableStateOf<Song?>(null) }
     var showManualArtistMatchDialog by remember { mutableStateOf(false) }
 
-    val artistAlbums = remember(songs, artistName) {
+    val epSettings by libraryViewModel.epSettings.collectAsStateWithLifecycle()
+    val albumReleaseTypes by libraryViewModel.albumReleaseTypes.collectAsStateWithLifecycle()
+
+    val artistReleases = remember(songs, artistName, albumReleaseTypes, epSettings.autoDetectMode) {
         songs.filter { !it.isSingle && it.album.isNotBlank() }
             .groupBy { it.album }
             .map { (albumName, tracks) ->
+                val rawArtist = tracks.firstOrNull { com.example.model.ArtistParser.isMeaningfulArtist(it.albumArtist) }?.albumArtist
+                    ?: artistName
+                val key = com.example.model.ReleaseTypeDetector.buildAlbumKey(rawArtist, albumName)
+                val dbType = albumReleaseTypes[key]?.first
+                val type = when {
+                    dbType != null -> dbType
+                    epSettings.autoDetectMode != com.example.model.EpAutoDetectMode.NEVER &&
+                        com.example.model.ReleaseTypeDetector.hasEpNameSuffix(albumName) -> com.example.model.ReleaseType.EP
+                    else -> com.example.model.ReleaseType.ALBUM
+                }
                 AlbumSummary(
                     albumName = albumName,
-                    albumArtist = tracks.firstOrNull()?.albumArtist?.ifBlank { artistName } ?: artistName,
+                    albumArtist = rawArtist,
                     year = tracks.maxOfOrNull { it.year } ?: 0,
                     trackCount = tracks.size,
                     representativeUri = tracks.first().uri,
-                    totalDurationMs = tracks.sumOf { it.durationMs }
+                    totalDurationMs = tracks.sumOf { it.durationMs },
+                    releaseType = type
                 )
             }
             .sortedByDescending { it.year }
     }
-    val mosaicUris = remember(artistAlbums, songs) {
-        val fromAlbums = artistAlbums.map { it.representativeUri }
+    val artistAlbums = remember(artistReleases) {
+        artistReleases.filter { it.releaseType == com.example.model.ReleaseType.ALBUM }
+    }
+    val artistEps = remember(artistReleases) {
+        artistReleases.filter { it.releaseType == com.example.model.ReleaseType.EP }
+    }
+    val artistSingles = remember(songs) {
+        songs.filter { it.isSingle }
+    }
+    val mosaicUris = remember(artistReleases, songs) {
+        val fromAlbums = artistReleases.map { it.representativeUri }
         if (fromAlbums.size >= 4) fromAlbums.take(4)
         else songs.map { it.uri }.distinct().take(4)
     }
@@ -1148,11 +1218,15 @@ fun ArtistDetailScreen(
         songs.map { it.genre.trim() }.filter { it.isNotBlank() }.distinct()
     }
 
-    val config = remember(artistName, artistAlbums.size, songs.size, totalDurationMs, mosaicUris, genres) {
-        val albumLabel = if (artistAlbums.size == 1) "1 álbum" else "${artistAlbums.size} álbumes"
+    val config = remember(artistName, artistAlbums.size, artistEps.size, artistSingles.size, songs.size, totalDurationMs, mosaicUris, genres) {
+        val summaryParts = buildList {
+            if (artistAlbums.isNotEmpty()) add(if (artistAlbums.size == 1) "1 álbum" else "${artistAlbums.size} álbumes")
+            if (artistEps.isNotEmpty()) add("${artistEps.size} EP")
+            if (artistSingles.isNotEmpty()) add(if (artistSingles.size == 1) "1 sencillo" else "${artistSingles.size} sencillos")
+        }
         MediaDetailHeaderConfig(
             title = artistName,
-            primarySubtitle = albumLabel,
+            primarySubtitle = summaryParts.joinToString(" · ").ifBlank { "Artista" },
             statsLine = buildDetailStatsLine(
                 songCount = songs.size,
                 totalDurationMs = totalDurationMs
@@ -1268,52 +1342,61 @@ fun ArtistDetailScreen(
                     )
                 }
                 if (artistAlbums.isNotEmpty()) {
+                    ArtistReleaseCarousel(
+                        heading = "Álbumes",
+                        releases = artistAlbums,
+                        stripEpSuffix = epSettings.stripEpSuffixFromTitle,
+                        onOpenAlbum = onOpenAlbum
+                    )
+                }
+                if (artistEps.isNotEmpty()) {
+                    ArtistReleaseCarousel(
+                        heading = "EP",
+                        releases = artistEps,
+                        stripEpSuffix = epSettings.stripEpSuffixFromTitle,
+                        onOpenAlbum = onOpenAlbum
+                    )
+                }
+                if (artistSingles.isNotEmpty()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Álbumes",
+                            text = "Sencillos",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(end = 8.dp)
-                        ) {
-                            items(artistAlbums, key = { it.albumName }, contentType = { "artist_album_card" }) { album ->
-                                ElevatedCard(
-                                    shape = MaterialTheme.shapes.medium,
-                                    modifier = Modifier
-                                        .width(122.dp)
-                                        .clickable { onOpenAlbum(album) }
-                                ) {
-                                    Column(modifier = Modifier.padding(8.dp)) {
-                                        SongArtwork(
-                                            audioUri = album.representativeUri,
-                                            contentDescription = album.albumName,
-                                            targetDecodePx = 280,
-                                            seed = album.albumName,
-                                            fallbackIcon = AppIcon.ALBUM,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1f)
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = album.albumName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        artistSingles.take(6).forEachIndexed { idx, single ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { libraryViewModel.playSongFromList(artistSingles, idx) }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                SongArtwork(
+                                    audioUri = single.uri,
+                                    contentDescription = single.title,
+                                    size = 40.dp,
+                                    targetDecodePx = 160,
+                                    fallbackIcon = AppIcon.MUSIC_NOTE
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = single.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = single.displayArtist(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -1370,6 +1453,66 @@ fun ArtistDetailScreen(
             onSelectRating = { libraryViewModel.rateSong(target, it) },
             onDismiss = { songToRate = null }
         )
+    }
+}
+
+@Composable
+private fun ArtistReleaseCarousel(
+    heading: String,
+    releases: List<AlbumSummary>,
+    stripEpSuffix: Boolean,
+    onOpenAlbum: (AlbumSummary) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = heading,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(end = 8.dp)
+        ) {
+            items(releases, key = { "${heading}_${it.albumName}" }, contentType = { "artist_album_card" }) { album ->
+                val shownTitle = album.displayTitle(stripEpSuffix)
+                ElevatedCard(
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .width(122.dp)
+                        .clickable { onOpenAlbum(album) }
+                ) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        SongArtwork(
+                            audioUri = album.representativeUri,
+                            contentDescription = shownTitle,
+                            targetDecodePx = 280,
+                            seed = album.albumName,
+                            fallbackIcon = AppIcon.ALBUM,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = shownTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (album.year > 0) "${album.year} • ${album.trackCount} pistas" else "${album.trackCount} pistas",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

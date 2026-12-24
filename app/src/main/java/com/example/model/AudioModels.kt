@@ -88,8 +88,35 @@ data class Song(
     val isPlayable: Boolean = true,
     val unsupportedReason: String? = null,
     val lastPlaybackError: String? = null,
-    val lastPlaybackErrorAt: Long = 0L
+    val lastPlaybackErrorAt: Long = 0L,
+    val artists: List<String> = emptyList(),
+    val artistDisplay: String = ""
 ) {
+    /** Nombre de artista listo para mostrar con respaldo centralizado. */
+    fun displayArtist(preferAlbumArtist: Boolean = false): String =
+        ArtistParser.resolveDisplayArtist(
+            albumArtist = albumArtist,
+            artistDisplay = artistDisplay,
+            artist = artist,
+            artists = artists,
+            fileName = fileName,
+            folderPath = folderPath,
+            preferAlbumArtist = preferAlbumArtist
+        )
+
+    /** Artista a enviar a servicios de scrobbling según el ajuste activo. */
+    fun scrobbleArtist(
+        mode: ScrobbleArtistMode = ArtistParser.activeSettings.scrobbleArtistMode
+    ): String = ArtistParser.resolveScrobbleArtist(
+        artists = artists,
+        artistDisplay = artistDisplay,
+        artist = artist,
+        mode = mode
+    )
+
+    fun resolvedArtists(): List<String> =
+        if (artists.isNotEmpty()) artists else ArtistParser.parseSingle(artistDisplay.ifBlank { artist }).artists
+
     fun formatInfo(): AudioFormatInfo = AudioFormatInfo(
         format = format,
         bitDepth = bitDepth,
@@ -169,8 +196,27 @@ data class AlbumSummary(
     val year: Int,
     val trackCount: Int,
     val representativeUri: String,
-    val totalDurationMs: Long
-)
+    val totalDurationMs: Long,
+    val releaseType: ReleaseType = ReleaseType.ALBUM,
+    val releaseTypeSource: ReleaseTypeSource = ReleaseTypeSource.AUTO,
+    val distinctArtistNames: List<String> = emptyList()
+) {
+    /** Nombre de artista listo para mostrar (Varios artistas si >3 distintos y sin albumArtist). */
+    fun displayArtist(): String =
+        ArtistParser.resolveAlbumDisplayArtist(
+            albumArtist = albumArtist,
+            distinctSongArtists = distinctArtistNames,
+            fallbackSongArtist = albumArtist
+        )
+
+    /** Título del álbum respetando el ajuste opcional para ocultar el sufijo " - EP". */
+    fun displayTitle(stripEpSuffix: Boolean = false): String =
+        if (releaseType == ReleaseType.EP && stripEpSuffix) {
+            ReleaseTypeDetector.stripEpSuffix(albumName, enabled = true)
+        } else {
+            albumName
+        }
+}
 
 /**
  * Agrupación por artista.
@@ -235,6 +281,7 @@ enum class DetailSortOption(val key: String, val label: String) {
 enum class LibraryTab(val key: String, val label: String) {
     SONGS("songs", "Canciones"),
     ALBUMS("albums", "Álbumes"),
+    EP("ep", "EP"),
     ARTISTS("artists", "Artistas"),
     SINGLES("singles", "Sencillos"),
     FOLDERS("folders", "Carpetas"),

@@ -36,9 +36,11 @@ import com.example.model.DefaultSmartPlaylists
         SongRatingEntity::class,
         OnlineRatingCacheEntity::class,
         PlaylistTransitionEntity::class,
-        TagTextFixEntity::class
+        TagTextFixEntity::class,
+        SongArtistEntity::class,
+        AlbumReleaseTypeEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -59,6 +61,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
     abstract fun onlineRatingCacheDao(): OnlineRatingCacheDao
     abstract fun playlistTransitionDao(): PlaylistTransitionDao
     abstract fun tagTextFixDao(): TagTextFixDao
+    abstract fun songArtistDao(): SongArtistDao
+    abstract fun albumReleaseTypeDao(): AlbumReleaseTypeDao
 
     companion object {
         /**
@@ -695,6 +699,49 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración de v18 a v19:
+         * - Agrega artistsJson y artistDisplay a songs y hidden_songs
+         * - Crea tabla song_artists con FK CASCADE hacia songs
+         * - Crea tabla album_release_types para clasificación Álbum / EP
+         */
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `artistsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `artistDisplay` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `hidden_songs` ADD COLUMN `artistsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `hidden_songs` ADD COLUMN `artistDisplay` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `song_artists` (
+                        `songId` INTEGER NOT NULL,
+                        `artistName` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        PRIMARY KEY(`songId`, `artistName`, `role`),
+                        FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_artists_songId` ON `song_artists` (`songId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_artists_artistName` ON `song_artists` (`artistName`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `album_release_types` (
+                        `albumKey` TEXT NOT NULL,
+                        `albumName` TEXT NOT NULL,
+                        `albumArtist` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`albumKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_album_release_types_type` ON `album_release_types` (`type`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_album_release_types_source` ON `album_release_types` (`source`)")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -718,7 +765,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
-                    MIGRATION_17_18
+                    MIGRATION_17_18,
+                    MIGRATION_18_19
                 )
                 .build()
         }

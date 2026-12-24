@@ -983,7 +983,9 @@ data class UserSettings(
     val artworkDiskCacheMb: Int = 100,
     val textFallbackEncoding: com.example.text.TextFallbackEncoding = com.example.text.TextFallbackEncoding.AUTO,
     val id3WriteVersion: com.example.text.Id3WriteVersion = com.example.text.Id3WriteVersion.V2_3_UTF16,
-    val tagTextReviewPending: Boolean = true
+    val tagTextReviewPending: Boolean = true,
+    val artistSettings: ArtistSettings = ArtistSettings(),
+    val epSettings: EpSettings = EpSettings()
 ) {
     fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
         LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)

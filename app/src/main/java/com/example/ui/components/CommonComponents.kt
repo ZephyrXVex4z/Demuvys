@@ -470,7 +470,7 @@ fun SongListRow(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (canSingles && song.isSingle) song.artist else "${song.artist} • ${song.album}",
+                        text = if (canSingles && song.isSingle) song.displayArtist() else "${song.displayArtist()} • ${song.album}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (song.isPlayable) 1f else 0.72f),
                         maxLines = 1,
@@ -759,7 +759,7 @@ fun SongTechnicalInfoDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${song.artist} • ${song.album}",
+                    text = "${song.displayArtist()} • ${song.album}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1071,9 +1071,9 @@ fun PersistentMiniPlayer(
                     Text(
                         text = when {
                             playbackState.isCasting && !playbackState.castDeviceName.isNullOrBlank() ->
-                                "${song.artist} • Cast: ${playbackState.castDeviceName}"
-                            canTechInfo -> "${song.artist} • ${song.formatInfo().format}"
-                            else -> song.artist
+                                "${song.displayArtist()} • Cast: ${playbackState.castDeviceName}"
+                            canTechInfo -> "${song.displayArtist()} • ${song.formatInfo().format}"
+                            else -> song.displayArtist()
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (playbackState.isCasting) {

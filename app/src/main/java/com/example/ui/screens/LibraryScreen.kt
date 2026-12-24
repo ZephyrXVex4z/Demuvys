@@ -242,6 +242,8 @@ fun LibraryScreen(
     val pagedSongs = libraryViewModel.pagedSongs.collectAsLazyPagingItems()
     val songAlphaIndex by libraryViewModel.songAlphaIndex.collectAsStateWithLifecycle()
     val albums by libraryViewModel.albums.collectAsStateWithLifecycle()
+    val eps by libraryViewModel.eps.collectAsStateWithLifecycle()
+    val epSettings by libraryViewModel.epSettings.collectAsStateWithLifecycle()
     val artists by libraryViewModel.artists.collectAsStateWithLifecycle()
     val genres by libraryViewModel.genres.collectAsStateWithLifecycle()
     val singles by libraryViewModel.singles.collectAsStateWithLifecycle()
@@ -372,7 +374,7 @@ fun LibraryScreen(
     ) {
         val route = when {
             crossDetailTokens.isNotEmpty() -> "library/cross_detail"
-            activeTab == LibraryTab.ALBUMS && selectedAlbumName != null -> "library/album_detail"
+            (activeTab == LibraryTab.ALBUMS || activeTab == LibraryTab.EP) && selectedAlbumName != null -> "library/album_detail"
             activeTab == LibraryTab.ARTISTS && selectedArtist != null -> "library/artist_detail"
             activeTab == LibraryTab.FOLDERS && selectedFolderPath != null -> "library/folder_detail"
             activeTab == LibraryTab.PLAYLISTS && selectedPlaylistId != null -> "library/playlist_detail"
@@ -382,9 +384,10 @@ fun LibraryScreen(
         onRouteChanged(route)
     }
 
-    val selectedAlbum = remember(selectedAlbumName, albums) {
+    val allReleases = remember(albums, eps) { albums + eps }
+    val selectedAlbum = remember(selectedAlbumName, allReleases) {
         val name = selectedAlbumName ?: return@remember null
-        albums.find { it.albumName == name } ?: if (albums.isEmpty()) {
+        allReleases.find { it.albumName == name } ?: if (allReleases.isEmpty()) {
             AlbumSummary(
                 albumName = name,
                 albumArtist = "",
@@ -403,12 +406,12 @@ fun LibraryScreen(
         val id = selectedSmartPlaylistId ?: return@remember null
         smartPlaylists.find { it.id == id }
     }
-    val crossDetailStack = remember(crossDetailTokens, albums) {
+    val crossDetailStack = remember(crossDetailTokens, allReleases) {
         crossDetailTokens.mapNotNull { token ->
             val ref = decodeCrossRef(token) ?: return@mapNotNull null
             when (ref.type) {
                 "album" -> {
-                    val summary = albums.find { it.albumName == ref.id } ?: AlbumSummary(
+                    val summary = allReleases.find { it.albumName == ref.id } ?: AlbumSummary(
                         albumName = ref.id,
                         albumArtist = "",
                         year = 0,
@@ -426,10 +429,10 @@ fun LibraryScreen(
     }
 
     // Limpia detalles abiertos si la entidad ya no existe tras borrar o reescanear.
-    LaunchedEffect(albums, artists, folderPaths, playlists, smartPlaylists, scanState.isScanning) {
+    LaunchedEffect(allReleases, artists, folderPaths, playlists, smartPlaylists, scanState.isScanning) {
         if (scanState.isScanning) return@LaunchedEffect
         delay(450L)
-        if (selectedAlbumName != null && albums.none { it.albumName == selectedAlbumName }) {
+        if (selectedAlbumName != null && allReleases.none { it.albumName == selectedAlbumName }) {
             selectedAlbumName = null
         }
         if (selectedArtist != null && artists.none { it.artistName == selectedArtist }) {
@@ -447,7 +450,7 @@ fun LibraryScreen(
     }
 
     val isTabDetailOpen = when (activeTab) {
-        LibraryTab.ALBUMS -> selectedAlbum != null
+        LibraryTab.ALBUMS, LibraryTab.EP -> selectedAlbum != null
         LibraryTab.ARTISTS -> selectedArtist != null
         LibraryTab.FOLDERS -> selectedFolderPath != null
         LibraryTab.PLAYLISTS -> selectedPlaylist != null || selectedSmartPlaylist != null
@@ -529,7 +532,7 @@ fun LibraryScreen(
     ) {
         when {
             crossDetailTokens.isNotEmpty() -> crossDetailTokens = crossDetailTokens.dropLast(1)
-            activeTab == LibraryTab.ALBUMS && selectedAlbumName != null -> selectedAlbumName = null
+            (activeTab == LibraryTab.ALBUMS || activeTab == LibraryTab.EP) && selectedAlbumName != null -> selectedAlbumName = null
             activeTab == LibraryTab.ARTISTS && selectedArtist != null -> selectedArtist = null
             activeTab == LibraryTab.FOLDERS && selectedFolderPath != null -> selectedFolderPath = null
             activeTab == LibraryTab.PLAYLISTS && selectedPlaylistId != null -> selectedPlaylistId = null
@@ -1312,7 +1315,9 @@ fun LibraryScreen(
                             onDeleteFile = { song -> pendingDeleteRequest = listOf(song) to null }
                         )
 
-                        LibraryTab.ALBUMS -> SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                        LibraryTab.ALBUMS, LibraryTab.EP -> SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                            val isEpTab = pageTab == LibraryTab.EP
+                            val tabItems = if (isEpTab) eps else albums
                             AnimatedContent(
                                 targetState = selectedAlbum,
                                 transitionSpec = {
@@ -1322,7 +1327,7 @@ fun LibraryScreen(
                                         fadeIn(tween(200)) togetherWith fadeOut(tween(150))
                                     }
                                 },
-                                label = "albums_detail_transition"
+                                label = if (isEpTab) "eps_detail_transition" else "albums_detail_transition"
                             ) { albumSummary ->
                                 if (albumSummary != null) {
                                     AlbumDetailScreen(
@@ -1354,18 +1359,31 @@ fun LibraryScreen(
                                     )
                                 } else {
                                     AlbumsGridOrList(
-                                        albums = albums,
+                                        albums = tabItems,
                                         gridColumns = effectiveGridColumns,
                                         canRatingsOnline = canRatingsOnline,
                                         onlineRatingLookup = onlineRatingLookup,
                                         collectionSort = albumCollectionSort,
                                         scrollToTopTrigger = tabScrollTrigger,
+                                        memoryKey = if (isEpTab) "library/ep" else "library/albums",
+                                        emptyMessage = if (isEpTab) {
+                                            "Aún no hay EP. Mueve un álbum desde su menú ⋯ o activa la detección automática en Ajustes → Biblioteca."
+                                        } else {
+                                            "No hay álbumes disponibles (los Sencillos se muestran en su propia pestaña)."
+                                        },
+                                        stripEpSuffix = epSettings.stripEpSuffixFromTitle,
                                         onCollectionSortChange = { libraryViewModel.setAlbumCollectionSort(it) },
                                         sharedTransitionScope = if (animLevel != AnimationLevel.OFF) this@SharedTransitionLayout else null,
                                         animatedVisibilityScope = if (animLevel != AnimationLevel.OFF) this@AnimatedContent else null,
                                         onAlbumClick = {
                                             userInteractedLibrary = true
                                             selectedAlbumName = it.albumName
+                                        },
+                                        onMoveToEp = { album ->
+                                            libraryViewModel.moveAlbumToEp(album.albumName, album.albumArtist)
+                                        },
+                                        onRemoveFromEp = { album ->
+                                            libraryViewModel.removeAlbumFromEp(album.albumName, album.albumArtist)
                                         },
                                         onHideAlbum = { album ->
                                             coroutineScope.launch {

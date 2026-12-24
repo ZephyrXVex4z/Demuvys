@@ -25,6 +25,10 @@ import com.example.model.AnimationLevel
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateSettings
 import com.example.model.AppUpdateSettingsCodec
+import com.example.model.ArtistGroupingMode
+import com.example.model.ArtistJoinerOption
+import com.example.model.ArtistParser
+import com.example.model.ArtistSettings
 import com.example.model.AudioDspSettings
 import com.example.model.AudioOutputDeviceType
 import com.example.model.CornerStyle
@@ -38,9 +42,12 @@ import com.example.model.DetailCoverStyle
 import com.example.model.DeviceAudioProfile
 import com.example.model.DeviceAudioProfileCodec
 import com.example.model.EffectsLevel
+import com.example.model.EpAutoDetectMode
+import com.example.model.EpSettings
 import com.example.model.EqBandGenerator
 import com.example.model.EqMode
 import com.example.model.EqState
+import com.example.model.ScrobbleArtistMode
 import com.example.model.ExplorerRecentEntry
 import com.example.model.ExposureStatsState
 import com.example.model.FontStyle
@@ -131,6 +138,8 @@ class SettingsRepository(private val context: Context) {
         val TEXT_FALLBACK_ENCODING = stringPreferencesKey("text_fallback_encoding")
         val ID3_WRITE_VERSION = stringPreferencesKey("id3_write_version")
         val TAG_TEXT_REVIEW_PENDING = booleanPreferencesKey("tag_text_review_pending")
+        val ARTIST_SETTINGS_JSON = stringPreferencesKey("artist_settings_json")
+        val EP_SETTINGS_JSON = stringPreferencesKey("ep_settings_json")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -507,7 +516,11 @@ class SettingsRepository(private val context: Context) {
             },
             id3WriteVersion = com.example.text.Id3WriteVersion.fromKey(prefs[Keys.ID3_WRITE_VERSION])
                 ?: com.example.text.Id3WriteVersion.V2_3_UTF16,
-            tagTextReviewPending = prefs[Keys.TAG_TEXT_REVIEW_PENDING] ?: true
+            tagTextReviewPending = prefs[Keys.TAG_TEXT_REVIEW_PENDING] ?: true,
+            artistSettings = decodeArtistSettings(prefs[Keys.ARTIST_SETTINGS_JSON]).also {
+                ArtistParser.activeSettings = it
+            },
+            epSettings = decodeEpSettings(prefs[Keys.EP_SETTINGS_JSON])
         )
     }
 
@@ -1285,10 +1298,99 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.TEXT_FALLBACK_ENCODING] = s.textFallbackEncoding.key
             prefs[Keys.ID3_WRITE_VERSION] = s.id3WriteVersion.key
             prefs[Keys.TAG_TEXT_REVIEW_PENDING] = s.tagTextReviewPending
+            prefs[Keys.ARTIST_SETTINGS_JSON] = encodeArtistSettings(s.artistSettings)
+            prefs[Keys.EP_SETTINGS_JSON] = encodeEpSettings(s.epSettings)
         }
+        ArtistParser.activeSettings = s.artistSettings
         writeLyricsSettings(s.lyrics)
         writeAudioDspSettings(s.audioDsp)
         writeNotificationSettings(s.notificationSettings)
+    }
+
+    suspend fun updateArtistSettings(transform: (ArtistSettings) -> ArtistSettings) {
+        var next = ArtistParser.activeSettings
+        context.zephyrDataStore.edit { prefs ->
+            val current = decodeArtistSettings(prefs[Keys.ARTIST_SETTINGS_JSON])
+            next = transform(current)
+            prefs[Keys.ARTIST_SETTINGS_JSON] = encodeArtistSettings(next)
+        }
+        ArtistParser.activeSettings = next
+    }
+
+    suspend fun updateEpSettings(transform: (EpSettings) -> EpSettings) {
+        context.zephyrDataStore.edit { prefs ->
+            val current = decodeEpSettings(prefs[Keys.EP_SETTINGS_JSON])
+            val next = transform(current)
+            prefs[Keys.EP_SETTINGS_JSON] = encodeEpSettings(next)
+        }
+    }
+
+    private fun encodeArtistSettings(s: ArtistSettings): String = runCatching {
+        JSONObject().apply {
+            put("splitSlash", s.splitSlash)
+            put("splitAmpersand", s.splitAmpersand)
+            put("splitTimesX", s.splitTimesX)
+            put("splitComma", s.splitComma)
+            put("customSeparators", JSONArray(s.customSeparators))
+            put("exceptions", JSONArray(s.exceptions))
+            put("joiner", s.joiner)
+            put("groupingMode", s.groupingMode.id)
+            put("scrobbleArtistMode", s.scrobbleArtistMode.id)
+            put("id3v23Separator", s.id3v23Separator)
+        }.toString()
+    }.getOrDefault("{}")
+
+    private fun decodeArtistSettings(raw: String?): ArtistSettings {
+        if (raw.isNullOrBlank()) return ArtistSettings()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val customArr = obj.optJSONArray("customSeparators")
+            val customList = if (customArr != null) {
+                (0 until customArr.length()).mapNotNull { customArr.optString(it).takeIf { sep -> sep.isNotEmpty() } }
+            } else emptyList()
+            val excArr = obj.optJSONArray("exceptions")
+            val excList = if (excArr != null) {
+                (0 until excArr.length()).mapNotNull { excArr.optString(it).trim().takeIf { e -> e.isNotEmpty() } }
+            } else ArtistParser.DEFAULT_EXCEPTIONS
+            ArtistSettings(
+                splitSlash = obj.optBoolean("splitSlash", false),
+                splitAmpersand = obj.optBoolean("splitAmpersand", false),
+                splitTimesX = obj.optBoolean("splitTimesX", false),
+                splitComma = obj.optBoolean("splitComma", false),
+                customSeparators = customList,
+                exceptions = excList,
+                joiner = obj.optString("joiner", ArtistJoinerOption.COMMA.token).ifEmpty { ArtistJoinerOption.COMMA.token },
+                groupingMode = ArtistGroupingMode.fromId(obj.optString("groupingMode", null)),
+                scrobbleArtistMode = ScrobbleArtistMode.fromId(obj.optString("scrobbleArtistMode", null)),
+                id3v23Separator = obj.optString("id3v23Separator", ";").ifEmpty { ";" }
+            )
+        }.getOrDefault(ArtistSettings())
+    }
+
+    private fun encodeEpSettings(s: EpSettings): String = runCatching {
+        JSONObject().apply {
+            put("showEpsInAlbums", s.showEpsInAlbums)
+            put("autoDetectMode", s.autoDetectMode.id)
+            put("stripEpSuffixFromTitle", s.stripEpSuffixFromTitle)
+            put("dismissedSuggestionKeys", JSONArray(s.dismissedSuggestionKeys.toList()))
+        }.toString()
+    }.getOrDefault("{}")
+
+    private fun decodeEpSettings(raw: String?): EpSettings {
+        if (raw.isNullOrBlank()) return EpSettings()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val dismissedArr = obj.optJSONArray("dismissedSuggestionKeys")
+            val dismissedSet = if (dismissedArr != null) {
+                (0 until dismissedArr.length()).mapNotNull { dismissedArr.optString(it).takeIf { k -> k.isNotBlank() } }.toSet()
+            } else emptySet()
+            EpSettings(
+                showEpsInAlbums = obj.optBoolean("showEpsInAlbums", false),
+                autoDetectMode = EpAutoDetectMode.fromId(obj.optString("autoDetectMode", null)),
+                stripEpSuffixFromTitle = obj.optBoolean("stripEpSuffixFromTitle", false),
+                dismissedSuggestionKeys = dismissedSet
+            )
+        }.getOrDefault(EpSettings())
     }
 
     suspend fun setSectionTransitionMode(mode: SectionTransitionMode) {

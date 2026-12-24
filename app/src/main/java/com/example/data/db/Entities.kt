@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 import com.example.model.AlbumSummary
+import com.example.model.ArtistParser
 import com.example.model.ArtistSummary
 import com.example.model.BiquadFilterType
 import com.example.model.EqBandConfig
@@ -99,46 +100,54 @@ data class SongEntity(
     val isPlayable: Boolean = true,
     val unsupportedReason: String? = null,
     val lastPlaybackError: String? = null,
-    val lastPlaybackErrorAt: Long = 0L
+    val lastPlaybackErrorAt: Long = 0L,
+    val artistsJson: String = "[]",
+    val artistDisplay: String = ""
 ) {
-    fun toDomain(): Song = Song(
-        id = id,
-        uri = uri,
-        fileName = fileName,
-        folderPath = folderPath,
-        folderUri = folderUri,
-        title = title,
-        artist = artist,
-        album = album,
-        albumArtist = albumArtist,
-        year = year,
-        genre = genre,
-        composer = composer,
-        trackNumber = trackNumber,
-        discNumber = discNumber,
-        durationMs = durationMs,
-        sizeBytes = sizeBytes,
-        format = format,
-        bitDepth = bitDepth,
-        sampleRate = sampleRate,
-        bitrateKbps = bitrateKbps,
-        channels = channels,
-        lrcUri = lrcUri,
-        isSingle = isSingle,
-        isFavorite = isFavorite,
-        dateAdded = dateAdded,
-        dateModified = dateModified,
-        playCount = playCount,
-        lastPlayedAt = lastPlayedAt,
-        totalPlayedMs = totalPlayedMs,
-        fileHash = fileHash,
-        containerFormat = containerFormat,
-        codecName = codecName,
-        isPlayable = isPlayable,
-        unsupportedReason = unsupportedReason,
-        lastPlaybackError = lastPlaybackError,
-        lastPlaybackErrorAt = lastPlaybackErrorAt
-    )
+    fun toDomain(): Song {
+        val parsedList = ArtistParser.decodeArtistsJson(artistsJson)
+        val resolvedDisplay = artistDisplay.ifBlank { artist }
+        return Song(
+            id = id,
+            uri = uri,
+            fileName = fileName,
+            folderPath = folderPath,
+            folderUri = folderUri,
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = albumArtist,
+            year = year,
+            genre = genre,
+            composer = composer,
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            durationMs = durationMs,
+            sizeBytes = sizeBytes,
+            format = format,
+            bitDepth = bitDepth,
+            sampleRate = sampleRate,
+            bitrateKbps = bitrateKbps,
+            channels = channels,
+            lrcUri = lrcUri,
+            isSingle = isSingle,
+            isFavorite = isFavorite,
+            dateAdded = dateAdded,
+            dateModified = dateModified,
+            playCount = playCount,
+            lastPlayedAt = lastPlayedAt,
+            totalPlayedMs = totalPlayedMs,
+            fileHash = fileHash,
+            containerFormat = containerFormat,
+            codecName = codecName,
+            isPlayable = isPlayable,
+            unsupportedReason = unsupportedReason,
+            lastPlaybackError = lastPlaybackError,
+            lastPlaybackErrorAt = lastPlaybackErrorAt,
+            artists = parsedList,
+            artistDisplay = resolvedDisplay
+        )
+    }
 
     companion object {
         fun fromDomain(song: Song): SongEntity = SongEntity(
@@ -177,7 +186,9 @@ data class SongEntity(
             isPlayable = song.isPlayable,
             unsupportedReason = song.unsupportedReason,
             lastPlaybackError = song.lastPlaybackError,
-            lastPlaybackErrorAt = song.lastPlaybackErrorAt
+            lastPlaybackErrorAt = song.lastPlaybackErrorAt,
+            artistsJson = ArtistParser.encodeArtistsJson(song.artists),
+            artistDisplay = song.artistDisplay.ifBlank { song.artist }
         )
     }
 }
@@ -736,7 +747,9 @@ data class HistoryRowProjection(
     val containerFormat: String = "",
     val codecName: String = "",
     val isPlayable: Boolean = true,
-    val unsupportedReason: String? = null
+    val unsupportedReason: String? = null,
+    val artistsJson: String = "[]",
+    val artistDisplay: String = ""
 ) {
     fun toSong(): Song = Song(
         id = songId,
@@ -772,7 +785,9 @@ data class HistoryRowProjection(
         containerFormat = containerFormat,
         codecName = codecName,
         isPlayable = isPlayable,
-        unsupportedReason = unsupportedReason
+        unsupportedReason = unsupportedReason,
+        artists = ArtistParser.decodeArtistsJson(artistsJson),
+        artistDisplay = artistDisplay.ifBlank { artist }
     )
 }
 
@@ -981,7 +996,9 @@ data class HiddenSongEntity(
     val lastPlaybackErrorAt: Long = 0L,
     val playlistRefsJson: String = "[]",
     val historyRefsJson: String = "[]",
-    val hiddenAt: Long = System.currentTimeMillis()
+    val hiddenAt: Long = System.currentTimeMillis(),
+    val artistsJson: String = "[]",
+    val artistDisplay: String = ""
 ) {
     fun toSongEntity(overrideId: Long = 0L): SongEntity = SongEntity(
         id = overrideId,
@@ -1019,7 +1036,9 @@ data class HiddenSongEntity(
         isPlayable = isPlayable,
         unsupportedReason = unsupportedReason,
         lastPlaybackError = lastPlaybackError,
-        lastPlaybackErrorAt = lastPlaybackErrorAt
+        lastPlaybackErrorAt = lastPlaybackErrorAt,
+        artistsJson = artistsJson,
+        artistDisplay = artistDisplay
     )
 
     fun toDomainSong(): Song = toSongEntity(overrideId = originalSongId).toDomain()
@@ -1069,7 +1088,9 @@ data class HiddenSongEntity(
             lastPlaybackErrorAt = song.lastPlaybackErrorAt,
             playlistRefsJson = HiddenSnapshotCodec.encodePlaylistRefs(playlistRefs),
             historyRefsJson = HiddenSnapshotCodec.encodeHistoryRefs(historyRefs),
-            hiddenAt = hiddenAt
+            hiddenAt = hiddenAt,
+            artistsJson = song.artistsJson,
+            artistDisplay = song.artistDisplay
         )
     }
 }
@@ -1379,6 +1400,50 @@ data class TagTextFixEntity(
     val fixedValue: String,
     val fixedAtMs: Long = System.currentTimeMillis(),
     val isApplied: Boolean = true
+)
+
+/**
+ * Tabla puente canción ↔ artista para agrupar artistas múltiples por separado sin alterar el texto visible.
+ */
+@Entity(
+    tableName = "song_artists",
+    primaryKeys = ["songId", "artistName", "role"],
+    foreignKeys = [
+        ForeignKey(
+            entity = SongEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["songId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["songId"]),
+        Index(value = ["artistName"])
+    ]
+)
+data class SongArtistEntity(
+    val songId: Long,
+    val artistName: String,
+    val role: String = ArtistParser.ROLE_PRIMARY
+)
+
+/**
+ * Clasificación persistente de lanzamientos (Álbum vs EP) con precedencia MANUAL > TAG > AUTO.
+ */
+@Entity(
+    tableName = "album_release_types",
+    indices = [
+        Index(value = ["type"]),
+        Index(value = ["source"])
+    ]
+)
+data class AlbumReleaseTypeEntity(
+    @PrimaryKey val albumKey: String,
+    val albumName: String,
+    val albumArtist: String,
+    val type: String,
+    val source: String,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 

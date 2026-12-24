@@ -58,7 +58,10 @@ data class M4aInspectionResult(
     val composer: String? = null,
     val trackNumber: Int = 0,
     val discNumber: Int = 0,
-    val replayGain: ReplayGainMetadata = ReplayGainMetadata()
+    val replayGain: ReplayGainMetadata = ReplayGainMetadata(),
+    val rawArtists: List<String> = emptyList(),
+    val rawAlbumArtists: List<String> = emptyList(),
+    val releaseTypes: List<String> = emptyList()
 )
 
 data class PlaybackFailureNotice(
@@ -345,6 +348,9 @@ object M4aDiagnostics {
         var artist: String? = null
         var album: String? = null
         var albumArtist: String? = null
+        val rawArtists = mutableListOf<String>()
+        val rawAlbumArtists = mutableListOf<String>()
+        val releaseTypes = mutableListOf<String>()
         var genre: String? = null
         var composer: String? = null
         var year = 0
@@ -716,9 +722,15 @@ object M4aDiagnostics {
                                         if (txt.isNotEmpty()) {
                                             when (type) {
                                                 "\u00A9nam" -> if (title == null) title = txt
-                                                "\u00A9ART" -> if (artist == null) artist = txt
+                                                "\u00A9ART" -> {
+                                                    if (artist == null) artist = txt
+                                                    rawArtists.add(txt)
+                                                }
                                                 "\u00A9alb" -> if (album == null) album = txt
-                                                "aART" -> if (albumArtist == null) albumArtist = txt
+                                                "aART" -> {
+                                                    if (albumArtist == null) albumArtist = txt
+                                                    rawAlbumArtists.add(txt)
+                                                }
                                                 "\u00A9gen" -> if (genre == null) genre = txt
                                                 "\u00A9wrt" -> if (composer == null) composer = txt
                                                 "\u00A9day" -> if (year <= 0) year = txt.take(4).toIntOrNull() ?: 0
@@ -726,7 +738,7 @@ object M4aDiagnostics {
                                         }
                                     }
                                 }
-                                break
+                                if (type != "\u00A9ART" && type != "aART") break
                             }
                             ip += sz
                         }
@@ -740,6 +752,9 @@ object M4aDiagnostics {
                                 "REPLAYGAIN_TRACK_PEAK" -> rgTrackPeak = valueText.toFloatOrNull()?.takeIf { it > 0f } ?: rgTrackPeak
                                 "REPLAYGAIN_ALBUM_GAIN" -> rgAlbumGain = parseReplayGainDb(valueText) ?: rgAlbumGain
                                 "REPLAYGAIN_ALBUM_PEAK" -> rgAlbumPeak = valueText.toFloatOrNull()?.takeIf { it > 0f } ?: rgAlbumPeak
+                                "MUSICBRAINZ ALBUM TYPE", "RELEASETYPE", "RELEASE TYPE" -> releaseTypes.add(valueText)
+                                "ARTISTS" -> rawArtists.add(valueText)
+                                "ALBUMARTISTS" -> rawAlbumArtists.add(valueText)
                             }
                         }
                     }
@@ -868,7 +883,10 @@ object M4aDiagnostics {
                 trackPeak = rgTrackPeak,
                 albumGainDb = rgAlbumGain,
                 albumPeak = rgAlbumPeak
-            )
+            ),
+            rawArtists = rawArtists.toList(),
+            rawAlbumArtists = rawAlbumArtists.toList(),
+            releaseTypes = releaseTypes.toList()
         )
     }
 

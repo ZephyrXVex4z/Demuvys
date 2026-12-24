@@ -1098,7 +1098,7 @@ class PlaybackService : MediaLibraryService() {
                             "$PREFIX_ALBUM${alb.albumName}",
                             alb.albumName,
                             MediaMetadata.MEDIA_TYPE_ALBUM,
-                            subtitle = "${alb.albumArtist} • ${alb.trackCount} pistas",
+                            subtitle = "${alb.displayArtist()} • ${alb.trackCount} pistas",
                             artworkResId = R.drawable.ic_zephyr_album
                         )
                     }
@@ -1244,9 +1244,9 @@ class PlaybackService : MediaLibraryService() {
         val fallbackCoverUri = Uri.parse("android.resource://$packageName/${R.drawable.ic_zephyr_cover_vector}")
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
-            .setArtist(artist)
+            .setArtist(displayArtist())
             .setAlbumTitle(album)
-            .setAlbumArtist(albumArtist)
+            .setAlbumArtist(displayArtist(preferAlbumArtist = true))
             .setComposer(composer)
             .setTrackNumber(trackNumber)
             .setDiscNumber(discNumber)

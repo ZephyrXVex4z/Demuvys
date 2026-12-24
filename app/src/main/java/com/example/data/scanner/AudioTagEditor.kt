@@ -37,7 +37,9 @@ data class AudioMetadataEdit(
     val discNumber: Int,
     val year: Int,
     val coverArt: CoverArtUpdate = CoverArtUpdate.Keep,
-    val createBackup: Boolean = false
+    val createBackup: Boolean = false,
+    val artists: List<String> = emptyList(),
+    val albumArtists: List<String> = emptyList()
 )
 
 data class BatchAudioMetadataEdit(
@@ -544,7 +546,11 @@ class AudioTagEditor(private val context: Context) {
             data class FlacBlock(val type: Int, val payload: ByteArray)
 
             val preservedBlocks = mutableListOf<FlacBlock>()
-            var existingComments = LinkedHashMap<String, String>()
+            val preservedCommentPairs = mutableListOf<Pair<String, String>>()
+            val managedVorbisKeys = setOf(
+                "TITLE", "ARTIST", "ARTISTS", "ALBUM", "ALBUMARTIST", "ALBUMARTISTS",
+                "GENRE", "COMPOSER", "TRACKNUMBER", "DISCNUMBER", "DATE"
+            )
             var audioOffset = 4L
 
             while (raf.filePointer + 4 <= raf.length()) {
@@ -562,7 +568,11 @@ class AudioTagEditor(private val context: Context) {
                 raf.readFully(payload)
 
                 when (blockType) {
-                    4 -> existingComments = parseVorbisCommentPayload(payload)
+                    4 -> {
+                        parseVorbisCommentPairs(payload).forEach { (k, v) ->
+                            if (k !in managedVorbisKeys) preservedCommentPairs.add(k to v)
+                        }
+                    }
                     6 -> if (edit.coverArt is CoverArtUpdate.Keep) {
                         preservedBlocks += FlacBlock(6, payload)
                     }
@@ -573,24 +583,38 @@ class AudioTagEditor(private val context: Context) {
                 if (isLast) break
             }
 
-            val updatedComments = LinkedHashMap(existingComments).apply {
-                putOrRemove("TITLE", edit.title)
-                putOrRemove("ARTIST", edit.artist)
-                putOrRemove("ALBUM", edit.album)
-                putOrRemove("ALBUMARTIST", edit.albumArtist)
-                putOrRemove("GENRE", edit.genre)
-                putOrRemove("COMPOSER", edit.composer)
-                putOrRemove("TRACKNUMBER", edit.trackNumber.takeIf { it > 0 }?.toString().orEmpty())
-                putOrRemove("DISCNUMBER", edit.discNumber.takeIf { it > 0 }?.toString().orEmpty())
-                putOrRemove("DATE", edit.year.takeIf { it > 0 }?.toString().orEmpty())
+            val updatedPairs = mutableListOf<Pair<String, String>>()
+            updatedPairs.addAll(preservedCommentPairs)
+            fun addIfPresent(k: String, v: String) {
+                val clean = v.replace("\u0000", "").trim()
+                if (clean.isNotEmpty()) updatedPairs.add(k to clean)
             }
+            addIfPresent("TITLE", edit.title)
+            val artistValues = if (edit.artists.isNotEmpty()) {
+                edit.artists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+            } else {
+                com.example.model.ArtistParser.splitForWriting(edit.artist)
+            }
+            artistValues.forEach { addIfPresent("ARTIST", it) }
+            addIfPresent("ALBUM", edit.album)
+            val albumArtistValues = if (edit.albumArtists.isNotEmpty()) {
+                edit.albumArtists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+            } else {
+                com.example.model.ArtistParser.splitForWriting(edit.albumArtist)
+            }
+            albumArtistValues.forEach { addIfPresent("ALBUMARTIST", it) }
+            addIfPresent("GENRE", edit.genre)
+            addIfPresent("COMPOSER", edit.composer)
+            addIfPresent("TRACKNUMBER", edit.trackNumber.takeIf { it > 0 }?.toString().orEmpty())
+            addIfPresent("DISCNUMBER", edit.discNumber.takeIf { it > 0 }?.toString().orEmpty())
+            addIfPresent("DATE", edit.year.takeIf { it > 0 }?.toString().orEmpty())
 
             val finalBlocks = mutableListOf<FlacBlock>()
             // STREAMINFO (0) siempre primero
             preservedBlocks.filter { it.type == 0 }.forEach { finalBlocks += it }
             if (finalBlocks.isEmpty()) return false
             preservedBlocks.filter { it.type != 0 && it.type != 6 }.forEach { finalBlocks += it }
-            finalBlocks += FlacBlock(4, buildVorbisCommentPayload(updatedComments))
+            finalBlocks += FlacBlock(4, buildVorbisCommentPayloadPairs(updatedPairs))
 
             when (val art = edit.coverArt) {
                 is CoverArtUpdate.Keep -> preservedBlocks.filter { it.type == 6 }.forEach { finalBlocks += it }
@@ -623,12 +647,12 @@ class AudioTagEditor(private val context: Context) {
         }
     }
 
-    private fun parseVorbisCommentPayload(payload: ByteArray): LinkedHashMap<String, String> {
-        val map = LinkedHashMap<String, String>()
-        if (payload.size < 8) return map
+    private fun parseVorbisCommentPairs(payload: ByteArray): List<Pair<String, String>> {
+        val list = mutableListOf<Pair<String, String>>()
+        if (payload.size < 8) return list
         val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
         val vendorLen = bb.getInt()
-        if (vendorLen < 0 || 8 + vendorLen > payload.size) return map
+        if (vendorLen < 0 || 8 + vendorLen > payload.size) return list
         bb.position(4 + vendorLen)
         val count = bb.getInt()
         for (i in 0 until count) {
@@ -642,17 +666,23 @@ class AudioTagEditor(private val context: Context) {
             if (eqIdx > 0) {
                 val key = entry.substring(0, eqIdx).uppercase()
                 val value = entry.substring(eqIdx + 1)
-                map[key] = value
+                list.add(key to value)
             }
         }
+        return list
+    }
+
+    private fun parseVorbisCommentPayload(payload: ByteArray): LinkedHashMap<String, String> {
+        val map = LinkedHashMap<String, String>()
+        parseVorbisCommentPairs(payload).forEach { (k, v) -> map[k] = v }
         return map
     }
 
-    private fun buildVorbisCommentPayload(comments: Map<String, String>): ByteArray {
+    private fun buildVorbisCommentPayloadPairs(comments: List<Pair<String, String>>): ByteArray {
         val vendor = "Zephyr TagLib".toByteArray(Charsets.UTF_8)
-        val encoded = comments.entries
-            .filter { it.value.isNotBlank() }
-            .map { "${it.key}=${it.value}".toByteArray(Charsets.UTF_8) }
+        val encoded = comments
+            .filter { it.second.isNotBlank() }
+            .map { "${it.first}=${it.second}".toByteArray(Charsets.UTF_8) }
 
         val out = ByteArrayOutputStream()
         writeIntLE(out, vendor.size)
@@ -663,6 +693,10 @@ class AudioTagEditor(private val context: Context) {
             out.write(bytes)
         }
         return out.toByteArray()
+    }
+
+    private fun buildVorbisCommentPayload(comments: Map<String, String>): ByteArray {
+        return buildVorbisCommentPayloadPairs(comments.entries.map { it.key to it.value })
     }
 
     private fun buildFlacPicturePayload(imageBytes: ByteArray, mimeType: String): ByteArray {
@@ -769,10 +803,31 @@ class AudioTagEditor(private val context: Context) {
                 writeFrame(id, byteArrayOf(0, 0), payload)
             }
 
+            val artistValues = if (edit.artists.isNotEmpty()) {
+                edit.artists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+            } else {
+                com.example.model.ArtistParser.splitForWriting(edit.artist)
+            }
+            val albumArtistValues = if (edit.albumArtists.isNotEmpty()) {
+                edit.albumArtists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+            } else {
+                com.example.model.ArtistParser.splitForWriting(edit.albumArtist)
+            }
+            val serializedArtist = if (writeV24) {
+                com.example.model.ArtistParser.joinForId3v24(artistValues)
+            } else {
+                com.example.model.ArtistParser.joinForId3v23(artistValues)
+            }.ifBlank { edit.artist }
+            val serializedAlbumArtist = if (writeV24) {
+                com.example.model.ArtistParser.joinForId3v24(albumArtistValues)
+            } else {
+                com.example.model.ArtistParser.joinForId3v23(albumArtistValues)
+            }.ifBlank { edit.albumArtist }
+
             writeTextFrame("TIT2", edit.title)
-            writeTextFrame("TPE1", edit.artist)
+            writeTextFrame("TPE1", serializedArtist)
             writeTextFrame("TALB", edit.album)
-            writeTextFrame("TPE2", edit.albumArtist)
+            writeTextFrame("TPE2", serializedAlbumArtist)
             writeTextFrame("TCON", edit.genre)
             writeTextFrame("TCOM", edit.composer)
             if (edit.trackNumber > 0) writeTextFrame("TRCK", edit.trackNumber.toString())
@@ -1398,9 +1453,35 @@ class AudioTagEditor(private val context: Context) {
         }
 
         addTextItem("\u00A9nam", edit.title)
-        addTextItem("\u00A9ART", edit.artist)
+        val mp4Artists = if (edit.artists.isNotEmpty()) {
+            edit.artists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+        } else {
+            com.example.model.ArtistParser.splitForWriting(edit.artist)
+        }
+        if (mp4Artists.size > 1) {
+            val dataAtomsOut = ByteArrayOutputStream()
+            mp4Artists.forEach { artistName ->
+                dataAtomsOut.write(buildMp4DataAtom(1, artistName.toByteArray(Charsets.UTF_8)))
+            }
+            ilstOut.write(wrapAtom("\u00A9ART", dataAtomsOut.toByteArray()))
+        } else {
+            addTextItem("\u00A9ART", mp4Artists.firstOrNull() ?: edit.artist)
+        }
         addTextItem("\u00A9alb", edit.album)
-        addTextItem("aART", edit.albumArtist)
+        val mp4AlbumArtists = if (edit.albumArtists.isNotEmpty()) {
+            edit.albumArtists.map { it.replace("\u0000", "").trim() }.filter { it.isNotEmpty() }
+        } else {
+            com.example.model.ArtistParser.splitForWriting(edit.albumArtist)
+        }
+        if (mp4AlbumArtists.size > 1) {
+            val dataAtomsOut = ByteArrayOutputStream()
+            mp4AlbumArtists.forEach { aa ->
+                dataAtomsOut.write(buildMp4DataAtom(1, aa.toByteArray(Charsets.UTF_8)))
+            }
+            ilstOut.write(wrapAtom("aART", dataAtomsOut.toByteArray()))
+        } else {
+            addTextItem("aART", mp4AlbumArtists.firstOrNull() ?: edit.albumArtist)
+        }
         addTextItem("\u00A9gen", edit.genre)
         addTextItem("\u00A9wrt", edit.composer)
         if (edit.year > 0) addTextItem("\u00A9day", edit.year.toString())
