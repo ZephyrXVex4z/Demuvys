@@ -2063,7 +2063,7 @@ internal fun AboutSettingsSubscreenContent(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "MuZicBit v${BuildConfig.VERSION_NAME} (código ${appUpdateUiState.installedVersionCode}) • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
+                    text = "Demuvys v${BuildConfig.VERSION_NAME} (código ${appUpdateUiState.installedVersionCode}) • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("about_version_text")
@@ -2117,7 +2117,7 @@ internal fun AboutSettingsSubscreenContent(
         ) {
             AppVectorIcon(AppIcon.GAVEL, contentDescription = null, size = 18.dp)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Licencia de MuZicBit")
+            Text("Licencia de Demuvys")
         }
         OutlinedButton(
             onClick = onOpenThirdPartyLicenses,

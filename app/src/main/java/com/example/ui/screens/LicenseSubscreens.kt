@@ -131,7 +131,7 @@ internal fun MuZicBitLicenseSubscreen(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "MuZicBit v${BuildConfig.VERSION_NAME}",
+                        text = "Demuvys v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("license_header_version")
@@ -272,7 +272,7 @@ internal fun ThirdPartyLicensesSubscreen(
             item(key = "header_controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Componentes, bibliotecas y tipografías incluidas en MuZicBit v${BuildConfig.VERSION_NAME} (consulta 100% offline).",
+                        text = "Componentes, bibliotecas y tipografías incluidas en Demuvys v${BuildConfig.VERSION_NAME} (consulta 100% offline).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

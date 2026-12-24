@@ -110,7 +110,7 @@ fun ExperienceOnboardingScreen(
                     }
                     Column {
                         Text(
-                            text = "MuZicBit Hi-Res",
+                            text = "Demuvys Hi-Res",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
@@ -124,7 +124,7 @@ fun ExperienceOnboardingScreen(
                 }
 
                 Text(
-                    text = "¿Cómo deseas usar MuZicBit?",
+                    text = "¿Cómo deseas usar Demuvys?",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("onboarding_title")

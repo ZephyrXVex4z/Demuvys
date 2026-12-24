@@ -1,5 +1,5 @@
 {
-  "name": "MuZicBit",
+  "name": "Demuvys",
   "description": "Reproductor de música audiophile 100% offline salvo la búsqueda opcional de letras (LRCLIB), con DSP de 32 bits, letras palabra por palabra, Material 3 Expressive y terminal integrada.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

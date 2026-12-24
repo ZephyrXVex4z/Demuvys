@@ -36,7 +36,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="MuZicBit Hi-Res"
+                android:text="Demuvys Hi-Res"
                 android:textColor="#F8FAFC"
                 android:textSize="15sp"
                 android:textStyle="bold" />

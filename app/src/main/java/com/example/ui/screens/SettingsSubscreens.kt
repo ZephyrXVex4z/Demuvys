@@ -364,7 +364,7 @@ internal fun AppearanceSettingsSubscreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentSong?.title ?: "MuZicBit Hi-Res Preview",
+                        text = currentSong?.title ?: "Demuvys Hi-Res Preview",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

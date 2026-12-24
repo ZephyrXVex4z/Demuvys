@@ -1755,7 +1755,7 @@ internal fun ZephyrNavigationDrawerSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = currentSong?.title ?: "MuZicBit",
+                        text = currentSong?.title ?: "Demuvys",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
