@@ -985,7 +985,8 @@ data class UserSettings(
     val id3WriteVersion: com.example.text.Id3WriteVersion = com.example.text.Id3WriteVersion.V2_3_UTF16,
     val tagTextReviewPending: Boolean = true,
     val artistSettings: ArtistSettings = ArtistSettings(),
-    val epSettings: EpSettings = EpSettings()
+    val epSettings: EpSettings = EpSettings(),
+    val launcherIconVariant: String = "dark"
 ) {
     fun lyricsLatencyFor(deviceType: AudioOutputDeviceType): Long =
         LyricsOutputLatencyCodec.clamp(lyricsOutputLatenciesMs[deviceType] ?: 0L)

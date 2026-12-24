@@ -140,6 +140,7 @@ class SettingsRepository(private val context: Context) {
         val TAG_TEXT_REVIEW_PENDING = booleanPreferencesKey("tag_text_review_pending")
         val ARTIST_SETTINGS_JSON = stringPreferencesKey("artist_settings_json")
         val EP_SETTINGS_JSON = stringPreferencesKey("ep_settings_json")
+        val LAUNCHER_ICON_VARIANT = stringPreferencesKey("launcher_icon_variant")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val UI_DENSITY = stringPreferencesKey("ui_density")
@@ -520,7 +521,8 @@ class SettingsRepository(private val context: Context) {
             artistSettings = decodeArtistSettings(prefs[Keys.ARTIST_SETTINGS_JSON]).also {
                 ArtistParser.activeSettings = it
             },
-            epSettings = decodeEpSettings(prefs[Keys.EP_SETTINGS_JSON])
+            epSettings = decodeEpSettings(prefs[Keys.EP_SETTINGS_JSON]),
+            launcherIconVariant = prefs[Keys.LAUNCHER_ICON_VARIANT] ?: "dark"
         )
     }
 
@@ -575,6 +577,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.zephyrDataStore.edit { it[Keys.THEME_MODE] = mode.key }
+    }
+
+    suspend fun setLauncherIconVariant(variantKey: String) {
+        context.zephyrDataStore.edit { it[Keys.LAUNCHER_ICON_VARIANT] = variantKey }
     }
 
     suspend fun setAccentMode(mode: AccentMode) {

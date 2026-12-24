@@ -5,13 +5,20 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
+    <!-- 4 óvalos de ecualizador basados en las proporciones del nuevo logo MuZicBit -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M54,28 A26,26 0 1,0 54,80 A26,26 0 1,0 54,28 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M31.02,38.46 A7.29,16.26 0 1,0 31.02,70.98 A7.29,16.26 0 1,0 31.02,38.46 Z" />
 
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M37,49 H41 V59 H37 Z M44,41 H48 V67 H44 Z M51,37 H55 V71 H51 Z M58,43 H62 V65 H58 Z M65,48 H69 V60 H65 Z" />
+        android:pathData="M47.75,26.61 A6.73,27.39 0 1,0 47.75,81.39 A6.73,27.39 0 1,0 47.75,26.61 Z" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M65.05,37.66 A7.37,17.78 0 1,0 65.05,73.22 A7.37,17.78 0 1,0 65.05,37.66 Z" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M79.55,44.39 A4.88,10.41 0 1,0 79.55,65.21 A4.88,10.41 0 1,0 79.55,44.39 Z" />
 </vector>

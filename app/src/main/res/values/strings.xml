@@ -45,4 +45,11 @@
     <string name="thinking_orbs_mode_off">Desactivado</string>
     <string name="thinking_orbs_timeout">Tiempo agotado</string>
     <string name="thinking_orbs_retry">Reintentar</string>
+    <string name="appearance_app_icon_title">Icono de la aplicación</string>
+    <string name="appearance_app_icon_desc">Alterna entre el icono oscuro (predeterminado) y la versión blanca en tu pantalla de inicio.</string>
+    <string name="appearance_app_icon_dark">Oscuro</string>
+    <string name="appearance_app_icon_light">Blanco</string>
+    <string name="appearance_app_icon_default">Predeterminado</string>
+    <string name="appearance_app_icon_hint">El lanzador puede tardar unos segundos en actualizar el icono.</string>
+    <string name="appearance_app_icon_selected_cd">Icono %1$s seleccionado</string>
 </resources>

@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.icons.AppLauncherIconVariant
 import com.example.R
 import com.example.data.icons.IconPackData
 import com.example.data.repository.BulkLyricsProgress
@@ -391,6 +392,11 @@ internal fun AppearanceSettingsSubscreen(
             }
         }
     }
+
+    AppLauncherIconSelectorCard(
+        selectedVariant = AppLauncherIconVariant.fromKey(settings.launcherIconVariant),
+        onSelectVariant = { settingsViewModel.setLauncherIconVariant(it) }
+    )
 
     SettingsSectionCard(title = stringResource(R.string.appearance_glass_style_title)) {
         Text(

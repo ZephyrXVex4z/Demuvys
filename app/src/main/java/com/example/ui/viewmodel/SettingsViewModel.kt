@@ -134,6 +134,8 @@ import com.example.model.TransitionSettings
 import com.example.model.ZephyrLabSettings
 import com.example.performance.PerformanceTelemetrySnapshot
 import com.example.performance.ZephyrPerformanceMonitor
+import com.example.ui.icons.AppLauncherIconManager
+import com.example.ui.icons.AppLauncherIconVariant
 import com.example.widget.ZephyrWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -469,6 +471,16 @@ class SettingsViewModel(
     }
 
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+
+    fun setLauncherIconVariant(variant: AppLauncherIconVariant) = viewModelScope.launch {
+        settingsRepository.setLauncherIconVariant(variant.key)
+        val applied = AppLauncherIconManager.applyVariant(context, variant)
+        _backupStatus.value = if (applied) {
+            "Icono de la app cambiado a ${variant.label}. Puede tardar unos segundos en actualizarse."
+        } else {
+            "No se pudo cambiar el icono de la app."
+        }
+    }
     fun setAccentMode(mode: AccentMode) = viewModelScope.launch { settingsRepository.setAccentMode(mode) }
     fun setCustomAccentHex(hex: String) = viewModelScope.launch { settingsRepository.setCustomAccentHex(hex) }
     fun setCoverSize(size: CoverSize) = viewModelScope.launch { settingsRepository.setCoverSize(size) }
