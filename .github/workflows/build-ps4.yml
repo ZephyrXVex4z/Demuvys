@@ -1,0 +1,119 @@
+
+name: MuZicBit PS4 - Build PKG
+
+on:
+  push:
+    branches:
+      - PS4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muzicbit-ps4-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile PS4 Homebrew
+    runs-on: ubuntu-22.04
+
+    env:
+      OO_PS4_TOOLCHAIN: ${{ github.workspace }}/OpenOrbis/PS4Toolchain
+
+    steps:
+      # 1. Descargar el proyecto
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Instalar dependencias
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            lld \
+            make \
+            cmake \
+            curl \
+            unzip \
+            tar \
+            zlib1g-dev
+
+      # 3. Descargar OpenOrbis Toolchain
+      - name: Download OpenOrbis Toolchain
+        run: |
+          mkdir -p OpenOrbis
+
+          curl -fL \
+            https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz \
+            -o toolchain.tar.gz
+
+          tar -xzf toolchain.tar.gz -C .
+
+          echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> "$GITHUB_ENV"
+
+      # 4. Comprobar el SDK
+      - name: Verify Toolchain
+        run: |
+          test -f "$OO_PS4_TOOLCHAIN/include/stdio.h"
+          test -f "$OO_PS4_TOOLCHAIN/include/c++/v1/sstream"
+          test -f "$OO_PS4_TOOLCHAIN/lib/crt1.o"
+          test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
+          test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-gp4"
+          test -x "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+
+          echo "OpenOrbis Toolchain instalado correctamente"
+
+      # 5. Preparar archivos de empaquetado
+      - name: Prepare package resources
+        run: |
+          mkdir -p sce_sys/about
+
+          if [ ! -f sce_sys/about/right.sprx ]; then
+            RIGHT_FILE=$(find "$OO_PS4_TOOLCHAIN/samples" \
+              -path '*/sce_sys/about/right.sprx' \
+              -print -quit)
+
+            if [ -z "$RIGHT_FILE" ]; then
+              echo "ERROR: No se encontró right.sprx"
+              exit 1
+            fi
+
+            cp "$RIGHT_FILE" sce_sys/about/right.sprx
+          fi
+
+      # 6. Compilar y generar PKG
+      - name: Build MuZicBit PKG
+        run: |
+          make clean || true
+          make pkg_main
+
+      # 7. Comprobar archivos
+      - name: Verify build output
+        run: |
+          echo "Archivos generados:"
+          find . -type f \( \
+            -name "*.pkg" -o \
+            -name "*.elf" -o \
+            -name "eboot.bin" \
+          \) -print
+
+          if ! find . -type f -name "*.pkg" | grep -q .; then
+            echo "ERROR: No se generó ningún PKG"
+            exit 1
+          fi
+
+      # 8. Subir resultados
+      - name: Upload MuZicBit PS4
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuZicBit-PS4-PKG
+          path: |
+            **/*.pkg
+            **/*.elf
+            **/eboot.bin
+            **/*.gp4
+          if-no-files-found: error
+          retention-days: 14
