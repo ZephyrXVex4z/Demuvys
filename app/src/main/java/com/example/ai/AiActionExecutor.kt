@@ -112,7 +112,7 @@ class AiActionExecutor(
             val cleanName = confirmation.playlistName.trim().ifBlank { "Playlist Asistente" }
             val playlistId = libraryRepository.createPlaylist(
                 name = cleanName,
-                description = "Creada con Asistente IA de MuZicBit"
+                description = "Creada con Asistente IA de Demuvys"
             )
             val limitedIds = confirmation.songIds.distinct().take(AiAction.MAX_ACTION_ITEMS)
             libraryRepository.reorderPlaylistSongs(playlistId, limitedIds)

@@ -202,7 +202,7 @@ class MixedPlaylistPlaybackController(
         isRunning.set(true)
         hearingProtectionManager.onPlaybackStateChanged(isPlaying = true, isCasting = false)
         sessionPlayer.notifyStateUpdated()
-        audioThread = thread(start = true, name = "MuZicBitMixedAudio") {
+        audioThread = thread(start = true, name = "DemuvysMixedAudio") {
             runMixedPlaybackLoop(plan, safeStartIdx)
         }
     }

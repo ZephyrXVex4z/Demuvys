@@ -421,7 +421,7 @@ fun FileExplorerScreen(
                     ) {
                         AppVectorIcon(AppIcon.LIBRARY_ADD, null, size = 18.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Indexar '${activeRoot.label}' en Biblioteca MuZicBit")
+                        Text("Indexar '${activeRoot.label}' en Biblioteca Demuvys")
                     }
                 }
             }

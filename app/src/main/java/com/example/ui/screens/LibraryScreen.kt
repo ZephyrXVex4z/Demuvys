@@ -1958,7 +1958,7 @@ private fun EmptyLibraryState(onAddFolder: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Selecciona una o varias carpetas con archivos FLAC, WAV, ALAC, DSD, MP3, OGG u OPUS. MuZicBit escanea todas las subcarpetas automáticamente.",
+            text = "Selecciona una o varias carpetas con archivos FLAC, WAV, ALAC, DSD, MP3, OGG u OPUS. Demuvys escanea todas las subcarpetas automáticamente.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

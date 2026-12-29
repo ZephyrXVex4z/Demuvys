@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Snapshot inmutable de métricas de rendimiento de la caché de portadas para Zephyr Lab y terminal.
+ * Snapshot inmutable de métricas de rendimiento de la caché de portadas para Demuvys Lab y terminal.
  */
 data class ArtworkCacheMetricsSnapshot(
     val memoryHits: Long = 0L,

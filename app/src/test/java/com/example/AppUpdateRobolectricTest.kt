@@ -18,6 +18,7 @@ import com.example.model.AppUpdateVersionComparator
 import com.example.model.DEFAULT_UPDATE_APK_URL
 import com.example.model.DEFAULT_UPDATE_PAGE_URL
 import com.example.model.DEFAULT_UPDATE_VERSION_URL
+import com.example.model.LEGACY_UPDATE_VERSION_URL
 import com.example.terminal.TerminalEngine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,8 +74,8 @@ class AppUpdateRobolectricTest {
         val missingVersionName = """
             {
               "versionCode": 25,
-              "pageUrl": "https://musicfile.site/MuZicBit/",
-              "apkUrl": "https://musicfile.site/MuZicBit.apk"
+              "pageUrl": "https://musicfile.site/Demuvys/",
+              "apkUrl": "https://musicfile.site/Demuvys.apk"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(missingVersionName, DEFAULT_UPDATE_VERSION_URL))
@@ -83,7 +84,7 @@ class AppUpdateRobolectricTest {
             {
               "versionCode": "25",
               "versionName": "2.0.0",
-              "pageUrl": "https://musicfile.site/MuZicBit/"
+              "pageUrl": "https://musicfile.site/Demuvys/"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(stringVersionCode, DEFAULT_UPDATE_VERSION_URL))
@@ -92,8 +93,8 @@ class AppUpdateRobolectricTest {
             {
               "versionCode": 25,
               "versionName": "2.0.0",
-              "pageUrl": "http://musicfile.site/MuZicBit/",
-              "apkUrl": "https://musicfile.site/MuZicBit.apk"
+              "pageUrl": "http://musicfile.site/Demuvys/",
+              "apkUrl": "https://musicfile.site/Demuvys.apk"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(httpPage, DEFAULT_UPDATE_VERSION_URL))
@@ -105,8 +106,8 @@ class AppUpdateRobolectricTest {
             {
               "versionCode": 25,
               "versionName": "2.0.0",
-              "pageUrl": "https://musicfile.site/MuZicBit/",
-              "apkUrl": "https://evil-mirror.example/MuZicBit.apk"
+              "pageUrl": "https://musicfile.site/Demuvys/",
+              "apkUrl": "https://evil-mirror.example/Demuvys.apk"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(mismatchedApkHost, DEFAULT_UPDATE_VERSION_URL))
@@ -115,8 +116,8 @@ class AppUpdateRobolectricTest {
             {
               "versionCode": 25,
               "versionName": "2.0.0",
-              "pageUrl": "https://sub.musicfile.site/MuZicBit/",
-              "apkUrl": "https://musicfile.site/MuZicBit.apk"
+              "pageUrl": "https://sub.musicfile.site/Demuvys/",
+              "apkUrl": "https://musicfile.site/Demuvys.apk"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(mismatchedPageHost, DEFAULT_UPDATE_VERSION_URL))
@@ -125,8 +126,8 @@ class AppUpdateRobolectricTest {
             {
               "versionCode": 25,
               "versionName": "2.0.0",
-              "pageUrl": "https://musicfile.site@evil.com/MuZicBit/",
-              "apkUrl": "https://musicfile.site/MuZicBit.apk"
+              "pageUrl": "https://musicfile.site@evil.com/Demuvys/",
+              "apkUrl": "https://musicfile.site/Demuvys.apk"
             }
         """.trimIndent()
         assertNull(AppUpdateValidator.parseAndValidateManifest(userInfoSpoof, DEFAULT_UPDATE_VERSION_URL))
@@ -157,13 +158,13 @@ class AppUpdateRobolectricTest {
     @Test
     fun `cache buster appends timestamp query safely`() {
         val base = AppUpdateValidator.appendCacheBusterTimestamp(DEFAULT_UPDATE_VERSION_URL, 1700000000L)
-        assertEquals("https://musicfile.site/MuZicBit/version.json?t=1700000000", base)
+        assertEquals("https://musicfile.site/Demuvys/version.json?t=1700000000", base)
 
         val withQuery = AppUpdateValidator.appendCacheBusterTimestamp(
-            "https://musicfile.site/MuZicBit/version.json?channel=stable",
+            "https://musicfile.site/Demuvys/version.json?channel=stable",
             1700000000L
         )
-        assertEquals("https://musicfile.site/MuZicBit/version.json?channel=stable&t=1700000000", withQuery)
+        assertEquals("https://musicfile.site/Demuvys/version.json?channel=stable&t=1700000000", withQuery)
     }
 
     @Test
@@ -196,7 +197,7 @@ class AppUpdateRobolectricTest {
 
         val result = client.fetchVersionManifest(DEFAULT_UPDATE_VERSION_URL)
         assertTrue(result is AppUpdateFetchResult.Success)
-        assertEquals("https://musicfile.site/MuZicBit/version.json?t=987654321", capturedUrl)
+        assertEquals("https://musicfile.site/Demuvys/version.json?t=987654321", capturedUrl)
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val tempApk = File(context.cacheDir, "verify_test.apk")
@@ -228,7 +229,7 @@ class AppUpdateRobolectricTest {
             val mismatchedManifest = AppUpdateManifest(
                 versionCode = 99L,
                 versionName = "3.0.0",
-                apkUrl = "https://other.site/MuZicBit.apk",
+                apkUrl = "https://other.site/Demuvys.apk",
                 pageUrl = DEFAULT_UPDATE_PAGE_URL,
                 sha256 = expectedSha,
                 sizeBytes = payloadBytes.size.toLong(),
@@ -395,6 +396,71 @@ class AppUpdateRobolectricTest {
             settingsRepo.updateAppUpdateSettings {
                 com.example.model.AppUpdateSettings()
             }
+        }
+    }
+
+    @Test
+    fun `default demuvys update url falls back to legacy muzicbit url on error and cleans both apk names`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val koin = GlobalContext.getOrNull() ?: startKoin {
+            androidContext(context)
+            modules(appModule)
+        }.koin
+        val settingsRepo: SettingsRepository = koin.get()
+        val capManager: CapabilityManager = koin.get()
+        val requestedUrls = mutableListOf<String>()
+
+        try {
+            settingsRepo.updateAppUpdateSettings { com.example.model.AppUpdateSettings() }
+            val upgraded = AppUpdateSettingsCodec.decode("""{"customVersionUrl":"$LEGACY_UPDATE_VERSION_URL"}""")
+            assertEquals(DEFAULT_UPDATE_VERSION_URL, upgraded.effectiveVersionUrl)
+
+            val fallbackClient = AppUpdateClient(
+                clockMs = { 1234L },
+                jsonFetcher = { url ->
+                    requestedUrls += url
+                    if (url.startsWith(DEFAULT_UPDATE_VERSION_URL)) {
+                        throw IllegalStateException("HTTP 404")
+                    }
+                    """
+                    {
+                      "versionCode": 42,
+                      "versionName": "2.1.0",
+                      "pageUrl": "https://musicfile.site/MuZicBit/",
+                      "apkUrl": "https://musicfile.site/MuZicBit.apk",
+                      "sha256": "${"c".repeat(64)}",
+                      "sizeBytes": 1024
+                    }
+                    """.trimIndent()
+                }
+            )
+            val repo = AppUpdateRepository(
+                context = context,
+                settingsRepository = settingsRepo,
+                capabilityManager = capManager,
+                client = fallbackClient,
+                clockMs = { 1234L },
+                installedVersionProvider = { 42L to "2.1.0" },
+                connectivityInspector = { true }
+            )
+
+            val outcome = repo.checkForUpdates(isManual = true)
+            assertEquals(42L, outcome.manifest?.versionCode)
+            assertEquals(2, requestedUrls.size)
+            assertTrue(requestedUrls[0].startsWith(DEFAULT_UPDATE_VERSION_URL))
+            assertTrue(requestedUrls[1].startsWith(LEGACY_UPDATE_VERSION_URL))
+
+            val updatesDir = File(context.filesDir, AppUpdateRepository.APK_UPDATES_DIR).apply { mkdirs() }
+            val legacyApk = File(updatesDir, "MuZicBit-v42.apk").apply { writeText("old") }
+            val newApk = File(updatesDir, "Demuvys-v41.apk").apply { writeText("cur") }
+            val futureApk = File(updatesDir, "Demuvys-v99.apk").apply { writeText("future") }
+            repo.cleanupDownloadedApksIfInstalledOrStale()
+            assertFalse(legacyApk.exists())
+            assertFalse(newApk.exists())
+            assertTrue(futureApk.exists())
+            futureApk.delete()
+        } finally {
+            settingsRepo.updateAppUpdateSettings { com.example.model.AppUpdateSettings() }
         }
     }
 }

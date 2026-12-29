@@ -150,7 +150,7 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel de Ajustes, Personalización visual/audio/letras, DSP 32-bit, Dispositivos,
- * Zephyr Lab (LUFS, Convolver IR, Visualizadores), Widgets, Respaldo JSON y caché.
+ * Demuvys Lab (LUFS, Convolver IR, Visualizadores), Widgets, Respaldo JSON y caché.
  */
 class SettingsViewModel(
     private val context: Context,
@@ -391,7 +391,7 @@ class SettingsViewModel(
         }
     }
 
-    // Experiencia MuZicBit / Administrador de capacidades
+    // Experiencia Demuvys / Administrador de capacidades
     fun completeInitialExperience(mode: ExperienceMode) {
         viewModelScope.launch {
             capabilityManager.completeInitialSelection(mode)
@@ -718,7 +718,7 @@ class SettingsViewModel(
         }
     }
 
-    // Zephyr Lab (Experimental: LUFS, Convolver IR, Visualizadores)
+    // Demuvys Lab (Experimental: LUFS, Convolver IR, Visualizadores)
     fun updateZephyrLab(transform: (ZephyrLabSettings) -> ZephyrLabSettings) {
         viewModelScope.launch { settingsRepository.updateZephyrLab(transform) }
     }
@@ -1217,7 +1217,7 @@ class SettingsViewModel(
             repo.startWebAuth()
                 .onSuccess { auth ->
                     _lastFmAuthLaunchUrl.value = auth.authUrl
-                    _lastFmFeedback.value = "Autoriza MuZicBit en el navegador y vuelve aquí para completar la sesión."
+                    _lastFmFeedback.value = "Autoriza Demuvys en el navegador y vuelve aquí para completar la sesión."
                 }
                 .onFailure { err ->
                     _lastFmFeedback.value = err.message ?: "No se pudo iniciar la autorización."
@@ -1755,7 +1755,7 @@ class SettingsViewModel(
     }
 
     // ==========================================
-    // Licencia propietaria de MuZicBit
+    // Licencia propietaria de Demuvys
     // ==========================================
 
     fun setShowLicenseOnFirstLaunch(enabled: Boolean) {

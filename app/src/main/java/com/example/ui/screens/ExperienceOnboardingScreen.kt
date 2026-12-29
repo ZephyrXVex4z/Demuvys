@@ -54,7 +54,7 @@ import com.example.ui.components.StabilityBadge
 import com.example.ui.icons.AppVectorIcon
 
 /**
- * Selector inicial mostrado únicamente en el primer inicio de MuZicBit.
+ * Selector inicial mostrado únicamente en el primer inicio de Demuvys.
  * Ninguna tarjeta viene preseleccionada: el usuario elige activamente su experiencia y confirma.
  */
 @Composable
@@ -155,7 +155,7 @@ fun ExperienceOnboardingScreen(
                 ExperienceOnboardingCard(
                     mode = ExperienceMode.EXPERIMENTAL,
                     selected = selectedMode == ExperienceMode.EXPERIMENTAL,
-                    highlights = listOf("Terminal y scripts .zx", "Zephyr Lab (LUFS / IR)", "Herramientas Dev"),
+                    highlights = listOf("Terminal y scripts .zx", "Demuvys Lab (LUFS / IR)", "Herramientas Dev"),
                     onSelect = { selectedMode = ExperienceMode.EXPERIMENTAL }
                 )
             }

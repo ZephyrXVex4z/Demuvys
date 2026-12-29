@@ -161,7 +161,7 @@ class AiCatalogStore(
                 rebuildNow()
             }
             val exportsDir = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
-            val dest = File(exportsDir, "muzicbit_ai_catalog.json")
+            val dest = File(exportsDir, "demuvys_ai_catalog.json")
             catalogFile.copyTo(dest, overwrite = true)
             dest
         }

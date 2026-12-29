@@ -6,11 +6,12 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.Locale
 
-const val DEFAULT_UPDATE_VERSION_URL = "https://musicfile.site/MuZicBit/version.json"
-const val DEFAULT_UPDATE_PAGE_URL = "https://musicfile.site/MuZicBit/"
-const val DEFAULT_UPDATE_APK_URL = "https://musicfile.site/MuZicBit.apk"
+const val DEFAULT_UPDATE_VERSION_URL = "https://musicfile.site/Demuvys/version.json"
+const val LEGACY_UPDATE_VERSION_URL = "https://musicfile.site/MuZicBit/version.json"
+const val DEFAULT_UPDATE_PAGE_URL = "https://musicfile.site/Demuvys/"
+const val DEFAULT_UPDATE_APK_URL = "https://musicfile.site/Demuvys.apk"
 const val OFFLINE_OPTIONAL_DISCLOSURE = "100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm y asistente IA)"
-const val UPDATE_CONSENT_PROMPT_TEXT = "¿Quieres que MuZicBit te avise cuando haya una nueva versión?"
+const val UPDATE_CONSENT_PROMPT_TEXT = "¿Quieres que Demuvys te avise cuando haya una nueva versión?"
 
 val ALLOWED_UPDATE_INTERVAL_HOURS = listOf(12, 24, 48, 72, 168)
 
@@ -261,7 +262,12 @@ object AppUpdateSettingsCodec {
 
     fun decode(obj: JSONObject): AppUpdateSettings {
         val rawUrl = obj.optString("customVersionUrl", DEFAULT_UPDATE_VERSION_URL)
-        val safeUrl = AppUpdateValidator.normalizeHttpsUrl(rawUrl) ?: DEFAULT_UPDATE_VERSION_URL
+        val normalizedUrl = AppUpdateValidator.normalizeHttpsUrl(rawUrl) ?: DEFAULT_UPDATE_VERSION_URL
+        val safeUrl = if (normalizedUrl.equals(LEGACY_UPDATE_VERSION_URL, ignoreCase = true)) {
+            DEFAULT_UPDATE_VERSION_URL
+        } else {
+            normalizedUrl
+        }
         return AppUpdateSettings(
             consentAnswered = obj.optBoolean("consentAnswered", false),
             enabled = obj.optBoolean("enabled", false),

@@ -331,7 +331,7 @@ class LastFmRepository(
     }
 
     /**
-     * Encola o envía `track.love` / `track.unlove` al marcar favorito en MuZicBit.
+     * Encola o envía `track.love` / `track.unlove` al marcar favorito en Demuvys.
      */
     suspend fun onFavoriteChanged(songs: List<Song>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
         val settings = getSettings()

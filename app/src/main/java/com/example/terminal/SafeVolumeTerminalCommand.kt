@@ -51,7 +51,7 @@ class SafeVolumeTerminalCommand : TerminalCommand {
                 val st = manager.uiState.value
                 val s = st.settings
                 val text = buildString {
-                    appendLine("=== Protección Auditiva (MuZicBit) ===")
+                    appendLine("=== Protección Auditiva (Demuvys) ===")
                     appendLine("Estado: ${if (s.enabled) "ACTIVA" else "DESACTIVADA"} | Preset: ${s.activePreset.label}")
                     appendLine("Salida actual: ${st.activeDeviceName} (${st.activeDeviceType.label})")
                     appendLine("Volumen actual: ${st.currentVolumePercent}% (${st.currentSystemVolumeIndex}/${st.maxSystemVolumeIndex}) | Límite activo: ${st.activeCapPercent}%")

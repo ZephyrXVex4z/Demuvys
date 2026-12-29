@@ -823,7 +823,7 @@ class LastFmApiClient(
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "MuZicBit-Zephyr/1.0")
+                    setRequestProperty("User-Agent", "Demuvys/${com.example.BuildConfig.VERSION_NAME} (https://musicfile.site/Demuvys/)")
                     if (request.method.equals("POST", ignoreCase = true)) {
                         doOutput = true
                         setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")

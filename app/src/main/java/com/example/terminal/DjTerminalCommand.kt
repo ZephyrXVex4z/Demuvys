@@ -53,7 +53,7 @@ object DjTerminalCommand {
             val snap = ctx.capabilityManager?.getCurrentSnapshot()
             if (snap != null && !snap.isEnabled(CapabilityIds.LAB_DJ_MODE)) {
                 return CommandResult(
-                    "Modo DJ (BETA) desactivado por defecto. Activa Experimental y luego habilita 'lab_dj_mode' en Ajustes → Zephyr Lab o con 'plugin enable lab_dj_mode'.",
+                    "Modo DJ (BETA) desactivado por defecto. Activa Experimental y luego habilita 'lab_dj_mode' en Ajustes → Demuvys Lab o con 'plugin enable lab_dj_mode'.",
                     isError = true
                 )
             }
@@ -202,7 +202,7 @@ object DjTerminalCommand {
                 "auto", "autodj" -> {
                     if (snap != null && !snap.isEnabled(CapabilityIds.LAB_DJ_MIX_BUILDER)) {
                         return CommandResult(
-                            "El Constructor de Mezclas + AutoDJ (INESTABLE) está desactivado. Habilita 'lab_dj_mix_builder' en Zephyr Lab o con 'plugin enable lab_dj_mix_builder'.",
+                            "El Constructor de Mezclas + AutoDJ (INESTABLE) está desactivado. Habilita 'lab_dj_mix_builder' en Demuvys Lab o con 'plugin enable lab_dj_mix_builder'.",
                             isError = true
                         )
                     }

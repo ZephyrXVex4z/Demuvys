@@ -62,7 +62,7 @@ sealed class CastPrepareOutcome {
 }
 
 /**
- * Orquestador central de Google Cast / Chromecast para MuZicBit:
+ * Orquestador central de Google Cast / Chromecast para Demuvys:
  * - Verifica Google Play Services y oculta Cast sin errores si no está disponible.
  * - Descubre dispositivos vía MediaRouter sin alterar el motor local 32-bit float.
  * - Controla volumen remoto, reconexión, compatibilidad de códecs, servidor HTTP seguro

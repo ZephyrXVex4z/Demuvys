@@ -257,8 +257,8 @@ class MixOfflineRenderer(
 
         var finalUriStr = Uri.fromFile(localFile).toString()
         var finalSize = localFile.length()
-        var folderPath = localFile.parentFile?.name ?: "Mixes"
-        var locationLabel = "Music/Mixes"
+        var folderPath = localFile.parentFile?.name ?: "Demuvys Mixes"
+        var locationLabel = "Música/Demuvys Mixes"
 
         if (safDoc != null) {
             val copied = DjAudioFileWriter.copyFileToSafDocument(context, localFile, safDoc)

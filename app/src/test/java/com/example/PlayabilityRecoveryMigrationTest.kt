@@ -129,7 +129,7 @@ class PlayabilityRecoveryMigrationTest {
              10001, 20001, 1, 50000, 30000, 'hashB', 'FLAC', 'FLAC', 0, 'Códec o contenedor no soportado'),
             (3, 'file:///tmp/protected.m4p', 'protected.m4p', '/Music', 'tree://m', 'Song C DRM', 'Artist C', 'Album C', 'Artist C',
              2024, 'Pop', '', 3, 1, 200000, 4000000, 'M4P', 16, 44100, 256, 2, NULL, 0, 0,
-             10002, 20002, 0, 0, 0, 'hashC', 'MP4', 'DRM', 0, 'Archivo protegido con DRM (.m4p). MuZicBit no reproduce archivos cifrados.'),
+             10002, 20002, 0, 0, 0, 'hashC', 'MP4', 'DRM', 0, 'Archivo protegido con DRM (.m4p). Demuvys no reproduce archivos cifrados.'),
             (4, 'file:///tmp/corrupt.m4a', 'corrupt.m4a', '/Music', 'tree://m', 'Song D Corrupt M4A', 'Artist D', 'Album D', 'Artist D',
              2024, 'Jazz', '', 4, 1, 0, 128, 'M4A', 16, 44100, 256, 2, NULL, 0, 0,
              10003, 20003, 0, 0, 0, 'hashD', 'M4A', 'M4A', 0, 'Archivo M4A dañado: átomo ''moov'' ausente o incompleto.')
@@ -622,7 +622,7 @@ class PlayabilityRecoveryMigrationTest {
             title = "Track DRM Definitive",
             format = "M4P",
             isPlayable = false,
-            unsupportedReason = "Archivo protegido con DRM (.m4p). MuZicBit no reproduce archivos cifrados."
+            unsupportedReason = "Archivo protegido con DRM (.m4p). Demuvys no reproduce archivos cifrados."
         )
 
         val harness = buildPlaybackHarness(context, db)

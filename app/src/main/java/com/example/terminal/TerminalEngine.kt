@@ -253,7 +253,7 @@ class TerminalEngine(
 
     private val _lines = MutableStateFlow(
         listOf(
-            TerminalLine(++lineCounter, "MuZicBit Shell v1.4 • Sandbox + Macros + Logs", TerminalOutputType.ACCENT),
+            TerminalLine(++lineCounter, "Demuvys Shell v1.4 • Sandbox + Macros + Logs", TerminalOutputType.ACCENT),
             TerminalLine(++lineCounter, "Escribe 'help', 'macro list', 'cmd list', 'logs tail' o 'snapshot list'.", TerminalOutputType.INFO)
         )
     )

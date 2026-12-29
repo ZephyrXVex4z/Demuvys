@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
 
 /**
  * ViewModel para el Mini Reproductor, pantalla "Reproduciendo ahora", letras LRC,
- * diagnóstico de audio Hi-Res, telemetría LUFS/PCM de Zephyr Lab y paleta de portada.
+ * diagnóstico de audio Hi-Res, telemetría LUFS/PCM de Demuvys Lab y paleta de portada.
  */
 class PlayerViewModel(
     private val context: Context,

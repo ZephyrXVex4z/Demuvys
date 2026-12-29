@@ -1029,7 +1029,7 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val root = browsableFolderItem(NODE_ROOT, "MuZicBit", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+            val root = browsableFolderItem(NODE_ROOT, "Demuvys", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
             return Futures.immediateFuture(LibraryResult.ofItem(root, params))
         }
 
@@ -1050,7 +1050,7 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
             val title = when (mediaId) {
-                NODE_ROOT -> "MuZicBit"
+                NODE_ROOT -> "Demuvys"
                 NODE_RECENT -> "Recientes"
                 NODE_SONGS -> "Canciones"
                 NODE_ALBUMS -> "Álbumes"

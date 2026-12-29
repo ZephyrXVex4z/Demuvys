@@ -524,7 +524,7 @@ object AiChatAppearanceCodec {
 
     fun encodePackage(appearance: AiChatAppearance): String = JSONObject().apply {
         put("zephyrAiChatAppearanceVersion", PACKAGE_VERSION)
-        put("app", "MuZicBit")
+        put("app", "Demuvys")
         put("exportedAtEpochMs", System.currentTimeMillis())
         put("appearance", encode(appearance))
     }.toString(2)

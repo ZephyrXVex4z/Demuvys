@@ -145,7 +145,7 @@ class ProprietaryLicenseRobolectricTest {
 
             val licRes = engine.executeCommand("license")
             assertFalse(licRes.isError)
-            assertTrue(licRes.message.contains("LICENCIA DE SOFTWARE PROPIETARIO DE MUZICBIT"))
+            assertTrue(licRes.message.contains("LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS"))
             assertTrue(licRes.message.contains("© 2026 Zephyr. Todos los derechos reservados."))
 
             val thirdRes = engine.executeCommand("license third-party")

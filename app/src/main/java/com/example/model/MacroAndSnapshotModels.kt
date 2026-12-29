@@ -7,7 +7,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Macro reutilizable del usuario: secuencia de comandos/pasos Zephyr bajo sandbox.
+ * Macro reutilizable del usuario: secuencia de comandos/pasos Demuvys bajo sandbox.
  */
 data class ZephyrMacro(
     val id: String,

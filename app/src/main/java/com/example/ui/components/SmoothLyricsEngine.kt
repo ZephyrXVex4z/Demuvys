@@ -1916,7 +1916,7 @@ internal fun buildLyricsDebugReport(
     val activeWord = findActiveWordDebugInfo(activeLine, wordEffectiveMs)
 
     return buildString {
-        appendLine("=== MuZicBit Depurar Letras ===")
+        appendLine("=== Demuvys Depurar Letras ===")
         appendLine("Pista: ${song.title} — ${song.artist}")
         appendLine("Calidad/Fuente: ${effectiveQuality.badgeLabel} • $effectiveSource")
         appendLine("Reloj suave: $smoothClockMs ms | Muestra reproductor: $lastPlayerSampleMs ms | Dif: ${formatSignedDebugMs(diffMs)}")
@@ -2017,7 +2017,7 @@ fun LyricsSyncDebugOverlay(
                                 effectiveSource = effectiveSource
                             )
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("MuZicBit Lyrics Debug", report))
+                            cm?.setPrimaryClip(ClipData.newPlainText("Demuvys Lyrics Debug", report))
                             copiedFeedback = true
                         }
                         .testTag("lyrics_copy_diagnostics_button")

@@ -12,7 +12,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 const val AI_CONSENT_DISCLOSURE =
-    "Tu clave se guarda solo en este teléfono. El uso de la IA lo cobra tu proveedor a tu cuenta. MuZicBit no recibe tus datos."
+    "Tu clave se guarda solo en este teléfono. El uso de la IA lo cobra tu proveedor a tu cuenta. Demuvys no recibe tus datos."
 
 const val AI_GEMINI_FREE_TIER_NOTICE =
     "En el nivel gratuito de Google, tus consultas pueden usarse para mejorar sus productos."

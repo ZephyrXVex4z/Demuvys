@@ -41,7 +41,7 @@ import com.example.ui.icons.AppLauncherIconVariant
 import com.example.ui.icons.AppVectorIcon
 
 /**
- * Selector visual para alternar el icono de inicio de MuZicBit entre Oscuro (predeterminado) y Blanco.
+ * Selector visual para alternar el icono de inicio de Demuvys entre Oscuro (predeterminado) y Blanco.
  */
 @Composable
 internal fun AppLauncherIconSelectorCard(

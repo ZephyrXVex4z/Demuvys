@@ -358,7 +358,7 @@ internal fun AudioEqSettingsSubscreen(
     }
     SettingsSectionCard(title = "Decodificador de audio") {
         Text(
-            text = "Prioridad entre el decodificador nativo Android MediaCodec y el decodificador ALAC integrado de MuZicBit (Apache 2.0).",
+            text = "Prioridad entre el decodificador nativo Android MediaCodec y el decodificador ALAC integrado de Demuvys (Apache 2.0).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -405,7 +405,7 @@ internal fun AudioEqSettingsSubscreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Motores locales: Android MediaCodec + ALAC integrado + puentes internos de MuZicBit para DSD (.dsf/.dff) y AIFF en 32-bit Float.",
+                    text = "Motores locales: Android MediaCodec + ALAC integrado + puentes internos de Demuvys para DSD (.dsf/.dff) y AIFF en 32-bit Float.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -466,7 +466,7 @@ internal fun AudioEqSettingsSubscreen(
 
         SettingsSectionCard(title = "Widgets, Atajos y Android Auto") {
             Text(
-                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de MuZicBit o navega tu biblioteca desde Android Auto.",
+                text = "Añade widgets de control offline al escritorio, usa atajos manteniendo pulsado el icono de Demuvys o navega tu biblioteca desde Android Auto.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -519,7 +519,7 @@ internal fun LibrarySettingsSubscreen(
     SettingsSectionCard(title = "Escaneo y Carpetas") {
         SettingSwitchRow(
             title = "Reescaneo automático al iniciar",
-            subtitle = "Detecta nuevos archivos en tus carpetas SAF al abrir MuZicBit (diferido tras el primer frame)",
+            subtitle = "Detecta nuevos archivos en tus carpetas SAF al abrir Demuvys (diferido tras el primer frame)",
             checked = settings.autoScanOnLaunch,
             onCheckedChange = { settingsViewModel.setAutoScanOnLaunch(it) }
         )
@@ -825,7 +825,7 @@ internal fun TerminalSettingsSubscreen(
 
     SettingsSectionCard(title = "Script de inicio (.zx)") {
         Text(
-            text = "Se ejecuta en segundo plano tras arrancar la interfaz (solo comandos seguros de MuZicBit).",
+            text = "Se ejecuta en segundo plano tras arrancar la interfaz (solo comandos seguros de Demuvys).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1136,7 +1136,7 @@ internal fun BetaLabSettingsSubscreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Zephyr Lab",
+                                text = "Demuvys Lab",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -1586,7 +1586,7 @@ private fun ThinkingOrbsLabEntryCard(
     onOpenGallery: () -> Unit
 ) {
     SettingsSectionCard(
-        title = "Thinking Orbs (Zephyr Lab)",
+        title = "Thinking Orbs (Demuvys Lab)",
         modifier = Modifier.testTag("lab_thinking_orbs_entry_card")
     ) {
         Row(
@@ -1647,7 +1647,7 @@ internal fun ThinkingOrbsLabScreen(
                 ) {
                     AppVectorIcon(
                         icon = AppIcon.ARROW_BACK,
-                        contentDescription = "Volver a Zephyr Lab"
+                        contentDescription = "Volver a Demuvys Lab"
                     )
                 }
             },

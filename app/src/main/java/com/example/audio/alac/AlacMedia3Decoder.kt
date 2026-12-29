@@ -26,7 +26,7 @@ class AlacDecoderException : DecoderException {
 
 /**
  * SimpleDecoder de Media3 que envuelve el decodificador ALAC puro en Kotlin (Apache 2.0)
- * y entrega muestras PCM Float de 32 bits directamente al AudioSink / DSP de MuZicBit.
+ * y entrega muestras PCM Float de 32 bits directamente al AudioSink / DSP de Demuvys.
  */
 @Suppress("UNCHECKED_CAST")
 @OptIn(UnstableApi::class)

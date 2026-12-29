@@ -54,7 +54,7 @@ import java.util.Locale
 import kotlin.math.pow
 
 /**
- * Gestor central de Protección Auditiva para MuZicBit:
+ * Gestor central de Protección Auditiva para Demuvys:
  * - Vigila STREAM_MUSIC únicamente mientras la app reproduce localmente y aplica topes por salida.
  * - Techo digital complementario aplicado vía ExoPlayer.volume sin modificar ZephyrEqualizerAudioProcessor.kt.
  * - Limitador de picos, normalización LUFS, Modo noche, Arranque suave y Volumen seguro al conectar auriculares.

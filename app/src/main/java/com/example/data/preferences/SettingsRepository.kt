@@ -276,7 +276,7 @@ class SettingsRepository(private val context: Context) {
         val NOTIF_SHOW_FORMAT = booleanPreferencesKey("notif_show_format")
         val NOTIF_COLORIZED = booleanPreferencesKey("notif_colorized")
 
-        // Personalización avanzada, Zephyr Lab, Explorador recientes y Alias de Terminal
+        // Personalización avanzada, Demuvys Lab, Explorador recientes y Alias de Terminal
         val PERSONALIZATION_JSON = stringPreferencesKey("personalization_json")
         val ZEPHYR_LAB_JSON = stringPreferencesKey("zephyr_lab_json")
         val EXPLORER_RECENTS_JSON = stringPreferencesKey("explorer_recents_json")
@@ -1619,7 +1619,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     // ==========================================
-    // Personalización avanzada, Zephyr Lab, Recientes del Explorador y Alias
+    // Personalización avanzada, Demuvys Lab, Recientes del Explorador y Alias
     // ==========================================
 
     suspend fun updatePersonalization(transform: (PersonalizationSettings) -> PersonalizationSettings) {

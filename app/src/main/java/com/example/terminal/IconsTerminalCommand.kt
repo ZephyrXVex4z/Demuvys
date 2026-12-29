@@ -161,7 +161,7 @@ class IconsTerminalCommand : TerminalCommand {
                 val active = ctx.settingsRepository.getCurrentSettings().icons.activePackName
                 buildString {
                     appendLine("Paquete activo: $active")
-                    appendLine("• builtin (Integrado MuZicBit — ${AppIcons.catalog().size} iconos)")
+                    appendLine("• builtin (Integrado Demuvys — ${AppIcons.catalog().size} iconos)")
                     if (installed.isEmpty()) {
                         append("No hay paquetes externos instalados. Impórtalos desde Ajustes → Temas → Iconos.")
                     } else {
@@ -187,7 +187,7 @@ class IconsTerminalCommand : TerminalCommand {
             "export" -> {
                 val json = mgr.exportActivePackJson()
                 val stamp = System.currentTimeMillis()
-                val file = ctx.backupManager.exportTextToLocalFile("muzicbit_icons_$stamp.json", json)
+                val file = ctx.backupManager.exportTextToLocalFile("demuvys_icons_$stamp.json", json)
                 CommandResult("Paquete de iconos exportado: exports/${file.name}")
             }
             else -> CommandResult("Uso: icons pack <list | use <nombre> | builtin | export>", isError = true)

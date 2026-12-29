@@ -40,7 +40,7 @@ import com.example.model.DefaultSmartPlaylists
         SongArtistEntity::class,
         AlbumReleaseTypeEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 abstract class ZephyrDatabase : RoomDatabase() {
@@ -742,6 +742,37 @@ abstract class ZephyrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración de v19 a v20:
+         * Actualiza metadatos visibles de mezclas creadas por el motor DJ de
+         * "MuZicBit DJ" / "MuZicBit DJ Engine" a "Demuvys DJ" / "Demuvys DJ Engine".
+         */
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE `songs` SET `artist` = 'Demuvys DJ' WHERE `artist` = 'MuZicBit DJ'")
+                db.execSQL("UPDATE `songs` SET `albumArtist` = 'Demuvys DJ' WHERE `albumArtist` = 'MuZicBit DJ'")
+                db.execSQL("UPDATE `songs` SET `artistDisplay` = REPLACE(`artistDisplay`, 'MuZicBit DJ', 'Demuvys DJ') WHERE `artistDisplay` LIKE '%MuZicBit DJ%'")
+                db.execSQL("UPDATE `songs` SET `artistsJson` = REPLACE(`artistsJson`, 'MuZicBit DJ', 'Demuvys DJ') WHERE `artistsJson` LIKE '%MuZicBit DJ%'")
+                db.execSQL("UPDATE `songs` SET `composer` = 'Demuvys DJ Engine' WHERE `composer` = 'MuZicBit DJ Engine'")
+
+                db.execSQL("UPDATE `hidden_songs` SET `artist` = 'Demuvys DJ' WHERE `artist` = 'MuZicBit DJ'")
+                db.execSQL("UPDATE `hidden_songs` SET `albumArtist` = 'Demuvys DJ' WHERE `albumArtist` = 'MuZicBit DJ'")
+                db.execSQL("UPDATE `hidden_songs` SET `artistDisplay` = REPLACE(`artistDisplay`, 'MuZicBit DJ', 'Demuvys DJ') WHERE `artistDisplay` LIKE '%MuZicBit DJ%'")
+                db.execSQL("UPDATE `hidden_songs` SET `artistsJson` = REPLACE(`artistsJson`, 'MuZicBit DJ', 'Demuvys DJ') WHERE `artistsJson` LIKE '%MuZicBit DJ%'")
+                db.execSQL("UPDATE `hidden_songs` SET `composer` = 'Demuvys DJ Engine' WHERE `composer` = 'MuZicBit DJ Engine'")
+
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `song_artists` (`songId`, `artistName`, `role`)
+                    SELECT `songId`, 'Demuvys DJ', `role`
+                    FROM `song_artists`
+                    WHERE `artistName` = 'MuZicBit DJ'
+                    """.trimIndent()
+                )
+                db.execSQL("DELETE FROM `song_artists` WHERE `artistName` = 'MuZicBit DJ'")
+            }
+        }
+
         fun build(context: Context): ZephyrDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -766,7 +797,8 @@ abstract class ZephyrDatabase : RoomDatabase() {
                     MIGRATION_15_16,
                     MIGRATION_16_17,
                     MIGRATION_17_18,
-                    MIGRATION_18_19
+                    MIGRATION_18_19,
+                    MIGRATION_19_20
                 )
                 .build()
         }

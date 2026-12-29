@@ -190,7 +190,7 @@ class AudioTagEditor(private val context: Context) {
                 TagEditOutcome(
                     fileUpdated = false,
                     formatSupported = true,
-                    message = "Carpeta SAF sin permiso de escritura; cambios guardados solo en MuZicBit.",
+                    message = "Carpeta SAF sin permiso de escritura; cambios guardados solo en Demuvys.",
                     backupCreatedPath = backupPath
                 )
             }
@@ -198,7 +198,7 @@ class AudioTagEditor(private val context: Context) {
             TagEditOutcome(
                 fileUpdated = false,
                 formatSupported = true,
-                message = "Solo guardado en MuZicBit (${e.message ?: "error de escritura"})."
+                message = "Solo guardado en Demuvys (${e.message ?: "error de escritura"})."
             )
         } finally {
             inputTmp.delete()
@@ -265,14 +265,14 @@ class AudioTagEditor(private val context: Context) {
                 TagEditOutcome(
                     fileUpdated = false,
                     formatSupported = true,
-                    message = "Carpeta SAF sin permiso de escritura; calificación guardada solo en MuZicBit."
+                    message = "Carpeta SAF sin permiso de escritura; calificación guardada solo en Demuvys."
                 )
             }
         } catch (e: Exception) {
             TagEditOutcome(
                 fileUpdated = false,
                 formatSupported = true,
-                message = "Solo guardado en MuZicBit (${e.message ?: "error de escritura"})."
+                message = "Solo guardado en Demuvys (${e.message ?: "error de escritura"})."
             )
         } finally {
             inputTmp.delete()
@@ -411,7 +411,7 @@ class AudioTagEditor(private val context: Context) {
 
             if (ratingStars > 0.05f) {
                 val popmOut = ByteArrayOutputStream()
-                popmOut.write("MuZicBit".toByteArray(Charsets.ISO_8859_1))
+                popmOut.write("Demuvys".toByteArray(Charsets.ISO_8859_1))
                 popmOut.write(0x00)
                 popmOut.write(ratingStarsToPopmByte(ratingStars))
                 popmOut.write(byteArrayOf(0, 0, 0, 0))

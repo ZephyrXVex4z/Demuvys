@@ -89,7 +89,7 @@ private enum class ThirdPartyFilter(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MuZicBitLicenseSubscreen(
+internal fun DemuvysLicenseSubscreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {

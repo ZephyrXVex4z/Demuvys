@@ -135,7 +135,7 @@ internal enum class SettingsCategory(
     EXPERIENCE(
         id = "experience",
         title = "Experiencia y modo",
-        keywords = "experiencia modo simple avanzado experimental beta muzicbit",
+        keywords = "experiencia modo simple avanzado experimental beta demuvys",
         icon = AppIcon.AUTO_AWESOME
     ),
     APPEARANCE(

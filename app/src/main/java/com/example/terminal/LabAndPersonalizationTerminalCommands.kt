@@ -7,7 +7,7 @@ import com.example.model.SongSwipeAction
 import com.example.model.WaveformStyle
 
 /**
- * Comandos modulares de terminal para Zephyr Lab (LUFS, Convolver IR, Visualizadores),
+ * Comandos modulares de terminal para Demuvys Lab (LUFS, Convolver IR, Visualizadores),
  * rendimiento/JankStats (`perf`) y Personalización Avanzada.
  */
 object LabAndPersonalizationTerminalCommands {
@@ -22,7 +22,7 @@ object LabAndPersonalizationTerminalCommands {
     private class LabCommand : TerminalCommand {
         override val name = "lab"
         override val syntax = "lab <status | lufs <on|off> | convolver <on|off|preset <room|hall|warm>|mix <0..100>|preamp <-12..12>|clear> | visualizer <spectrum|cava|oscilloscope|radial|dual_mirror|vu_lufs> | fps <on|off> | debug <on|off>>"
-        override val description = "Configura Zephyr Lab: análisis LUFS BS.1770, convolver IR, visualizadores, medidor FPS y depuración de letras."
+        override val description = "Configura Demuvys Lab: análisis LUFS BS.1770, convolver IR, visualizadores, medidor FPS y depuración de letras."
 
         override fun autocomplete(args: List<String>): List<String> = when (args.size) {
             1 -> listOf("status", "lufs", "convolver", "visualizer", "fps", "debug")
@@ -47,7 +47,7 @@ object LabAndPersonalizationTerminalCommands {
                 val t = ctx.dspCoordinator.lufsTelemetry.value
                 return CommandResult(
                     buildString {
-                        appendLine("=== Zephyr Lab ===")
+                        appendLine("=== Demuvys Lab ===")
                         appendLine("Análisis LUFS BS.1770: ${if (current.lufsAnalysisEnabled) "ON" else "OFF"}")
                         appendLine("  Momentáneo: ${String.format("%.1f", t.momentaryLufs)} LUFS | Corto plazo: ${String.format("%.1f", t.shortTermLufs)} LUFS")
                         appendLine("  Integrado: ${String.format("%.1f", t.integratedLufs)} LUFS | True Peak: ${String.format("%.1f", t.truePeakDbTp)} dBTP")

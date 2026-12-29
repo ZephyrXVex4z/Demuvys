@@ -63,7 +63,7 @@ data class FontImportBatchReport(
 }
 
 /**
- * Gestor centralizado del sistema de fuentes tipográficas en MuZicBit:
+ * Gestor centralizado del sistema de fuentes tipográficas en Demuvys:
  * - Room (Sistema, Incluidas, Importadas, Descargadas)
  * - Importación local por SAF con validación OpenType/TrueType
  * - Buscador opcional de Fontsource + descargas TTF offline
@@ -612,7 +612,7 @@ class FontRepository(
                 it.bufferedReader(Charsets.UTF_8).readText()
             } ?: error("No se pudo leer el archivo JSON.")
             val decoded = TypographySettingsCodec.decodeTypographyPackage(raw)
-                ?: error("El archivo no es un paquete de tipografía válido de MuZicBit.")
+                ?: error("El archivo no es un paquete de tipografía válido de Demuvys.")
             val installedIds = getAllFontsSnapshot().map { it.id }.toSet()
             val sanitizedZones = decoded.zoneStyles.mapValues { (z, st) ->
                 if (st.fontId in installedIds) st else st.copy(fontId = z.defaultFontId, fontName = z.defaultFontName)

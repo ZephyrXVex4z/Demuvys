@@ -103,9 +103,9 @@ class AppUpdateWorker(
             )
 
             val title = if (isMandatory) {
-                "Actualización requerida: MuZicBit v${manifest.versionName}"
+                "Actualización requerida: Demuvys v${manifest.versionName}"
             } else {
-                "Nueva versión disponible: MuZicBit v${manifest.versionName}"
+                "Nueva versión disponible: Demuvys v${manifest.versionName}"
             }
             val body = buildString {
                 if (manifest.sizeBytes > 0L) append(manifest.formattedSize())
@@ -123,7 +123,7 @@ class AppUpdateWorker(
             }
 
             val notification = NotificationCompat.Builder(context, ZephyrApp.UPDATES_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_zephyr_music)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))

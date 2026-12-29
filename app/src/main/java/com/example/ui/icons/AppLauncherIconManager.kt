@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import com.example.R
 
 /**
- * Variantes del icono de inicio (launcher) de MuZicBit.
+ * Variantes del icono de inicio (launcher) de Demuvys.
  * El icono oscuro es el predeterminado.
  */
 enum class AppLauncherIconVariant(

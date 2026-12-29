@@ -216,7 +216,7 @@ internal fun TypographyZonesTabContent(
                 FontZone.PLAYER -> "Bohemian Rhapsody — Queen"
                 FontZone.LYRICS -> "Is this the real life? Is this just fantasy?"
                 FontZone.AI_CHAT -> "Aquí tienes una cola suave de jazz para esta tarde."
-                else -> "MuZicBit Tipografía • ${st.fontName} (${effectiveSp.roundToInt()} sp)"
+                else -> "Demuvys Tipografía • ${st.fontName} (${effectiveSp.roundToInt()} sp)"
             }
             val transformedSample = ZephyrFontResolver.applyTransform(rawSample, st.textTransform)
 

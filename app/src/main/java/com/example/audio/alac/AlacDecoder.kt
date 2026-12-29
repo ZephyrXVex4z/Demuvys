@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * Kotlin port of the Apple Lossless Audio Codec (ALAC) reference decoder for MuZicBit.
+ * Kotlin port of the Apple Lossless Audio Codec (ALAC) reference decoder for Demuvys.
  */
 package com.example.audio.alac
 

@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Modos de tema soportados por MuZicBit.
+ * Modos de tema soportados por Demuvys.
  */
 enum class AppThemeMode(val key: String, val label: String) {
     AUTO("auto", "Automático (Sistema)"),

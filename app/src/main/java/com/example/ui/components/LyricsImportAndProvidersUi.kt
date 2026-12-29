@@ -519,7 +519,7 @@ fun LyricsProvidersContent(
                     )
                 }
                 Text(
-                    text = "MuZicBit incluye LRCLIB por defecto y expone la interfaz LyricsProvider para añadir otros proveedores abiertos u oficiales sin cambiar la interfaz ni el ranking. Consulta el README para ver cómo registrar un nuevo proveedor.",
+                    text = "Demuvys incluye LRCLIB por defecto y expone la interfaz LyricsProvider para añadir otros proveedores abiertos u oficiales sin cambiar la interfaz ni el ranking. Consulta el README para ver cómo registrar un nuevo proveedor.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

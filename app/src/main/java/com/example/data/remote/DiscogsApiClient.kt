@@ -278,7 +278,7 @@ class DiscogsApiClient(
     companion object {
         const val DEFAULT_BASE_URL = "https://api.discogs.com/"
         val DEFAULT_USER_AGENT: String
-            get() = "MuZicBit/${BuildConfig.VERSION_NAME} +https://github.com/muzicbit/muzicbit"
+            get() = "Demuvys/${BuildConfig.VERSION_NAME} +https://musicfile.site/Demuvys/"
 
         fun defaultTransport(): DiscogsHttpTransport = DiscogsHttpTransport { request ->
             withContext(Dispatchers.IO) {

@@ -385,7 +385,7 @@ object ProceduralCoverBitmapRenderer {
         val safeSide = sizePx.coerceIn(64, 384)
         val bmp = Bitmap.createBitmap(safeSide, safeSide, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(bmp)
-        val hash = fnv1aHash(seed.ifBlank { "MuZicBit" })
+        val hash = fnv1aHash(seed.ifBlank { "Demuvys" })
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(

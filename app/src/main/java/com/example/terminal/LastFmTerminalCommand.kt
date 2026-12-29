@@ -103,7 +103,7 @@ object LastFmTerminalCommand {
                         onSuccess = { auth ->
                             ctx.urlOpener?.invoke(auth.authUrl)
                             CommandResult(
-                                "Autoriza MuZicBit en el navegador:\n${auth.authUrl}\n" +
+                                "Autoriza Demuvys en el navegador:\n${auth.authUrl}\n" +
                                     "Al terminar en la web, ejecuta 'lastfm login confirm' (o vuelve a Ajustes -> Servicios -> Last.fm)."
                             )
                         },

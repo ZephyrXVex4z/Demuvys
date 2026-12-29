@@ -165,7 +165,7 @@ fun AppUpdateAvailableDialog(
                     modifier = Modifier.testTag("update_dialog_title")
                 )
                 Text(
-                    text = "MuZicBit v${manifest.versionName} (código ${manifest.versionCode})",
+                    text = "Demuvys v${manifest.versionName} (código ${manifest.versionCode})",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.testTag("update_dialog_version_header")
@@ -294,7 +294,7 @@ fun AppUpdateAvailableDialog(
                                 downloadState.readyApkPath != null -> {
                                     if (downloadState.requiresInstallPermission) {
                                         Text(
-                                            text = "APK verificado. Permite instalar aplicaciones desde MuZicBit en Ajustes de Android para iniciar la instalación.",
+                                            text = "APK verificado. Permite instalar aplicaciones desde Demuvys en Ajustes de Android para iniciar la instalación.",
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                         Button(

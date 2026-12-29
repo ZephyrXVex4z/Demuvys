@@ -70,7 +70,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("MuZicBit", appName)
+        assertEquals("Demuvys", appName)
     }
 
     @Test
@@ -3728,8 +3728,8 @@ class ExampleRobolectricTest {
         assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED, false).isSuccess)
         assertTrue(capManager.setCapabilityEnabled(com.example.experience.CapabilityIds.TYPOGRAPHY_ADVANCED, true).isSuccess)
 
-        assertEquals("MUZICBIT", com.example.ui.theme.ZephyrFontResolver.applyTransform("MuZicBit", com.example.model.ZoneTextTransform.UPPERCASE))
-        assertEquals("muzicbit", com.example.ui.theme.ZephyrFontResolver.applyTransform("MuZicBit", com.example.model.ZoneTextTransform.LOWERCASE))
+        assertEquals("DEMUVYS", com.example.ui.theme.ZephyrFontResolver.applyTransform("Demuvys", com.example.model.ZoneTextTransform.UPPERCASE))
+        assertEquals("demuvys", com.example.ui.theme.ZephyrFontResolver.applyTransform("Demuvys", com.example.model.ZoneTextTransform.LOWERCASE))
 
         val listRes = engine.executeCommand("font list")
         assertFalse(listRes.isError)
@@ -4826,7 +4826,7 @@ class ExampleRobolectricTest {
         val mp3RatedStr = String(mp3Rated.readBytes(), Charsets.ISO_8859_1)
         assertTrue(mp3RatedStr.contains("TIT2"))
         assertTrue(mp3RatedStr.contains("POPM"))
-        assertTrue(mp3RatedStr.contains("MuZicBit"))
+        assertTrue(mp3RatedStr.contains("Demuvys"))
         assertTrue(tagEditor.writeMp3PopmRating(mp3Rated, mp3Cleared, 0f))
         val mp3ClearedStr = String(mp3Cleared.readBytes(), Charsets.ISO_8859_1)
         assertTrue(mp3ClearedStr.contains("TIT2"))
@@ -5170,7 +5170,7 @@ class ExampleRobolectricTest {
         val capturedHeaders = mutableListOf<String>()
 
         val client = com.example.data.remote.MusicBrainzApiClient(
-            userAgent = "MuZicBit/2.4 (test@muzicbit.local)",
+            userAgent = "Demuvys/2.4 (test@demuvys.local)",
             minIntervalMs = 1050L,
             nowMsProvider = { fakeClockMs },
             delayProvider = { ms ->
@@ -5220,7 +5220,7 @@ class ExampleRobolectricTest {
         assertEquals(89, result.voteCount)
         assertTrue(result.genres.contains("art rock"))
         assertTrue(result.tags.contains("experimental"))
-        assertTrue(capturedHeaders.all { it.startsWith("MuZicBit/") })
+        assertTrue(capturedHeaders.all { it.startsWith("Demuvys/") })
         assertTrue(delaysRequested.any { it >= 1050L })
 
         val manualCandidates = client.searchRecordings("Pyramid Song", "Radiohead", "Amnesiac", 289_000L)

@@ -89,7 +89,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Pantalla dedicada de "Apariencia del chat" (independiente del tema general de MuZicBit).
+ * Pantalla dedicada de "Apariencia del chat" (independiente del tema general de Demuvys).
  * Permite editar paletas Claro/Oscuro por separado, elegir presets, probar contraste WCAG,
  * ajustar forma/tipografía/densidad del chat y exportar/importar temas JSON.
  */
@@ -475,7 +475,7 @@ fun AiChatAppearanceScreen(
                         Text("Guardar preset")
                     }
                     OutlinedButton(
-                        onClick = { exportThemeLauncher.launch("muzicbit_chat_theme.json") },
+                        onClick = { exportThemeLauncher.launch("demuvys_chat_theme.json") },
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Exportar JSON")

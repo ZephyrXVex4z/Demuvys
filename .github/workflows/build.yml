@@ -35,7 +35,26 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
       - name: Compilar release
         run: gradle assembleRelease --console=plain
+      - name: Preparar Demuvys.apk y version.json
+        run: |
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          mkdir -p dist
+          cp "$APK_SRC" dist/Demuvys.apk
+          APK_SIZE=$(stat -c%s dist/Demuvys.apk)
+          APK_SHA256=$(sha256sum dist/Demuvys.apk | awk '{print $1}')
+          cat <<EOF > dist/version.json
+          {
+            "versionCode": ${{ github.run_number }},
+            "versionName": "${{ inputs.version_name }}",
+            "pageUrl": "https://musicfile.site/Demuvys/",
+            "apkUrl": "https://musicfile.site/Demuvys.apk",
+            "sizeBytes": ${APK_SIZE},
+            "sha256": "${APK_SHA256}"
+          }
+          EOF
       - uses: actions/upload-artifact@v4
         with:
-          name: MuZicBit-${{ inputs.version_name }}
-          path: app/build/outputs/apk/release/*.apk
+          name: Demuvys-${{ inputs.version_name }}
+          path: |
+            dist/Demuvys.apk
+            dist/version.json

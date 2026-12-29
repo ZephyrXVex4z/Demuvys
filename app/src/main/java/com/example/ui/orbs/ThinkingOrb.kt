@@ -1,7 +1,7 @@
 /*
  * ThinkingOrb.kt
  *
- * Componente de Jetpack Compose para los "Thinking Orbs" de MuZicBit.
+ * Componente de Jetpack Compose para los "Thinking Orbs" de Demuvys.
  * Usa el motor ThinkingOrbsEngine.kt (port de https://github.com/Jakubantalik/thinking-orbs,
  * MIT License, Copyright (c) 2026 Jakub Antalik; ver LICENSE-thinking-orbs.txt).
  *
@@ -282,7 +282,7 @@ fun OrbStatus(
     }
 }
 
-/** Galería para Zephyr Lab: los nueve estados, en tamaño grande y pequeño, con controles. */
+/** Galería para Demuvys Lab: los nueve estados, en tamaño grande y pequeño, con controles. */
 @Composable
 fun ThinkingOrbsGallery(modifier: Modifier = Modifier) {
     var speed by remember { mutableFloatStateOf(1f) }

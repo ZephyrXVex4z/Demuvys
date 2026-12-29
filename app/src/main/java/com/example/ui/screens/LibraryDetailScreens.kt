@@ -1004,7 +1004,7 @@ private fun RenderMixedPlaylistFormatDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Exporta '$playlistName' como un único archivo continuo en Música/MuZicBit Mixes usando el motor 32-bit float.",
+                    text = "Exporta '$playlistName' como un único archivo continuo en Música/Demuvys Mixes usando el motor 32-bit float.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

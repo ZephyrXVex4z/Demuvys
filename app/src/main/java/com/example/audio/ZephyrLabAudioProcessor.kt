@@ -371,7 +371,7 @@ internal class PreparedImpulseResponse(
 )
 
 /**
- * Zephyr Lab AudioProcessor (32-bit float):
+ * Demuvys Lab AudioProcessor (32-bit float):
  * 1) Convolucionador FFT particionado por bloques para respuestas al impulso (.wav IR o presets sintéticos).
  * 2) Análisis en vivo ITU-R BS.1770-4 LUFS, True Peak, VU L/R y tap PCM para visualizadores experimentales.
  */

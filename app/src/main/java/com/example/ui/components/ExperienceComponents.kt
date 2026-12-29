@@ -171,7 +171,7 @@ fun ExperienceSwitcherSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Experiencia de MuZicBit",
+                        text = "Experiencia de Demuvys",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary

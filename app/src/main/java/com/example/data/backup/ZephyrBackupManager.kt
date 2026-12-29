@@ -138,7 +138,7 @@ class ZephyrBackupManager(
         val root = JSONObject().apply {
             put("zephyrBackupVersion", 1)
             put("exportedAt", System.currentTimeMillis())
-            put("appName", "MuZicBit")
+            put("appName", "Demuvys")
 
             put("settings", encodeSettings(settings))
             put("eqState", encodeEqState(eqState))
@@ -258,7 +258,7 @@ class ZephyrBackupManager(
             ?: return@withContext BackupRestoreReport(false, message = "JSON de respaldo inválido o corrupto.")
 
         if (!root.has("zephyrBackupVersion") && !root.has("settings") && !root.has("playlists")) {
-            return@withContext BackupRestoreReport(false, message = "El archivo no corresponde a un respaldo de MuZicBit.")
+            return@withContext BackupRestoreReport(false, message = "El archivo no corresponde a un respaldo de Demuvys.")
         }
 
         // 1. Restaurar ajustes y letras

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MuZicBit"
+rootProject.name = "Demuvys"
 
 include(":app")

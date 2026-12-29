@@ -76,7 +76,7 @@ fun shimmerBrush(enabled: Boolean = true): Brush {
             Brush.linearGradient(colors = listOf(base, highlight))
         }
     }
-    val transition = rememberInfiniteTransition(label = "muzicbit_shimmer")
+    val transition = rememberInfiniteTransition(label = "demuvys_shimmer")
     val translate by transition.animateFloat(
         initialValue = 0f,
         targetValue = 900f,

@@ -367,7 +367,7 @@ class FluencyLyricsComposeRobolectricTest {
         val cm = ApplicationProvider.getApplicationContext<Context>()
             .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clipText = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        assertTrue(clipText.contains("MuZicBit Depurar Letras"))
+        assertTrue(clipText.contains("Demuvys Depurar Letras"))
         assertTrue(clipText.contains("adelanto palabras=+60 ms"))
         GlobalGlowHaloCache.invalidate()
     }

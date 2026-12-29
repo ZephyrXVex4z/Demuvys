@@ -40,7 +40,7 @@ val LocalIconSettings = staticCompositionLocalOf { IconCustomizationSettings() }
 val LocalIconPack = staticCompositionLocalOf<IconPackData?> { null }
 
 /**
- * Motor vectorial propio de MuZicBit basado en PathParser + caché LRU en memoria.
+ * Motor vectorial propio de Demuvys basado en PathParser + caché LRU en memoria.
  * Convierte rutas SVG (24x24 o viewBox de paquete externo) en ImageVector configurables en vivo.
  */
 object AppIcons {

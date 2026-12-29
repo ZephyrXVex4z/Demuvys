@@ -109,7 +109,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Consola DJ BETA de MuZicBit con motor de audio propio aislado (32-bit float AudioTrack),
+ * Consola DJ BETA de Demuvys con motor de audio propio aislado (32-bit float AudioTrack),
  * doble deck, EQ/Kill, filtros, efectos, hot cues, bucles, grabación en vivo y acceso al
  * constructor de mezclas pregrabadas / AutoDJ.
  */

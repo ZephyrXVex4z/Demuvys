@@ -1009,7 +1009,7 @@ fun HearingProtectionSubscreen(
                     subtitle = if (hpState.isEnforcementActiveNow) {
                         "Protegiendo reproducción local (${hpState.activeDeviceType.label}: máx. ${hpState.activeCapPercent}%)"
                     } else {
-                        "Se aplica únicamente mientras MuZicBit reproduce localmente"
+                        "Se aplica únicamente mientras Demuvys reproduce localmente"
                     },
                     checked = s.enabled,
                     enabled = !hpState.requiresPinEntryForEdits,
@@ -1052,7 +1052,7 @@ fun HearingProtectionSubscreen(
                 // Límites por tipo de salida
                 HpSectionCard(title = "Límite máximo por salida (30%–100%)") {
                     Text(
-                        text = "Si el volumen de STREAM_MUSIC supera el tope mientras reproduce, MuZicBit lo reduce automáticamente al límite.",
+                        text = "Si el volumen de STREAM_MUSIC supera el tope mientras reproduce, Demuvys lo reduce automáticamente al límite.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

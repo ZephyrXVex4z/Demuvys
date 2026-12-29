@@ -30,10 +30,10 @@ data class ZxSandboxReport(
 )
 
 /**
- * Intérprete seguro (sandboxed) del lenguaje Zephyr Script (.zx).
+ * Intérprete seguro (sandboxed) del lenguaje Demuvys Script (.zx).
  * Soporta variables locales y de entorno ($SONG_TITLE, $THEME, etc.), alias persistentes,
  * condicionales anidados (if / else / endif) y funciones definidas por el usuario (fn / endfn).
- * Restringido exclusivamente a comandos registrados de Zephyr y construcciones internas .zx.
+ * Restringido exclusivamente a comandos registrados de Demuvys y construcciones internas .zx.
  */
 class ZxScriptInterpreter(
     private val dispatchRegisteredCommand: suspend (String, CommandExecutionContext) -> CommandResult
@@ -434,7 +434,7 @@ class ZxScriptInterpreter(
         val unquoted = stripQuotedContent(line)
         for (tok in FORBIDDEN_SHELL_TOKENS) {
             if (unquoted.contains(tok)) {
-                return "Operador bloqueado por sandbox Zephyr: '$tok'. Solo se permiten comandos Zephyr."
+                return "Operador bloqueado por sandbox Demuvys: '$tok'. Solo se permiten comandos de Demuvys."
             }
         }
         val lower = unquoted.lowercase()
@@ -807,7 +807,7 @@ class ZxScriptInterpreter(
         val allowedBuiltins = setOf("set", "let", "unset", "vars", "echo", "sleep")
         if (ctx.registry.get(targetCmd) == null && targetCmd.lowercase() !in allowedBuiltins) {
             return CommandResult(
-                "Solo se permiten alias hacia comandos de Zephyr ('$targetCmd' no es válido).",
+                "Solo se permiten alias hacia comandos de Demuvys ('$targetCmd' no es válido).",
                 isError = true
             )
         }

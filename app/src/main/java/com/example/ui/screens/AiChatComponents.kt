@@ -1780,7 +1780,7 @@ private fun splitWordsPreservingSpacing(text: String): List<String> {
 
 private fun copyTextToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("Asistente IA MuZicBit", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Asistente IA Demuvys", text))
 }
 
 private fun sharePlainText(context: Context, text: String) {

@@ -24,7 +24,7 @@ private val Context.experienceDataStore: DataStore<Preferences> by preferencesDa
 )
 
 /**
- * Administrador centralizado de capacidades y experiencia de MuZicBit.
+ * Administrador centralizado de capacidades y experiencia de Demuvys.
  * - Persiste el modo de experiencia y plugins desactivados en un DataStore dedicado, separado de UserSettings.
  * - Decide en un único punto qué capacidades están habilitadas según el modo activo y toggles individuales.
  * - Nunca permite desactivar la reproducción principal (PLAYBACK_HI_RES / LIBRARY_CORE).
@@ -494,7 +494,7 @@ class CapabilityManager(
                 // === EXPERIMENTAL Y EN BETA (cada plugin desactivable por separado) ===
                 CapabilityDescriptor(
                     id = CapabilityIds.TERMINAL_SHELL,
-                    title = "Terminal integrada MuZicBit",
+                    title = "Terminal integrada Demuvys",
                     description = "Consola interactiva de comandos, alias persistentes e inspección en vivo.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
@@ -530,7 +530,7 @@ class CapabilityManager(
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_LUFS,
-                    title = "Zephyr Lab: Análisis LUFS (BS.1770)",
+                    title = "Demuvys Lab: Análisis LUFS (BS.1770)",
                     description = "Medición Momentánea, Corto Plazo, Integrada, True Peak dBTP y análisis offline completo.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.EXPERIMENTAL,
@@ -539,7 +539,7 @@ class CapabilityManager(
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_CONVOLVER_IR,
-                    title = "Zephyr Lab: Convolver IR (FFT)",
+                    title = "Demuvys Lab: Convolver IR (FFT)",
                     description = "Convolución acústica particionada con archivos .wav externos o presets de sala.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.EXPERIMENTAL,
@@ -548,7 +548,7 @@ class CapabilityManager(
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_VISUALIZERS,
-                    title = "Zephyr Lab: Visualizadores avanzados",
+                    title = "Demuvys Lab: Visualizadores avanzados",
                     description = "Osciloscopio PCM, Halo Radial, Espejo Dual y Medidor VU + LUFS.",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
@@ -557,7 +557,7 @@ class CapabilityManager(
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_DJ_MODE,
-                    title = "Zephyr Lab: Modo DJ (Motor separado)",
+                    title = "Demuvys Lab: Modo DJ (Motor separado)",
                     description = "Mesa doble deck con decodificación PCM 32-bit propia, AudioTrack baja latencia, SYNC/BPM/key-lock, EQ/Kill, FX, 8 hot cues, loops y grabación en vivo (desactivado por defecto).",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.BETA,
@@ -567,7 +567,7 @@ class CapabilityManager(
                 ),
                 CapabilityDescriptor(
                     id = CapabilityIds.LAB_DJ_MIX_BUILDER,
-                    title = "Zephyr Lab: Constructor de Mezclas + AutoDJ",
+                    title = "Demuvys Lab: Constructor de Mezclas + AutoDJ",
                     description = "Editor timeline de sesiones, transiciones por beats/efectos, AutoDJ por BPM y tonalidad y renderizado offline en servicio (desactivado por defecto).",
                     minimumMode = ExperienceMode.EXPERIMENTAL,
                     stability = FeatureStability.UNSTABLE,

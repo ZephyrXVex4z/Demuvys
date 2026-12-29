@@ -206,7 +206,7 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * Actividad principal de Zephyr / MuZicBit.
+ * Actividad principal de Zephyr / Demuvys.
  * Implementa Edge-to-Edge, selector de experiencia inicial, menú lateral (Drawer),
  * transiciones compartidas estilo Poweramp, PredictiveBackHandler y navegación por capacidades.
  */
@@ -1465,7 +1465,7 @@ private fun ZephyrRootApp(
                         onClick = {
                             val clipboard = rootContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             clipboard?.setPrimaryClip(
-                                ClipData.newPlainText("MuZicBit Diagnóstico", failure.diagnosticText)
+                                ClipData.newPlainText("Demuvys Diagnóstico", failure.diagnosticText)
                             )
                             activePlaybackFailure = null
                             scope.launch {

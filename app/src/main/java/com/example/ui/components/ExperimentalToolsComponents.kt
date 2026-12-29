@@ -524,7 +524,7 @@ fun ZxScriptEditorPanel(
         OutlinedTextField(
             value = editingScriptContent,
             onValueChange = onContentChanged,
-            label = { Text("Código Zephyr Script (.zx • Sandbox restringido)") },
+            label = { Text("Código Demuvys Script (.zx • Sandbox restringido)") },
             textStyle = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = JetBrainsMonoFamily,
                 lineHeight = 18.sp
@@ -575,7 +575,7 @@ fun ZxScriptEditorPanel(
                             text = when {
                                 hasBlockErrors -> "Bloqueado por sandbox (${rep.sandboxErrors.size + rep.unknownCommands.size} incidencias)"
                                 hasSensitive -> "Sandbox válido • ${rep.sensitiveOperations.size} operación(es) sensible(s) requerirán permiso"
-                                else -> "Sandbox válido (${rep.totalLines} líneas restringidas a comandos Zephyr)"
+                                else -> "Sandbox válido (${rep.totalLines} líneas restringidas a comandos de Demuvys)"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -933,7 +933,7 @@ fun MacrosAndCustomCommandsPanel(
                     OutlinedTextField(
                         value = steps,
                         onValueChange = { steps = it },
-                        label = { Text("Comandos Zephyr (uno por línea)") },
+                        label = { Text("Comandos de Demuvys (uno por línea)") },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                         minLines = 4,
                         maxLines = 8

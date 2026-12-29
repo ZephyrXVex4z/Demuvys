@@ -44,7 +44,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Motor de audio exclusivo y completamente independiente del reproductor principal de MuZicBit.
+ * Motor de audio exclusivo y completamente independiente del reproductor principal de Demuvys.
  * - Decodifica pistas con MediaExtractor + MediaCodec a PCM float 32-bit
  * - Mezcla dos decks (A y B) en un hilo dedicado de audio de alta prioridad
  * - Reproduce vía AudioTrack en modo de baja latencia (ENCODING_PCM_FLOAT)
@@ -123,7 +123,7 @@ class DjAudioEngine(
         if (mixerRunning.getAndSet(true)) return
         val profile = _mixer.value.bufferProfile
         engineSampleRateHz = profile.sampleRateHz
-        mixerThread = thread(start = true, name = "MuZicBitDjMixer") {
+        mixerThread = thread(start = true, name = "DemuvysDjMixer") {
             runMixerLoop()
         }
     }

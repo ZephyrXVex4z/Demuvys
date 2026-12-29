@@ -34,7 +34,7 @@ enum class LogCategory(val key: String, val label: String) {
     TERMINAL("terminal", "Terminal"),
     SCRIPT("script", "Script .zx"),
     CAPABILITY("capability", "Experiencia"),
-    LAB("lab", "Zephyr Lab"),
+    LAB("lab", "Demuvys Lab"),
     SYSTEM("system", "Sistema");
 
     companion object {
@@ -183,7 +183,7 @@ class ZephyrLogManager(private val context: Context) {
 
     fun formatForExport(includeLive: Boolean = true, includePersistedErrors: Boolean = true): String {
         val sb = StringBuilder()
-        sb.appendLine("=== Zephyr / MuZicBit — Registro de Diagnóstico Offline ===")
+        sb.appendLine("=== Zephyr / Demuvys — Registro de Diagnóstico Offline ===")
         sb.appendLine("Generado: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
         sb.appendLine()
         if (includePersistedErrors) {

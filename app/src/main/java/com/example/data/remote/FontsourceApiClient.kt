@@ -223,7 +223,7 @@ class FontsourceApiClient(
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 15_000
-                setRequestProperty("User-Agent", "MuZicBit-Android/1.0")
+                setRequestProperty("User-Agent", "Demuvys/${com.example.BuildConfig.VERSION_NAME} (https://musicfile.site/Demuvys/)")
                 setRequestProperty("Accept", "application/json, font/ttf, application/octet-stream, */*")
             }
             try {

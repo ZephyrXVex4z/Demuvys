@@ -1,7 +1,7 @@
 package com.example.experience
 
 /**
- * Los 3 modos de experiencia de MuZicBit / Zephyr sobre la misma base de código y motor de audio.
+ * Los 3 modos de experiencia de Demuvys / Zephyr sobre la misma base de código y motor de audio.
  */
 enum class ExperienceMode(
     val key: String,

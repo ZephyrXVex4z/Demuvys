@@ -36,7 +36,7 @@ import com.example.ui.orbs.OrbState
 import kotlinx.coroutines.flow.first
 
 /**
- * Registra todos los comandos integrados de Zephyr sobre una arquitectura modular.
+ * Registra todos los comandos integrados de Demuvys sobre una arquitectura modular.
  * Todos modifican exactamente los mismos repositorios (DataStore / Room / ExoPlayer) que la UI.
  */
 object BuiltInCommands {
@@ -1375,7 +1375,7 @@ object BuiltInCommands {
             val playback = ctx.playbackController.uiState.value
             val mins = listening.totalListenedMs / 60_000L
             val summary = buildString {
-                appendLine("=== Estado de MuZicBit ===")
+                appendLine("=== Estado de Demuvys ===")
                 appendLine("Pistas en Room: $totalSongs | Carpetas SAF: $folders | Playlists Inteligentes: $smartCount")
                 appendLine("Reproducciones: ${listening.totalPlays} | Tiempo escuchado: ${mins / 60}h ${mins % 60}m")
                 appendLine("Tema: ${settings.themeMode.key} | Fuente: ${settings.fontStyle.key} | Efectos: ${settings.effectsLevel.key} | Grid: ${settings.gridColumns}")

@@ -51,7 +51,7 @@ data class AlbumThemePalette(
  * - Normaliza el tamaño a buckets estándar (128..900 px) para compartir caché entre vistas.
  * - Consulta primero caché de miniaturas en disco (incluye caché negativa ".none").
  * - Limita extracciones simultáneas con Semáforo (máx. 3) respetando cancelación al salir de pantalla.
- * - Reduce y guarda miniaturas JPEG (~85%) con política LRU y métricas para Zephyr Lab.
+ * - Reduce y guarda miniaturas JPEG (~85%) con política LRU y métricas para Demuvys Lab.
  */
 class AudioArtworkFetcher(
     private val context: Context,

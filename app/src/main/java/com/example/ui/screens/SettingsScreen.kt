@@ -827,7 +827,7 @@ fun SettingsScreen(
                     }
             )
         } else if (selectedCategory == SettingsCategory.ABOUT && activeAboutPage == AboutSubPage.PROPRIETARY_LICENSE) {
-            MuZicBitLicenseSubscreen(
+            DemuvysLicenseSubscreen(
                 onBack = { aboutSubPage = AboutSubPage.NONE },
                 modifier = Modifier
                     .fillMaxSize()
@@ -907,7 +907,7 @@ fun SettingsScreen(
                                 importIconJsonLauncher.launch(arrayOf("application/json", "text/plain"))
                             },
                             onExportIconJsonPack = {
-                                exportIconJsonLauncher.launch("muzicbit_icons.json")
+                                exportIconJsonLauncher.launch("demuvys_icons.json")
                             },
                             onImportLocalFonts = {
                                 importLocalFontsLauncher.launch(
@@ -915,7 +915,7 @@ fun SettingsScreen(
                                 )
                             },
                             onExportTypographyJson = {
-                                exportTypographyLauncher.launch("muzicbit_typography.json")
+                                exportTypographyLauncher.launch("demuvys_typography.json")
                             },
                             onImportTypographyJson = {
                                 importTypographyLauncher.launch(arrayOf("application/json", "text/plain"))
@@ -1360,7 +1360,7 @@ private fun categorySubtitle(
         append(" • Caché LRU")
     }
     SettingsCategory.TERMINAL -> "Inicio: ${settings.startupScriptName} • ${settings.terminalAliases.size} alias"
-    SettingsCategory.BETA_LAB -> "Zephyr Lab (LUFS, Convolver IR), plugins y logs"
+    SettingsCategory.BETA_LAB -> "Demuvys Lab (LUFS, Convolver IR), plugins y logs"
     SettingsCategory.SERVICES -> buildString {
         append("Asistente IA: ")
         append(if (settings.aiAssistant.isNetworkOperational) "ON (${settings.aiAssistant.providerType.displayName})" else "OFF")

@@ -620,7 +620,7 @@ internal fun AiAssistantSettingsSubscreen(
                 Text("Reconstruir")
             }
             OutlinedButton(
-                onClick = { exportCatalogLauncher.launch("muzicbit_ai_catalog.json") },
+                onClick = { exportCatalogLauncher.launch("demuvys_ai_catalog.json") },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("ai_export_catalog_button")

@@ -120,7 +120,7 @@ object TransitionTerminalCommands {
                         !snap.isEnabled(CapabilityIds.TRANSITION_REAL_CROSSFADE)
                     ) {
                         return CommandResult(
-                            "Crossfade real (BETA) desactivado. Activa el modo Experimental y habilita 'transition_real_crossfade' (Ajustes → Zephyr Lab o 'plugin enable transition_real_crossfade').",
+                            "Crossfade real (BETA) desactivado. Activa el modo Experimental y habilita 'transition_real_crossfade' (Ajustes → Demuvys Lab o 'plugin enable transition_real_crossfade').",
                             isError = true
                         )
                     }
@@ -264,7 +264,7 @@ object TransitionTerminalCommands {
             if (isAuto) {
                 if (snap != null && !snap.isEnabled(CapabilityIds.AUTO_MIX_PLAYLISTS)) {
                     return CommandResult(
-                        "Mezcla automática (BETA) desactivada. Activa Experimental y habilita 'auto_mix_playlists' en Zephyr Lab o con 'plugin enable auto_mix_playlists'.",
+                        "Mezcla automática (BETA) desactivada. Activa Experimental y habilita 'auto_mix_playlists' en Demuvys Lab o con 'plugin enable auto_mix_playlists'.",
                         isError = true
                     )
                 }

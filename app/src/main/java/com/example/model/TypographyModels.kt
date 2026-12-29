@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Identificadores estables de las fuentes incluidas por defecto en MuZicBit.
+ * Identificadores estables de las fuentes incluidas por defecto en Demuvys.
  */
 object FontIds {
     const val SYSTEM_DEFAULT = "system_default"
@@ -24,7 +24,7 @@ object FontIds {
 }
 
 /**
- * Origen de una fuente gestionada por MuZicBit.
+ * Origen de una fuente gestionada por Demuvys.
  */
 enum class FontOrigin(val key: String, val label: String) {
     SYSTEM("system", "Sistema"),
@@ -918,10 +918,10 @@ object TypographySettingsCodec {
     /**
      * Exporta un paquete JSON portable de tipografía (configuración + presets).
      */
-    fun encodeTypographyPackage(settings: TypographySystemSettings, packageName: String = "MuZicBit Tipografía"): String {
+    fun encodeTypographyPackage(settings: TypographySystemSettings, packageName: String = "Demuvys Tipografía"): String {
         return JSONObject().apply {
             put("zephyrTypographyPackageVersion", PACKAGE_VERSION)
-            put("app", "MuZicBit")
+            put("app", "Demuvys")
             put("packageName", packageName)
             put("exportedAtEpochMs", System.currentTimeMillis())
             put("settings", JSONObject(encodeSettings(settings)))

@@ -131,7 +131,7 @@ class LibraryToolbarAndImeTest {
     }
 
     @Test
-    fun `LibraryScreen default top bar shows MuZicBit overflow menu with 6 actions and inline sort expansion`() {
+    fun `LibraryScreen default top bar shows Demuvys overflow menu with 6 actions and inline sort expansion`() {
         val koin = startAppKoin()
         val settingsRepo: SettingsRepository = koin.get()
         val libraryViewModel: LibraryViewModel = koin.get()
@@ -166,7 +166,7 @@ class LibraryToolbarAndImeTest {
             }
 
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("MuZicBit").assertIsDisplayed()
+            composeRule.onNodeWithText("Demuvys").assertIsDisplayed()
             composeRule.onNodeWithTag("open_drawer_button").assertIsDisplayed()
             composeRule.onNodeWithTag("library_assistant_button").assertIsDisplayed()
             composeRule.onNodeWithTag("library_overflow_menu_button").assertIsDisplayed()

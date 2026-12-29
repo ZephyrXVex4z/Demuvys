@@ -103,7 +103,7 @@ data class PersonalizationSettings(
 )
 
 // ==========================================
-// 2. Zephyr Lab (Experimental: LUFS, Convolver IR, Nuevos Visualizadores)
+// 2. Demuvys Lab (Experimental: LUFS, Convolver IR, Nuevos Visualizadores)
 // ==========================================
 
 enum class ExperimentalVisualizerStyle(val key: String, val label: String) {

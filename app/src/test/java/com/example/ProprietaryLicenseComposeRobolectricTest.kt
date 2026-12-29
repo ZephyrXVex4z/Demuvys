@@ -9,7 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.model.UserSettings
 import com.example.ui.screens.FirstLaunchLicenseDialog
-import com.example.ui.screens.MuZicBitLicenseSubscreen
+import com.example.ui.screens.DemuvysLicenseSubscreen
 import com.example.ui.screens.ThirdPartyLicensesSubscreen
 import com.example.ui.theme.ZephyrTheme
 import org.junit.After
@@ -43,7 +43,7 @@ class ProprietaryLicenseComposeRobolectricTest {
     fun `proprietary license subscreen renders offline text and credits`() {
         composeTestRule.setContent {
             ZephyrTheme(settings = UserSettings()) {
-                MuZicBitLicenseSubscreen(onBack = {})
+                DemuvysLicenseSubscreen(onBack = {})
             }
         }
         composeTestRule.waitForIdle()

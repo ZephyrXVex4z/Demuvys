@@ -15,7 +15,7 @@ data class ThirdPartyNotice(
 )
 
 /**
- * Proveedor offline de la licencia propietaria de MuZicBit y del catálogo manual
+ * Proveedor offline de la licencia propietaria de Demuvys y del catálogo manual
  * completo de avisos legales de bibliotecas y tipografías de terceros.
  */
 object LicenseCatalog {
@@ -136,20 +136,20 @@ SOFTWARE."""
     fun loadProprietaryLicenseText(context: Context?): String {
         if (context == null) {
             return """
-            LICENCIA DE SOFTWARE PROPIETARIO DE MUZICBIT
+            LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS
             $CREDITS_MAKER
             $COPYRIGHT_LINE
             Software propietario. Todos los derechos reservados.
             """.trimIndent()
         }
         return runCatching {
-            context.resources.openRawResource(R.raw.muzicbit_license)
+            context.resources.openRawResource(R.raw.demuvys_license)
                 .bufferedReader(Charsets.UTF_8)
                 .use { it.readText() }
                 .trim()
         }.getOrElse {
             """
-            LICENCIA DE SOFTWARE PROPIETARIO DE MUZICBIT
+            LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS
             $CREDITS_MAKER
             $COPYRIGHT_LINE
             Software propietario. Todos los derechos reservados.

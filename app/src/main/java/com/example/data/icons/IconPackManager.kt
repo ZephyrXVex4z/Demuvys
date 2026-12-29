@@ -89,7 +89,7 @@ class IconPackManager(
         if (clean.isEmpty() || clean.equals(IconCustomizationSettings.PACK_BUILTIN, ignoreCase = true)) {
             _activePack.value = null
             settingsRepository.updateIconSettings { it.copy(activePackName = IconCustomizationSettings.PACK_BUILTIN) }
-            return@withContext Result.success("Paquete integrado de MuZicBit activado.")
+            return@withContext Result.success("Paquete integrado de Demuvys activado.")
         }
         val file = resolvePackFile(clean)
             ?: return@withContext Result.failure(IllegalArgumentException("No existe el paquete '$clean'."))
@@ -220,7 +220,7 @@ class IconPackManager(
 
     suspend fun exportActivePackJson(): String = withContext(Dispatchers.IO) {
         val active = _activePack.value
-        val packName = active?.name ?: "MuZicBit Built-in"
+        val packName = active?.name ?: "Demuvys Built-in"
         val glyphsObj = JSONObject()
         AppIcon.entries.forEach { icon ->
             val override = active?.glyphs?.get(icon.key)

@@ -57,7 +57,7 @@ object DjAudioFileWriter {
         safTreeUriStr: String
     ): Pair<File, DocumentFile?> {
         val safeBase = desiredNameWithoutExt.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank {
-            "MuZicBit_Mix_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
+            "Demuvys_Mix_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
         }
         val fileName = "$safeBase.${format.extension}"
         val tempFile = File(context.cacheDir, "mix_stage_${System.nanoTime()}_${fileName}")
@@ -73,7 +73,7 @@ object DjAudioFileWriter {
         }
 
         val musicBase = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
-        val mixesDir = File(musicBase, "Mixes").apply { if (!exists()) mkdirs() }
+        val mixesDir = File(musicBase, "Demuvys Mixes").apply { if (!exists()) mkdirs() }
         val finalFile = File(mixesDir, fileName)
         return finalFile to null
     }
@@ -185,7 +185,7 @@ class DjAudioRecorder(
         format: DjExportFormat,
         sampleRateHz: Int,
         safOutputFolderUri: String,
-        customPrefix: String = "MuZicBit_Mix"
+        customPrefix: String = "Demuvys_Mix"
     ): Result<String> {
         if (isRecordingFlag.get()) {
             return Result.failure(IllegalStateException("Ya hay una grabación en curso."))
@@ -221,7 +221,7 @@ class DjAudioRecorder(
             elapsedMs = 0L,
             peakLevel = 0f,
             fileName = safDoc?.name ?: localFile.name,
-            savedLocationLabel = if (safDoc != null) "Carpeta elegida SAF" else "Music/Mixes",
+            savedLocationLabel = if (safDoc != null) "Carpeta elegida SAF" else "Música/Demuvys Mixes",
             lastCompletedMessage = null,
             errorMessage = null
         )
@@ -334,8 +334,8 @@ class DjAudioRecorder(
 
             var finalUriStr = Uri.fromFile(localFile).toString()
             var finalSize = localFile.length()
-            var finalFolderPath = localFile.parentFile?.name ?: "Mixes"
-            var locationLabel = "Music/Mixes"
+            var finalFolderPath = localFile.parentFile?.name ?: "Demuvys Mixes"
+            var locationLabel = "Música/Demuvys Mixes"
 
             if (safDoc != null) {
                 val copied = DjAudioFileWriter.copyFileToSafDocument(context, localFile, safDoc)

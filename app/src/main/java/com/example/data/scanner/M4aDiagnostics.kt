@@ -272,7 +272,7 @@ object M4aDiagnostics {
                 drmScheme = "FairPlay (.m4p)",
                 failureCategory = M4aFailureCategory.DRM_PROTECTED,
                 isPlayable = false,
-                failureReason = "Archivo protegido con DRM (.m4p). MuZicBit no reproduce archivos cifrados."
+                failureReason = "Archivo protegido con DRM (.m4p). Demuvys no reproduce archivos cifrados."
             )
         }
 
@@ -781,7 +781,7 @@ object M4aDiagnostics {
             isDrm -> {
                 failureCategory = M4aFailureCategory.DRM_PROTECTED
                 isPlayable = false
-                failureReason = "Archivo protegido con DRM (${drmScheme ?: "cifrado"}). MuZicBit no reproduce archivos con DRM."
+                failureReason = "Archivo protegido con DRM (${drmScheme ?: "cifrado"}). Demuvys no reproduce archivos con DRM."
             }
             isCorrupt -> {
                 failureCategory = M4aFailureCategory.CORRUPT_MOOV
@@ -949,7 +949,7 @@ object M4aDiagnostics {
         }
 
         val diagnosticText = buildString {
-            appendLine("=== Diagnóstico de fallo MuZicBit ===")
+            appendLine("=== Diagnóstico de fallo Demuvys ===")
             appendLine("Pista: ${song.title}")
             appendLine("Archivo: ${song.fileName}")
             appendLine("Motivo: $summary")

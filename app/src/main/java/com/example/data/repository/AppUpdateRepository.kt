@@ -31,6 +31,7 @@ import com.example.model.AppUpdateUiState
 import com.example.model.AppUpdateValidator
 import com.example.model.AppUpdateVersionComparator
 import com.example.model.DEFAULT_UPDATE_VERSION_URL
+import com.example.model.LEGACY_UPDATE_VERSION_URL
 import com.example.worker.AppUpdateWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +256,20 @@ class AppUpdateRepository(
             _uiState.update { it.copy(isChecking = true, errorMessage = null, statusMessage = null) }
         }
 
-        val fetchResult = client.fetchVersionManifest(versionUrl)
+        val primaryResult = client.fetchVersionManifest(versionUrl)
+        val fetchResult = if (
+            primaryResult is AppUpdateFetchResult.NetworkError &&
+            versionUrl.equals(DEFAULT_UPDATE_VERSION_URL, ignoreCase = true)
+        ) {
+            logManager?.w(
+                LogCategory.SYSTEM,
+                "AppUpdate",
+                "URL principal de Demuvys falló (${primaryResult.reason}); probando URL heredada."
+            )
+            client.fetchVersionManifest(LEGACY_UPDATE_VERSION_URL)
+        } else {
+            primaryResult
+        }
         val now = clockMs()
 
         return when (fetchResult) {
@@ -383,7 +397,7 @@ class AppUpdateRepository(
             }
 
             val updatesDir = File(context.filesDir, APK_UPDATES_DIR).apply { mkdirs() }
-            val destFile = File(updatesDir, "MuZicBit-v${manifest.versionCode}.apk")
+            val destFile = File(updatesDir, "Demuvys-v${manifest.versionCode}.apk")
 
             _uiState.update {
                 it.copy(
@@ -544,7 +558,7 @@ class AppUpdateRepository(
         val now = clockMs()
         updatesDir.listFiles()?.forEach { file ->
             val isTemp = file.name.endsWith(".part")
-            val versionMatch = Regex("MuZicBit-v(\\d+)\\.apk").matchEntire(file.name)
+            val versionMatch = Regex("(?:Demuvys|MuZicBit)-v(\\d+)\\.apk").matchEntire(file.name)
             val fileVersion = versionMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
             val isAlreadyInstalled = fileVersion > 0L && installedCode >= fileVersion
             val isStale = (now - file.lastModified()) > APK_RETENTION_MS

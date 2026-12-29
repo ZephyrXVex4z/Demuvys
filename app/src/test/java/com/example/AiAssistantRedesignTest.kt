@@ -170,7 +170,7 @@ class AiAssistantRedesignTest {
     @Test
     fun `AiChatMarkdown parses bold italic code bullet and numbered lists accurately`() {
         val input = """
-            Hola **MuZicBit**, escucha *Nights* o _Blonde_.
+            Hola **Demuvys**, escucha *Nights* o _Blonde_.
             Usa `ai status` para ver el estado.
             - Primer tema
             * Segundo tema
@@ -185,7 +185,7 @@ class AiAssistantRedesignTest {
         )
 
         val plain = parsed.text
-        assertTrue(plain.contains("Hola MuZicBit, escucha Nights o Blonde."))
+        assertTrue(plain.contains("Hola Demuvys, escucha Nights o Blonde."))
         assertTrue(plain.contains("Usa ai status para ver el estado."))
         assertTrue(plain.contains("• Primer tema"))
         assertTrue(plain.contains("• Segundo tema"))

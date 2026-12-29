@@ -52,7 +52,7 @@ data class MusicBrainzLookupResult(
  * Cliente oficial JSON v2 de MusicBrainz (`https://musicbrainz.org/ws/2/`).
  *
  * Cumple obligatoriamente:
- * - Cabecera User-Agent descriptiva (`MuZicBit/<versión> ( contacto )`)
+ * - Cabecera User-Agent descriptiva (`Demuvys/<versión> ( contacto )`)
  * - Cola estricta de 1 petición por segundo (Mutex + espaciado mínimo >= 1050 ms)
  * - Sin API key ni scraping
  */
@@ -517,7 +517,7 @@ class MusicBrainzApiClient(
     companion object {
         const val DEFAULT_BASE_URL = "https://musicbrainz.org/ws/2/"
         val DEFAULT_USER_AGENT: String
-            get() = "MuZicBit/${BuildConfig.VERSION_NAME} (https://github.com/muzicbit/muzicbit)"
+            get() = "Demuvys/${BuildConfig.VERSION_NAME} (https://musicfile.site/Demuvys/)"
 
         fun defaultTransport(): MusicBrainzHttpTransport = MusicBrainzHttpTransport { request ->
             withContext(Dispatchers.IO) {

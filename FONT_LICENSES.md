@@ -1,6 +1,6 @@
-# Licencias de Fuentes Tipográficas en MuZicBit
+# Licencias de Fuentes Tipográficas en Demuvys
 
-MuZicBit integra únicamente tipografías con licencias compatibles con distribución propietaria y redistribución en la aplicación. Asimismo, permite al usuario importar fuentes locales desde su dispositivo o descargar opcionalmente fuentes desde Fontsource / jsDelivr en formato TTF.
+Demuvys integra únicamente tipografías con licencias compatibles con distribución propietaria y redistribución en la aplicación. Asimismo, permite al usuario importar fuentes locales desde su dispositivo o descargar opcionalmente fuentes desde Fontsource / jsDelivr en formato TTF.
 
 ## 1. Fuente predeterminada del sistema
 

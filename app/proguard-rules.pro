@@ -1,4 +1,4 @@
-# Zephyr / MuZicBit - Reglas R8 / ProGuard completas para builds release
+# Zephyr / Demuvys - Reglas R8 / ProGuard completas para builds release
 
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -keepattributes SourceFile,LineNumberTable

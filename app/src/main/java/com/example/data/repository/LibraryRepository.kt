@@ -1750,12 +1750,12 @@ class LibraryRepository(
             folderPath = folderPath,
             folderUri = folderUri,
             title = cleanTitle,
-            artist = "MuZicBit DJ",
+            artist = "Demuvys DJ",
             album = "DJ Mixes",
-            albumArtist = "MuZicBit DJ",
+            albumArtist = "Demuvys DJ",
             year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
             genre = "Mix",
-            composer = "MuZicBit DJ Engine",
+            composer = "Demuvys DJ Engine",
             trackNumber = existing?.trackNumber ?: 1,
             discNumber = 1,
             durationMs = durationMs.coerceAtLeast(0L),
@@ -2538,7 +2538,7 @@ class LibraryRepository(
     suspend fun exportRatingsJson(): String = withContext(Dispatchers.IO) {
         val entries = songRatingDao?.getAllSnapshot()?.map { it.toDomain() } ?: emptyList()
         val root = JSONObject().apply {
-            put("app", "MuZicBit")
+            put("app", "Demuvys")
             put("exportedAtMs", System.currentTimeMillis())
             put("count", entries.size)
             put("songRatings", JSONArray().apply {

@@ -154,7 +154,7 @@ fun IconCustomizationSection(
                             modifier = Modifier.weight(1f)
                         ) {
                             ProceduralCover(
-                                seed = "MuZicBit-${iconSettings.style.key}",
+                                seed = "Demuvys-${iconSettings.style.key}",
                                 categoryIcon = AppIcon.ALBUM,
                                 contentDescription = null,
                                 cornerRadius = 10.dp,

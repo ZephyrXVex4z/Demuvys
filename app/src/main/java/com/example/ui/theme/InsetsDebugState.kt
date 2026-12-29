@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 /**
- * Estado ligero en memoria para la herramienta opcional "Depurar insets" (Zephyr Lab, modo Experimental).
+ * Estado ligero en memoria para la herramienta opcional "Depurar insets" (Demuvys Lab, modo Experimental).
  * Solo se instancia y provee cuando la superposición está activada.
  */
 @Stable
@@ -45,7 +45,7 @@ class InsetsDebugState {
 
     fun toReportString(): String = String.format(
         Locale.US,
-        "MuZicBit Insets Debug\n" +
+        "Demuvys Insets Debug\n" +
             "isImeVisible: %s\n" +
             "ime.bottom: %.1f dp\n" +
             "navigationBars.bottom: %.1f dp\n" +
@@ -96,7 +96,7 @@ fun InsetsDebugOverlay(
                 TextButton(
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("MuZicBit Insets", state.toReportString()))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Demuvys Insets", state.toReportString()))
                         Toast.makeText(context, "Valores de insets copiados", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.testTag("insets_debug_copy_button")

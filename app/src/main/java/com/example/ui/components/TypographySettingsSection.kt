@@ -544,7 +544,7 @@ private fun InstalledFontCard(
             }
 
             Text(
-                text = "MuZicBit Hi-Res • 0123456789 Áéíóú",
+                text = "Demuvys Hi-Res • 0123456789 Áéíóú",
                 fontFamily = previewFamily,
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
@@ -780,7 +780,7 @@ private fun FontsourceCatalogTabContent(
 
                         if (liveFamily != null) {
                             Text(
-                                text = "The quick brown fox • MuZicBit 24-bit 0123456789",
+                                text = "The quick brown fox • Demuvys 24-bit 0123456789",
                                 fontFamily = liveFamily,
                                 fontSize = 15.sp
                             )

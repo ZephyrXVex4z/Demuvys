@@ -146,7 +146,7 @@ object IconSettingsCodec {
 }
 
 /**
- * Catálogo unificado de iconos vectoriales propios de MuZicBit (viewBox 24x24).
+ * Catálogo unificado de iconos vectoriales propios de Demuvys (viewBox 24x24).
  * Cada entrada define trazado de contorno, geometría rellena y capa duotono opcional.
  */
 enum class AppIcon(

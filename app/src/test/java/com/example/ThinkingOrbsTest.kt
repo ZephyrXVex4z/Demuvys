@@ -454,7 +454,7 @@ class ThinkingOrbsTest {
     }
 
     @Test
-    fun `zephyr lab ThinkingOrbsLabScreen renders ThinkingOrbsGallery and LicenseCatalog includes MIT notice`() {
+    fun `demuvys lab ThinkingOrbsLabScreen renders ThinkingOrbsGallery and LicenseCatalog includes MIT notice`() {
         val notice = LicenseCatalog.libraryNotices.find { it.id == "thinking_orbs" }
         assertEquals("Thinking Orbs (Jakub Antalik, MIT)", notice?.name)
         assertTrue(notice?.licenseText?.contains("Jakub Antalik") == true)

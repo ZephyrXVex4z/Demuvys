@@ -26,7 +26,7 @@ enum class ExplorerRootKind(val label: String) {
     INTERNAL("Almacenamiento interno"),
     EXTERNAL_SD("Tarjeta SD / USB"),
     SAF_FOLDER("Carpeta autorizada"),
-    APP_SANDBOX("Espacio Zephyr")
+    APP_SANDBOX("Espacio Demuvys")
 }
 
 data class ExplorerRoot(

@@ -800,7 +800,7 @@ class FloatToPcm16AudioProcessor : BaseAudioProcessor() {
 }
 
 /**
- * AudioProcessorChain personalizada de MuZicBit compatible con PCM Float 32-bit de extremo a extremo.
+ * AudioProcessorChain personalizada de Demuvys compatible con PCM Float 32-bit de extremo a extremo.
  * Reemplaza a DefaultAudioProcessorChain de Media3 (que añadía SilenceSkippingAudioProcessor y SonicAudioProcessor
  * exclusivos de 16-bit provocando UnhandledAudioFormatException con encoding=4 ENCODING_PCM_FLOAT).
  */

@@ -621,7 +621,7 @@ internal fun LastFmSettingsSubscreen(
 
         SettingSwitchRow(
             title = "Activar valoraciones online",
-            subtitle = "Si está desactivado, MuZicBit realiza cero peticiones de red para valoraciones",
+            subtitle = "Si está desactivado, Demuvys realiza cero peticiones de red para valoraciones",
             checked = onlineRatings.enabled,
             onCheckedChange = { settingsViewModel.setOnlineRatingsEnabled(it) },
             modifier = Modifier.testTag("online_ratings_master_switch")
