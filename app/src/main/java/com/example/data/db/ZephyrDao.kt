@@ -28,6 +28,28 @@ data class SongScanMetadataProjection(
     val channels: Int
 )
 
+data class SongRescanUpdate(
+    val songId: Long,
+    val fileName: String,
+    val folderPath: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val format: String,
+    val containerFormat: String,
+    val codecName: String,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val bitrateKbps: Int,
+    val channels: Int,
+    val lrcUri: String?,
+    val dateModified: Long,
+    val isPlayable: Boolean,
+    val unsupportedReason: String?,
+    val artist: String? = null,
+    val artistsJson: String? = null,
+    val artistDisplay: String? = null
+)
+
 @Dao
 interface SongDao {
 
@@ -344,6 +366,38 @@ interface SongDao {
         isPlayable: Boolean,
         unsupportedReason: String?
     )
+
+    @Transaction
+    suspend fun applyRescannedUpdatesBatch(updates: List<SongRescanUpdate>) {
+        for (item in updates) {
+            updateRescannedSongInfo(
+                songId = item.songId,
+                fileName = item.fileName,
+                folderPath = item.folderPath,
+                durationMs = item.durationMs,
+                sizeBytes = item.sizeBytes,
+                format = item.format,
+                containerFormat = item.containerFormat,
+                codecName = item.codecName,
+                bitDepth = item.bitDepth,
+                sampleRate = item.sampleRate,
+                bitrateKbps = item.bitrateKbps,
+                channels = item.channels,
+                lrcUri = item.lrcUri,
+                dateModified = item.dateModified,
+                isPlayable = item.isPlayable,
+                unsupportedReason = item.unsupportedReason
+            )
+            if (!item.artist.isNullOrBlank() && item.artistsJson != null && item.artistDisplay != null) {
+                updateSongArtists(
+                    songId = item.songId,
+                    artist = item.artist,
+                    artistsJson = item.artistsJson,
+                    artistDisplay = item.artistDisplay
+                )
+            }
+        }
+    }
 
     @Query(
         """
@@ -1044,6 +1098,9 @@ interface SongArtistDao {
     @Query("DELETE FROM song_artists WHERE songId = :songId")
     suspend fun deleteForSong(songId: Long)
 
+    @Query("DELETE FROM song_artists WHERE songId IN (:songIds)")
+    suspend fun deleteForSongs(songIds: List<Long>)
+
     @Query("DELETE FROM song_artists")
     suspend fun clearAll()
 
@@ -1055,6 +1112,19 @@ interface SongArtistDao {
         deleteForSong(songId)
         if (entries.isNotEmpty()) {
             upsertAll(entries)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceForSongs(songIds: List<Long>, entries: List<SongArtistEntity>) {
+        if (songIds.isEmpty()) return
+        songIds.chunked(400).forEach { chunk ->
+            deleteForSongs(chunk)
+        }
+        if (entries.isNotEmpty()) {
+            entries.chunked(400).forEach { chunk ->
+                upsertAll(chunk)
+            }
         }
     }
 

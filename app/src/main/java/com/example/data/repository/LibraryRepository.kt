@@ -1460,7 +1460,9 @@ class LibraryRepository(
 
     suspend fun addAndScanFolder(treeUri: Uri): Int {
         scanner.registerFolder(treeUri)
-        return scanner.scanSingleFolder(treeUri)
+        val count = scanner.scanSingleFolder(treeUri)
+        invalidateUiMemoryFromDb()
+        return count
     }
 
     suspend fun removeFolder(treeUri: String) {
@@ -1555,9 +1557,9 @@ class LibraryRepository(
         invalidateUiMemoryFromDb()
     }
 
-    private suspend fun invalidateUiMemoryFromDb() {
-        val store = uiMemoryStore ?: return
-        if (store.mode == com.example.model.UiMemoryMode.OFF) return
+    private suspend fun invalidateUiMemoryFromDb() = withContext(Dispatchers.IO) {
+        val store = uiMemoryStore ?: return@withContext
+        if (store.mode == com.example.model.UiMemoryMode.OFF) return@withContext
         runCatching {
             val allSongs = songDao.getAllSongsSnapshot()
             val albumNames = HashSet<String>(allSongs.size)

@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -333,7 +334,7 @@ class LibraryViewModel(
                 onlineLookup = onlineLookup
             )
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.conflate().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private fun applySpanishSearchAndSort(
         songs: List<Song>,
@@ -456,7 +457,7 @@ class LibraryViewModel(
                 if (c != 0) c else collator.compare(a.albumName, b.albumName)
             }
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.conflate().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val eps: StateFlow<List<AlbumSummary>> = combine(
         libraryRepository.observeEps(""),
@@ -490,7 +491,7 @@ class LibraryViewModel(
                 if (c != 0) c else collator.compare(a.albumName, b.albumName)
             }
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.conflate().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val artists: StateFlow<List<ArtistSummary>> = combine(
         libraryRepository.observeArtists(""),
@@ -521,7 +522,7 @@ class LibraryViewModel(
                 if (c != 0) c else collator.compare(a.artistName, b.artistName)
             }
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.conflate().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val genres: StateFlow<List<GenreSummary>> = libraryRepository.observeGenres()
         .map { list ->
@@ -593,8 +594,8 @@ class LibraryViewModel(
                 applyUiMemoryIfPristine()
             }
         }
-        viewModelScope.launch {
-            delay(750L)
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(1200L)
             val settings = settingsRepository.getCurrentSettings()
             if (settings.autoScanOnLaunch) {
                 libraryRepository.rescanAll()
