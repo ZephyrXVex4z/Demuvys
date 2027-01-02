@@ -1377,7 +1377,7 @@ private fun categorySubtitle(
         if (appUpdateUiState.hasDiscreteBadge && avail != null) {
             "v${BuildConfig.VERSION_NAME} • Nueva v${avail.versionName} disponible"
         } else {
-            "v${BuildConfig.VERSION_NAME} • © 2026 Zephyr • Software propietario"
+            "v${BuildConfig.VERSION_NAME} • © 2026 Zephyr • GNU GPL v3.0"
         }
     }
 }

@@ -2055,7 +2055,7 @@ internal fun AboutSettingsSubscreenContent(
                     modifier = Modifier.testTag("credits_text")
                 )
                 Text(
-                    text = "© 2026 Zephyr. Todos los derechos reservados.",
+                    text = "© 2026 Zephyr • Licencia GNU GPL v3.0",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -2063,7 +2063,7 @@ internal fun AboutSettingsSubscreenContent(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Demuvys v${BuildConfig.VERSION_NAME} (código ${appUpdateUiState.installedVersionCode}) • Motor Media3 32-bit Float • Software propietario (distribución oficial desde el sitio web)",
+                    text = "Demuvys v${BuildConfig.VERSION_NAME} (código ${appUpdateUiState.installedVersionCode}) • Motor Media3 32-bit Float • Software libre (GNU GPL v3.0)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("about_version_text")
@@ -2370,7 +2370,7 @@ internal fun AboutSettingsSubscreenContent(
     SettingsSectionCard(title = "Opciones de licencia") {
         SettingSwitchRow(
             title = "Mostrar licencia al primer inicio",
-            subtitle = "Solicita aceptar la licencia propietaria al iniciar por primera vez (desactivado por defecto).",
+            subtitle = "Muestra la licencia GNU GPL v3.0 al iniciar por primera vez (desactivado por defecto).",
             checked = settings.showLicenseOnFirstLaunch,
             onCheckedChange = onSetShowLicenseOnFirstLaunch,
             modifier = Modifier.testTag("about_first_launch_license_switch")

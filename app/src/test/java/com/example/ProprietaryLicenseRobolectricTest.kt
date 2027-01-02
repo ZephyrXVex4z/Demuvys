@@ -36,27 +36,23 @@ class ProprietaryLicenseRobolectricTest {
     }
 
     @Test
-    fun `proprietary license resource and credits strings have zero open-source or GPL references`() {
+    fun `gpl v3 license resource and credits strings reflect GNU GPL v3`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val creditsMaker = context.getString(R.string.credits_maker)
         val creditsCopyright = context.getString(R.string.credits_copyright)
         val licenseText = LicenseCatalog.loadProprietaryLicenseText(context)
 
         assertEquals("Maked by: Zephyr", creditsMaker)
-        assertEquals("© 2026 Zephyr. Todos los derechos reservados.", creditsCopyright)
-        assertTrue(licenseText.contains("Maked by: Zephyr"))
-        assertTrue(licenseText.contains("© 2026 Zephyr. Todos los derechos reservados."))
-        assertTrue(licenseText.contains("software propietario", ignoreCase = true))
+        assertEquals("© 2026 Zephyr • Licencia GNU GPL v3.0", creditsCopyright)
+        assertTrue(licenseText.contains("GNU GENERAL PUBLIC LICENSE"))
+        assertTrue(licenseText.contains("Version 3, 29 June 2007"))
 
         val combined = "$creditsMaker\n$creditsCopyright\n$licenseText".lowercase()
-        assertFalse(combined.contains("open source"))
-        assertFalse(combined.contains("código abierto"))
-        assertFalse(combined.contains("gpl"))
-        assertFalse(combined.contains("gnu "))
+        assertFalse(combined.contains("software propietario"))
     }
 
     @Test
-    fun `third-party notice catalog lists all active dependencies and bundled fonts without GPL`() {
+    fun `third-party notice catalog lists all active dependencies and root LICENSE is GNU GPL v3`() {
         val notices = LicenseCatalog.allThirdPartyNotices
         val ids = notices.map { it.id }.toSet()
         listOf(
@@ -71,14 +67,13 @@ class ProprietaryLicenseRobolectricTest {
             assertTrue(notice.version.isNotBlank())
             assertTrue(notice.licenseName.isNotBlank())
             assertTrue(notice.licenseText.isNotBlank())
-            assertFalse(notice.licenseName.contains("GPL", ignoreCase = true))
             assertFalse(notice.name.contains("Jellyfin", ignoreCase = true))
         }
         val licenseFile = File("LICENSE")
         if (licenseFile.exists()) {
             val rootLicense = licenseFile.readText()
-            assertTrue(rootLicense.contains("© 2026 Zephyr. Todos los derechos reservados."))
-            assertFalse(rootLicense.contains("GNU GPL", ignoreCase = true))
+            assertTrue(rootLicense.contains("GNU GENERAL PUBLIC LICENSE"))
+            assertTrue(rootLicense.contains("Version 3, 29 June 2007"))
         }
     }
 
@@ -138,21 +133,19 @@ class ProprietaryLicenseRobolectricTest {
             val aboutRes = engine.executeCommand("about")
             assertFalse(aboutRes.isError)
             assertTrue(aboutRes.message.contains("Maked by: Zephyr"))
-            assertTrue(aboutRes.message.contains("© 2026 Zephyr. Todos los derechos reservados."))
+            assertTrue(aboutRes.message.contains("GNU General Public License v3.0"))
             assertTrue(aboutRes.message.contains(BuildConfig.VERSION_NAME))
-            assertFalse(aboutRes.message.contains("GPL", ignoreCase = true))
-            assertFalse(aboutRes.message.contains("Open Source", ignoreCase = true))
+            assertFalse(aboutRes.message.contains("Software propietario", ignoreCase = true))
 
             val licRes = engine.executeCommand("license")
             assertFalse(licRes.isError)
-            assertTrue(licRes.message.contains("LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS"))
-            assertTrue(licRes.message.contains("© 2026 Zephyr. Todos los derechos reservados."))
+            assertTrue(licRes.message.contains("GNU GENERAL PUBLIC LICENSE"))
+            assertTrue(licRes.message.contains("Version 3, 29 June 2007"))
 
             val thirdRes = engine.executeCommand("license third-party")
             assertFalse(thirdRes.isError)
             assertTrue(thirdRes.message.contains("AndroidX Media3"))
             assertTrue(thirdRes.message.contains("NanoHTTPD"))
-            assertFalse(thirdRes.message.contains("GPL", ignoreCase = true))
 
             val helpRes = engine.executeCommand("help about")
             assertFalse(helpRes.isError)

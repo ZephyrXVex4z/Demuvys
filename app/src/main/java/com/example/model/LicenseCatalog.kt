@@ -15,13 +15,13 @@ data class ThirdPartyNotice(
 )
 
 /**
- * Proveedor offline de la licencia propietaria de Demuvys y del catálogo manual
+ * Proveedor offline de la licencia GNU GPL v3.0 de Demuvys y del catálogo manual
  * completo de avisos legales de bibliotecas y tipografías de terceros.
  */
 object LicenseCatalog {
 
     const val CREDITS_MAKER = "Maked by: Zephyr"
-    const val COPYRIGHT_LINE = "© 2026 Zephyr. Todos los derechos reservados."
+    const val COPYRIGHT_LINE = "© 2026 Zephyr • Licencia GNU GPL v3.0"
 
     private const val APACHE_2_FULL_TEXT = """Apache License
 Version 2.0, January 2004
@@ -136,10 +136,11 @@ SOFTWARE."""
     fun loadProprietaryLicenseText(context: Context?): String {
         if (context == null) {
             return """
-            LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS
+            GNU GENERAL PUBLIC LICENSE
+            Version 3, 29 June 2007
             $CREDITS_MAKER
             $COPYRIGHT_LINE
-            Software propietario. Todos los derechos reservados.
+            Software libre distribuido bajo la licencia GNU General Public License v3.0 (GPL-3.0).
             """.trimIndent()
         }
         return runCatching {
@@ -149,10 +150,11 @@ SOFTWARE."""
                 .trim()
         }.getOrElse {
             """
-            LICENCIA DE SOFTWARE PROPIETARIO DE DEMUVYS
+            GNU GENERAL PUBLIC LICENSE
+            Version 3, 29 June 2007
             $CREDITS_MAKER
             $COPYRIGHT_LINE
-            Software propietario. Todos los derechos reservados.
+            Software libre distribuido bajo la licencia GNU General Public License v3.0 (GPL-3.0).
             """.trimIndent()
         }
     }

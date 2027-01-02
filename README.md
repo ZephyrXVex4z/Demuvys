@@ -1,10 +1,34 @@
+<div align="center">
+
 # Demuvys — Reproductor de Música Hi-Res
 
-**Maked by: Zephyr**  
-**© 2026 Zephyr. Todos los derechos reservados.**  
-Licencia: **Software propietario, todos los derechos reservados** (distribución exclusiva desde el sitio web oficial).
+**Maked by: Zephyr**
 
-Demuvys es un reproductor de música local **100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm y asistente IA)** (sin telemetría, cookies ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
+[![Licencia: GPL v3.0](https://img.shields.io/badge/Licencia-GNU%20GPL%20v3.0-blue?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20%28API%2026%2B%29-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/ZephyrXVex4z/Demuvys/releases/latest)
+[![Última versión](https://img.shields.io/github/v/release/ZephyrXVex4z/Demuvys?style=for-the-badge&logo=github&label=Versi%C3%B3n&color=7C4DFF)](https://github.com/ZephyrXVex4z/Demuvys/releases/latest)
+[![Descargas](https://img.shields.io/github/downloads/ZephyrXVex4z/Demuvys/total?style=for-the-badge&logo=android&logoColor=white&label=Descargas&color=00C853)](https://github.com/ZephyrXVex4z/Demuvys/releases/latest)
+
+[![Descargar APK](https://img.shields.io/badge/Descargar-APK%20%28GitHub%20Releases%29-2E7D32?style=for-the-badge&logo=github&logoColor=white)](https://github.com/ZephyrXVex4z/Demuvys/releases/latest)
+[![Estrellas](https://img.shields.io/github/stars/ZephyrXVex4z/Demuvys?style=for-the-badge&logo=github&label=Stars&color=FFB300)](https://github.com/ZephyrXVex4z/Demuvys/stargazers)
+[![Issues](https://img.shields.io/github/issues/ZephyrXVex4z/Demuvys?style=for-the-badge&logo=github&label=Issues&color=E53935)](https://github.com/ZephyrXVex4z/Demuvys/issues)
+
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
+![Material 3](https://img.shields.io/badge/Material%203%20Expressive-757575?style=flat-square&logo=materialdesign&logoColor=white)
+![Media3](https://img.shields.io/badge/Media3%20%2F%20ExoPlayer-1.6.1-0288D1?style=flat-square&logo=android&logoColor=white)
+![Hi-Res Audio](https://img.shields.io/badge/Hi--Res%20Audio-32--bit%20%2F%20384%20kHz-FF6D00?style=flat-square)
+![100% Offline](https://img.shields.io/badge/100%25%20Offline-Sin%20anuncios%20ni%20telemetr%C3%ADa-00897B?style=flat-square)
+
+</div>
+
+---
+
+Demuvys es un reproductor de música local de **software libre (GNU GPL v3.0)** y **100% offline salvo funciones opcionales (letras, actualizaciones, Last.fm y asistente IA)** (sin telemetría, cookies ni anuncios), construido en **Kotlin + Jetpack Compose (Material 3 Expressive) + Media3/ExoPlayer**.
+
+## Descarga
+
+Puedes descargar el APK más reciente desde la sección oficial de [GitHub Releases](https://github.com/ZephyrXVex4z/Demuvys/releases/latest) (compatible con **Android 8.0 / API 26** o superior en arquitecturas `arm64-v8a` y `armeabi-v7a`).
 
 ---
 
@@ -51,7 +75,7 @@ Demuvys es un reproductor de música local **100% offline salvo funciones opcion
    - 13 presets integrados + creación, edición, borrado, importación/exportación JSON y asignación automática por canción o álbum.
 
 5. **Sistema completo de Tipografía, Interfaz Material 3 Expressive + Terminal `.zx`**
-   - **Fuente del sistema** por defecto (`FontFamily.Default`) + tipografías ligeras incluidas (`Roboto Flex`, `Plus Jakarta Sans`, `Space Grotesk`, `Playfair Display`, `JetBrains Mono`, `Inter`, `Poppins`, `Nunito`, `Lora`, `Fira Code`), documentadas en `FONT_LICENSES.md` y dentro de la app en **Ajustes → Acerca de y créditos → Licencias de terceros**.
+   - **Fuente del sistema** por defecto (`FontFamily.Default`) + tipografías ligeras incluidas (`Roboto Flex`, `Plus Jakarta Sans`, `Space Grotesk`, `Playfair Display`, `JetBrains Mono`, `Inter`, `Poppins`, `Nunito`, `Lora`, `Fira Code`), documentadas en [`FONT_LICENSES.md`](FONT_LICENSES.md) y dentro de la app en **Ajustes → Acerca de y créditos → Licencias de terceros**.
    - **Importación local (SAF)**: admite `.ttf`, `.otf` y `.ttc` con validación binaria OpenType/TrueType (`FontFileParser`), ejes variables (`wght`/`slnt`), favoritas, renombrado y borrado físico seguro.
    - **Buscador opcional Fontsource**: desactivado por defecto (0 peticiones de red); al activarse permite explorar el catálogo público, previsualizar y descargar TTF offline vía CDN jsDelivr.
    - **Zonas, escalas, colores y presets**: zonas independientes (`Toda la app`, `Títulos`, `Cuerpo`, `Reproductor`, `Letras`, `Terminal`, `Números y tiempos` con dígitos tabulares `tnum`), escala global (`80–150%`), seguir tamaño del sistema, 5 presets incluidos (`Sistema`, `Moderno`, `Minimalista`, `Editorial`, `Código`), presets propios y paquetes portables JSON.
@@ -70,7 +94,7 @@ Demuvys es un reproductor de música local **100% offline salvo funciones opcion
 
 6. **Integración opcional con Last.fm / Audioscrobbler (Libre.fm y servidores compatibles)**
    - **Los datos de escucha se envían a Last.fm solo si activas esta función** (requiere activar Last.fm y el interruptor de red; por defecto está apagada).
-   - Autenticación web oficial (`auth.getToken` / `auth.getSession`) y credenciales cifradas mediante `AndroidKeyStore` AES-GCM (con soporte para `BuildConfig.LASTFM_API_KEY` / `LASTFM_API_SECRET` vía `.env` o ingreso propio en **Ajustes → Servicios → Last.fm**).
+   - Autenticación web oficial (`auth.getToken` / `auth.getSession`) y credenciales cifradas mediante `AndroidKeyStore` AES-GCM (con soporte para `BuildConfig.LASTFM_API_KEY` / `BuildConfig.LASTFM_API_SECRET` vía `.env` o ingreso propio en **Ajustes → Servicios → Last.fm**).
    - Cola offline de scrobbles y Likes (`track.love` / `track.unlove`), sincronización por lotes de hasta 50 pistas al reconectar, filtros por fuente/duración/artistas/carpetas y limpieza de `(feat. ...)`.
    - Paneles de **Tu actividad** (resumen, recientes y tops por periodo), **Descubrir** (artistas/canciones similares con reproducción directa si están en tu biblioteca) y biografías/reseñas expandibles con caché local.
 
@@ -121,10 +145,19 @@ app/src/main/java/com/example/
 
 ---
 
-## Licencia y distribución
+## Licencia
 
-**Software propietario, todos los derechos reservados.**  
-Consulta el archivo [`LICENSE`](LICENSE) en la raíz del repositorio privado o dentro de la aplicación en **Ajustes → Acerca de y créditos → Licencia de Demuvys**.  
-Demuvys se distribuye únicamente a través del sitio web oficial de distribución. Queda prohibida la redistribución, descompilación o publicación no autorizada del código fuente o de sus compilados binarios.
+[![GNU GPL v3.0](https://img.shields.io/badge/GNU%20GPL-v3.0-blue?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
 
-© 2026 Zephyr. Todos los derechos reservados.
+Este proyecto está licenciado bajo la **GNU General Public License v3.0 (GPL-3.0)**.  
+Consulta el texto completo en el archivo [`LICENSE`](LICENSE) en la raíz del repositorio o dentro de la aplicación en **Ajustes → Acerca de y créditos → Licencia de Demuvys**.
+
+Esto significa que eres libre de:
+- **Usar** el software para cualquier propósito.
+- **Estudiar** cómo funciona y **modificarlo** según tus necesidades.
+- **Redistribuir** copias originales o modificadas, siempre bajo los mismos términos de la **GNU GPL v3.0** (copyleft), manteniendo los avisos de autoría y poniendo a disposición el código fuente correspondiente.
+
+Este software se distribuye **sin garantía alguna** (consulta los términos completos en [`LICENSE`](LICENSE)).  
+Las bibliotecas y tipografías de terceros incluidas conservan sus respectivas licencias (documentadas en [`FONT_LICENSES.md`](FONT_LICENSES.md) y en **Ajustes → Acerca de y créditos → Licencias de terceros**).
+
+© 2026 Zephyr — Licencia GNU GPL v3.0.
